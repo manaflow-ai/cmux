@@ -625,6 +625,30 @@ struct MacScreenHubViewerTests {
         #expect(ends.items == ["s1 expired"])
     }
 
+    /// `cmux tab new-mac-screen --autoconnect` to a host not signed in or not sharing sat at Requesting
+    /// forever: the hub never answered. Past the request's deadline the tab is at the refused card,
+    /// saying why, and the request in flight is cancelled.
+    @Test func aRequestTheHubNeverAnswersEndsRefused() async throws {
+        let hub = testHub()
+        let viewer = MacScreenHubViewer(deviceID: hostID) { hub }
+        viewer.requestSession = { _, _, _ in
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        }
+        let clock = ManualClock()
+        viewer.requestDeadline = DemandTimer(owner: "test.mac-screen.hub-request-deadline", clock: clock)
+        viewer.request(.view)
+        #expect(viewer.phase == .requesting(.view))
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(15))
+        for _ in 0..<500 where viewer.phase.isPending { await Task.yield() }
+        guard case let .refused(.other(reason?), requested) = viewer.phase else {
+            Issue.record("not refused: \(viewer.phase)")
+            return
+        }
+        #expect(requested == .view && reason.contains("No answer from the host"))
+    }
+
     /// One Mac to another sat on Connecting forever (ask-a85f219369): an own-device session is
     /// approved at once, and its ticket comes only as a push, which has no backlog. Past the wait the
     /// viewer asks the hub for the ticket itself and streams.

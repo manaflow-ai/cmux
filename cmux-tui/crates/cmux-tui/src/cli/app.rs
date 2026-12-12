@@ -1300,12 +1300,16 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             }
             .unwrap_or(result);
             let mut value = value;
-            if let Some(before) = &mac_screens_before
-                && let Ok(after) = super::mac_screen_view::request_state(stream, None)
-            {
+            if let Some(before) = &mac_screens_before {
                 let device = params.pointer("/args/device").and_then(Value::as_str);
-                let row = super::mac_screen_view::opened_row(before, &after, device);
-                super::mac_screen_view::with_opened(&mut value, row);
+                let row = super::mac_screen_view::wait_for_opened(
+                    before,
+                    device,
+                    super::mac_screen_view::OPENED_LIST_WAIT,
+                    || super::mac_screen_view::request_state(stream, None).ok(),
+                    std::thread::sleep,
+                );
+                super::mac_screen_view::with_opened(&mut value, row.as_ref());
             }
             warn_unstable_handles(method, &value, global.output);
             open_created(global, stream, &params, &value);
