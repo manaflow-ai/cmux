@@ -408,13 +408,7 @@ impl Hub {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(harness)
             .is_some();
-        let launcher_removed = self
-            .config
-            .write()
-            .await
-            .unavailable
-            .remove(harness)
-            .is_some();
+        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
         if probe_removed || launcher_removed {
             self.announce_harnesses().await;
         }

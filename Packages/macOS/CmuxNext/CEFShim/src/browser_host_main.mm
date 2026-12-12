@@ -27,6 +27,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -74,9 +76,12 @@ constexpr int kFromCmux = 3;
 int g_to_cmux = -1;
 int g_fork_api = 0;
 uint32_t (*g_set_layer_hosting)(int, int) = nullptr;
+int (*g_set_transparent_background)(int, int) = nullptr;
 CefRefPtr<CefBrowser> g_browser;
 bool g_creating = false;
 bool g_closing = false;
+uint64_t g_load_generation = 0;
+bool g_document_paint_reported = false;
 NSWindow* g_window = nil;
 NSView* g_parent = nil;
 NSRect g_screen_rect = NSZeroRect;
@@ -110,6 +115,7 @@ void SendText(uint32_t kind, const std::string& text) {
 void CloseHost() {
   if (g_closing) return;
   g_closing = true;
+  ++g_load_generation;
   if (g_browser) {
     g_browser->GetHost()->CloseBrowser(true);  // OnBeforeClose quits the loop
   } else {
@@ -118,6 +124,20 @@ void CloseHost() {
 }
 
 void TryHosting();
+
+constexpr int kFirstPaintFallbackMs = 100;
+constexpr char kFirstPaintConsolePrefix[] = "__cmux_first_paint__:";
+
+void ScheduleOpaqueAfterLoad(int browser_id, uint64_t generation) {
+  CefPostDelayedTask(TID_UI, base::BindOnce([browser_id, generation]() {
+    if (g_document_paint_reported || generation != g_load_generation || !g_browser ||
+        g_browser->GetIdentifier() != browser_id || !g_set_transparent_background) {
+      return;
+    }
+    g_document_paint_reported = true;
+    g_set_transparent_background(browser_id, 0);
+  }), kFirstPaintFallbackMs);
+}
 
 // Asks again at the end of this turn: the fork refuses while Chromium has
 // no compositor view in the page window yet, and calling it inside the
@@ -203,6 +223,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     g_browser = browser;
     g_creating = false;
+    // Keep Chromium's pre-first-paint canvas see-through. The helper window
+    // is transparent, so the pane's existing blank ground stays visible until
+    // the document paints its own background. This is the same fork behavior
+    // used by the in-process CEF path and avoids exposing Chromium's white
+    // default during startup and navigation.
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), 1);
+    }
     ScheduleHosting();
   }
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
@@ -225,7 +253,47 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
     SendText(cmux_host::kTitle, title.ToString());
   }
-  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool, bool) override { ScheduleHosting(); }
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (!frame || !frame->IsMain()) return;
+    g_document_paint_reported = false;
+    const uint64_t generation = ++g_load_generation;
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), 1);
+    }
+    const std::string marker = std::string(kFirstPaintConsolePrefix) + std::to_string(generation);
+    frame->ExecuteJavaScript(
+        "(function(marker){var report=function(){console.info(marker);};"
+        "if(window.requestAnimationFrame){requestAnimationFrame(function(){requestAnimationFrame(report);});}"
+        "else{setTimeout(report,0);}})(\"" + marker + "\")",
+        "cmux://first-paint", 0);
+  }
+  bool OnConsoleMessage(CefRefPtr<CefBrowser> browser, cef_log_severity_t, const CefString& message,
+                        const CefString&, int) override {
+    const std::string text = message.ToString();
+    if (text.rfind(kFirstPaintConsolePrefix, 0) != 0) return false;
+    const uint64_t generation =
+        std::strtoull(text.c_str() + std::strlen(kFirstPaintConsolePrefix), nullptr, 10);
+    if (generation != g_load_generation || !g_browser || g_browser->GetIdentifier() != browser->GetIdentifier()) {
+      return true;
+    }
+    g_document_paint_reported = true;
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), 0);
+    }
+    return true;
+  }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool, bool) override {
+    // Hosting may be refused until Chromium has a compositor view. Load state
+    // changes retry that handoff without changing the page's background mode.
+    ScheduleHosting();
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int) override {
+    if (frame && frame->IsMain()) ScheduleOpaqueAfterLoad(browser->GetIdentifier(), g_load_generation);
+  }
+  void OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, ErrorCode, const CefString&,
+                   const CefString&) override {
+    if (frame && frame->IsMain()) ScheduleOpaqueAfterLoad(browser->GetIdentifier(), g_load_generation);
+  }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int, const CefString&) override {
     cmux_host::Header h;
     h.kind = cmux_host::kRendererGone;
@@ -509,6 +577,7 @@ int main(int argc, char* argv[]) {
     return 65;
   }
   if (auto version = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "cmux_cef_api_version"))) g_fork_api = version();
+  g_set_transparent_background = reinterpret_cast<int (*)(int, int)>(dlsym(RTLD_DEFAULT, "cmux_tab_set_transparent_background"));
   g_set_layer_hosting = reinterpret_cast<uint32_t (*)(int, int)>(dlsym(RTLD_DEFAULT, "cmux_browser_set_layer_hosting"));
   if (g_fork_api < 26 || !g_set_layer_hosting) {
     SendText(cmux_host::kError, "Chromium fork API " + std::to_string(g_fork_api) + " has no layer hosting (needs 26)");

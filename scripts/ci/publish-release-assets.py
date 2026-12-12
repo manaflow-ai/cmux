@@ -8,7 +8,9 @@ The workflows serialize writers to each release; this is not a distributed lock.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from dataclasses import dataclass, replace
+import errno
 import glob
 import hashlib
 import json
@@ -43,6 +45,11 @@ SECONDARY_MAX_WAIT_SECONDS = 300.0
 # Writes (uploads, deletes, renames) are made one at a time with this pause between them,
 # so a publish never bursts into the secondary limit itself.
 WRITE_PAUSE_SECONDS = 1.0
+# Only large binary payloads (e.g. 340-650 MB DMGs) stream concurrently across workers;
+# pause_between_writes() still spaces every POST/PATCH/DELETE start by WRITE_PAUSE_SECONDS,
+# so small files stay strictly serial and large DMGs overlap their multi-minute body transfers.
+LARGE_ASSET_BYTES = 32 * 1024 * 1024
+LARGE_UPLOAD_WORKERS = int(os.environ.get("CMUX_RELEASE_UPLOAD_WORKERS") or 3)
 _sleep = time.sleep  # tests replace this, never the shared time module
 _clock = time.monotonic  # the rate-limit budget's clock, replaced the same way
 _pause = time.sleep  # the pause between writes, kept apart from the rate-limit waits
@@ -373,7 +380,7 @@ class GitHub:
             text += f": {detail}"
         if shown:
             text += f" ({shown})"
-        if limited and not getattr(self, "_snapshotting", False):
+        if limited and not getattr(self._snapshotting_state(), "active", False):
             # Which limit refused it: every response header (GitHub sends no secrets in them) and
             # the token's /rate_limit (free), so a red names the resource and its numbers.
             every = "; ".join(f"{name}={value}" for name, value in sorted(headers.items())).replace(self.token, "***")
@@ -381,9 +388,17 @@ class GitHub:
             print(f"/rate_limit at the refusal: {self.rate_limit_snapshot()}", file=sys.stderr, flush=True)
         return RequestError(text, status=status, rate_limited=limited, wait=wait)
 
+    def _snapshotting_state(self) -> threading.local:
+        state = getattr(self, "_snapshotting_tls", None)
+        if state is None:
+            state = threading.local()
+            self._snapshotting_tls = state
+        return state
+
     def rate_limit_snapshot(self) -> str:
         """This token's /rate_limit, one line; never raises (it costs no budget)."""
-        self._snapshotting = True
+        tls = self._snapshotting_state()
+        tls.active = True
         try:
             data = self._request("GET", f"{self.api_url}/rate_limit")
             resources = (data or {}).get("resources") or {}
@@ -392,7 +407,7 @@ class GitHub:
         except Exception as error:  # noqa: BLE001 - diagnostics only
             return f"unreadable ({str(error)[:120]})"
         finally:
-            self._snapshotting = False
+            tls.active = False
 
     def release_id(self, tag: str) -> int:
         url = f"{self.api_url}/repos/{self.repo}/releases/tags/{quote(tag, safe='')}"
@@ -575,7 +590,28 @@ def _upload_verified(client: GitHub, release_id: int, asset: Asset, existing: di
     raise RuntimeError(f"Upload did not complete: {name}")
 
 
-def ensure_asset(client: GitHub, release_id: int, asset: Asset, existing: dict | None) -> None:
+def _stage_temporary_copy(src: Path, dst: Path) -> None:
+    """Hardlink a temporary upload alias when on the same filesystem; copy otherwise."""
+    try:
+        os.link(src, dst)
+        return
+    except OSError as error:
+        if error.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EMLINK, errno.EEXIST):
+            raise
+        if error.errno == errno.EEXIST:
+            dst.unlink(missing_ok=True)
+            try:
+                os.link(src, dst)
+                return
+            except OSError as retry_error:
+                if retry_error.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EMLINK):
+                    raise
+    shutil.copyfile(src, dst)
+
+
+def ensure_asset(client: GitHub, release_id: int, asset: Asset, existing: dict | None,
+                 *, listing: dict[str, dict] | None = None,
+                 swap_lock: threading.Lock | None = None) -> None:
     name = asset.path.name
     if existing and _asset_matches(client, asset, existing):
         print(f"Verified {name} ({asset.size} bytes), reusing", flush=True)
@@ -589,61 +625,68 @@ def ensure_asset(client: GitHub, release_id: int, asset: Asset, existing: dict |
     # path; clean it up even when GitHub or the network fails.
     temporary_name = f"cmux-upload-{name}-{asset.digest[7:19]}"
     temporary_path = asset.path.with_name(temporary_name)
-    shutil.copyfile(asset.path, temporary_path)
+    _stage_temporary_copy(asset.path, temporary_path)
     try:
         temporary = replace(asset, path=temporary_path, replace=False)
         backup_name = f"cmux-backup-{name}"
-        listing = client.assets(release_id)
-        temp_existing = listing.get(temporary_name)
+        initial_listing = listing if listing is not None else client.assets(release_id)
+        temp_existing = initial_listing.get(temporary_name)
         if temp_existing and not _asset_matches(client, temporary, temp_existing):
             client.delete(int(temp_existing["id"]))
             temp_existing = None
         temp_remote = _upload_verified(client, release_id, temporary, temp_existing)
 
-        listing = client.assets(release_id)
-        current = listing.get(name)
-        backup = listing.get(backup_name)
-        if current and _asset_matches(client, asset, current):
-            client.delete(int(temp_remote["id"]))
-            if backup:
-                client.delete(int(backup["id"]))
-            return
+        def _swap() -> None:
+            fresh = client.assets(release_id)
+            current = fresh.get(name)
+            backup = fresh.get(backup_name)
+            if current and _asset_matches(client, asset, current):
+                client.delete(int(temp_remote["id"]))
+                if backup:
+                    client.delete(int(backup["id"]))
+                return
 
-        # Keep the old bytes under a deterministic backup name while the new
-        # temp is renamed. If the second PATCH is ambiguous or fails, the
-        # backup remains available for immediate restoration and next-run
-        # reconciliation.
-        backup_digest = None
-        if current and current.get("state") == "starter":
-            client.delete(int(current["id"]))
-            current = None
-        if current:
+            # Keep the old bytes under a deterministic backup name while the new
+            # temp is renamed. If the second PATCH is ambiguous or fails, the
+            # backup remains available for immediate restoration and next-run
+            # reconciliation.
+            backup_digest = None
+            if current and current.get("state") == "starter":
+                client.delete(int(current["id"]))
+                current = None
+            if current:
+                if backup:
+                    client.delete(int(backup["id"]))
+                    backup = None
+                backup_digest = current.get("digest") or client.asset_digest(current)
+                backup = _rename_verified(
+                    client, release_id, current, backup_name,
+                    size=int(current["size"]), digest=backup_digest,
+                )
+            elif backup:
+                backup_digest = backup.get("digest") or client.asset_digest(backup)
+            try:
+                _rename_verified(client, release_id, temp_remote, name, size=asset.size, digest=asset.digest)
+            except Exception:
+                # The old public name is absent only after the backup rename
+                # succeeded. Restore it before propagating the failure; if
+                # restoration is ambiguous, _rename_verified leaves the backup for
+                # the next run.
+                if backup:
+                    _rename_verified(
+                        client, release_id, backup, name,
+                        size=int(backup["size"]), digest=backup_digest,
+                    )
+                raise
             if backup:
                 client.delete(int(backup["id"]))
-                backup = None
-            backup_digest = current.get("digest") or client.asset_digest(current)
-            backup = _rename_verified(
-                client, release_id, current, backup_name,
-                size=int(current["size"]), digest=backup_digest,
-            )
-        elif backup:
-            backup_digest = backup.get("digest") or client.asset_digest(backup)
-        try:
-            _rename_verified(client, release_id, temp_remote, name, size=asset.size, digest=asset.digest)
-        except Exception:
-            # The old public name is absent only after the backup rename
-            # succeeded. Restore it before propagating the failure; if
-            # restoration is ambiguous, _rename_verified leaves the backup for
-            # the next run.
-            if backup:
-                _rename_verified(
-                    client, release_id, backup, name,
-                    size=int(backup["size"]), digest=backup_digest,
-                )
-            raise
-        if backup:
-            client.delete(int(backup["id"]))
-        print(f"Verified replacement {name}", flush=True)
+            print(f"Verified replacement {name}", flush=True)
+
+        if swap_lock is not None:
+            with swap_lock:
+                _swap()
+        else:
+            _swap()
     finally:
         temporary_path.unlink(missing_ok=True)
 
@@ -657,19 +700,39 @@ def publish(client: GitHub, release_id: int, phases: list[list[Asset]]) -> None:
         existing = client.assets(release_id)
         if index == 2:
             for asset in assets:
-                ensure_asset(client, release_id, asset, existing.get(asset.path.name))
+                ensure_asset(client, release_id, asset, existing.get(asset.path.name), listing=existing)
             continue
-        # One at a time: parallel uploads from one token burst into GitHub's secondary limit.
-        for asset in assets:
-            ensure_asset(client, release_id, asset, existing.get(asset.path.name))
+        large = [asset for asset in assets if asset.size >= LARGE_ASSET_BYTES]
+        small = [asset for asset in assets if asset.size < LARGE_ASSET_BYTES]
+        workers = max(1, min(LARGE_UPLOAD_WORKERS, len(large)))
+        if workers > 1:
+            swap_lock = threading.Lock()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(
+                        ensure_asset, client, release_id, asset, existing.get(asset.path.name),
+                        listing=existing, swap_lock=swap_lock,
+                    )
+                    for asset in large
+                ]
+                for future in futures:
+                    future.result()
+        else:
+            for asset in large:
+                ensure_asset(client, release_id, asset, existing.get(asset.path.name), listing=existing)
+        # Small files stay strictly serial so a phase of tiny assets never bursts GitHub's secondary limit.
+        for asset in small:
+            ensure_asset(client, release_id, asset, existing.get(asset.path.name), listing=existing)
 
 
 def plan(immutable: list[str], optional: list[str], aliases: list[str], feeds: list[str],
          *, replace_feeds: bool = False) -> list[list[Asset]]:
     phases: list[list[Asset]] = [[], [], []]
     names = set()
-    for patterns, phase, replace, required in ((immutable, 0, False, True), (optional, 0, False, False),
-                                               (aliases, 1, True, True), (feeds, 2, replace_feeds, True)):
+    entries: list[tuple[int, Path, bool, tuple[int, int, int, int]]] = []
+    unique_paths: dict[tuple[int, int, int, int], Path] = {}
+    for patterns, phase, replace_flag, required in ((immutable, 0, False, True), (optional, 0, False, False),
+                                                    (aliases, 1, True, True), (feeds, 2, replace_feeds, True)):
         for pattern in patterns:
             paths = sorted(Path(path) for path in glob.glob(pattern))
             if not paths and required:
@@ -678,7 +741,25 @@ def plan(immutable: list[str], optional: list[str], aliases: list[str], feeds: l
                 if path.name in names:
                     raise ValueError(f"Duplicate release asset name: {path.name}")
                 names.add(path.name)
-                phases[phase].append(Asset.read(path, replace=replace))
+                resolved = path.resolve()
+                st = resolved.stat()
+                key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+                entries.append((phase, resolved, replace_flag, key))
+                unique_paths.setdefault(key, resolved)
+    # Deduplicate SHA-256 across hardlinked aliases (e.g. canonical + rolling + legacy DMGs)
+    # and hash distinct files concurrently (hashlib releases the GIL).
+    hashed: dict[tuple[int, int, int, int], Asset] = {}
+    if len(unique_paths) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(unique_paths))) as pool:
+            future_map = {pool.submit(Asset.read, p): key for key, p in unique_paths.items()}
+            for future, key in future_map.items():
+                hashed[key] = future.result()
+    else:
+        for key, p in unique_paths.items():
+            hashed[key] = Asset.read(p)
+    for phase, resolved, replace_flag, key in entries:
+        base = hashed[key]
+        phases[phase].append(Asset(resolved, base.size, base.digest, replace_flag))
     if not phases[0]:
         raise ValueError("At least one immutable release asset is required")
     return phases
