@@ -1,4 +1,5 @@
 use super::*;
+use base64::Engine as _;
 use crate::config::{Config, PeerConfig, StoreMode};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
