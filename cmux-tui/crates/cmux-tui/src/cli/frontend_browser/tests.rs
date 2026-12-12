@@ -123,3 +123,49 @@ fn a_failed_reveal_names_the_workspace_and_the_reason() {
     let line = reveal_failure("ws_a", &json!({"code": "app.unreachable"}));
     assert!(line.ends_with(": app.unreachable"), "{line}");
 }
+
+#[test]
+fn an_agents_first_tab_starts_its_group_and_later_tabs_join_it() {
+    let none = json!([]);
+    assert_eq!(agent_group_plan(&none, "tab_new", "slack-setup"), AgentGroup::Starts);
+    let groups = json!({"value": [
+        {"id": "tg_person", "name": "Reading", "tab_ids": ["tab_a"]},
+        {"id": "tg_agent", "name": "slack-setup", "tab_ids": ["tab_b"]},
+    ]});
+    assert_eq!(
+        agent_group_plan(&groups, "tab_new", "slack-setup"),
+        AgentGroup::Joins("tg_agent".into())
+    );
+    // Another agent's group is not this one's.
+    assert_eq!(agent_group_plan(&groups, "tab_new", "other-agent"), AgentGroup::Starts);
+    // A tab already in a group (it opened right after a grouped tab) stays there.
+    let joined = json!([{"id": "tg_person", "name": "Reading", "tab_ids": ["tab_a", "tab_new"]}]);
+    assert_eq!(agent_group_plan(&joined, "tab_new", "slack-setup"), AgentGroup::Stays);
+}
+
+#[test]
+fn an_agents_group_has_a_short_one_line_name_and_a_stable_colour() {
+    assert_eq!(agent_group_name("  slack-setup \nsecond line").as_deref(), Some("slack-setup"));
+    assert_eq!(agent_group_name(" \n "), None);
+    // Controls go before the first line with text is picked.
+    assert_eq!(agent_group_name("\u{7}\nagent-b").as_deref(), Some("agent-b"));
+    let long_a = format!("{}a", "x".repeat(60));
+    let long_b = format!("{}b", "x".repeat(60));
+    let (a, b) = (agent_group_name(&long_a).unwrap(), agent_group_name(&long_b).unwrap());
+    assert_eq!(a.chars().count(), 48);
+    assert_ne!(a, b, "a long shared prefix keeps two groups");
+    // The step key is short and deterministic for any open key.
+    let key = "k".repeat(128);
+    assert_eq!(agent_group_key(&key), agent_group_key(&key));
+    assert!(agent_group_key(&key).len() <= 128);
+    assert_ne!(agent_group_key("a"), agent_group_key("b"));
+    let colour = agent_group_color("slack-setup");
+    assert_eq!(colour, agent_group_color("slack-setup"));
+    assert!(AGENT_GROUP_COLORS.contains(&colour));
+    // Grey reads as no colour: never an agent's.
+    let names = (0..64).map(|n| format!("agent-{n}")).collect::<Vec<_>>();
+    assert!(names.iter().all(|name| agent_group_color(name) != "grey"));
+    let colours =
+        names.iter().map(|name| agent_group_color(name)).collect::<std::collections::HashSet<_>>();
+    assert_eq!(colours.len(), AGENT_GROUP_COLORS.len(), "every colour is used");
+}

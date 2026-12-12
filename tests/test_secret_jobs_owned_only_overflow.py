@@ -36,7 +36,7 @@ FIXED = {
     "cloud-ops-served-by-platform.yml": ["compare"], "cmux-next-base-linux.yml": ["linux"],
     "cmux-next-base-tier-kick.yml": ["kick"], "cmux-next-fast-gates.yml": ["post"],
     "cmux-next-head-compile.yml": ["report"], "cmux-next-post-merge.yml": ["plan"],
-    "ios-link-ffi-cache-seed.yml": ["r2"], "nightly-next-launch-smoke.yml": ["pick"],
+    "ios-link-ffi-cache-seed.yml": ["r2"],
     "pr-router.yml": ["ios-fast-status", "land-tier-status", "ui-proof-status"],
     "test-ios.yml": ["runner"], "backend.yml": ["preview"], "cmux-tui-artifacts.yml": ["publish"],
     "gallery-advisory.yml": ["comment"],
@@ -64,6 +64,9 @@ class SecretJobsStayOwned(unittest.TestCase):
             body = jobs((WORKFLOWS / name).read_text())
             for key in keys:
                 lines = body[key]
+                # nightly-next-launch-smoke.yml pick was listed here but holds no secret (actions: read only), so it
+                # keeps the overflow read it had before cmux#79871 (tests/test_ci_owned_linux_spill.py).
+                self.assertTrue(any(SECRET.search(l) for l in lines), f"{name}:{key} holds no secret: drop it here")
                 runs = [l for l in lines if l.startswith("    runs-on:")]
                 self.assertTrue(runs, f"{name}:{key} has no runs-on")
                 self.assertIsNone(VENDOR.search(runs[0]), f"{name}:{key} routes a secret job to overflow: {runs[0].strip()}")
