@@ -16,6 +16,7 @@ gated on the same condition.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -70,8 +71,22 @@ def findings(name: str, text: str, exists) -> list[str]:
     return out
 
 
-def in_tree(rel: str) -> bool:
-    return (ROOT / "scripts" / "ci" / rel).exists()
+def tracked() -> set[str] | None:
+    """cmux's own scripts/ci files (git ls-files), or None without git. The tree on disk is not the answer: a CI job
+    or the fleet runner may already have laid the overlay over it."""
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "scripts/ci"], capture_output=True,
+                             check=True, timeout=60).stdout.decode()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {p[len("scripts/ci/"):] for p in out.split("\0") if p}
+
+
+def in_tree(rel: str, _files: list = []) -> bool:
+    if not _files:
+        _files.append(tracked())
+    files = _files[0]
+    return (ROOT / "scripts" / "ci" / rel).exists() if files is None else rel in files
 
 
 class OverlayLaidOnEveryEvent(unittest.TestCase):
