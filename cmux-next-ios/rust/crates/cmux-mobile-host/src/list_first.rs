@@ -10,11 +10,13 @@
 //!
 //! This is the list's side of that: one [`Gate`] per link session. A `daemon` channel on a
 //! stream of its own that asks for a page of the list (`WorkspaceListLane` on the phone: a
-//! snapshot's first page or any page after it) is reading it, from that request until its last
-//! page is sent ([`Read`]: the reply with no `next`), or until the channel ends. The phone keeps
-//! that channel open after the last page and reads the list's changes on it, so the channel's
-//! end says nothing: a hold that waited for it ran to its longest wait on every link
-//! (2026-12-12, a real pair: `held_ms=45003`). [`Gate::settled`] is what
+//! snapshot's first page or any page after it) is reading it, from that request until the phone
+//! has the last page ([`Read`]), or until the channel ends. The phone keeps that channel open
+//! after the last page (it starts the list's next read there within a tenth of a second), so
+//! the channel's end says nothing: a hold that waited for it ran to its longest wait on every
+//! link (2026-12-12, a real pair: `held_ms=45003`). The phone has the last page when it says
+//! anything on the channel after that page was handed to the link, or [`LAST_PAGE_WAIT`] after
+//! the hand-off (the page still has the link to cross). [`Gate::settled`] is what
 //! waits: it returns when a read that was seen has ended, when none started within the grace
 //! (a list answered `unchanged`, a phone that pages on its bound channel), or at the longest
 //! wait, whichever is first. A link whose list was read once is settled from then on.
@@ -39,6 +41,11 @@ struct State {
     /// A read ended on this link.
     done: bool,
 }
+
+/// How long after the list's last page was handed to the link the phone is taken to have it,
+/// when it says nothing on the list's channel sooner: a 64 KiB page at the 17 kB/s the list had
+/// in the measured minute.
+pub const LAST_PAGE_WAIT: Duration = Duration::from_secs(4);
 
 /// One link session's list reads.
 #[derive(Debug)]
@@ -80,8 +87,9 @@ impl Drop for Reading {
 }
 
 /// One `daemon` channel's reads of the list: which page requests wait for their answer, and the
-/// [`Reading`] they hold. The read ends with the answer that has no `next` (the last page; a
-/// refused page too), and with the channel.
+/// [`Reading`] they hold. A read's pages are whole when a page with no `next` was answered (a
+/// refused page too) and no page request waits; the read ends when the phone has that page, or
+/// with the channel.
 #[derive(Debug)]
 pub struct Read {
     gate: Arc<Gate>,
@@ -91,6 +99,12 @@ pub struct Read {
 #[derive(Debug, Default)]
 struct ReadState {
     asked: HashSet<String>,
+    /// A page with no `next` was answered in this read.
+    last_answered: bool,
+    /// The read's last page was handed to the link.
+    last_sent: bool,
+    /// Counts the reads, so a timer of an earlier one ends nothing of a later one.
+    read: u64,
     reading: Option<Reading>,
 }
 
@@ -122,42 +136,69 @@ impl Read {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The phone's line `line` goes to the daemon: a page request starts (or goes on with) a read.
-    pub fn asked(&self, line: &[u8]) {
+    /// The phone said `line` on the channel. After the last page was handed to the link, any
+    /// line says the phone has it: the read ends. A page request starts (or goes on with) a read.
+    pub fn heard(&self, line: &[u8]) {
+        let mut state = self.state();
+        if state.last_sent {
+            Self::end(&mut state);
+        }
         if !is_page_request(line) {
             return;
         }
         let Ok(asked) = serde_json::from_slice::<Asked>(line) else { return };
-        let mut state = self.state();
         state.asked.insert(asked.id.to_string());
         if state.reading.is_none() {
+            state.read += 1;
             state.reading = Some(self.gate.reading());
         }
     }
 
-    /// Whether the daemon's line `line` is the last page of this channel's read: the answer to
-    /// a page request with no `next`. Costs a parse only while a page request waits for its
-    /// answer.
+    /// Whether the daemon's line `line` completes this channel's read: the answer to a page
+    /// request, after which a page with no `next` was answered and none waits (a window of
+    /// pages is answered in any order). Costs a parse only while a page request waits.
     pub fn last_page(&self, line: &[u8]) -> bool {
         if self.state().asked.is_empty() {
             return false;
         }
         let Ok(answer) = serde_json::from_slice::<Answer>(line) else { return false };
-        self.state().asked.remove(&answer.id.to_string()) && answer.data.and_then(|data| data.next).is_none()
-    }
-
-    /// The last page was handed to the link: the read ends, the channel still open.
-    pub fn ended(&self) {
         let mut state = self.state();
-        state.asked.clear();
-        state.reading = None;
+        if !state.asked.remove(&answer.id.to_string()) {
+            return false;
+        }
+        if answer.data.and_then(|data| data.next).is_none() {
+            state.last_answered = true;
+        }
+        state.last_answered && state.asked.is_empty()
     }
 
-    #[cfg(test)]
-    fn answered(&self, line: &[u8]) {
-        if self.last_page(line) {
-            self.ended();
-        }
+    /// The read's last page was handed to the link: the read ends at the phone's next line on
+    /// the channel, or `wait` from now.
+    pub fn last_page_sent(self: &Arc<Self>, wait: Duration) {
+        let read = {
+            let mut state = self.state();
+            if state.reading.is_none() {
+                return;
+            }
+            state.last_sent = true;
+            state.read
+        };
+        let this = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let Some(this) = this.upgrade() else { return };
+            let mut state = this.state();
+            if state.last_sent && state.read == read {
+                Self::end(&mut state);
+            }
+        });
+    }
+
+    fn end(state: &mut ReadState) {
+        state.asked.clear();
+        state.last_answered = false;
+        state.last_sent = false;
+        state.reading = None;
     }
 }
 
@@ -168,8 +209,8 @@ impl Gate {
         Reading { gate: Arc::clone(self) }
     }
 
-    /// Returns when nothing should wait for this link's list any more: a read ended and none
-    /// runs, or none started within `grace`, or `most` passed.
+    /// Returns when nothing should wait for this link's list any more: a read ended, or none
+    /// started within `grace`, or `most` passed.
     pub async fn settled(self: Arc<Self>, grace: Duration, most: Duration) {
         let mut state = self.state.subscribe();
         let read = async {
@@ -177,7 +218,9 @@ impl Gate {
             if tokio::time::timeout(grace, started).await.is_err() {
                 return;
             }
-            let _ = state.wait_for(|state| state.reading == 0 && state.done).await;
+            // A read that ended, not "none runs": the phone starts its next read on the same
+            // channel at once, and a wait that looked for the gap between them could miss it.
+            let _ = state.wait_for(|state| state.done).await;
         };
         let _ = tokio::time::timeout(most, read).await;
     }
@@ -245,44 +288,76 @@ mod tests {
         assert_eq!(again.elapsed(), Duration::ZERO);
     }
 
+    const P0: &[u8] = br#"{"id":"p0","cmd":"list-workspaces","limit":65536,"snapshot":true,"known":{}}"#;
+
     #[tokio::test(start_paused = true)]
-    async fn a_read_ends_with_its_last_page_on_a_channel_that_stays_open() {
+    async fn a_read_ends_when_the_phone_speaks_after_the_last_page_on_a_channel_that_stays_open() {
         let gate = gate("list-first-last-page");
-        let read = Read::new(Arc::clone(&gate));
+        let read = Arc::new(Read::new(Arc::clone(&gate)));
         let began = tokio::time::Instant::now();
         let waiter = tokio::spawn(Arc::clone(&gate).settled(GRACE, MOST));
-        read.asked(br#"{"id":"p0","cmd":"list-workspaces","limit":65536,"snapshot":true,"known":{}}"#);
+        read.heard(P0);
         tokio::time::sleep(Duration::from_secs(3)).await;
         // Another request's answer, and a page with more after it, end nothing.
-        read.answered(br#"{"id":"other","ok":true,"data":{}}"#);
-        read.answered(br#"{"id":"p0","ok":true,"data":{"snapshot":"s-1","next":120}}"#);
-        read.asked(br#"{"id":7,"cmd":"list-workspaces","limit":65536,"after":120,"snapshot":"s-1"}"#);
+        assert!(!read.last_page(br#"{"id":"other","ok":true,"data":{}}"#));
+        assert!(!read.last_page(br#"{"id":"p0","ok":true,"data":{"snapshot":"s-1","next":120}}"#));
+        // A window of two pages, answered last one first: the read is whole at the second answer.
+        read.heard(br#"{"id":7,"cmd":"list-workspaces","limit":65536,"after":120,"snapshot":"s-1"}"#);
+        read.heard(br#"{"id":8,"cmd":"list-workspaces","limit":65536,"after":240,"snapshot":"s-1"}"#);
         tokio::time::sleep(Duration::from_secs(9)).await;
-        assert!(!waiter.is_finished(), "pages are still to come");
-        read.answered(br#"{"id":7,"ok":true,"data":{"snapshot":"s-1","next":null}}"#);
+        assert!(!read.last_page(br#"{"id":8,"ok":true,"data":{"snapshot":"s-1","next":null}}"#));
+        assert!(read.last_page(br#"{"id":7,"ok":true,"data":{"snapshot":"s-1","next":240}}"#));
+        read.last_page_sent(LAST_PAGE_WAIT);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!waiter.is_finished(), "the last page is on the link, the phone has not spoken");
+        // The phone's next read, on the same channel: it has the last page.
+        read.heard(br#"{"id":"again","cmd":"list-workspaces","limit":65536,"snapshot":true,"known":{}}"#);
         waiter.await.unwrap();
-        assert_eq!(
-            began.elapsed(),
-            Duration::from_secs(12),
-            "the last page ends the read, the channel still open"
-        );
-        // A later whole read on the same channel (a list that started over) holds nothing new.
-        read.asked(br#"{"id":"again","cmd":"list-workspaces","limit":65536,"snapshot":true,"known":{}}"#);
-        read.answered(br#"{"id":"again","ok":true,"data":{"rows":[]}}"#);
+        assert_eq!(began.elapsed(), Duration::from_secs(13), "the channel is still open, a read runs on it");
+        // The link's list was read: nothing waits for the read that runs now, nor after it.
         let again = tokio::time::Instant::now();
         Arc::clone(&gate).settled(GRACE, MOST).await;
-        assert_eq!(again.elapsed(), Duration::ZERO);
+        assert!(read.last_page(br#"{"id":"again","ok":true,"data":{"rows":[]}}"#));
+        read.last_page_sent(LAST_PAGE_WAIT);
+        tokio::time::sleep(LAST_PAGE_WAIT * 2).await;
+        Arc::clone(&gate).settled(GRACE, MOST).await;
+        assert_eq!(again.elapsed(), LAST_PAGE_WAIT * 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_ends_a_while_after_the_last_page_when_the_phone_says_nothing() {
+        let gate = gate("list-first-quiet");
+        let read = Arc::new(Read::new(Arc::clone(&gate)));
+        read.heard(P0);
+        assert!(read.last_page(br#"{"id":"p0","ok":true,"data":{"snapshot":"s-1"}}"#));
+        let began = tokio::time::Instant::now();
+        read.last_page_sent(LAST_PAGE_WAIT);
+        Arc::clone(&gate).settled(GRACE, MOST).await;
+        assert_eq!(began.elapsed(), LAST_PAGE_WAIT);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_refused_page_ends_the_read() {
         let gate = gate("list-first-refused");
-        let read = Read::new(Arc::clone(&gate));
-        read.asked(br#"{"id":"p0","cmd":"list-workspaces","limit":65536,"snapshot":true,"known":{}}"#);
-        read.answered(br#"{"id":"p0","ok":false,"error":"no"}"#);
+        let read = Arc::new(Read::new(Arc::clone(&gate)));
+        read.heard(P0);
+        assert!(read.last_page(br#"{"id":"p0","ok":false,"error":"no"}"#));
+        read.last_page_sent(Duration::ZERO);
         let began = tokio::time::Instant::now();
         Arc::clone(&gate).settled(GRACE, MOST).await;
         assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_ends_with_its_channel() {
+        let gate = gate("list-first-channel-end");
+        let read = Arc::new(Read::new(Arc::clone(&gate)));
+        read.heard(P0);
+        let waiter = tokio::spawn(Arc::clone(&gate).settled(GRACE, MOST));
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(!waiter.is_finished());
+        drop(read);
+        waiter.await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]

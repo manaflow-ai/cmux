@@ -970,9 +970,9 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                // The list is being read on this channel, until its last page is sent.
+                // The list is being read on this channel, until the phone has its last page.
                 if let Some(read) = &list_asked {
-                    read.asked(&line);
+                    read.heard(&line);
                 }
                 let refused = marked.refusal(&line).await;
                 if let Some(answer) =
@@ -1080,7 +1080,7 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    // The list's last page, once it is sent, ends what waits for the list.
+                    // The list's last page, once the phone has it, ends what waits for the list.
                     let last_page = list_read.as_ref().filter(|read| read.last_page(&line)).cloned();
                     let Some(frame) = framing.frame(line).await else {
                         ended = "the line compressor failed";
@@ -1088,7 +1088,7 @@ async fn splice(
                     };
                     let sent = sender.send(frame).await;
                     if let Some(read) = last_page {
-                        read.ended();
+                        read.last_page_sent(crate::list_first::LAST_PAGE_WAIT);
                     }
                     if sent.is_err() {
                         ended = "the phone's channel is gone";

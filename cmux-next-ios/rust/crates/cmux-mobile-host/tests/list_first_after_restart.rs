@@ -387,6 +387,9 @@ async fn scene_run(scene: Scene, session: &str) -> Outcome {
     };
     eprintln!("LIST_FIRST_STEP {session} list whole at {:?}", began.elapsed());
     let kept = if scene.stays_open {
+        // As the app does within a tenth of a second: the list's next request, same channel.
+        let next = json!({"id":"next","cmd":"list-workspaces","known":{"revision":1},"limit":65536});
+        lane.channel.send(Bytes::from(format!("{next}\n"))).await.unwrap();
         Some(lane)
     } else {
         lane.channel.close("eof", "the list is whole").await;
@@ -491,8 +494,8 @@ async fn the_list_comes_first_after_a_restart() {
 }
 
 /// The phone keeps the list's channel open after the snapshot's last page (it reads the list's
-/// changes there from then on): the held rows go when that page is sent, not when the channel
-/// closes. Before this they waited out the hold's longest wait, 45 s (2026-12-12, a real pair:
+/// changes there from then on): the held rows go when the phone has that page and asks again,
+/// not when the channel closes. Before this they waited out the hold's longest wait, 45 s (2026-12-12, a real pair:
 /// `held_ms=45003`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_rows_go_at_the_last_page_when_the_list_s_channel_stays_open() {
