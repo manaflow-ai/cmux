@@ -25,7 +25,9 @@ pin="$repo_root/scripts/cmux-next/pin-cmux-tui.sh"
 
 # CMUX_CI_PHASE_FILE: a cmux-ci fleet job or step (the worker sets it for both), such as a
 # scripts/measure/ bench that runs reload.sh.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 
 print_path=0
 while [[ $# -gt 0 ]]; do

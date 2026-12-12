@@ -7,6 +7,7 @@ dispatch does not know it. Design: plans/cmux-next/ios-testflight-builder-DESIGN
 """
 from __future__ import annotations
 
+import os
 import contextlib
 import importlib.util
 import io
@@ -28,10 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
-SPEC = importlib.util.spec_from_file_location("ios_internal_notes", ROOT / "scripts/ci/ios_internal_notes.py")
-notes = importlib.util.module_from_spec(SPEC)
-sys.modules["ios_internal_notes"] = notes
-SPEC.loader.exec_module(notes)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/ios_internal_notes.py")))
+import ios_internal_notes as notes  # by name: one module object per file (tests/test_script_module_loads.py)
 
 E = notes.Entry
 SHA = "80357c06808ae21e2296631f4476ce556f8a60a1"
@@ -462,7 +461,7 @@ class WorkflowTests(unittest.TestCase):
         # started with the run: jobs 146323554333, 146342343518) and waits only for the note's hand-off.
         head = upload.split("steps:")[0]
         # ci-infra-overlay (RFD 0284) is a fetch that ends long before the archive.
-        self.assertRegex(head, r"\n    needs: (archive|\[ci-infra-overlay, archive\])\n")
+        self.assertRegex(head, r"\n    needs: (archive|\[archive\]|\[ci-infra-overlay, archive\])\n")
         self.assertIn("needs.archive.result == 'success'", head)
         self.assertIn("scripts/ci/ios_internal_wait_handoff.py", upload)
         wait = upload.index("name: Wait for the archive")

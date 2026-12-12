@@ -246,6 +246,7 @@ impl Hub {
             turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
+            prompt_index: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
             history_fold: StdMutex::new(None),

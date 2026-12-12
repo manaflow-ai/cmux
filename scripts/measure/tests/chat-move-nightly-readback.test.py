@@ -557,5 +557,91 @@ class Bridge(unittest.TestCase):
         self.assertEqual(model.render(reply["text"], "cmm", values), "pong7")
 
 
+class ReadbackMachines(unittest.TestCase):
+    """2026-12-11: each run's move to Cloud left the Cloud v2 machine it landed on (ten machines holding only
+    chat-move-readback chats, 6 to 29 h old), and with the move matrix's leftovers the production probe account hit its
+    80-machine limit: the cmux VM journey's capacity preflight went red (run 48857611300). A run deletes the machines
+    that hold only its chats: earlier runs' once older than any run, and its own at its end."""
+
+    NOW = 1_800_000_000.0
+
+    def rows(self):
+        iso = lambda s: time_iso(self.NOW - s)
+        machines = [
+            {"machine_id": "m_old", "created_at": iso(5 * 3600)},
+            {"machine_id": "m_old_kept", "created_at": iso(5 * 3600), "keep": True},
+            {"machine_id": "m_old_mixed", "created_at": iso(5 * 3600)},
+            {"machine_id": "m_old_other", "created_at": iso(5 * 3600)},
+            {"machine_id": "m_old_no_chat", "created_at": iso(5 * 3600)},
+            {"machine_id": "m_young_other_run", "created_at": iso(1800)},
+            {"machine_id": "m_this_run", "created_at": iso(60)},
+        ]
+        chats = [
+            {"machine_id": "m_old", "title": "chat-move-readback"},
+            {"machine_id": "m_old_kept", "title": "chat-move-readback"},
+            {"machine_id": "m_old_mixed", "title": "chat-move-readback"},
+            {"machine_id": "m_old_mixed", "title": "a person's chat"},
+            {"machine_id": "m_old_other", "title": "cmm-1-codex-clean"},
+            {"machine_id": "m_young_other_run", "title": "chat-move-readback"},
+            {"machine_id": "m_this_run", "title": "chat-move-readback"},
+        ]
+        return machines, chats
+
+    def test_picks_only_machines_holding_only_this_rigs_chats(self):
+        machines, chats = self.rows()
+        self.assertEqual(cmv.readback_machines(machines, chats, self.NOW), ["m_old"])
+        self.assertEqual(cmv.readback_machines(machines, chats, self.NOW, since=self.NOW - 600),
+                         ["m_old", "m_this_run"])
+        self.assertEqual(cmv.readback_machines(machines, None, self.NOW), [])  # chats unread: delete nothing
+
+    def test_a_run_deletes_old_leftovers_first_and_its_own_machine_at_the_end(self):
+        machines, chats = self.rows()
+        calls = []
+
+        def fake_call(cli, env, words, **kwargs):
+            calls.append(words)
+            if words[:3] == ["cloud", "machines", "list"]:
+                return 0, {"machines": machines}, ""
+            if words[:2] == ["cloud", "chats"]:
+                return 0, {"chats": chats}, ""
+            if words[:3] == ["cloud", "machines", "delete"]:
+                machines[:] = [m for m in machines if m["machine_id"] != words[words.index("--machine") + 1]]
+                return 0, {}, ""
+            if words[:2] == ["chat", "wait"]:
+                return 0, {"reply": "ready"}, "ready"
+            return 0, {}, "cmux 1.0"
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
+        out = root / "out"
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
+        clock = iter(itertools.chain([self.NOW - 600], itertools.repeat(self.NOW)))
+        argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
+        with mock.patch.object(cmv, "call", fake_call), \
+                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
+                mock.patch.object(cmv, "read_place", lambda *a: ("already", {"from": "local"})), \
+                mock.patch.object(cmv, "move", lambda *a, **k: {"ok": False, "why": "stop here"}), \
+                mock.patch.object(cmv.time, "time", lambda: next(clock)), \
+                mock.patch.object(cmv.time, "sleep"), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+            code = cmv.main()
+        self.assertEqual(code, 1)
+        deleted = [w[w.index("--machine") + 1] for w in calls if w[:3] == ["cloud", "machines", "delete"]]
+        self.assertEqual(deleted, ["m_old", "m_this_run"])
+        receipt = json.loads((out / "result.json").read_text())
+        self.assertEqual(receipt["machines_before"]["deleted"], 1)
+        self.assertEqual(receipt["machines_after"]["deleted"], 1)
+
+
+def time_iso(epoch: float) -> str:
+    import datetime as dt
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 if __name__ == "__main__":
     unittest.main()

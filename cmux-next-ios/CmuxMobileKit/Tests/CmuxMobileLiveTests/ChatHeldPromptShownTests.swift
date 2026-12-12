@@ -182,13 +182,15 @@ import Testing
         #expect(source.shown.isEmpty)
     }
 
-    @Test func aMessageSentWhileTheLinkIsUpShowsOnlyAsTheMacRecordsIt() async throws {
+    /// Since 2026-12-11 a message on a live link shows at once too (`ChatInstantSendTests`); the
+    /// Mac's record still takes its place, and nothing stays shown beside it.
+    @Test func aMessageSentWhileTheLinkIsUpEndsAsTheMacsRecordAlone() async throws {
         let mac = Mac()
         let (hub, _, source, store) = try await openChat(mac)
         defer { withExtendedLifetime(hub) {} }
         store.send(prompt: "live")
         await settle { store.turns.first?.id == "t1" }
         #expect(store.turns.map(\.id) == ["t1"])
-        #expect(source.shown.isEmpty, "nothing is drawn ahead of a live Mac")
+        #expect(source.shown.isEmpty, "the Mac's record took the shown message's place")
     }
 }
