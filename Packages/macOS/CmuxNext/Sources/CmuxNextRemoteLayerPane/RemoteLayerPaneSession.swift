@@ -296,7 +296,7 @@ public final class RemoteLayerPaneSession {
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)
-        case .picture(let picture): pictures.answered(picture)
+        case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: view.helperCommitted()
         case .error(let report):
             lastError = report.message

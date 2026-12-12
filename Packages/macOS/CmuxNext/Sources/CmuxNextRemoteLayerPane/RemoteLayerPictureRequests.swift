@@ -36,9 +36,14 @@ final class RemoteLayerPictureRequests {
         return await withCheckedContinuation { pending?.waiters.append($0) }
     }
 
-    /// The helper's answer: its PNG decoded (an empty or broken one is no picture).
-    func answered(_ picture: RemoteLayerMessage.Picture) {
-        finish(picture.id, Data(base64Encoded: picture.png).flatMap { NSBitmapImageRep(data: $0)?.cgImage })
+    /// The most a picture's PNG may take: the SDK keeps its pictures under 3 MiB of base64, so under this.
+    static let maxBytes = 3 * 1024 * 1024
+
+    /// The helper's answer: its PNG, of at most `maxPixels` (the pane's size in pixels) and ``maxBytes``, decoded by the
+    /// PNG decoder alone (``RemoteLayerPNG``). Anything else (empty, broken, larger, another format) is no picture.
+    func answered(_ picture: RemoteLayerMessage.Picture, maxPixels: (width: Int, height: Int)) {
+        let png = RemoteLayerPNG(base64: picture.png, maxBytes: Self.maxBytes, maxWidth: maxPixels.width, maxHeight: maxPixels.height)
+        finish(picture.id, png?.decode()?.image)
     }
 
     /// The pane's size changed: the last picture no longer fits it.

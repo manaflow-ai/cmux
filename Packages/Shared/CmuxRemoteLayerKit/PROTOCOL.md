@@ -94,13 +94,13 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `fenceReleased` | `fence` | You let fence `fence` go without drawing it: you could not draw it in time (see [Resizing in step](#resizing-in-step)). One message per fence; it may come before older fences you still hold are answered. |
 | `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
 | `ack` | `seq` | Input up to and including `seq` has been handled. |
-| `cursor` | `name`, `png` (optional), `hotX`, `hotY` | The pointer's look over the pane. `name` is one of `arrow`, `iBeam`, `pointingHand`, `openHand`, `closedHand`, `crosshair`, `resizeLeftRight`, `resizeUpDown`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu`, `iBeamVertical`, `disappearingItem`, or `custom` with a base64 PNG in `png` and its hot spot in points. Unknown names show the arrow. |
+| `cursor` | `name`, `png` (optional), `hotX`, `hotY` | The pointer's look over the pane. `name` is one of `arrow`, `iBeam`, `pointingHand`, `openHand`, `closedHand`, `crosshair`, `resizeLeftRight`, `resizeUpDown`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu`, `iBeamVertical`, `disappearingItem`, or `custom` with a base64 PNG in `png` and its hot spot in points. Unknown names show the arrow, and so does a `custom` image that is not a PNG within the [limits](#limits). |
 | `textState` | `accepts`, `hasMarkedText`, `caretX`, `caretY`, `caretWidth`, `caretHeight` | Whether your focused view takes text, whether it has a composition, and the caret's rect. cmux runs its input method only while `accepts` is true, and places the candidate window at the caret. |
 | `dragReply` | `seq`, `operation`, `accepted` | Your answer to `drag` message `seq`: the operation you take, and for a drop whether you took it. |
 | `axTree` | `nodes` | Your accessibility tree, sent whenever it changes. Each node: `id`, `parent` (-1 at the top), `role`, `subrole`, `label`, `value`, `help`, `x`, `y`, `width`, `height`, `enabled`, `focused`, `actions` (verbs). cmux shows the nodes as the pane's accessibility children. |
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
-| `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none. |
+| `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
@@ -305,6 +305,10 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
 - cmux doesn't own an attached helper's process. Ending one only closes the socket.
 - cmux sends Mach messages (resize fences) only to a fence inbox named for the pid on the other end of the pane's
   socket, as the kernel reports it (see [Resizing in step](#resizing-in-step)).
+- cmux decodes only PNG images from a helper (a custom cursor, a snapshot picture), and only within the
+  [limits](#limits): it checks the PNG signature, the size in bytes and the size the PNG's header (IHDR) gives before
+  anything decodes it, then decodes it with ImageIO's PNG decoder alone. A JPEG, TIFF, GIF or any other image, or a
+  PNG past a limit, is never decoded: the pointer shows the arrow, and the screenshot shows the pane as not captured.
 - Attach works only between processes of the same user, checked on both ends. The helper sees everything typed into
   its pane, so the socket is its whole surface: keep it `0600`.
 
@@ -414,7 +418,8 @@ Development builds of cmux carry it inside the app and open it with `remoteLayer
 | Longest a helper's resize fence holds cmux's frame | Until the vsync that frame makes, less an eighth of a frame (at least 2 ms); cmux's backstop for a helper that ignores that: 100 ms (50 ms from its deadline), then fences stop until the helper catches up |
 | Time a started helper has to exit after `quit` | 2 seconds, then SIGKILL |
 | Drag data | The first pasteboard item only; non-text data about 4 MiB in total |
-| Custom cursor image | 256 x 256 points, else the arrow |
+| Custom cursor image | A PNG of 256 x 256 points and 512 x 512 pixels (256 points at 2x), 2 MiB, else the arrow |
+| Snapshot picture | A PNG of the pane's size in pixels (its size in points at its screen's scale), 3 MiB, else none |
 | Accessibility tree (SDK) | 2,000 nodes |
 | Panes per listening helper (SDK) | One at a time |
 | Listen socket path | Must fit `sockaddr_un.sun_path` (103 bytes) |
