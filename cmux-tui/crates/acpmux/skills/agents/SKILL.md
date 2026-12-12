@@ -532,6 +532,8 @@ cmux agent ls --archived                       # archived chats, newest archive 
 cmux agent archive NAME OTHER                  # take chats off the lists (--json says what changed)
 cmux agent unarchive NAME                      # bring an archived chat back
 cmux agent restore NAME                        # an archived or deleted chat back, its log fetched again if offloaded
+cmux agent gh-read repos/OWNER/REPO/pulls/12  # one GitHub read through this machine's one poller (kept answer while fresh)
+cmux agent care status                         # the disk, its budget and what each family would free; `care clean --dry-run`
 cmux agent pr-wait 1234 --sha $(git rev-parse HEAD) --timeout 1800  # block until a PR's checks finish, one shared poller
 cmux agent ci wait run 45363996714 --timeout 1800  # wait for a workflow run (or `ci wait pr N`) at no quota while nothing changes
 ```
