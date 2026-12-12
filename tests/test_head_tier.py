@@ -1231,11 +1231,14 @@ AFTER_GATED_FAILURE = {("cmux-next-fast-gates.yml", "fast-gates-fail-fast"): "ne
                        ("cmux-next-fast-gates.yml", "lane-receipt-audit"): "needs.resolve.outputs.receipt_audit == 'true'",
                        ("cmux-next-guards.yml", "tooling-tests-fail-fast"): "needs.tooling-tests.result == 'failure'"}
 # Heavy-at-land (#63991): a ready head runs them only at the ready-to-land label event, not on every later push.
-HEAVY_AT_LAND_ONLY = {("session-move-tests.yml", "transfer-cli")}
+# The ci-infra-overlay job (RFD 0284, #78543) stages scripts/ci for the jobs that need it, so it runs exactly where
+# they do: it carries the land condition in each gated workflow, or the condition of the one kind of job it feeds.
+HEAVY_AT_LAND_ONLY = {("session-move-tests.yml", "transfer-cli"), ("session-move-tests.yml", "ci-infra-overlay")}
 _LAND_FULL = "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1')"
 _LAND_HEAVY = ("(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && "
                "((vars.CI_HEAVY_AT_LAND || '1') == '0' || github.event.action == 'labeled'))")
-KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml", "ios-placeholder-bounds"),
+# signing-keychain-macos: bash32-syntax, kept on every head, needs the overlay, so the overlay runs there too.
+KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("signing-keychain-macos.yml", "ci-infra-overlay"), ("cmux-next-guards.yml", "ios-placeholder-bounds"),
                       ("cmux-next-guards.yml", "app-store-shelf-pr"), ("cmux-next-guards.yml", "spec-checks"),
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
@@ -1249,6 +1252,7 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
 # fail-fast and merged-past-red jobs follow the compiles they report on.
 KEEP_ON_EVERY_HEAD |= {("cmux-next-fast-gates.yml", job) for job in (
     "compile-route",
+    "settings-schema",  # cmux-config's tests on a settings head, routed by compile-route (#78772)
     "static-checks",
     "compile-swift",
     "compile-swift-tests",
@@ -1267,11 +1271,13 @@ KEEP_ON_EVERY_HEAD |= {("cmux-next-fast-gates.yml", job) for job in (
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
 FULL_CARRY_JOBS = {(name, "full-carry") for name in ("cmux-next-guards.yml", "ios-e2e.yml", "test-ios.yml",
                                                      "rust-workspaces.yml")}
+# ios-e2e and test-ios: full-carry is the only job that reads scripts/ci, so their overlay runs only where it does.
+FULL_CARRY_JOBS |= {(name, "ci-infra-overlay") for name in ("ios-e2e.yml", "test-ios.yml")}
 # Runs for a closed pull request (cancels its hot-verify) or a head handed to land. The look plan also runs on every
 # head that carries ready-to-land whatever CI_LAND_FULL_PER_PR says: a look starts on the fleet Mac, not a GitHub
 # runner, and the newest 20 merges land within about an hour while a look takes about 2 h (p50 126 min,
 # 2026-11-27), so a look that starts only at the merge commit is never posted before NOW reads the PR.
-CLOSED_OR_LAND = {("cmux-next-hot-verify.yml", "plan")}
+CLOSED_OR_LAND = {("cmux-next-hot-verify.yml", "plan"), ("cmux-next-hot-verify.yml", "ci-infra-overlay")}
 LAND_LABEL = "contains(github.event.pull_request.labels.*.name, 'ready-to-land')"
 
 
@@ -1733,7 +1739,9 @@ class RouterRerunPlanTests(unittest.TestCase):
     def test_caller_names_cover_every_callee(self) -> None:
         names = self.names()
         self.assertEqual(names["pr-pipeline.yml"], ["pr pipeline", "pr web pipeline"])
-        self.assertEqual(set(names), set(pr_router.caller_jobs(pr_router.ENTRY.read_text())))
+        # ci-infra-overlay.yml is plumbing, not a routed callee (pr_router.NOT_ROUTED): its job is a bare call with no
+        # name (test_ci_infra_overlay_steps), so it has no caller prefix.
+        self.assertEqual(set(names), set(pr_router.caller_jobs(pr_router.ENTRY.read_text())) - {"ci-infra-overlay.yml"})
 
     def test_only_red_cancelled_short_or_absent_reruns(self) -> None:
         jobs = [self.job("pr router"),
