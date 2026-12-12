@@ -75,6 +75,9 @@ import Testing
         let asked = backend.historyCount
         store.loadOlder()
         try await waitUntil { store.messages.count == 100 }
+        // loadOlder shows the device's page first and asks the server for it after (#81160),
+        // so the server's copy lands a moment later: wait for it, then hold it to the same bar.
+        try await waitUntil { backend.historyCount == asked + 1 && store.message(id: "m220")?.text == "edited while away" }
         #expect(backend.historyCount == asked + 1)
         #expect(store.message(id: "m220")?.text == "edited while away")
         try await waitUntil { cache.cached("k")?.messages.contains { $0.id == "m220" && $0.text == "edited while away" } == true }
