@@ -46,4 +46,28 @@ import Testing
         #expect(label.font == Typography.body, "the rows' font")
         #expect(label.ink == .primary && label.themeColor == nil, "the rows' ink, not the accent")
     }
+
+    @Test func footerHoverFollowsLayoutAndEnabledState() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let button = HomeChiefFooterButton(title: "More settings...", card: true)
+        window.contentView?.addSubview(button)
+        button.frame = NSRect(x: 20, y: 20, width: 296, height: 36)
+        defer { PointerHover.setDebugPointer(nil, in: window); window.close() }
+        PointerHover.setDebugPointer(NSPoint(x: 40, y: 40), in: window)
+        #expect(button.isHovering)
+        let frame = button.frame
+        button.isEnabled = false
+        #expect(!button.isHovering)
+        button.isEnabled = true
+        #expect(button.isHovering)
+        #expect(button.frame == frame)
+        button.frame.origin.y = 100
+        button.layoutSubtreeIfNeeded()
+        PointerHover.refresh(in: window)
+        #expect(!button.isHovering)
+        #expect(button.focusRingMaskBounds == button.bounds)
+    }
+
 }
