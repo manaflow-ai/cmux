@@ -2,7 +2,6 @@
 //! read on either lists the other's asks once, tagged with its `host`, and never loops. An
 //! answer on B lands in B's audit trail (`_acpmux/audit`), not A's.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};

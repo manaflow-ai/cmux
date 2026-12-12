@@ -58,5 +58,6 @@ if [ -n "${LEDGER_ISSUE:-}" ]; then
     echo
     cat "$out/ledger.md"; } > "$out/issue-body.md"
   truncate -s '<65000' "$out/issue-body.md"  # GitHub refuses a body over 65,536 characters
-  gh issue edit "$number" --repo "$repo" --body-file "$out/issue-body.md" > /dev/null
+  # REST: the runners' gh issue edit reads Projects (classic) fields GitHub refuses.
+  gh api -X PATCH "repos/$repo/issues/$number" -F "body=@$out/issue-body.md" --silent
 fi
