@@ -372,13 +372,19 @@ class Workflow(unittest.TestCase):
             # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
             # shadow comparison; the shadow never changes the built app.
             shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
-            # SwiftPM cache restore/save steps read CI_CACHE_BACKEND / CI_CACHE_R2_BUCKET only for cache transport,
-            # like cold_cache above; the resolved packages are pinned by Package.resolved and never change the app.
-            swiftpm_cache = step.splitlines()[0].strip() in ("- name: Cache Swift packages", "- name: Save Swift packages")
+            # Cache-transport variables (SwiftPM cache backend and compile-output-cache helper/manifests, like
+            # cold_cache above) only choose cache transport and never change the compiled app.
+            cache_transport_vars = {
+                "vars.CI_CACHE_BACKEND",
+                "vars.CI_CACHE_R2_BUCKET",
+                "vars.CMUX_COMPILE_CACHE_HELPER",
+                "vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST",
+                "vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST",
+            }
             with self.subTest(step=step.splitlines()[0].strip()):
                 self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
                                   if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")
-                                  and not (swiftpm_cache and v in ("vars.CI_CACHE_BACKEND", "vars.CI_CACHE_R2_BUCKET"))], [])
+                                  and v not in cache_transport_vars], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}
