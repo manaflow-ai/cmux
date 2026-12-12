@@ -26759,6 +26759,48 @@ mod tests {
     }
 
     #[test]
+    fn a_pi_run_posts_one_finished_notification_when_it_settles() {
+        let mux = test_mux();
+        let surface = mux.new_workspace(None, None).unwrap();
+        let terminal_id = surface.terminal_public_id().cloned().unwrap();
+        let ingress = |event: &str| {
+            crate::agent_hooks::agent_hook_journal_ingress(
+                "pi",
+                event,
+                Some(&terminal_id.to_string()),
+                serde_json::json!({"event":{},"context":{"session_id":"pi-session"}}),
+            )
+            .unwrap()
+        };
+        // One prompt that takes two model requests (a tool call, then the
+        // answer). Pi may still retry, compact or run queued messages after
+        // `agent_end`; only `agent_settled` says it stopped.
+        let run = [
+            "session_start",
+            "before_agent_start",
+            "agent_start",
+            "turn_start",
+            "turn_end",
+            "turn_start",
+            "turn_end",
+            "agent_end",
+        ];
+        for (sequence, event) in (1..).zip(run) {
+            mux.apply_agent_hook_record(&ingress(event), sequence).unwrap();
+        }
+        assert!(
+            mux.resource_notifications(16).is_empty(),
+            "pi has not settled yet, so nothing has finished"
+        );
+
+        mux.apply_agent_hook_record(&ingress("agent_settled"), 9).unwrap();
+        let posted = mux.resource_notifications(16);
+        assert_eq!(posted.len(), 1, "one pi run is one finished notification");
+        assert_eq!(posted[0].title, "Pi finished");
+        assert_eq!(posted[0].terminal_id.as_ref(), Some(&terminal_id));
+    }
+
+    #[test]
     fn notification_ack_is_per_client_and_replay_safe() {
         let mux = test_mux();
         let surface = mux.new_workspace(None, None).unwrap();

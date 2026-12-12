@@ -51,6 +51,15 @@ event with no monotonic stamp (an older hook helper, or a platform that gives
 no boot id) applies in journal order: the wall clock (`observed_at_ms`) is
 kept for the record and does not order events.
 
+## Pi
+
+Pi's hook needs Pi 0.80.4 or later. Pi fires `turn_end` after each model
+request and `agent_end` after each run, and may still retry, compact or run
+queued messages after `agent_end`; only `agent_settled` says it stopped. The
+session counts a Pi turn as finished, and posts its one "Pi finished"
+notification, on `agent_settled`. Pi before 0.80.4 does not send that event,
+so its turns never finish and post no notification.
+
 ## Agents in a tmux session started elsewhere
 
 An agent can run in a tmux session whose server was started outside
