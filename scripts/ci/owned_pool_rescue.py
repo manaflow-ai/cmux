@@ -548,6 +548,7 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/app-platform.yml",  # feat-cmux-next only
     ".github/workflows/cmux-next-base-autofix.yml",  # feat-cmux-next only
     ".github/workflows/cmux-next-batch.yml",  # feat-cmux-next only
+    ".github/workflows/cmux-next-frame-pacing.yml",  # feat-cmux-next only; its bench reads vars.CI_PR_POOL_OWNED
     # feat-cmux-next only; their ios job takes the pool picker's output (the second calls pr-pipeline.yml).
     ".github/workflows/cmux-next-pr-pipeline-ios-batch.yml",
     ".github/workflows/ios-fast-verdict-dispatch.yml",
