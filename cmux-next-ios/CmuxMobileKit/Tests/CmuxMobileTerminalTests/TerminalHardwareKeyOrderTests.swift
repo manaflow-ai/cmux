@@ -45,6 +45,13 @@ import Testing
             sent += router.pressEnded(actions)
         }
 
+        /// An arrow, as the view sends it: UIKit's key command, never `pressBegan`
+        /// (`navigationKey`), through `inOrder`.
+        mutating func arrow(_ usage: UInt16) {
+            let event = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(usage))
+            sent += router.inOrder([.key(event), .key(event.released)], at: now)
+        }
+
         /// The text system hands over its next `count` keys (all of them by default).
         mutating func deliverText(_ count: Int? = nil) {
             for _ in 0..<min(count ?? inTextSystem.count, inTextSystem.count) {
@@ -61,6 +68,7 @@ import Testing
                     if event.keyCode == TerminalHIDUsage.ghosttyKeyCode(TerminalHIDUsage.enter) { line += "\r" }
                     else if event.keyCode == TerminalHIDUsage.ghosttyKeyCode(TerminalHIDUsage.escape) { line += "\u{1B}" }
                     else if event.mods.contains(.control), event.text == "c" { line += "\u{03}" }
+                    else if event.keyCode == TerminalHIDUsage.ghosttyKeyCode(TerminalHIDUsage.left) { line += "<left>" }
                     else { line += "<key \(event.keyCode)>" }
                 default: break
                 }
@@ -224,5 +232,58 @@ import Testing
         #expect(router.insertText("a", at: 10.05) == [.text("a")])
         let enter = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(Self.enter))
         #expect(router.pressBegan(usage: Self.enter, mods: [], characters: "", unmodified: "", at: 10.06) == .handled([.key(enter)]))
+    }
+
+    // MARK: Arrows (key commands)
+
+    /// A lone arrow is sent at once, press and release, and nothing stays held.
+    @Test func aLoneArrowIsSentAtOnce() {
+        var keyboard = Keyboard()
+        keyboard.arrow(TerminalHIDUsage.left)
+        let left = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(TerminalHIDUsage.left))
+        #expect(keyboard.sent == [.key(left), .key(left.released)])
+        #expect(keyboard.router.heldKeysDeadline == nil)
+    }
+
+    /// `echo ab`, Left, Left, `X`, Return with a pause between steps (the text system has
+    /// handed everything over before each arrow): each arrow goes at once, in its place.
+    @Test func arrowsAfterDeliveredTextGoAtOnceInTheirPlace() {
+        var keyboard = Keyboard()
+        keyboard.type("echo ab")
+        keyboard.deliverText()
+        keyboard.arrow(TerminalHIDUsage.left)
+        #expect(keyboard.typed == "echo ab<left>")
+        keyboard.arrow(TerminalHIDUsage.left)
+        #expect(keyboard.typed == "echo ab<left><left>")
+        keyboard.type("X")
+        keyboard.deliverText()
+        keyboard.press(TerminalHIDUsage.enter)
+        #expect(keyboard.typed == "echo ab<left><left>X\r")
+        #expect(keyboard.router.heldKeysDeadline == nil)
+    }
+
+    /// The same without pauses: the arrows wait for the text before them, and the `X` typed
+    /// after them still comes after them.
+    @Test func arrowsRightAfterABurstKeepTheirPlace() {
+        var keyboard = Keyboard()
+        keyboard.type("echo ab")
+        keyboard.arrow(TerminalHIDUsage.left)
+        keyboard.arrow(TerminalHIDUsage.left)
+        #expect(keyboard.sent.isEmpty)
+        keyboard.deliverText()
+        keyboard.type("X")
+        keyboard.deliverText()
+        keyboard.press(TerminalHIDUsage.enter)
+        #expect(keyboard.typed == "echo ab<left><left>X\r")
+    }
+
+    /// An arrow held behind text the text system never hands over is not lost: it goes out
+    /// when the wait ends.
+    @Test func aHeldArrowIsNeverDropped() {
+        var router = TerminalInputRouter()
+        let left = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(TerminalHIDUsage.left))
+        _ = router.pressBegan(usage: 0x04, mods: [], characters: "a", unmodified: "a", at: 10)
+        #expect(router.inOrder([.key(left), .key(left.released)], at: 10.1).isEmpty)
+        #expect(router.releaseOverdueKeys(at: 10 + TerminalInputRouter.textSystemWait) == [.key(left), .key(left.released)])
     }
 }
