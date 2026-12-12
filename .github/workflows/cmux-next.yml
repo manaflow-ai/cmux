@@ -349,6 +349,7 @@ on:
       - daemon/**
       - cmux-tui/**
       - Assets.xcassets/**
+      - AppIcons/**
       - Resources/**
       # Why: note-415
       - scripts/ci/**
@@ -738,6 +739,7 @@ on:
       - .github/actions/**
       - .github/workflows/**
       - Assets.xcassets/**
+      - AppIcons/**
       - Native/**
       - Resources/**
       - TunnelExtension/**

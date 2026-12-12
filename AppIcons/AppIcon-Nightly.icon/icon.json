@@ -1,0 +1,97 @@
+{
+  "fill": "automatic",
+  "groups": [
+    {
+      "name": "NIGHTLY",
+      "layers": [
+        {
+          "image-name": "label-nightly.svg",
+          "name": "Label",
+          "glass": false
+        },
+        {
+          "image-name": "band-nightly.svg",
+          "name": "Band",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": false
+    },
+    {
+      "name": "Glyph",
+      "layers": [
+        {
+          "image-name": "chevron-glow.png",
+          "name": "Chevron",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              37.357790031201375,
+              -0.5
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "chevron-glow.png",
+          "name": "Glow",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              37.357790031201375,
+              -0.5
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

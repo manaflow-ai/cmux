@@ -6800,6 +6800,22 @@ name = "AppIcon.icon:(top level)"
 paths = ["AppIcon.icon/*"]
 
 [[unit]]
+name = "AppIcons:AppIcon-Debug.icon"
+paths = ["AppIcons/AppIcon-Debug.icon/**"]
+
+[[unit]]
+name = "AppIcons:AppIcon-Nightly.icon"
+paths = ["AppIcons/AppIcon-Nightly.icon/**"]
+
+[[unit]]
+name = "AppIcons:AppIcon-RC.icon"
+paths = ["AppIcons/AppIcon-RC.icon/**"]
+
+[[unit]]
+name = "AppIcons:AppIcon.icon"
+paths = ["AppIcons/AppIcon.icon/**"]
+
+[[unit]]
 name = "Assets.xcassets:AppIcon-Debug.appiconset"
 paths = ["Assets.xcassets/AppIcon-Debug.appiconset/**"]
 

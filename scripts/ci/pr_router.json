@@ -26,6 +26,7 @@
     "Packages/macOS/**",
     "**/Assets.xcassets/**",
     "Assets.xcassets/**",
+    "AppIcons/**",
     "**/Cargo.toml",
     "**/Cargo.lock",
     "webviews/**",

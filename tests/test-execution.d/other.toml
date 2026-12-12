@@ -605,6 +605,10 @@ path = "tests/test_hung_test_watchdog.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_icon_glow_check.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_idea_ledger.py"
 lane = "linux-guard"
 
