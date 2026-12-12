@@ -155,9 +155,9 @@ impl Mux {
         &self,
         ingress: &crate::JournalIngress,
         sequence: u64,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         if ingress.producer_id != crate::agent_hooks::AGENT_HOOK_PRODUCER_ID {
-            return Ok(());
+            return Ok(false);
         }
         // Screen-detection events reuse the agent-hook envelope and the
         // `agent.session.ended` kind for process exits. They are owned by
@@ -167,11 +167,12 @@ impl Mux {
         if ingress.payload.get("native_event").and_then(Value::as_str)
             == Some(crate::journal_reducers::LEGACY_SCREEN_DETECT_NATIVE_EVENT)
         {
-            return Ok(());
+            return Ok(false);
         }
         // A child agent changes no lifecycle state, but a turn's finish may wait for it.
         if ingress.kind.starts_with("agent.child.") {
-            return self.apply_agent_child_hook(ingress, sequence);
+            self.apply_agent_child_hook(ingress, sequence)?;
+            return Ok(false);
         }
         use crate::journal_reducers::hook_roster_state;
         let native_event =
@@ -186,12 +187,12 @@ impl Mux {
         if notification.is_none()
             && hook_roster_state(&ingress.kind, native_event, Some(AgentState::Blocked)).is_none()
         {
-            return Ok(());
+            return Ok(false);
         }
         let Some(terminal_subject) =
             ingress.subjects.iter().find(|subject| subject.kind == "terminal")
         else {
-            return Ok(());
+            return Ok(false);
         };
         let terminal_id = TerminalPublicId::parse(&terminal_subject.id)
             .with_context(|| format!("invalid terminal subject {:?}", terminal_subject.id))?;
@@ -204,7 +205,7 @@ impl Mux {
             .map(|record| record.state);
         let state = hook_roster_state(&ingress.kind, native_event, current);
         if state.is_none() && notification.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let Some(surface) = self.resource_surface_for_terminal(&terminal_id) else {
             // A durable terminal that is still live may be between journal
@@ -281,7 +282,7 @@ impl Mux {
             sequence,
             observed_at_ms,
         ) else {
-            return Ok(());
+            return Ok(false);
         };
         // Attention-worthy transitions become durable notifications in the
         // commit of the agent report (alone when the hook reports nothing or
@@ -303,7 +304,8 @@ impl Mux {
         // nothing and leaves the fence where the last report stored it.
         let Some(state) = state else {
             let staged = self.stage_agent_hook_notification(notice, surface, sequence, desktop)?;
-            return self.commit_agent_hook_notification(staged, sequence);
+            self.commit_agent_hook_notification(staged, sequence)?;
+            return Ok(false);
         };
         let next_fence = HookFence::next(
             previous_fence.as_ref(),
@@ -365,7 +367,7 @@ impl Mux {
                 records.remove(&terminal_id);
             }
         }
-        Ok(())
+        Ok(!held)
     }
 
     /// Fold one fresh `agent.*` journal commit into the roster reducer and
@@ -1097,6 +1099,8 @@ impl Mux {
         if records.get(&terminal_id).is_some_and(|record| record.state == AgentState::Done) {
             records.remove(&terminal_id);
         }
+        drop(records);
+        self.forget_terminal_auto_resume(&terminal_id);
     }
 
     /// Record a direct socket/SDK agent report in the journal so the roster

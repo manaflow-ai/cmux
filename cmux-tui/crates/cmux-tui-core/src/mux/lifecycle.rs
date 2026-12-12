@@ -76,6 +76,7 @@ impl Mux {
         self.retire_roster_terminal(terminal_id);
         // Read the terminal's open local items and drop its ring together.
         self.close_terminal_feed_items(terminal_id);
+        self.forget_terminal_auto_resume(terminal_id);
         self.forget_terminal_warm_compact(terminal_id);
     }
 
@@ -111,6 +112,7 @@ impl Mux {
         self.save_agent_activity(true);
         laps.lap("shutdown.agent_activity");
         self.shutting_down.store(true, Ordering::Release);
+        self.stop_terminal_auto_resume();
         // An in-flight maintenance tick must not delay the rest of shutdown.
         self.stop_journal_maintenance();
         self.stop_output_cleanup();
@@ -429,6 +431,7 @@ impl Mux {
     /// and remain available for the replacement daemon to adopt.
     pub fn request_daemon_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
+        self.stop_terminal_auto_resume();
         #[cfg(unix)]
         self.stop_agent_chat_notices();
         #[cfg(unix)]

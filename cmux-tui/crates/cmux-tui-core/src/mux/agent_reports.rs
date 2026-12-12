@@ -321,8 +321,8 @@ impl Mux {
                     && existing.agent_session_id == agent_session_id
             })
             .map(|existing| existing.since_ms);
-        let was_blocked =
-            records.get(&terminal_id).is_some_and(|existing| existing.state == AgentState::Blocked);
+        let previous_state = records.get(&terminal_id).map(|existing| existing.state);
+        let was_blocked = previous_state == Some(AgentState::Blocked);
         let record = match records.get(&terminal_id) {
             Some(existing) if socket_report_ignored => existing.clone(),
             None if socket_report_ignored => match durable_stronger {
@@ -519,6 +519,14 @@ impl Mux {
                 since_ms: agent.since_ms,
                 last_prompt: agent.last_prompt.clone(),
             });
+            if !socket_report_ignored && agent.source != AgentSource::Hook {
+                self.note_terminal_auto_resume_transition(
+                    &agent.terminal_id,
+                    previous_state,
+                    agent.state,
+                    agent.agent_session_id.clone(),
+                );
+            }
             if matches!(agent.state, AgentState::Idle | AgentState::Done) {
                 self.clear_agent_presence(&agent.terminal_id, agent.surface);
                 // The terminal's agent turn ended: its Computer Use is no longer active

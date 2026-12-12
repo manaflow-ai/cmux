@@ -337,13 +337,16 @@ fn send_unkeyed(
         if let Some(b64) = bytes {
             payload.extend(base64::engine::general_purpose::STANDARD.decode(b64)?);
         }
+        mux.note_terminal_auto_resume_input(&surface, &payload);
         surface.write_paste_replying(&payload, reply)?;
     } else {
         if let Some(text) = text {
+            mux.note_terminal_auto_resume_input(&surface, text.as_bytes());
             surface.write_bytes_replying(text.as_bytes(), reply)?;
         }
         if let Some(b64) = bytes {
             let raw = base64::engine::general_purpose::STANDARD.decode(b64)?;
+            mux.note_terminal_auto_resume_input(&surface, &raw);
             cmux_flow_trace::hop(
                 "daemon.send.write",
                 flow.unwrap_or(0),
@@ -365,6 +368,9 @@ fn send_unkeyed(
         let wait = submit_wait(paste, wrote_text);
         if !wait.is_zero() {
             std::thread::sleep(wait);
+        }
+        if !wrote_text {
+            mux.note_terminal_auto_resume_input(&surface, b"\r");
         }
         // The text is already in: a failed Return must not read as "nothing was written".
         surface.write_bytes_replying(b"\r", reply).map_err(|error| {
@@ -600,6 +606,7 @@ pub(super) fn send_key(
         Ok::<(), anyhow::Error>(())
     })??;
     mux.wait_for_creating_input_flush(&surface);
+    mux.note_terminal_auto_resume_input(&surface, &encoded);
     surface.write_bytes_replying(&encoded, reply)?;
     mux.note_terminal_input(&surface, client);
     mux.control_clients().last_inputs.note(surface.id, client);
