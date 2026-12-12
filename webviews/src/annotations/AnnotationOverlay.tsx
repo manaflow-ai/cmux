@@ -764,7 +764,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // Anchored, its side and its nudge into the band are taken once, as it opens: a later measure (a
   // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
   // never back into the band.
-  const placedOnce = useRef<{ below: boolean; nudge: number }>();
+  const placedOnce = useRef<{ below: boolean; nudge: number } | undefined>(undefined);
   if (!origin) placedOnce.current = undefined;
   const below =
     placedOnce.current?.below ??
