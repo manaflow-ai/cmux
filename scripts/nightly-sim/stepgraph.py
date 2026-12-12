@@ -454,7 +454,9 @@ def load(root: Path, workflow: Path | None, job: str, overlay_path: Path | None,
 
 
 def key_of(f: dict) -> str:
-    return f"{f['rule']}|{re.sub(r'\[\d+\]', '[]', f['where'])}|{re.sub(r'\[\d+\]', '[]', f['message'])}"
+    where = re.sub(r'\[\d+\]', '[]', f["where"])
+    message = re.sub(r'\[\d+\]', '[]', f["message"])
+    return f"{f['rule']}|{where}|{message}"
 
 
 def baseline(root: Path, rev: str, job: str, overlay: Path | None) -> list[dict]:
