@@ -34,11 +34,12 @@ struct ClassicImportTests {
     @Test func previewIncludesInterruptedWorkspacesThatWillBeReplaced() {
         let plan = ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 0, cleanupWorkspaces: 2),
                                         bundleID: "com.cmuxterm.app", savedAt: 1, classicRunning: false)
-        let lines = plan.promptLines(atLaunch: false)
-        #expect(lines.last == ClassicImportPreviewStrings.interruptedClose(2), "\(lines)")
+        let notes = plan.promptNotes(atLaunch: false)
+        #expect(notes == [ClassicImportPreviewStrings.interruptedClose(2), ClassicImportPreviewStrings.untouched], "\(notes)")
         // The launch's prompt says where the import waits; its Cancel reads Not Now.
         let launch = plan.dialogSpec(atLaunch: true)
-        #expect(launch.lines.last == ClassicImportPreviewStrings.later && launch.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        #expect(launch.fields.last == .note(ClassicImportPreviewStrings.reassurance(atLaunch: true), danger: false))
+        #expect(launch.cancelButton?.title == ClassicImportPreviewStrings.notNow)
     }
 
     /// What the import left: each workspace's pane trees by name, the SSH
@@ -316,7 +317,10 @@ struct ClassicImportTests {
             $0.spec.identifier == "cmux.dialog.classicImport"
         }, "classic import showed no preview")
         #expect(preview.spec.title == ClassicImportPreviewStrings.consentTitle)
-        #expect(preview.spec.lines.count >= 2 && preview.spec.lines.allSatisfy { !$0.isEmpty }, "\(preview.spec.lines)")
+        // Before the read: no counts, a list of the kinds that come over, then that classic stays as it is.
+        #expect(preview.spec.fields.first == .steps(ClassicImportPreviewStrings.consentRows.map {
+            CmuxDialogStep(title: $0.title, state: .done, symbol: $0.symbol)
+        }), "\(preview.spec.fields)")
         #expect(preview.spec.defaultButton?.id == ClassicImportConfirmation.importButton)
         #expect(preview.spec.cancelButton?.id == "cancel")
         #expect(try await connection.listWorkspaces().workspaces.count == before,

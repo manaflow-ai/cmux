@@ -2,36 +2,41 @@
 import Foundation
 import Testing
 
-/// The classic import prompt reads as sentences (Leo 2026-11-15, on the label-and-number list it replaced: "this is
-/// kinda strange. what happened here?"): what comes over with no zero counts, what opening it does, no caution that
-/// does not apply, and at launch where the import waits.
+/// The classic import prompt lists what comes over, one row a kind with its symbol, never a zero count (Leo 2026-11-15,
+/// on a label-and-number list: "this is kinda strange. what happened here?"; 2026-12-11, on three loose sentences: a
+/// wall of text), then only the cautions that apply, that classic stays as it is, and at launch where the import waits.
 struct ClassicImportPreviewStringsTests {
     typealias Strings = ClassicImportPreviewStrings
 
-    @Test func leosSaveReadsAsThreeSentencesWithoutZeroCounts() {
-        let lines = Strings(workspaces: 8, browserTabs: 2, agentChats: 1).lines(app: "cmux", savedAt: Date(),
-                                  classicRunning: false, atLaunch: true)
-        #expect(lines.count == 3, "\(lines)")
-        #expect(lines[0].hasPrefix(Strings.workspaces(8)), "\(lines)")
-        #expect(lines[0].contains(Strings.browserTabs(2)) && lines[0].contains(Strings.agentChats(1)), "\(lines)")
-        #expect(!lines[0].contains(Strings.sshWorkspaces(0)) && !lines[0].contains(Strings.filePages(0)), "\(lines)")
-        #expect(lines[1].contains(Strings.pagesLoad) && lines[1].contains(Strings.chatsResume) && !lines[1].contains(Strings.hostsConnect),
-                "\(lines)")
-        #expect(lines[2] == Strings.later)
+    @Test func leosSaveListsOnlyWhatComesOver() {
+        let counts = Strings(workspaces: 8, browserTabs: 2, agentChats: 1)
+        #expect(counts.rows.map(\.title) == [Strings.workspaces(8), Strings.agentSessions(1), Strings.browserTabs(2)])
+        #expect(Set(counts.rows.map(\.symbol)).count == counts.rows.count, "each row has its own symbol")
+        #expect(!counts.rows.contains { $0.title == Strings.sshWorkspaces(0) })
+        #expect(counts.notes(app: "cmux", classicRunning: false, atLaunch: true) == [Strings.reassurance(atLaunch: true)])
+    }
+
+    /// Agents resume in their own terminals now, so no row calls them chats.
+    @Test func agentsResumeInTheirTerminals() {
+        let row = Strings(workspaces: 1, agentChats: 3).rows[1]
+        #expect(row.title == Strings.agentSessions(3) && row.title.contains("terminal") && !row.title.lowercased().contains("chat"))
+        #expect(Strings.consentRows.contains { $0.title == Strings.rowAgents })
+        #expect(!Strings.consentRows.contains { $0.title.lowercased().contains("chat") })
     }
 
     @Test func onlyTheLaunchSaysWhereTheImportWaits() {
         let counts = Strings(workspaces: 3)
-        let manual = counts.lines(app: "cmux", savedAt: Date(), classicRunning: false, atLaunch: false)
-        #expect(manual == [counts.summary(app: "cmux", savedAt: Date(), classicRunning: false), Strings.opensAsSaved])
+        #expect(counts.notes(app: "cmux", classicRunning: false, atLaunch: false) == [Strings.untouched])
+        #expect(Strings.reassurance(atLaunch: true).hasSuffix(Strings.later))
     }
 
     @Test func cautionsShowOnlyWhenTheyApply() {
         let counts = Strings(workspaces: 12, sshWorkspaces: 2, skippedCloudVMs: 2, cleanup: 3)
-        let lines = counts.lines(app: "cmux NIGHTLY", savedAt: Date(), classicRunning: true, atLaunch: false)
-        #expect(lines.contains(String(format: Strings.stillOpen, "cmux NIGHTLY")), "\(lines)")
-        #expect(lines.contains(Strings.cloudVMsSkipped(2)) && lines.last == Strings.interruptedClose(3), "\(lines)")
-        #expect(lines[1].contains(Strings.hostsConnect) && !lines[1].contains(Strings.pagesLoad), "\(lines)")
+        let notes = counts.notes(app: "cmux NIGHTLY", classicRunning: true, atLaunch: false)
+        #expect(notes == [String(format: Strings.stillOpen, "cmux NIGHTLY"), Strings.cloudVMsSkipped(2), Strings.interruptedClose(3),
+                          Strings.untouched], "\(notes)")
+        #expect(counts.rows.map(\.title) == [Strings.workspaces(12), Strings.sshWorkspaces(2)])
+        #expect(counts.saved(app: "cmux NIGHTLY", savedAt: Date(), classicRunning: true).contains("cmux NIGHTLY"))
     }
 
     @Test func appNameFollowsTheClassicChannel() {
