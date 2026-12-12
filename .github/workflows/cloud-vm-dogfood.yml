@@ -115,6 +115,10 @@ jobs:
     needs: [ci-infra-overlay, public-installer-smoke]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
+    # The cmux-bot App key below is an external credential on a dispatchable job, so the job runs in the target's
+    # cmux-vm environment (the journey's own), whose branch policy bounds who gets it (test_supplychain_security.py;
+    # #58463 added the mint without one).
+    environment: ${{ format('cmux-vm-{0}', inputs.target) }}
     permissions:
       attestations: read
       contents: read
