@@ -352,6 +352,9 @@ pub(super) async fn serve_connection_from(
                 let dual_key = dual_key.filter(|_| dual.is_some());
                 // Registered in order, before the request is spawned: a `$/cancel_request` read
                 // after it finds it, and taking it frees its slot (`in_flight.rs`).
+                if m == method::MUX_STATUS {
+                    eprintln!("TRACE-B srv {}: read status {id:?}", std::process::id());
+                }
                 let mut ticket = conn.in_flight.begin(&id, &m, slot, dual_key);
                 if let Some(supersede) = supersede {
                     conn.in_flight.supersedable(&ticket, supersede);

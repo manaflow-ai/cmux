@@ -184,6 +184,12 @@ pub(super) async fn capture(
         return true;
     };
     movable.keep_state(state);
+    eprintln!(
+        "TRACE-B srv {}: fence pushed, in flight {:?} owed {}",
+        std::process::id(),
+        conn.in_flight.states(),
+        conn.in_flight.owed()
+    );
     conn.raise_gate();
     conn.out.push(FENCE.to_owned());
     let until = tokio::time::Instant::now() + FENCE_WITHIN;
@@ -306,6 +312,13 @@ pub(super) fn mark_status(
     msg: &Message,
     mut line: String,
 ) -> String {
+    if reply_to == Some(method::MUX_STATUS) {
+        eprintln!(
+            "TRACE-B srv {}: status reply queued {}",
+            std::process::id(),
+            &line[..line.len().min(60)]
+        );
+    }
     if reply_to == Some(method::MUX_STATUS)
         && matches!(msg, Message::Response { .. })
         && matches!(transport, Transport::LocalStream { filtered: true, .. })

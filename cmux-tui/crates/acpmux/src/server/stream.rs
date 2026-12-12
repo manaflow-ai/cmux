@@ -515,6 +515,7 @@ async fn write_lines_fenced<W: AsyncWrite + Unpin>(
         if next == super::conn_handover::FENCE
             && let Some(movable) = movable
         {
+            eprintln!("TRACE-B srv {}: writer reached the fence", std::process::id());
             movable.fenced();
             break 'lines;
         }
