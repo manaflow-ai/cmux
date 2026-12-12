@@ -38,6 +38,8 @@ use super::super::super::{GlobalArgs, OutputMode};
 pub(super) const FLAG_ENV: &str = "CMUX_APP_TRY_TIP";
 /// The pool's folder, when not the default.
 const DIR_ENV: &str = "CMUX_TIP_POOL_DIR";
+/// The app each copy is made from, when not the installed nightly.
+const FROM_ENV: &str = "CMUX_TIP_POOL_FROM";
 /// Slots the keeper holds when `--size` names none.
 pub(super) const DEFAULT_SIZE: usize = 3;
 /// How often the keeper looks again.
@@ -728,7 +730,11 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
                 super::copy::REPO_ENV
             )
         })?;
-        Ok(SideHost { engine, from: PathBuf::from(super::copy::DEFAULT_FROM) })
+        // A runner with no installed nightly names an unpacked one here.
+        let from = std::env::var_os(FROM_ENV)
+            .filter(|from| !from.is_empty())
+            .map_or_else(|| PathBuf::from(super::copy::DEFAULT_FROM), PathBuf::from);
+        Ok(SideHost { engine, from })
     };
     let result = match action {
         Action::Lease { holder } => host().and_then(|host| lease(&store, &host, holder.clone())),
