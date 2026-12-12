@@ -674,8 +674,10 @@ jobs:
               rm -rf "$trusted_root"
               mkdir -p "$trusted_root"
               trusted_ok=true
+              # ci_process_tree.py: the detector imports it from its own directory.
               for trusted_path in \
                 scripts/ci/detect_ci_change_areas.py \
+                scripts/ci/ci_process_tree.py \
                 scripts/ci/select_package_tests.py \
                 scripts/ci/workloads/ci-guard.sh \
                 .github/workflows/ci.yml \
