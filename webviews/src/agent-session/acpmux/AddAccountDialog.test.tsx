@@ -525,13 +525,14 @@ for (const [family, text] of [
     const added: NewChatAccount[] = [];
     const events: unknown[] = [];
     const sheet = await render(family, added, [], undefined, {
-      logIn: () => openAccountLogin([], [], family, "/work", async (method, params) => {
-        events.push([method, params]);
-      }),
+      logIn: () =>
+        openAccountLogin([], [], family, "/work", async (method, params) => {
+          events.push([method, params]);
+        }),
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", {kind:"terminal", text, cwd:"/work", run:true}], "close"]);
+    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true }], "close"]);
     expect(added).toEqual([]);
   });
 }

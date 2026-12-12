@@ -101,7 +101,7 @@ test("the login for a harness or its family comes from acpmux's health rows, els
 test("Copilot can start before health loads and respects a configured login", () => {
   expect(loginFor([], [], "copilot")).toBe("cmux harness login copilot");
   expect(loginFor([], [], "github-copilot-cli")).toBe("cmux harness login github-copilot-cli");
-  expect(loginFor([], [], "github-copilot")).toBeUndefined();
+  expect(loginFor([], [], "github-copilot")).toBe("opencode auth login --provider github-copilot");
   expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
 });
 
@@ -125,6 +125,6 @@ test("single-login harnesses can sign in before health loads without overriding 
     expect(loginFor([{ id, login: "account login" }], [{ id }], id)).toBe("account login");
     expect(loginFor([], [{ id, family: "unrelated" }], id)).toBeUndefined();
   }
-  expect(loginFor([], [], "pi")).toBeUndefined();
-  expect(loginFor([], [{ id: "github-copilot" }], "github-copilot")).toBeUndefined();
+  expect(loginFor([], [], "pi")).toBe("pi-acp --terminal-login");
+  expect(loginFor([], [{ id: "custom" }], "custom")).toBeUndefined();
 });

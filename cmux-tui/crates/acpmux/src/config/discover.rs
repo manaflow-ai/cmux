@@ -559,7 +559,7 @@ pub const CODEX_APP_SERVER: &str = "codex-app-server";
 
 /// True when the program at `path` resolves (through links) to Cursor's
 /// `cursor-agent` binary.
-fn cursor_agent_launcher(path: &str) -> bool {
+pub(crate) fn cursor_agent_launcher(path: &str) -> bool {
     std::fs::canonicalize(path)
         .ok()
         .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))

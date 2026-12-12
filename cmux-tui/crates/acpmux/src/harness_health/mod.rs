@@ -131,7 +131,14 @@ impl Subject {
             family: crate::config::derive_family(id, profile),
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()).or(copilot),
+            login: auth.and_then(|a| a.login.clone()).or(copilot).or_else(|| {
+                let path = profile.argv.first()?;
+                (id == "cursor"
+                    && Path::new(path).is_absolute()
+                    && Path::new(path).file_name()? == "agent"
+                    && crate::config::cursor_agent_launcher(path))
+                .then(|| format!("{} login", crate::run_elsewhere::shell_quote(path)))
+            }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -915,6 +922,20 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     } else {
         crate::config::which(&s.program)
     };
+    // pi-acp speaks the protocol, but invokes pi from its PATH. Never probe the
+    // adapter as if it were the CLI or update a guessed target for an override.
+    if s.family == "pi"
+        && found.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "pi-acp"))
+        && !s.unresolved.iter().any(|key| matches!(key.as_str(), "PATH" | "PI_ACP_PI_COMMAND"))
+    {
+        let env = crate::login_env::effective_for(Some("pi"), &s.env);
+        if !env.contains_key("PI_ACP_PI_COMMAND") {
+            found = match s.env.get("PATH") {
+                Some(path) => crate::config::which_in(path.as_ref(), "pi"),
+                None => crate::config::which("pi"),
+            };
+        }
+    }
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;
