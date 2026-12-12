@@ -230,15 +230,17 @@ extension CEFRuntime {
     }
 
     func register(_ tab: CEFTab, browser: Int32) {
-        windowRequests.linkClicks.onGesture = { [weak self] browser, press in
-            guard let tab = self?.tabsByBrowser[browser] else { return }
-            tab.automaticDownloads.userGesture()
-            tab.refusesDownloadsUntilGesture = false
-            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+        if !linkClicksWired {
+            linkClicksWired = true
+            windowRequests.linkClicks.onGesture = { [weak self] browser, press in
+                guard let tab = self?.tabsByBrowser[browser] else { return }
+                tab.automaticDownloads.userGesture(); tab.refusesDownloadsUntilGesture = false
+                tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            }
+            windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
+            windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         }
-        windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
-        windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
-        tabsByBrowser[browser] = tab
+        tabsByBrowser[browser] = tab; if isLiveWebPage(tab) { liveWebPageBrowsers.insert(browser) }
         drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
         tab.attach(browser: browser)
         accessibility.attached(browser)
@@ -253,8 +255,7 @@ extension CEFRuntime {
     }
 
     private func browserClosed(_ browser: Int32) {
-        windowRequests.linkClicks.forget(opener: browser)
-        drawOnInput.closed(browser: browser)
+        windowRequests.linkClicks.forget(opener: browser); drawOnInput.closed(browser: browser); liveWebPageBrowsers.remove(browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
             tab.host.lifecycleTrace.record(tab.id, "chromium-before-close")
             // Read before the close: a closed tab's state is not this page's any more.
