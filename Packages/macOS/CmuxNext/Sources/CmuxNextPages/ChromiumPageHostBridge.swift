@@ -46,11 +46,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Handler names without a reply (the paint probe): their messages go to ``onMessage``.
     private let fireAndForget: [String]
     private var handler: PageHostHandler?
-    /// Messages of the ``fireAndForget`` handlers, after the trust check: (name, body).
-    public var onMessage: ((String, Any) -> Void)?
-    /// Called once, when the first trusted message arrives: the page reached the host.
-    public var onFirstMessage: (() -> Void)?
-    private var reachedHost = false
+    /// Messages of the ``fireAndForget`` handlers. The host checks the sender's page origin.
+    public var onMessage: ((PageHostMessage, String, Any) -> Void)?
     /// What waits to run in the page, in order.
     private var scripts: [Push] = []
     /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
@@ -386,12 +383,10 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         let request = PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: message.body, json: message.json)
         if message.name != PageHostTrust.handlerName {
             guard fireAndForget.contains(message.name), request.isMainFrame else { return }
-            noteReached()
-            onMessage?(message.name, message.body)
+            onMessage?(request, message.name, message.body)
             return
         }
         guard let handler, let seq = message.seq else { return }
-        noteReached()
         let reply = await handler(request)
         guard self.handler != nil else { return }
         let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
@@ -406,14 +401,17 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
     func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
         if let known = senders[context] { return known }
-        if let out = senderAsks[context] { return await out.value }
         let epoch = senderEpoch
+        if let out = senderAsks[context] {
+            let sender = await out.value
+            return epoch == senderEpoch ? sender : nil
+        }
         // task-owner: one context's sender ask; bounded by senderTries DevTools calls, each bounded
         // by the DevTools call deadline, and dropped with the context's document (forgetSenders)
         let ask = Task { [weak self] in await self?.askSender(of: context) }
         senderAsks[context] = ask
         let sender = await ask.value
-        guard epoch == senderEpoch else { return sender }
+        guard epoch == senderEpoch else { return nil }
         senderAsks[context] = nil
         if let sender { senders[context] = sender }
         return sender
@@ -473,10 +471,4 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     var fireAndForgetRounds = 3
     /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
     var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
-
-    private func noteReached() {
-        guard !reachedHost else { return }
-        reachedHost = true
-        onFirstMessage?()
-    }
 }
