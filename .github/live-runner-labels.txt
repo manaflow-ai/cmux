@@ -2,6 +2,9 @@
 # Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
 cmux-need-build-l
+# owned_first_labels.json cmux-gcp-highmem-jit-x64 (on, 32 GiB): owned hosts serve it as one JIT runner per job. Scheduled
+# rfd0135-gates.yml run 48514494397 ran on it, on owned elastic runners.
+cmux-need-build-highmem
 cmux-need-secret-deploy
 cmux-need-gate
 cmux-need-l
@@ -62,3 +65,14 @@ ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
+# Namespace (.github/runner-vocabulary.json carrier namespace): a fresh VM per job, the secret route's first carrier.
+# Only its listed shapes are live; Blacksmith labels never are.
+nscloud-ubuntu-24.04-amd64-2x4
+nscloud-ubuntu-24.04-amd64-4x16
+nscloud-ubuntu-24.04-amd64-8x16
+nscloud-ubuntu-24.04-amd64-16x32
+# Fleet Mac capability labels the build-fleet scheduler places on (registered on the org's Mac runners): Xcode 27.2
+# for the iOS archives, and the iOS simulator jobs' size and memory asks.
+xcode-27.2
+cmux-size-6c
+cmux-mem-16g

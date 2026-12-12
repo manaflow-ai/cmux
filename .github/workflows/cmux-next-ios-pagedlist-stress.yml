@@ -104,7 +104,7 @@ jobs:
     # No secret in this job: the lab's mock data drives the list.
     # Request one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
     # A simulator slot alone can still be on a host with only Xcode 26.6.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }} # no runner carries cmux-sim-1 (tests/test_ci_runs_on_live_set.py)
     timeout-minutes: 150
     needs: ci-infra-overlay
     steps:

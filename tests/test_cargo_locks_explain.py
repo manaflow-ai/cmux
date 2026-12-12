@@ -302,7 +302,8 @@ class PythonAndShellSiteTests(Scratch):
         self.assertIn("CalledProcessError", broken.stderr)
         self.assertNotIn("stale Cargo.lock", broken.stderr)
 
-    # Site 2: "FAST-TIER FAIL build:crate: the tests do not build".
+    # Site 2: "FAST-TIER FAIL build:crate core: the tests do not build" (one build per cargo package since #49898,
+    # named "{path} {package}").
     def test_fast_tier(self) -> None:
         root = self.tmp / "root"
         (root / "crate").mkdir(parents=True)
@@ -319,12 +320,12 @@ class PythonAndShellSiteTests(Scratch):
                 out = stale.stdout + stale.stderr
                 self.assertEqual(stale.returncode, 1, out)
                 self.assert_stale_block(out, "crate/Cargo.lock")
-                self.assertIn("FAST-TIER FAIL build:crate: a stale Cargo.lock", out)
+                self.assertIn("FAST-TIER FAIL build:crate core: a stale Cargo.lock", out)
                 self.assertNotIn("the tests do not build", out)
         broken = self.run_site(argv, self.tmp, FAKE_CARGO="broken")
         out = broken.stdout + broken.stderr
         self.assertEqual(broken.returncode, 1)
-        self.assertIn("FAST-TIER FAIL build:crate: the tests do not build", out)
+        self.assertIn("FAST-TIER FAIL build:crate core: the tests do not build", out)
         self.assertNotIn("stale Cargo.lock", out)
 
     # Site 3: "left: cargo clippy --fix could not build a (see the job log)".
@@ -512,16 +513,18 @@ class WorkflowSiteTests(unittest.TestCase):
         self.assertRegex(loop, r"cargo-locks\.py explain [^\n]*; then\n\s*exit \"\$status\"")
 
     def run_daemon_test_loop(self, transcripts: list[tuple[int, str]]) -> tuple[int, int]:
-        """Run the workflow's real cargo-test step with a fake cargo that plays one (exit, output)
-        transcript per call (the last repeats). Returns (step exit status, cargo calls)."""
-        run = next(step["run"] for _, step in steps(ROOT / ".github/workflows/cmux-tui-artifacts.yml")
-                   if "retrying Cargo registry" in (step.get("run") or ""))
+        """Run the gate's real script (scripts/ci/cmux-next-daemon-tests.sh, which the workflow step runs since
+        #51800) in a scratch repository with a fake cargo that plays one (exit, output) transcript per call (the
+        last repeats). Returns (script exit status, cargo calls)."""
+        script = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            git_fixture_env.init_repo(base, env=clean_env())
             (base / "cmux-tui").mkdir()
             (base / "bin").mkdir()
             (base / "scripts/ci").mkdir(parents=True)
             (base / "scripts/cmux-next").mkdir(parents=True)
+            (base / "scripts/ci/cmux-next-daemon-tests.sh").write_text(script)
             (base / "scripts/ci/cmux-next-daemon-test-packages.sh").write_text("#!/bin/sh\necho -p fake\n")
             (base / "scripts/cmux-next/cargo-locks.py").write_text("import sys\nsys.exit(1)\n")
             for index, (code, text) in enumerate(transcripts, 1):
@@ -532,10 +535,15 @@ class WorkflowSiteTests(unittest.TestCase):
                 f"i=$(( n > {len(transcripts)} ? {len(transcripts)} : n ))\n"
                 "cat \"$B/t$i.txt\"; exit \"$(cat \"$B/t$i.rc\")\"\n")
             (base / "bin/sleep").write_text("#!/bin/sh\nexit 0\n")
-            for tool in (base / "bin").iterdir():
+            for tool in [*(base / "bin").iterdir(), *(base / "scripts/ci").iterdir()]:
                 tool.chmod(0o755)
-            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base), "PATH": f"{base / 'bin'}:{os.environ['PATH']}"}
-            done = subprocess.run(["bash", "-c", run], cwd=base / "cmux-tui", env=env, capture_output=True, text=True)
+            # The memory, disk and shard probes stand aside: one job, no giant lock, no clean, a given shard.
+            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base),
+                   "PATH": f"{base / 'bin'}:{os.environ['PATH']}", "CARGO_BUILD_JOBS": "1",
+                   "CARGO_GROUPS_NO_GIANT_LOCK": "1", "CMUX_NEXT_TESTS_MIN_FREE_GIB": "0",
+                   "CMUX_DAEMON_TESTS_SLIM_BELOW_GIB": "0", "ACPMUX_TEST_SHARD": "fake"}
+            done = subprocess.run(["bash", "../scripts/ci/cmux-next-daemon-tests.sh"], cwd=base / "cmux-tui",
+                                  env=env, capture_output=True, text=True)
             calls = int((base / "n").read_text()) if (base / "n").exists() else 0
             return done.returncode, calls
 
@@ -573,6 +581,7 @@ EXPLAINED = {
     ".github/workflows/cmux-tui-windows-check.yml#windows-gnu-check/cargo check cmux-tui-core, cmux-tui and acpmux "
     "for Windows": "explain before Windows build broken",
     "scripts/ci/cmux-next-daemon-tests.sh": "explain stops the retry loop",
+    "scripts/ci/cmux-next-member-tests.sh": "explain stops the retry loop",
     # cmux#42257: their own match of the same three spellings.
     ".github/scripts/rust-workspaces.py": "a refused clippy or test run names the stale lock",
     ".github/scripts/cmux-tui-clippy-changed.py": "cmux#42257",
@@ -607,6 +616,28 @@ PASSES_THROUGH = {
         "set -e stops at cargo; ::error judges its listing",
     ".github/workflows/cmux-tui.yml#cdp-browser-smoke/Run browser host Chromium driver test":
         "set -e stops at cargo; ::error judges its listing",
+    "scripts/ci/app-store-shelf-check.sh": "pipefail stops at the tee'd cargo test; ::error counts the shelf tests",
+    "scripts/ci/cargo_lock_local_versions.py": "a lock check itself: its ::error names the stale Cargo.lock",
+    "scripts/ci/cargo_lock_members.py": "a lock check itself: its ::error names the stale Cargo.lock",
+    "scripts/ci/cmux-next-steps/swift-test-fleet-step.sh": "step() streams cargo; ::error gives the step's exit code",
+    "scripts/ci/cmux-tui-test-target.sh": "set -e stops at the cargo build; ::error is about the runner's disk",
+    "scripts/ci/cmux_tui_lib_changed_tests.py": "prints cargo's whole output before each ::error",
+    "scripts/ci/head_compile.py": "prints each check's whole output; FAIL is the verdict's name",
+    "scripts/ci/nightly_pr_build.py": "streams each helper's cargo output before ::error gives its exit",
+    "scripts/cmux-next/base-autofix-push.sh": "the parity cargo test is tee'd to the log above its ::error",
+    "scripts/cmux-next/large-session-bench.py": "a failed mock build reports its log's tail; FAIL is a row verdict",
+    "scripts/measure/chief-brain-proof.sh": "set -e stops at the cargo build; FAIL is the brain proof's verdict",
+    ".github/workflows/cloud-vm-dogfood.yml#journey/Journey":
+        "set -e stops at the cmux-vm cargo build; ::error checks the inputs",
+    ".github/workflows/cmux-next-fast-gates.yml#compile-ios-rust/Compile the cmux-next-ios/rust workspace at the "
+    "merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)":
+        "cargo's refusal streams to the log above the compile ::error",
+    ".github/workflows/cmux-projection-publish.yml#build/Build":
+        "set -e stops at the cargo build; ::error judges its usage text",
+    ".github/workflows/cmux-tui-spec.yml#acpmux-tests/v2 row 8 gates: 20 live chats against 500, 30 peers (timed)":
+        "the log's ^error lines (cargo's refusal) print; ::error is timing",
+    ".github/workflows/cmux-tui-spec.yml#clippy/visible-only frame work contracts":
+        "pipefail and tee stream cargo; ::error is the time budget or no test",
 }
 
 RUNS_CARGO_LOCKED = re.compile(r"(?<![\w./-])cargo\b(?![-_.\w]).*--locked\b|[\"']cargo[\"'].*[\"']--locked[\"']")

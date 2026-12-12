@@ -525,7 +525,7 @@ jobs:
     # 47894668022 "nsenter: cannot open /proc/1/ns/mnt") and its slot volume is sized
     # for small jobs (48006446762 "No space left on device" in the acpmux build). 16 vCPU: one acpmux
     # rustc peaks at 13.6 GiB (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }} # ephemeral-required: holds account secrets and needs root on a VM thrown away after the job
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-16x32' }} # ephemeral-required: holds account secrets and needs root on a VM thrown away after the job
     timeout-minutes: 90
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev
