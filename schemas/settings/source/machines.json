@@ -1258,6 +1258,33 @@
           ]
         },
         {
+          "key": "remote.fastRefreshWhileSharing",
+          "note": "Read when a viewer connects to this Mac (CmuxNextMacScreen MacScreenHubHost; cmux-hub-host setup_line via cmux-tui-util user_settings::fast_refresh_while_sharing). Sends raise_refresh on the cmux rd serve setup line: the shared display runs at its fastest refresh for that session and goes back when it ends. Off until it is tested on real devices.",
+          "title": {
+            "key": "settings.remote.fastRefreshWhileSharing",
+            "text": "Fastest Refresh While Sharing"
+          },
+          "help": {
+            "key": "settings.remote.fastRefreshWhileSharing.help",
+            "text": "While a device views this Mac, its display runs at its fastest refresh rate, so typing shows up sooner on the other device. The display goes back to its usual rate when the session ends."
+          },
+          "summary": {
+            "key": "settings.remote.fastRefreshWhileSharing.summary",
+            "text": "This Mac's display runs at its fastest refresh while shared"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "cmux remote",
+            "screen sharing",
+            "mac screen",
+            "refresh rate",
+            "120 Hz",
+            "promotion",
+            "latency"
+          ]
+        },
+        {
           "key": "remote.agentShareIdleMinutes",
           "note": "Read by the daemon each time an owner's agent turns sharing on under the account's \"My agents can turn screen sharing and control on my machines\" (cmux-tui-util user_settings::agent_share_idle_minutes; cmux-tui-core remote_host/agent_share.rs AutoOff). The person's own sharing never turns itself off.",
           "title": {

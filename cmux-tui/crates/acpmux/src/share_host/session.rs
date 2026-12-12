@@ -75,6 +75,8 @@ pub(crate) fn serve_command(program: std::path::PathBuf) -> ServeCommand {
         disclaim: true,
         log_prefix: LOG.into(),
         status_prefix: LOG.into(),
+        // Settings > Fastest Refresh While Sharing (`remote.fastRefreshWhileSharing`, off by default).
+        raise_refresh: cmux_tui_util::user_settings::fast_refresh_while_sharing,
     }
 }
 

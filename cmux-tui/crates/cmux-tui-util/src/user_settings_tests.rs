@@ -295,3 +295,20 @@ fn a_changed_settings_file_is_read_again() {
         "a directory is not read"
     );
 }
+
+#[test]
+fn fast_refresh_while_sharing_is_off_unless_the_file_turns_it_on() {
+    use super::{fast_refresh_while_sharing, fast_refresh_while_sharing_from_config_text};
+    assert!(!fast_refresh_while_sharing_from_config_text(""));
+    assert!(!fast_refresh_while_sharing_from_config_text("{}"));
+    assert!(!fast_refresh_while_sharing_from_config_text(
+        r#"{"remote":{"fastRefreshWhileSharing":"yes"}}"#
+    ));
+    assert!(!fast_refresh_while_sharing_from_config_text(
+        r#"{"remote":{"fastRefreshWhileSharing":false}}"#
+    ));
+    assert!(fast_refresh_while_sharing_from_config_text(
+        "// jsonc\n{\"remote\": {\"fastRefreshWhileSharing\": true,},}"
+    ));
+    assert!(!fast_refresh_while_sharing());
+}
