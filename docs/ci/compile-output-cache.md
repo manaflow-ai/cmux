@@ -19,6 +19,8 @@ The wrapper creates one private temporary state file before restore and removes 
 
 The adapter owns the complete key and storage policy. A source tree hash alone is insufficient: configuration, architectures, SDK/toolchain, command and recipe definitions, generated files, build environment and embedded commit/time metadata can change products. The three recipe names intentionally distinguish the current build definitions. This hook does not declare the package compile interchangeable with the root app, or the golden root recipe interchangeable with the nightly root recipe. Sharing those outputs requires an identical canonical recipe and metadata contract; merely aliasing names is unsafe. No real compiler savings are claimed by the shell fixture tests.
 
+Nightly compile jobs and the first attempt of Changed test files use the checked-in CI scripts. Sync the adapter, its execution verifier, the compile callers and the input routes together from the published `ci-infra/stable` tree. Update `.github/ci-infra.manifest` with the same bytes. The CI copy guard checks those digests, and the changed adapter fixtures exercise the checked-in scripts on the first attempt.
+
 ## Exact execution protocol
 
 An owning recipe can additionally set `CMUX_COMPILE_CACHE_EXECUTION_SPEC` to an absolute runner-managed JSON file and `CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS` to an explicit finite positive producer deadline. Without that specification, the wrapper uses protocol 1 above. The specification describes the complete execution environment, literal producer arguments and absolute working directory:
