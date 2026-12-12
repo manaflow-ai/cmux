@@ -781,6 +781,27 @@ fn remote_machine_and_terminal_here() {
 }
 
 #[test]
+fn remote_new_terminal_place_and_wake() {
+    let facts = json!({"opensOnChatMachine": true, "paneOnThisMac": true, "chatMachine": "vm-1"});
+    let (_, body) = call_json(c"window_remote_new_terminal", &facts);
+    assert_eq!(body, json!({"place": "machine", "machine": "vm-1", "chat": true}));
+    let (_, body) = call_json(
+        c"window_remote_new_terminal",
+        &json!({"onThisMac": true, "opensOnChatMachine": true, "paneOnThisMac": true, "chatMachine": "vm-1"}),
+    );
+    assert_eq!(body, json!({"place": "pane"}));
+    let (_, body) = call_json(c"window_remote_new_terminal", &json!({"onThisMac": true}));
+    assert_eq!(body, json!({"place": "thisMac"}));
+    let (_, body) = call_json(c"window_remote_new_terminal_wake", &json!({"paused": true}));
+    assert_eq!(body, json!({"step": "resume"}));
+    let (_, body) = call_json(
+        c"window_remote_new_terminal_wake",
+        &json!({"waking": true, "elapsedMs": 240000}),
+    );
+    assert_eq!(body, json!({"step": "giveUp", "reason": "timedOut"}));
+}
+
+#[test]
 fn browser_fit_device_and_picture_in_picture() {
     let (_, body) = call_json(c"window_browser_fit", &json!({"fixed": "1280", "current": "1280"}));
     assert_eq!(body, json!({"decision": "set", "fit": null, "capability": "browserFit"}));

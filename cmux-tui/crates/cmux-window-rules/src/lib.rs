@@ -34,6 +34,7 @@ pub mod keybind_route;
 pub mod launch;
 pub mod launch_recovery;
 pub mod naming;
+pub mod new_terminal;
 pub mod notification_keys;
 pub mod notification_notices;
 pub mod notification_policy;

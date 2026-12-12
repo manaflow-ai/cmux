@@ -46,7 +46,7 @@ public nonisolated protocol AgentPaneHostProviding: Sendable {
     /// The acpmux whose socket is `socket`, for an answer the host gives itself on the person's
     /// behalf (``AgentPaneAskAnswer``): nil when this host's daemon listens elsewhere, or it has none.
     func answerEnvironment(socket: String) async -> AcpmuxEnvironment?
-    /// Sends a cmux-tui Cloud repository action on the owning daemon connection.
+    /// Forwards a Cloud repository action on this host's authenticated daemon connection.
     func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data
 }
 
@@ -81,7 +81,7 @@ extension AgentPaneHostProviding {
     public func answerEnvironment(socket: String) async -> AcpmuxEnvironment? { nil }
 
     public func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
-        throw AgentSessionRemoteError(code: "remote.unsupported", message: "Cloud repository actions are unavailable")
+        throw AgentSessionRemoteError(code: "cloud_repo.unavailable", message: "Cloud repository service unavailable.")
     }
 
     /// Hosts without a daemon take no files.

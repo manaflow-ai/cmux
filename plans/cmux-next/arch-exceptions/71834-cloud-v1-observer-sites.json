@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "row": "observer_sites",
+  "allow": 2,
+  "why": "The restored Cloud service and web-update compatibility adapters retain their existing NSWorkspace sleep and application activation notification streams. They are required by the Cloud v1 lifecycle restoration and are scoped to one service each while the shared notification adapter is introduced.",
+  "author": "cmux26/cloud-terminal-recovery (Codex)",
+  "owner": "cmux26/cloud-terminal-recovery",
+  "receipt": "Review (independent recovery lane cmux23/ask-batch-f036f45a09-7): SHIP at 95c585a7bf6f88c38fd04dad781f21f03623b92e",
+  "expiry": "2027-03-11"
+}

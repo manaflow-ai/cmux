@@ -1756,7 +1756,6 @@ CmuxNextApp	class	QuitAlert	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxN
 CmuxNextApp	class	QuitAttempts	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/QuitAgents.swift	from enum QuitAgents:10: Quit census of acpmux sessions
 CmuxNextApp	class	QuitCoordinator	0	MIXED	46	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/QuitCoordinator.swift	from class QuitCoordinator:19: applicationShouldTerminate and sheet 150; quitSteps choice/flow rules 128
 CmuxNextApp	class	QuitFailureAlert	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/QuitFailureAlert.swift	from enum QuitFailureContent:8: Quit failure text
-CmuxNextApp	class	RemoteTerminalPlaceholderView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteTerminalPlaceholderView.swift	Placeholder view
 CmuxNextApp	class	RemoteTerminalService	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteTerminalService.swift	from class RemoteTerminalService:21: Remote-terminal tabs service: reference tabs across sessions
 CmuxNextApp	class	RemoteViewPageService	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/RemoteView/RemoteViewPageService.swift	from class RemoteViewPageService:15: AppKit/SwiftUI view, host or thin daemon call site
 CmuxNextApp	class	RestartNoticePanel	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/RestartNoticePanel.swift	from class RestartNoticePanel:12: restart notice panel
@@ -17251,3 +17250,4 @@ CmuxNextDaemon	extension	CloudSessionSetRequest	0	MIRROR	0	100	Packages/macOS/Cm
 CmuxNextAgentPane	class	AgentPaneExternalAttach	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneExternalAttach.swift	The one route that puts files from another app into an agent chat's composer as an unsent draft (Leo, 2026-11-08, ask-a862e90c70: "wow (6 funcs, 11 branches, 4 stored props)
 CmuxNextTabs	extension	TabItem	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabItem+ShellIconTheme.swift	from extension TabItem:7: `tabs.shellIconTheme` (Leo 2026-10-21: "AND WHERE ARE THE ICONS FOR THE MACHINES"): with
 CmuxNextDaemon	extension	MachineListeningTCPRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Machines/MachineListeningTCPRequest.swift	the generated request's hand-written reply and ss/netstat port parser (wire type)
+CmuxNextRemoteView	class	RemoteTerminalPlaceholderView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Tab/RemoteTerminalPlaceholderView.swift	Placeholder view

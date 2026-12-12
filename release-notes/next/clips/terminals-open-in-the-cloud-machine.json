@@ -1,0 +1,16 @@
+{
+  "caption": "Beside a Cloud chat, New Terminal Tab opens on its machine; New Terminal Tab on This Mac opens one here.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "Workspace", "cmux": ["workspace", "create", "--name", "cloud-chat"], "wait": 2},
+    {
+      "title": "Find New Terminal Tab on This Mac in the palette",
+      "rpc": {"method": "action.run", "params": {"action": "palette.open", "args": {"query": "new terminal tab on this mac"}, "focus": true}},
+      "wait": 1.5,
+      "clip": true
+    },
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.2, 0.05, 0.6, 0.85]
+}

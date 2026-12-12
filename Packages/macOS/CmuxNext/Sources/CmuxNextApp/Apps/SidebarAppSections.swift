@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextApps
+import CmuxNextCloudUI
 import CmuxNextSidebar
 
 /// One window's app sections for its sidebar: the platform's
@@ -13,19 +14,24 @@ final class SidebarAppSections: SidebarAppSectionProvider {
     static let widgetSectionID = LayoutSectionID("sec_widgets")
     private let provider: AppSectionProvider
     var widgets: AppWidgetSection? { provider.widgets }
+    /// The built-in Team section (``CloudTeamFeature/contribution``), drawn here, not by an app.
+    private let team: (() -> CloudTeamHostingView?)?
+    private var teamView: CloudTeamHostingView?
 
-    init(client: AppsClient, isPresented: @escaping (String) -> Bool) {
+    init(client: AppsClient, isPresented: @escaping (String) -> Bool, team: (() -> CloudTeamHostingView?)? = nil) {
         provider = AppSectionProvider(client: client, isPresented: isPresented)
+        self.team = team
         provider.showWidgets(place: "sidebar")
     }
 
     /// A section left the window's layout: its app mount ends on the supervisor.
     func release(_ contribution: String) {
+        if contribution == CloudTeamFeature.contribution { return teamView = nil }
         provider.release(contribution)
     }
 
     /// Unmounts every app section, widget and workspace list of this window on the supervisor.
-    func releaseAll() { provider.releaseAll() }
+    func releaseAll() { teamView = nil; provider.releaseAll() }
 
     /// This window's own workspace list (`cmux.sidebar/1`, opt-in; the built-in list otherwise).
     var workspaceList: WorkspaceList? { provider.workspaceList }
@@ -41,14 +47,20 @@ final class SidebarAppSections: SidebarAppSectionProvider {
     }
 
     func title(for contribution: String) -> String? {
-        provider.title(for: contribution)
+        contribution == CloudTeamFeature.contribution ? CloudTeamStrings.sectionTitle : provider.title(for: contribution)
     }
 
     func makeView(for contribution: String) -> NSView? {
-        provider.makeView(for: contribution)
+        guard contribution == CloudTeamFeature.contribution else { return provider.makeView(for: contribution) }
+        if let teamView { return teamView }
+        let view = team?()
+        view?.onHeightChange = { [weak self] in self?.onContentChange?() }
+        teamView = view
+        return view
     }
 
     func preferredHeight(for contribution: String, width: CGFloat) -> CGFloat {
-        provider.preferredHeight(for: contribution, width: width)
+        guard contribution == CloudTeamFeature.contribution else { return provider.preferredHeight(for: contribution, width: width) }
+        return teamView?.preferredHeight ?? 0
     }
 }

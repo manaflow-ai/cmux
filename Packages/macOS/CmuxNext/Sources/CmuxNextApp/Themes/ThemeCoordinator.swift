@@ -317,6 +317,25 @@ final class ThemeCoordinator {
         preview = nil
         apply()
     }
+
+    /// The tab strip asks for a terminal's own theme marker while rebuilding an item.
+    /// Terminal themes currently inherit through the live `ThemeScope`, so there is no
+    /// independent persisted badge to resolve here.
+    func badge(forTerminal terminal: TerminalThemeKey) -> TabThemeBadge? {
+        _ = terminal
+        return nil
+    }
+}
+
+/// The identity available while a pane rebuilds a terminal tab item.
+struct TerminalThemeKey {
+    let machine: String
+    let tab: TabModel
+
+    init(machine: String, tab: TabModel) {
+        self.machine = machine
+        self.tab = tab
+    }
 }
 
 /// A theme shown while a picker highlights it.

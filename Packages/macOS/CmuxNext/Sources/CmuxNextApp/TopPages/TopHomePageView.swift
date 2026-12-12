@@ -168,9 +168,10 @@ final class TopHomePageView: NSView {
             // (a picture set by a tool or the CLI) reads the rows again, and the pictures with them.
             var picturedRows: [HomeInboxRequest.Response?]?
             var picturedChiefs: Set<String>?
-            for await (all, _, _, _, _, _, owned, _, _, _, _, _, _) in ObservationStream({
+            // Each Chief's pet character is its avatar when it has none of its own: a new pick redraws the list.
+            for await (all, _, _, _, _, _, owned, _, _, _, _, _, _, _) in ObservationStream({
                 (store.rows, home.directory.archivedChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
-                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster,
+                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster, home.services.settings?.snapshot.homeChiefPetMascot,
                  home.directory.teamMembers, home.chiefNames,
                  HomeTunables.multipleChiefs.value, HomeTunables.peopleMessaging.value)
             }) {
@@ -534,7 +535,7 @@ final class TopHomePageView: NSView {
         guard let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
         let home = services.home, sheet = HomeNewChiefSheet()
         sheet.onCreate = { name, backend in await home.createChief(named: name, backend: backend) }
-        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }).create(opened: { [weak home] in home?.pendingSelection = $0 })
+        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }, credentials: services.cloud.agentCredentials).create(opened: { [weak home] in home?.pendingSelection = $0 })
         sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }
         present(sheet)
     }

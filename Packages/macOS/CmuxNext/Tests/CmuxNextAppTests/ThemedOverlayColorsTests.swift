@@ -6,6 +6,7 @@ import CmuxNextDesign
 @testable import CmuxNextRemoteBrowser
 @testable import CmuxNextTerminal
 import Testing
+import CmuxNextRemoteView
 
 /// Home's Chief settings, the terminal's status pill and copy-mode badge, and Home's sheets draw
 /// in the theme of the scope they sit in (cx-wqn5 stress pass): under a saturated purple theme

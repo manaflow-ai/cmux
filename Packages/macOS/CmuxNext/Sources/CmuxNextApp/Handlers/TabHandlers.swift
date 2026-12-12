@@ -30,6 +30,8 @@ enum TabHandlers {
 
     private static func bindLifecycle(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("newSurface", invoke: { TabLifecycle.newTerminal(ctx, $0, slot: TabLifecycle.keySlot(ctx, $0)) })
+        // New Terminal Tab on This Mac (the + menu, the palette, `cmux tab new-local-terminal`): here even beside a Cloud chat.
+        registry.bindEffect("newSurface.onThisMac", effect: { var invocation = $0; invocation.arguments["onThisMac"] = .bool(true); TabLifecycle.newTerminal(ctx, invocation, slot: TabLifecycle.keySlot(ctx, invocation)); return .done })
         registry.bind("newTab.default", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0) })
         registry.bind("newTab.ofKind", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0, followsSetting: false) })
         registry.bind("newTab.toRight", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0, position: .afterCurrent) })
