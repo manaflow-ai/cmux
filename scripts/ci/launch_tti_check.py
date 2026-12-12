@@ -190,7 +190,9 @@ CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.ready_received", "agen
                    "agent_pane.transport_open", "agent_pane.page_loaded",
                    "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted",
                    "cef.ready", "chromium_page.make_start", "chromium_page.browser_created",
-                   "chat_page.setup_done", "chat_page.committed", "chat_page.painted")
+                   "chat_page.setup_done", "chat_page.committed", "chat_page.painted",
+                   "first_frame.open_start", "launch.post_frame_feeds", "launch.deferred_pages_resume",
+                   "agent_pane.page_host_create_start", "first_frame.open_done")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
