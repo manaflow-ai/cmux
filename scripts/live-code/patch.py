@@ -104,13 +104,95 @@ def scan_commands(log, module):
     return frontend, filelist
 
 
+MODULE_NAME_RE = re.compile(r"-module-name\s+(\S+)")
+
+
+def scan_all_commands(log):
+    """One pass over `log`: the last parsable frontend and driver filelist for every module in it."""
+    frontends, drivers = {}, {}
+    with open(log, errors="replace") as lines:
+        for raw in lines:
+            if "-module-name " not in raw:
+                continue
+            m = MODULE_NAME_RE.search(raw)
+            if not m:
+                continue
+            mod = m.group(1)
+            text = raw.strip()
+            if text.startswith("builtin-SwiftDriver "):
+                if ".SwiftFileList" in text:
+                    drivers.setdefault(mod, []).append(text)
+            elif "/swift-frontend" in text and " -frontend" in text and " -c" in text:
+                frontends.setdefault(mod, []).append(text)
+    result = {}
+    for mod, lines in frontends.items():
+        frontend, filelist = None, None
+        for text in reversed(lines):
+            try:
+                argv = shlex.split(text)
+            except ValueError:
+                continue
+            start = next((i for i, a in enumerate(argv) if a.endswith("/swift-frontend")), None)
+            if start is not None and "-frontend" in argv and "-c" in argv:
+                frontend = argv[start:]
+                break
+        if not frontend:
+            continue
+        for text in reversed(drivers.get(mod, ())):
+            try:
+                argv = shlex.split(text)
+            except ValueError:
+                continue
+            filelist = next((a[1:] for a in argv if a.startswith("@") and a.endswith(".SwiftFileList")), None)
+            if filelist:
+                break
+        if not filelist:
+            filelist = next((frontend[i + 1] for i, a in enumerate(frontend[:-1]) if a == "-filelist"), None)
+        result[mod] = {"frontend": frontend, "filelist": filelist}
+    return result
+
+
 def commands_cache(log):
     return f"{log}.commands.json"
 
 
+def _write_commands_cache(cache, known):
+    temp = f"{cache}.{os.getpid()}.tmp"
+    try:
+        with open(temp, "w") as f:
+            json.dump(known, f)
+        os.replace(temp, cache)  # whole or not at all: two saves at once never read half of it
+    except OSError:  # a log in a folder this user cannot write: no cache, the scan still answers
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+
+
+def warm_all_commands(log):
+    """Populate LOG.commands.json for every module in `log` in one pass. Returns the module map."""
+    try:
+        st = os.stat(log)
+    except OSError:
+        return {}
+    key = [st.st_size, st.st_mtime_ns]
+    cache = commands_cache(log)
+    try:
+        with open(cache) as f:
+            known = json.load(f)
+    except (OSError, ValueError):
+        known = {}
+    if known.get("log") == key and known.get("all_scanned"):
+        return known.get("modules", {})
+    modules = scan_all_commands(log)
+    known = {"log": key, "all_scanned": True, "modules": modules}
+    _write_commands_cache(cache, known)
+    return modules
+
+
 def module_commands(log, module):
-    """scan_commands, kept beside the log (LOG.commands.json) per module and read again only when the
-    log's size or mtime moved: each save of a live mode compiles with the same build's command."""
+    """scan_commands, kept beside the log (LOG.commands.json) for every module in one pass and read
+    again only when the log's size or mtime moved: each save of a live mode compiles with the same build's command."""
     try:
         st = os.stat(log)
     except OSError:
@@ -127,19 +209,21 @@ def module_commands(log, module):
     hit = known["modules"].get(module)
     if hit and hit.get("frontend"):
         return hit["frontend"], hit.get("filelist")
+    if known.get("all_scanned"):
+        return None, None
+    modules = scan_all_commands(log)
+    if modules:
+        known["modules"].update(modules)
+        known["all_scanned"] = True
+        _write_commands_cache(cache, known)
+        hit = known["modules"].get(module)
+        if hit and hit.get("frontend"):
+            return hit["frontend"], hit.get("filelist")
+        return None, None
     frontend, filelist = scan_commands(log, module)
     if frontend:
         known["modules"][module] = {"frontend": frontend, "filelist": filelist}
-        temp = f"{cache}.{os.getpid()}.tmp"
-        try:
-            with open(temp, "w") as f:
-                json.dump(known, f)
-            os.replace(temp, cache)  # whole or not at all: two saves at once never read half of it
-        except OSError:  # a log in a folder this user cannot write: no cache, the scan still answers
-            try:
-                os.unlink(temp)
-            except OSError:
-                pass
+        _write_commands_cache(cache, known)
     return frontend, filelist
 
 
@@ -218,6 +302,88 @@ def holds_state(obj):
         if len(fields) == 3 and fields[1] not in ("T", "t") and STORAGE.match(fields[2]):
             return True
     return False
+
+
+def module_source_root(files, module):
+    """The module's Sources/<module> folder on disk (or in --tree), from its file list."""
+    marker = f"{os.sep}Sources{os.sep}{module}{os.sep}"
+    for path in files:
+        at = path.find(marker)
+        if at >= 0:
+            return path[:at + len(marker) - 1]
+    return None
+
+
+def merge_new_files(files, edited, module, explicit_module=False):
+    """Include newly added Swift files under `module`'s source folder in `files` so swift-frontend
+    sees new files (and existing files edited to call them) without a rebuild.
+    Returns (updated_files, real_map, missing_paths)."""
+    real = {path: path for path in files}
+    need_realpath = any(path not in real for path in edited)
+    if need_realpath:
+        real = {os.path.realpath(path): path for path in files}
+    src_root = module_source_root(files, module)
+    src_root_real = os.path.realpath(src_root) if src_root and os.path.isdir(src_root) else None
+    updated = list(files)
+    # Also discover sibling new .swift files on disk under Sources/<module> (e.g. a new file added
+    # in an earlier live patch that this edited file references).
+    if src_root_real:
+        existing_real = {os.path.realpath(p) for p in updated}
+        discovered = []
+        for dirpath, dirnames, filenames in os.walk(src_root_real):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for fname in sorted(filenames):
+                if not fname.endswith(".swift"):
+                    continue
+                full = os.path.join(dirpath, fname)
+                if full not in existing_real:
+                    discovered.append(full)
+                    existing_real.add(full)
+        for full in discovered:
+            updated.append(full)
+            real[full] = full
+    missing = []
+    for path in edited:
+        if path in real:
+            continue
+        rpath = os.path.realpath(path)
+        if rpath in real:
+            real[path] = real[rpath]
+            continue
+        if os.path.isfile(rpath) and path.endswith(".swift"):
+            in_mod = src_root_real is not None and rpath.startswith(src_root_real + os.sep)
+            if in_mod or explicit_module:
+                updated.append(rpath)
+                real[rpath] = rpath
+                real[path] = rpath
+                continue
+        missing.append(path)
+    return updated, real, missing
+
+
+INTERPOSABLE_SYM = re.compile(r"(_\$s\S+)$")
+
+
+def patch_interposable_symbols(objects):
+    """External (non-private-external) Swift text symbols defined by `objects`, for `-interposable_list`.
+    Making the patch dylib's own Swift functions interposable lets a *subsequent* patch repoint calls
+    inside this patch (e.g. editing a newly added Swift file on a later save) in one link pass."""
+    if not objects:
+        return []
+    try:
+        run = subprocess.run(["nm", "-m", "-U", *objects], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    except OSError:
+        return []
+    if run.returncode != 0:
+        return []
+    syms = set()
+    for line in run.stdout.splitlines():
+        if "(__TEXT,__text) external " not in line or "private external" in line:
+            continue
+        m = INTERPOSABLE_SYM.search(line)
+        if m:
+            syms.add(m.group(1))
+    return sorted(syms)
 
 
 def compile_all(argv, work, jobs):
@@ -339,10 +505,17 @@ def main():
     parser.add_argument("--all", action="store_true", help="every file of the module, not only FILE")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="compiles at once")
     parser.add_argument("--warm", action="store_true",
-                        help="only read --module's command from the log into LOG.commands.json, so a first save skips it")
+                        help="only read --module's (or with --all-modules, every module's) command from the log into LOG.commands.json")
+    parser.add_argument("--all-modules", action="store_true",
+                        help="with --warm: populate LOG.commands.json for every module in the log in one pass")
     parser.add_argument("files", nargs="*")
     opts = parser.parse_args()
     if opts.warm:
+        if opts.all_modules:
+            found = warm_all_commands(opts.log)
+            if not found:
+                sys.exit(f"patch.py: no frontend compile of any module in {opts.log}")
+            return
         module = opts.module or "CmuxNextApp"
         frontend, _ = module_commands(opts.log, module)
         if not frontend:
@@ -372,6 +545,7 @@ def main():
     objects, argv, frontend = [], None, None
     # Every module's edited files, for the sidecar.
     all_edited = []
+    plans = []
     for module, edited in modules.items():
         looked = time.time()
         frontend, filelist = module_commands(opts.log, module)
@@ -389,33 +563,46 @@ def main():
             edited = [os.path.join(tree, path) for path in edited]
         else:
             edited = [os.path.realpath(path) for path in edited]
-        real = {path: path for path in files}
-        if not opts.tree and (opts.all or any(path not in real for path in edited)):
-            # The list names a file by another path than its real one (a symlinked folder): resolve them
-            # all. Skipped when every edited file is listed as is, the usual case: 1308 realpaths a save.
-            real = {os.path.realpath(path): path for path in files}
         if opts.all:
+            real = {os.path.realpath(path): path for path in files} if not opts.tree else {path: path for path in files}
             edited = list(real)
-        missing = [path for path in edited if path not in real]
+            missing = []
+        else:
+            files, real, missing = merge_new_files(files, edited, module, explicit_module=bool(opts.module))
         if missing:
-            sys.exit(f"patch.py: not in {module}'s build: {', '.join(missing)} (a new file needs a rebuild for now)")
+            sys.exit(f"patch.py: not in {module}'s build: {', '.join(missing)}")
         if "-Onone" not in frontend or "-enable-testing" not in frontend:
             print(f"patch.py: warning: {module} was not built -Onone and testable; a patch may not show", file=sys.stderr)
         lookup_s += time.time() - looked  # the command, the module's file list and its real paths
         module_work = os.path.join(work, module)
         os.makedirs(module_work)
-        argv, module_objects = patch_argv(frontend, files, [real[path] for path in edited], module_work, optimize=opts.optimize)
+        mod_argv, module_objects = patch_argv(frontend, files, [real[path] for path in edited], module_work, optimize=opts.optimize)
         with open(os.path.join(module_work, "command"), "w") as f:
-            f.write(shlex.join(argv) + "\n")
-        if len(modules) == 1 and not opts.all:  # one module: its edited files are the patch's
-            sidecar = sidecar_pool.submit(sidecar_record, list(edited))
-        compile_started = compile_started or time.time()
-        failed = compile_all(argv, module_work, max(1, opts.jobs))
+            f.write(shlex.join(mod_argv) + "\n")
+        argv = mod_argv
+        all_edited += edited
+        plans.append((module, mod_argv, module_work, module_objects))
+    if not opts.all and all_edited:
+        sidecar = sidecar_pool.submit(sidecar_record, list(all_edited))
+    compile_started = time.time()
+    if len(plans) == 1:
+        module, mod_argv, module_work, module_objects = plans[0]
+        failed = compile_all(mod_argv, module_work, max(1, opts.jobs))
         if failed:
             sys.stderr.write(failed[0][-6000:])
             sys.exit(f"patch.py: the compile of {module} failed (command in {module_work}/command)")
         objects += module_objects
-        all_edited += edited
+    else:
+        per_module_jobs = max(1, opts.jobs // len(plans))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(plans)) as mod_pool:
+            futures = [(m, mw, mo, mod_pool.submit(compile_all, ma, mw, per_module_jobs))
+                       for m, ma, mw, mo in plans]
+            for m, mw, mo, fut in futures:
+                failed = fut.result()
+                if failed:
+                    sys.stderr.write(failed[0][-6000:])
+                    sys.exit(f"patch.py: the compile of {m} failed (command in {mw}/command)")
+                objects += mo
     compiled = time.time()
     kept = 0
     if opts.all:
@@ -436,6 +623,13 @@ def main():
     swiftc = os.path.join(os.path.dirname(frontend[0]), "swiftc")
     link = [swiftc if os.path.exists(swiftc) else "swiftc", "-emit-library", *objects, "-o", dylib, "-target", target,
             "-module-name", "CmuxNextLiveCodePatch", "-Xlinker", "-undefined", "-Xlinker", "dynamic_lookup"]
+    interposable = patch_interposable_symbols(objects)
+    if interposable:
+        interposable_file = os.path.join(work, "interposable.txt")
+        with open(interposable_file, "w") as f:
+            f.write("\n".join(interposable) + "\n")
+        link += ["-Xlinker", "-no_fixup_chains", "-Xlinker", "-no_deduplicate",
+                 "-Xlinker", "-interposable_list", "-Xlinker", interposable_file]
     if sdk:
         link += ["-sdk", sdk]
     link_run = subprocess.run(link, capture_output=True, text=True)

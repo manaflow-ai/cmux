@@ -183,17 +183,19 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(result["mode"], "normal")  # a reload replaced it: live mode is not on
         self.assertEqual(live_mode.line(result), "Swift live mode: off, cmux DEV t runs its normal build")
 
-    def test_existing_next_module_files_patch_and_new_or_unsupported_files_wait(self):
+    def test_existing_and_new_next_module_files_patch_and_deleted_or_unsupported_files_wait(self):
         app = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift"
         design = f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+        shared = "Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Cell.swift"
         other = f"{live_mode.SOURCES}/OtherModule/C.swift"
         new = f"{live_mode.SOURCES}/CmuxNextApp/New.swift"
+        deleted = f"{live_mode.SOURCES}/CmuxNextApp/Deleted.swift"
         same = f"{live_mode.SOURCES}/CmuxNextApp/Same.swift"
-        built = {app: (1, "a"), design: (1, "b"), other: (1, "c"), same: (1, "s")}
-        now_sources = {app: (2, "a2"), design: (2, "b2"), other: (2, "c2"), new: (2, "n"), same: (9, "s")}
+        built = {app: (1, "a"), design: (1, "b"), shared: (1, "m"), other: (1, "c"), deleted: (1, "d"), same: (1, "s")}
+        now_sources = {app: (2, "a2"), design: (2, "b2"), shared: (2, "m2"), other: (2, "c2"), new: (2, "n"), same: (9, "s")}
         patchable, waiting = live_mode.changed_sources(built, now_sources)
-        self.assertEqual(patchable, [app, design])  # a touch with the same bytes is no edit
-        self.assertEqual(waiting, [new, other])
+        self.assertEqual(patchable, sorted([app, design, new, shared]))  # a touch with the same bytes is no edit
+        self.assertEqual(waiting, sorted([deleted, other]))
 
     def test_the_socket_is_found_under_the_account_home_when_home_is_another(self):
         account, step = Path(self.dir) / "account", Path(self.dir) / "step"
@@ -687,14 +689,22 @@ class LiveModeTests(unittest.TestCase):
         self.assertIsNone(live_mode.reusable_build(root, tree))
 
     def test_a_change_that_cannot_patch_in_builds_instead(self):
-        tree, _ = self.app_tree()
+        tree, app_file = self.app_tree()
         root = live_mode.cache_root("t")
         self.assertIsNone(live_mode.reusable_build(root, tree))  # no live build yet
         entry = self.live_build(root, self.commit_of(tree), tree)
+        # A new Swift file inside a CmuxNext module patches live, so the build IS reused!
         new = tree / live_mode.SOURCES / "CmuxNextApp/New.swift"
-        new.write_text("new")  # a new file waits for a build, so the build is not reused
-        self.assertIsNone(live_mode.reusable_build(root, tree))
+        new.write_text("enum NewHelper { static func hi() -> Int { 1 } }\n")
+        reused = live_mode.reusable_build(root, tree)
+        self.assertIsNotNone(reused)
+        self.assertIn(f"{live_mode.SOURCES}/CmuxNextApp/New.swift", reused[2])
         new.unlink()
+        # A deleted Swift file still waits for a rebuild, so the build is not reused.
+        saved_text = app_file.read_text()
+        app_file.unlink()
+        self.assertIsNone(live_mode.reusable_build(root, tree))
+        app_file.write_text(saved_text)
         (root / "derived-data.commit").unlink()  # a build that stopped half way: its intermediates are gone
         self.assertIsNone(live_mode.reusable_build(root, tree))
         self.assertTrue(entry.is_dir())
@@ -891,8 +901,8 @@ class LiveModeTests(unittest.TestCase):
             self.assertEqual(live_mode.reload_patch(args), 3)
             result["exit"] = 0
             new = tree / live_mode.SOURCES / "CmuxNextApp/New.swift"
-            new.write_text("new")  # a new file waits for a build
-            self.assertEqual(live_mode.reload_patch(args), 3)
+            new.write_text("new")  # a new Swift file in a CmuxNext module patches live
+            self.assertEqual(live_mode.reload_patch(args), 0)
             new.unlink()
             shared = tree / "Packages/Shared/Kit/Sources/Kit/K.swift"
             shared.write_text("dirty")  # another input of the build changed

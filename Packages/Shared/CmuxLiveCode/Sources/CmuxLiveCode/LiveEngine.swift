@@ -128,7 +128,8 @@ public actor LiveEngine {
             try DevicePatchSignature.check(copy.path, signer: deviceSigner)
             #endif
             let handle = try Interposer.load(copy.path)
-            let patched = try Interposer.apply(handle: handle, dylib: copy.path, current: &current)
+            let priorImages = applied.map(\.patch.image)
+            let patched = try Interposer.apply(handle: handle, dylib: copy.path, current: &current, priorImages: priorImages)
             let sidecar = folder.sidecar(name)
             let record = LivePatchRecord(name: name, commit: sidecar?.commit, files: sidecar?.files,
                                          functions: patched.after.count, appliedAt: Date().timeIntervalSince1970)
@@ -151,7 +152,8 @@ public actor LiveEngine {
         do {
             for _ in 0..<(all ? applied.count : 1) {
                 guard let last = applied.last else { break }
-                count += try Interposer.revert(last.patch, current: &current)
+                let priorImages = applied.dropLast().map(\.patch.image)
+                count += try Interposer.revert(last.patch, current: &current, priorImages: priorImages)
                 applied.removeLast()
             }
             let ms = Int((Date().timeIntervalSince(started) * 1000).rounded())
