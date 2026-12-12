@@ -125,6 +125,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
@@ -165,6 +171,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # A changed copied test runs at the same ci-infra/stable commit as the scripts it tests, never cmux's older
       # copy (tests/test_ci_changed_tests_lay_copied_tests.py; cmux#79738), unless cmux-infra staged the pull
       # request's exact bytes of it: the overlay job leaves that copy out (scripts/ci/staged_tests.py).

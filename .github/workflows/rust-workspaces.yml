@@ -436,6 +436,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -530,6 +536,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .receipt-verifier/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".receipt-verifier/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Verify the local test receipt
         id: verify
         env:
@@ -711,6 +723,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' && contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml, cmux-tui-spec.yml), with the same
       # switches. A head it gives `none` (an idle or green-head base merge, a same patch, or a base merge onto a
       # red head where this workflow's own run was green) plans no workspace: its previous head proved the change.
@@ -952,6 +971,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "matrix.ghostty"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
         if: ${{ matrix.ghostty }}
         run: bash scripts/ci/init-submodule.sh ghostty-next

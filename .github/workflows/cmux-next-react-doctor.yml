@@ -157,6 +157,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # A router failure leaves the output empty, and the gate runs.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -213,6 +219,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # A pull request scans what it changes; a push or a dispatch scans every project (see the top).
       - name: Pick the base
         id: base

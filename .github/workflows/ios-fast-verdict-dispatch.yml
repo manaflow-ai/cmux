@@ -79,11 +79,18 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
       # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
       # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
@@ -112,6 +119,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .ci-pool-mint/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".ci-pool-mint/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -123,6 +137,19 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
           GH_HTTP_DEADLINE_S: "45"
         run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Resolve the PR's merge commit at the given head
         id: resolve
         env:
@@ -218,11 +245,18 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Post the verdict
         env:
           TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}

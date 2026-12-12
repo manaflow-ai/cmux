@@ -39,6 +39,8 @@ on:
         default: false
         type: boolean
     secrets:
+      CI_INFRA_DEPLOY_KEY:
+        required: false
       NIGHTLY_NEXT_R2_ACCESS_KEY_ID:
         required: false
       NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY:
@@ -71,6 +73,20 @@ env:
   NIGHTLY_HEALTH_DIR: ${{ inputs.drill && 'drill/health/' || 'next/health/' }}
 
 jobs:
+  # RFD 0284: this run's ci-stable scripts/ci for the "Lay ci-stable scripts/ci" steps below. Without this job a run of
+  # this workflow that is not called from one with an overlay (a push, a dispatch, a schedule) laid nothing and ran
+  # cmux's own scripts/ci (cmux-tui-spec.yml, run 48816414727). Called from a workflow with one, the caller's upload
+  # wins (one artifact name, 409 on the second). Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-next-health
+      # A pull request reaches this only through pr-router, whose overlay is laid first: a hosted runner keeps this
+      # one off the owned Linux queue every routed job would wait behind.
+      runner: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || '' }}
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # No secrets: it only dispatches this workflow on nightly-next.
   start:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule' && vars.NIGHTLY_NEXT_HEALTH_GATE != 'off'
@@ -85,6 +101,7 @@ jobs:
         run: gh workflow run nightly-next-health.yml -R "$GITHUB_REPOSITORY" --ref nightly-next
 
   judge:
+    needs: ci-infra-overlay
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
       (github.event_name == 'workflow_dispatch' || inputs.drill) && (inputs.drill || vars.NIGHTLY_NEXT_HEALTH_GATE != 'off')
@@ -117,6 +134,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Read the feed
         id: feed
         env:
@@ -223,7 +246,7 @@ jobs:
   # red run: publishing never waits on this gate, and a red every tick (about 1,000 of them by 2026-12-06 for
   # one missing token scope) buried real reds. It refuses nothing and holds no feed token.
   blind:
-    needs: judge
+    needs: [judge, ci-infra-overlay]
     if: needs.judge.outputs.blind == 'true' && !inputs.drill
     permissions:
       issues: write
@@ -249,6 +272,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Keep one issue open and warn
         run: |
           set -euo pipefail

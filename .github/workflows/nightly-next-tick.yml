@@ -100,6 +100,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .tick-tooling/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".tick-tooling/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # A tick refused "API rate limit exceeded for installation" lost its promotion
       # (2026-10-26, run 40325957281, while /rate_limit showed thousands of calls left).
       # scripts/ci/gh_budget_wait.sh puts a gh first on PATH that waits instead: until the

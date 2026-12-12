@@ -256,6 +256,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a
@@ -314,6 +320,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Install Linux and MinGW build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
@@ -379,6 +392,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -424,6 +444,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # The Windows tests Wine can run, on this Linux runner (scripts/ci/cargo-test-wine.sh): a unix-only
       # change to them shows red here after merge instead of only on a dispatched Windows runner. What
       # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels) stays on cmux-tui.yml's
@@ -450,6 +477,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui

@@ -216,6 +216,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - &keep-lay-ci-stable-step
+        name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Check whether a newer push superseded this one
         id: stale
         env:
@@ -464,6 +471,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux' && github.event_name == 'push'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # CI_POOL_FIRST: the superseded check's REST reads go out on a CI pool App first. On a spent github.token the
       # cmux-next dispatch lookup answered HTTP 403 ("could not tell; keeping the run"), so a branch head built on
       # request only, which nobody asked for, built its three targets anyway: 2026-11-24 23Z..11-25 01Z, about 1 in 9
@@ -1178,6 +1192,7 @@ jobs:
       - *repair-sparse-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Wait for the owning tree publisher
         id: wait
         env:
@@ -1783,6 +1798,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Compile the commit on the fleet's warm target
         id: check
         shell: bash
@@ -1836,6 +1852,7 @@ jobs:
           sparse-checkout-cone-mode: true
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Plan the Linux legs to build again
         id: plan
         env:
@@ -1924,6 +1941,7 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       # The watch reads this attempt's jobs once a minute for up to 43 min, so it reads on a CI pool token (its
       # own hourly budget), never github.token, whose budget every workflow in the repository shares
       # (tests/test_ci_no_github_token_polling.py). No pool token over its floor: no watch this run, never a red.
@@ -2230,6 +2248,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # CI_POOL_FIRST: this job's API calls go out on a CI pool App first (each its own installation hour; on
       # 2026-11-23 01:38-02:49Z 31 of this workflow's jobs ended red on "API rate limit" with github.token spent).
       # No pool, a refused mint: the step keeps github.token (scripts/ci/ci_pool_tokens.py).
@@ -2721,6 +2746,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'push'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # A push can be superseded while this job queues. It asks again now that it has a runner (tree-
       # preflight's stale step) and skips the tests if so, unless another run
       # of the key deferred to this one (it waits for this tree). The run then
@@ -3213,7 +3245,9 @@ jobs:
           merge-multiple: true
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Determine RC publish mode and supplement state
         id: rc-publish-mode
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1'
@@ -4619,6 +4653,7 @@ jobs:
       - *repair-sparse-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Prepare the commit prefix from the published tree
         id: adopt
         env:
@@ -4861,6 +4896,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
@@ -4924,6 +4966,7 @@ jobs:
       - *repair-sparse-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       # Two runs skip the check. A deferring run whose owner has not published
       # yet (adopt-commit-manifest state pending): the owner re-runs it once the
       # tree is published, and that attempt adopts and is checked here. And a
@@ -5002,6 +5045,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Unit-test the parity verdict and the stub tools
         run: |
           python3 tests/test_ci_macho_parity.py
@@ -5182,6 +5226,7 @@ jobs:
           PY
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail
@@ -5289,7 +5334,9 @@ jobs:
           path: assets/tree
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree
         run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
@@ -5879,6 +5926,7 @@ jobs:
       - *repair-full-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Write the daemon-tests marker
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -5949,6 +5997,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       # Every push whose tree is published and tested asks, as point-feat-channel moves: also one whose
       # tree another run published and tested (publish-tree-tested is then skipped). Most pushes keep
       # the tree key of the one before, whose set is signed already: those dispatch nothing. The key names the run's concurrency group, so a burst of pushes of one new key signs once.
@@ -6041,6 +6090,7 @@ jobs:
       - *repair-full-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
@@ -6092,6 +6142,7 @@ jobs:
       - *repair-full-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
@@ -6150,6 +6201,7 @@ jobs:
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6250,6 +6302,7 @@ jobs:
           permission-pull-requests: read
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Re-run the runs of commits whose tree is published and manifest missing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6316,6 +6369,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
@@ -6404,6 +6464,7 @@ jobs:
           path: ${{ runner.temp }}/linux-release-artifacts
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6470,6 +6531,7 @@ jobs:
           path: ${{ runner.temp }}/linux-release-artifacts
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
       # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
       # judged as the server against each of them, with the channel's current commit as the base. The job summary
@@ -6662,6 +6724,7 @@ jobs:
       - *repair-full-checkout-step
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6744,6 +6807,7 @@ jobs:
       # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
       # failed `invalid choice: 'try-upload'` (run 48798944253). tree-preflight needs ci-infra-overlay.
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6831,6 +6895,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Dispatch the image roll
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6897,6 +6962,7 @@ jobs:
           permission-actions: write
 
       - *lay-ci-stable-step
+      - *keep-lay-ci-stable-step
       - name: Send gh calls through the budget wrapper
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
 
@@ -6969,6 +7035,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
@@ -7094,6 +7167,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.cmux-bot-token.outputs.token != ''"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Delete this run's build artifacts
         if: steps.cmux-bot-token.outputs.token != ''
         env:

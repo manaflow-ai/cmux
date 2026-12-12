@@ -17,7 +17,13 @@ This guard refuses:
 - an overlay outside the nested checkout where a step runs scripts/ci;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
+- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay;
+- a workflow with any trigger besides workflow_call whose lay step does not need its own ci-infra-overlay job: a push,
+  dispatch or schedule run of it had no artifact, so the lay laid nothing (cmux-tui-spec.yml, run 48816414727: a
+  missing scripts/ci/playwright-install.sh). A workflow_call that declares secrets no longer exempts it;
+- a lay step not followed by "Keep ci-stable script modes (RFD 0284)" with the same condition and path, or an overlay
+  upload with no .ci-stable-exec list before it: artifacts drop file modes, so a script cmux has no copy of was laid
+  0644 and failed with Permission denied (run 48829066328).
 """
 from __future__ import annotations
 
@@ -34,6 +40,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 GUARD = "[deterministic guard]"
 JOB = "ci-infra-overlay"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+KEEP = "Keep ci-stable script modes (RFD 0284)"
 REUSABLE = "ci-infra-overlay.yml"
 TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh unpack|git checkout FETCH_HEAD --|/var/lib/cmux-git/cmux\.git|steps\.checkout\.outcome == 'failure'")
 # The language-boundaries check runs the base's own copy by design, and a change to its workflow is Leo's call
@@ -62,8 +69,7 @@ def only_called(doc: dict) -> bool:
     on = doc.get("on", doc.get(True)) or {}
     if not isinstance(on, dict) or "workflow_call" not in on:
         return False
-    call = on.get("workflow_call") or {}
-    return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
+    return len(on) == 1
 
 
 def cmux_tree(step: dict) -> bool:
@@ -101,11 +107,19 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             continue
         tree, laid = False, False
         checkout_paths, destinations = set(), set()
-        for step in job.get("steps") or []:
+        all_steps = job.get("steps") or []
+        for at, step in enumerate(all_steps):
             if not isinstance(step, dict):
                 continue
             if step.get("name") == LAY:
                 laid = True
+                nxt = all_steps[at + 1] if at + 1 < len(all_steps) else {}
+                lay_path = str((step.get("with") or {}).get("path", ""))
+                if not (isinstance(nxt, dict) and nxt.get("name") == KEEP and nxt.get("if") == step.get("if")
+                        and str((nxt.get("env") or {}).get("LAID", "")) == lay_path
+                        and ".ci-stable-exec" in str(nxt.get("run", ""))):
+                    out.append(f"{name}:{job_name} lays {lay_path!r} with no {KEEP!r} step right after it "
+                               "(same if, env LAID the lay path): the artifact drops file modes")
                 destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
@@ -126,7 +140,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            # A step's name is prose: "Stage ci-stable scripts/ci outside checkout" downloads to RUNNER_TEMP and
+            # reads nothing (cmux-next-compile-preflight.yml).
+            if tree and not laid and any(r in str({k: v for k, v in step.items() if k != "name"}) for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -137,10 +153,24 @@ def fetch_findings(text: str) -> list[str]:
     doc = yaml.safe_load(text)
     steps = str([step for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
                  if isinstance(step, dict) and step.get("id") == "fetch"])
+    uploads = [(job, i) for job in (doc.get("jobs") or {}).values() for i, step in enumerate(job.get("steps") or [])
+               if isinstance(step, dict) and (step.get("with") or {}).get("name") == "ci-infra-overlay-run"]
+    for job, i in uploads:
+        if not any(".ci-stable-exec" in str(x.get("run", "")) for x in (job.get("steps") or [])[:i] if isinstance(x, dict)):
+            return [f"{REUSABLE} uploads ci-infra-overlay-run with no .ci-stable-exec list of its executables before it"]
     if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
             r"github\.(head_ref|event\.pull_request)|inputs\.", steps):
         return []
     return [f"{REUSABLE} fetches a ref other than ci-stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
+
+
+def keep_step(path: str, cond: str | None = None) -> str:
+    """The mode step the guard wants right after a lay step, as cmux-infra artifact_overlay_steps.py writes it."""
+    out = f"      - name: {KEEP}\n"
+    if cond:
+        out += f"        if: {cond}\n"
+    return out + (f"        continue-on-error: true\n        shell: bash\n        env:\n          LAID: \"{path}\"\n"
+                  "        run: d=\"$GITHUB_WORKSPACE/$LAID\"; [ ! -f \"$d/.ci-stable-exec\" ] || true\n")
 
 
 class OverlaySteps(unittest.TestCase):
@@ -168,8 +198,57 @@ jobs:
         self.assertIn("no lay step since", got[1])
         laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}\n", "    needs: ci-infra-overlay\n") \
             .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
-                     "      - run: scripts")
+                     "        with:\n          path: scripts/ci\n" + keep_step("scripts/ci") + "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
+
+    def test_the_guard_sees_a_lay_with_no_producer_in_a_called_workflow_with_its_own_triggers(self) -> None:
+        wf = f"""on:
+  push:
+  workflow_call:
+    secrets:
+      S:
+        required: false
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: "{LAY}"
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+{keep_step("scripts/ci")}      - run: scripts/ci/check.sh
+"""
+        got = findings("w.yml", wf, {"scripts/ci"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("does not need ci-infra-overlay", got[0])
+        fixed = wf.replace("jobs:\n  build:\n", "jobs:\n  ci-infra-overlay:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+                           "  build:\n    needs: ci-infra-overlay\n")
+        self.assertEqual(findings("w.yml", fixed, {"scripts/ci"}), [])
+        only_called = wf.replace("  push:\n", "")
+        self.assertEqual(findings("w.yml", only_called, {"scripts/ci"}), [])
+
+    def test_the_guard_sees_a_lay_with_no_mode_step_and_an_upload_with_no_exec_list(self) -> None:
+        wf = f"""on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: "{LAY}"
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - run: scripts/ci/check.sh
+"""
+        self.assertIn(KEEP, findings("w.yml", wf, {"scripts/ci"})[0])
+        fixed = wf.replace("      - run: scripts", keep_step("scripts/ci", "runner.os == 'Linux'") + "      - run: scripts")
+        self.assertEqual(findings("w.yml", fixed, {"scripts/ci"}), [])
+        dropped = wf.replace("      - run: scripts", keep_step("scripts/ci") + "      - run: scripts")
+        self.assertTrue(findings("w.yml", dropped, {"scripts/ci"}), "a mode step that drops the lay's condition")
+        text = (WORKFLOWS / REUSABLE).read_text()
+        self.assertEqual([f for f in fetch_findings(text) if "ci-stable-exec" in f], [])
+        self.assertTrue([f for f in fetch_findings(text.replace(".ci-stable-exec", ".gone")) if "ci-stable-exec" in f])
 
     def test_the_guard_sees_an_overlay_outside_the_readers_checkout(self) -> None:
         for cwd in ("nested", "${{ startsWith(runner.name, 'pool-') && '.' || 'nested' }}"):
@@ -186,12 +265,41 @@ jobs:
         uses: actions/download-artifact@x
         with:
           path: scripts/ci
-      - working-directory: {cwd}
+{keep_step("scripts/ci")}      - working-directory: {cwd}
         run: python3 scripts/ci/check.py
 """
                 self.assertIn("but lays it at", findings("w.yml", wf, {"scripts/ci"})[0])
-                corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
+                corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci").replace(
+                    'LAID: "scripts/ci"', f'LAID: "{cwd}/scripts/ci"')
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
+
+    def test_a_step_name_is_not_a_read_and_a_second_tree_needs_its_own_lay(self) -> None:
+        """cmux#80357's mint reads .ci-pool-mint/scripts/ci after its own checkout: the lay before it goes there."""
+        wf = f"""on: push
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  build:
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@abc
+      - name: Stage ci-stable scripts/ci outside the checkout
+        uses: actions/download-artifact@x
+        with:
+          path: ${{{{ runner.temp }}}}/ci-infra-overlay
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Mint the CI pool's tokens
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py
+"""
+        got = findings("w.yml", wf, {"scripts/ci"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("Mint the CI pool", got[0])
+        lay = (f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n        with:\n"
+               "          path: .ci-pool-mint/scripts/ci\n" + keep_step(".ci-pool-mint/scripts/ci"))
+        fixed = wf.replace("      - name: Mint", lay + "      - name: Mint")
+        self.assertEqual(findings("w.yml", fixed, {"scripts/ci"}), [])
 
 
 if __name__ == "__main__":

@@ -69,6 +69,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Under the repository GITHUB_TOKEN floor the sweep removes nothing and the next tick looks again
       # (scripts/ci/job_token_floor.py; GET /rate_limit is free).
       - name: Read the GITHUB_TOKEN floor
@@ -108,6 +114,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .cmux-ci/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.job-floor.outputs.held != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".cmux-ci/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Clear stale full-ci
         if: steps.job-floor.outputs.held != 'true'
         env:

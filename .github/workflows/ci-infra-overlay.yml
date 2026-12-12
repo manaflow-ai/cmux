@@ -82,6 +82,14 @@ jobs:
             echo "fetch try $try failed"; sleep $((try * 3))
           done
           echo "::error::ci-infra/stable fetch failed 3 times: jobs run cmux's own scripts/ci (RFD 0284)"
+      # Artifacts drop file modes (actions/upload-artifact), so a script ci-stable adds that cmux has no copy of was laid
+      # 0644 and failed with Permission denied when run by path (run 48829066328, scripts/ci/playwright-install.sh). The
+      # list of executables rides in the artifact; each lay step is followed by "Keep ci-stable script modes (RFD 0284)",
+      # which sets +x on them. Guard: tests/test_ci_infra_overlay_steps.py.
+      - name: List its executables for the lay steps (.ci-stable-exec)
+        if: steps.fetch.outputs.ref != ''
+        continue-on-error: true
+        run: cd "$RUNNER_TEMP/ci-infra/scripts/ci" && find . -type f -perm -u+x ! -name .ci-stable-exec | sed "s|^\./||" | LC_ALL=C sort > .ci-stable-exec && echo "$(wc -l < .ci-stable-exec) executables"
       # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
       # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
       # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips
@@ -188,6 +196,14 @@ jobs:
           else
             soft "cmux-infra $ref fetch failed"
           fi
+      # Artifacts drop file modes (actions/upload-artifact), so a script ci-stable adds that cmux has no copy of was laid
+      # 0644 and failed with Permission denied when run by path (run 48829066328, scripts/ci/playwright-install.sh). The
+      # list of executables rides in the artifact; each lay step is followed by "Keep ci-stable script modes (RFD 0284)",
+      # which sets +x on them. Guard: tests/test_ci_infra_overlay_steps.py.
+      - name: List its executables for the lay steps (.ci-stable-exec)
+        if: steps.fetch.outputs.ref != ''
+        continue-on-error: true
+        run: cd "$RUNNER_TEMP/ci-infra/cmux/scripts/ci" && find . -type f -perm -u+x ! -name .ci-stable-exec | sed "s|^\./||" | LC_ALL=C sort > .ci-stable-exec && echo "$(wc -l < .ci-stable-exec) executables"
       # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
       # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
       # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips

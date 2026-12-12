@@ -234,6 +234,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .fast-checks-checkout/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".fast-checks-checkout/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Restore pinned Bun from the CI cache bucket
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
         shell: bash
@@ -281,6 +288,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .build/node-pin/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".build/node-pin/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
@@ -463,6 +477,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .fast-checks-tools/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "contains(inputs.command, 'swift')"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".fast-checks-tools/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Prefetch SwiftPM binary artifacts
         if: contains(inputs.command, 'swift')
         env:
@@ -498,6 +519,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .fast-checks-venv-tool/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".fast-checks-venv-tool/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Provide Python test dependencies
         if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
         timeout-minutes: 3
