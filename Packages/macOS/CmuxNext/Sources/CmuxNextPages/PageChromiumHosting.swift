@@ -95,6 +95,9 @@ public protocol PageChromiumPage: AnyObject {
     /// Answers a request for a dynamic path at once, in the turn it arrives, when it can
     /// (``PageReadyResourceSource``); nil from it, or no answerer, asks ``resources``.
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? { get set }
+    /// Hands a request for a dynamic path to a read off the main actor, in the turn it arrives,
+    /// when it can (``PageDetachedResourceSource``); nil from it, or no answerer, asks ``resources``.
+    var detachedResources: (@MainActor (URL, String?) -> (@Sendable () async -> PageChromiumResponse)?)? { get set }
     /// Rects in ``contentView``'s coordinates where native UI of the host window shows over the
     /// page. A Chromium page is a child window above the whole host window, so the page window
     /// leaves these rects uncovered: the native view under them shows there and takes the mouse
@@ -234,6 +237,12 @@ extension PageChromiumPage {
 public extension PageChromiumPage {
     /// A page that answers nothing at once (a fake in tests) sends every request to ``resources``.
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
+        get { nil }
+        set {}
+    }
+
+    /// A page that reads nothing off the main actor (a fake in tests) sends every request to ``resources``.
+    var detachedResources: (@MainActor (URL, String?) -> (@Sendable () async -> PageChromiumResponse)?)? {
         get { nil }
         set {}
     }

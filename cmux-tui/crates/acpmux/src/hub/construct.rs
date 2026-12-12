@@ -246,6 +246,7 @@ impl Hub {
             importing: StdMutex::new(std::collections::HashSet::new()),
             pending_forks: Default::default(),
             retention_running: Arc::new(AtomicBool::new(false)),
+            store_pressure_memo: StdMutex::new(Default::default()),
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),

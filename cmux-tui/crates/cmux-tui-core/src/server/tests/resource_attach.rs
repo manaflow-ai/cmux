@@ -161,10 +161,12 @@ fn resource_clients_use_opaque_ids_and_preserve_exact_nullable_metadata() {
 /// The operations that need the connection (its streams, its principal, its client record), named
 /// so that a spec change names what it adds or removes. Every `cloud.*` operation also needs it: it
 /// runs with the connection's own Cloud session (#37350).
-const CONNECTION_OPERATIONS: [&str; 59] = [
+const CONNECTION_OPERATIONS: [&str; 61] = [
     "browser.attach",
     "browser.viewer.release",
     "browser.viewer.resize",
+    "chief.automation.list",
+    "chief.automation.update",
     "chief.continue",
     "chief.engine.get",
     "chief.engine.set",

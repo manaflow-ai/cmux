@@ -5,9 +5,9 @@
     "snapshot": "freestyle/ubuntu-sm",
     "fingerprint": {
       "kernelRelease": "6.1.102",
-      "dpkgListSha256": "f98ea9790ee9bd30799c9f75c3af119266f55b010efe289f5636b34b812b3e6a",
+      "dpkgListSha256": "28166e94726e0579a2ae9d17384a3949dd973b40b15d2bc3025221f754aae70b",
       "dpkgPackageCount": 419,
-      "recordedAt": "2026-12-08T18:05:00Z"
+      "recordedAt": "2026-12-12T20:57:35Z"
     },
     "runtimes": {
       "node": "v26.15.0",
