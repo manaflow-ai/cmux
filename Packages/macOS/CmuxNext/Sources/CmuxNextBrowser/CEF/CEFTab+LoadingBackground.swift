@@ -87,12 +87,14 @@ extension CEFTab {
             self.documentDidSettle()
         }
         Task { [weak self] in
-            let value = try? await self?.evaluate(Self.pageBackdropScript, world: .page, gesture: .cmux)
+            let value = try? await self?.evaluate(Self.pageAppearanceScript, world: .page, gesture: .cmux)
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
             self.settleTimer.cancel()
             if let value {
-                let argb = Self.backdropARGB(from: value)
-                let canvasDark = PageBackground.canvasDark(from: value) ?? false
+                let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.chromiumDarkCanvasARGB)
+                let argb = parsed.backdrop
+                let canvasDark = parsed.canvasDark ?? false
+                self.applySampledPageChrome(parsed.chrome, hasViewport: parsed.hasViewport)
                 if (argb != nil && argb != self.pageBackdropARGB) || canvasDark != self.pageCanvasDark {
                     if let argb { self.pageBackdropARGB = argb }
                     self.pageCanvasDark = canvasDark
@@ -117,6 +119,7 @@ extension CEFTab {
     func documentDidFinishLoad() {
         if documentSettled { samplePageBackdrop() }
         documentDidPaint()
+        PageChromeSamplingState.schedule(for: self)
     }
 
     /// The committed document painted content (`documentDidPaint`), or its
@@ -129,8 +132,8 @@ extension CEFTab {
     }
 
     /// A real page committed, or a page opened this tab (a popup,
-    /// target=_blank). Page-created tabs begin on the pane ground while their
-    /// already-running document is sampled, then use that document's base.
+    /// target=_blank): Chromium's white default from now on, kept across tab
+    /// moves and popups (fork API 12).
     ///
     /// - Parameter settled: the tab already holds a painted document, so no
     ///   event of ours will settle it. A tab adopted after Chromium created
@@ -142,6 +145,7 @@ extension CEFTab {
         if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
+        if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
     }
 
     /// A browser Chromium created for a page-opened tab may already have a document, while its
