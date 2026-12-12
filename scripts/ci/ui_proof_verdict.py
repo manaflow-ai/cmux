@@ -1237,8 +1237,12 @@ def stale_pending(prs: list[dict], now: dt.datetime, hours: float = STALE_HOURS)
     for pr in prs:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
-        # Only a pending that waits on a look ("Visual change, ..."); "say Visible-UI: complete" waits on the author.
-        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or not str(ctx.get("description") or "").startswith(LOOK_WAIT):
+        # Only a pending that waits on a look: "Visual change, ...", or a look that could not run while one more look
+        # runs (look_failed(again=True)); "say Visible-UI: complete" waits on the author. cmux#77485 (2026-12-12): the
+        # second look sat queued with no display worker free, and its "UI look could not run" pending had no bound.
+        desc = str(ctx.get("description") or "")
+        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or \
+                not (desc.startswith(LOOK_WAIT) or desc.startswith(LOOK_FAILED)):
             continue
         at = dt.datetime.fromisoformat(ctx["createdAt"].replace("Z", "+00:00"))
         if now - at > dt.timedelta(hours=hours):
