@@ -136,4 +136,37 @@ public struct ListAnchorLedger: Sendable {
     public static func keptItsPlace(oldGap: Int, newGap: Int) -> Bool {
         oldGap.signum() == newGap.signum() && abs(newGap - oldGap) <= max(2, abs(oldGap))
     }
+
+    /// An anchored row still in the list after an update: its position in the anchor (`at`) and its
+    /// index in the list before (`oldIndex`) and after (`newIndex`).
+    public struct Survivor: Sendable, Equatable {
+        public var at: Int
+        public var oldIndex: Int
+        public var newIndex: Int
+        public init(at: Int, oldIndex: Int, newIndex: Int) {
+            self.at = at
+            self.oldIndex = oldIndex
+            self.newIndex = newIndex
+        }
+    }
+
+    /// The survivor a restore keeps, as its position in `survivors` (screen order), in `candidates`'
+    /// order: first one a surviving neighbour proves kept its place (`proven`, ``keptItsPlace(oldGap:newGap:)``).
+    /// When none is proven (a window recenter left the row being read as the anchor's lone survivor,
+    /// or every neighbour moved), the first candidate still in the list is kept all the same: an update
+    /// that holds an anchor restores it on every path. Returning nothing there left UIKit's offset move
+    /// and the rows that sized on the reader (stress run 48994002945, STRESS-up-fast-huge:
+    /// `@a0,U+594.0,m_+22.0`, no `r`, 742 pt). nil only when no anchored row is left.
+    public static func restorePick(survivors: [Survivor], candidates: [Int]) -> (index: Int, proven: Bool)? {
+        guard !survivors.isEmpty else { return nil }
+        func proven(_ i: Int) -> Bool {
+            guard survivors.count > 1 else { return false }
+            let j = i + 1 < survivors.count ? i + 1 : i - 1
+            return keptItsPlace(oldGap: survivors[j].oldIndex - survivors[i].oldIndex,
+                                newGap: survivors[j].newIndex - survivors[i].newIndex)
+        }
+        let ordered = candidates.compactMap { at in survivors.firstIndex { $0.at == at } }
+        if let i = ordered.first(where: proven) { return (i, true) }
+        return ordered.first.map { ($0, false) } ?? (0, false)
+    }
 }

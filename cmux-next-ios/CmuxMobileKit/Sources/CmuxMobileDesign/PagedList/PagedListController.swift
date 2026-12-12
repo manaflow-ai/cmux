@@ -1220,22 +1220,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let survivors = anchor.rows.indices.compactMap { at in
             dataSource.indexPath(for: anchor.rows[at].id).map { (at: at, row: anchor.rows[at], item: flat($0, starts)) }
         }
-        guard !survivors.isEmpty else { return nil }
-        func stable(_ i: Int) -> Bool {
-            // A multi-row anchor needs a surviving neighbour to prove that its row stayed in
-            // place. A window recenter or section replacement can leave one anchored row while
-            // moving it thousands of points. Restoring that lone survivor carries the old reader
-            // position into the new window and is the source of the large landing shifts.
-            guard survivors.count > 1 else { return anchor.rows.count == 1 }
-            let j = i + 1 < survivors.count ? i + 1 : i - 1
-            return PagedListAnchorPick.keptItsPlace(oldGap: survivors[j].row.index - survivors[i].row.index,
-                                                   newGap: survivors[j].item - survivors[i].item)
-        }
+        // An update that holds an anchor restores it on every path (``PagedListAnchorPick/restorePick(survivors:candidates:)``):
+        // a row a surviving neighbour proves kept its place first; with none proven (a window recenter
+        // that left the row being read alone, stress run 48994002945: 742 pt with no restore), the first
+        // candidate still in the list, noted `~`. Skipping it left the reader to UIKit's offset move.
         let order = anchor.candidates
-        guard let pick = order.lazy.compactMap({ at in survivors.firstIndex { $0.at == at } }).first(where: stable).map({ survivors[$0].row }),
-              let now = windowY(of: pick.id, bottom: anchor.fromBottom) else { return nil }
+        guard let picked = PagedListAnchorPick.restorePick(
+                  survivors: survivors.map { .init(at: $0.at, oldIndex: $0.row.index, newIndex: $0.item) }, candidates: order) else { return nil }
+        let pick = survivors[picked.index].row
+        guard let now = windowY(of: pick.id, bottom: anchor.fromBottom) else { return nil }
         let delta = now - (pick.windowY + shift)
-        note(order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'", delta)
+        note((order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'") + (picked.proven || anchor.rows.count == 1 ? "" : "~"), delta)
         guard abs(delta) > 0.25 else { return pick }
         if deliberate { moveOffset(to: collectionView.contentOffset.y + delta) } else { correctOffset(by: delta) }
         return pick
