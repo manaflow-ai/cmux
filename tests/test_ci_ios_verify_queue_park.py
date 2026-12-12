@@ -208,6 +208,43 @@ class RequeueDecideTest(unittest.TestCase):
         calls = self._main_calls("", False)
         self.assertTrue([c for c in calls if c[:2] == ("gh", "workflow")])
 
+    def test_accepted_dispatch_consumes_every_park_for_that_pr_head(self) -> None:
+        ready = self.marked(3, 3, 1.5)
+        waiting = self.marked(3, 4, 0.1)
+        other = {**waiting, "key": waiting["key"].replace("65000", "65001", 1)}
+        remaining = [waiting, ready, other]
+        dispatched = []
+
+        def gh(*cmd, **kw):
+            if cmd[:2] == ("gh", "workflow"):
+                dispatched.append(cmd)
+            if "DELETE" in cmd:
+                key = cmd[-1].split("?key=", 1)[1]
+                remaining[:] = [entry for entry in remaining if entry["key"] != key]
+            return done()
+
+        with mock.patch.object(rq, "run", gh), \
+                mock.patch.object(rq, "parked", lambda repo: list(remaining)), \
+                mock.patch.object(rq, "decide", lambda entry, *_: ("dispatch" if entry == ready else "wait", "x")):
+            rq.main(["--repo", "o/r"])
+        self.assertEqual(len(dispatched), 1)
+        self.assertEqual(remaining, [other])
+
+    def test_refused_dispatch_preserves_every_park(self) -> None:
+        first = self.marked(3, 3, 1.5)
+        second = self.marked(4, 3, 1.5)
+        calls = []
+
+        def gh(*cmd, **kw):
+            calls.append(cmd)
+            return done(1) if cmd[:2] == ("gh", "workflow") else done()
+
+        with mock.patch.object(rq, "run", gh), mock.patch.object(rq, "parked", lambda repo: [first, second]), \
+                mock.patch.object(rq, "decide", return_value=("dispatch", "x")):
+            rq.main(["--repo", "o/r"])
+        self.assertTrue(any(cmd[:2] == ("gh", "workflow") for cmd in calls))
+        self.assertFalse(any("DELETE" in cmd for cmd in calls))
+
     def test_pr_not_read_waits(self) -> None:
         bad = lambda *cmd, **kw: done(1)  # noqa: E731
         self.assertEqual(rq.decide(self.entry(), "o/r", self.now, bad, self.ci("done"))[0], "wait")
