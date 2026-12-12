@@ -2419,7 +2419,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 params["joinChunks"] = .bool(true)
             } else {
                 params["afterSeq"] = .number(Double(read.after))
-                if read.allowGap, !read.fromKept {
+                if read.allowGap {
                     // Tail-first: with both cursors acpmux reads the newest `limit` records
                     // between them (`_acpmux/attach`, cmux-tui acpmux server/requests.rs),
                     // capped as an open is, so a reattach after hours away reads what an
