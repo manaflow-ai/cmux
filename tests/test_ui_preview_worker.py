@@ -1931,6 +1931,15 @@ class StringsTests(unittest.TestCase):
                 if argv[0] == "git":
                     return real(argv, *a, **k)
                 calls.append(argv[1])
+                if argv[1] in ("install", w.STRINGS_GENERATOR):
+                    for path in w.GALLERY_GENERATED_ARTIFACTS:
+                        output = tree / path
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_text("generated\n")
+                if argv[1] in ("install", w.GITHUB_REFS_GENERATOR):
+                    output = tree / w.GITHUB_REFS_ARTIFACT
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_text("generated\n")
                 return ""
 
             w.run = fake_run

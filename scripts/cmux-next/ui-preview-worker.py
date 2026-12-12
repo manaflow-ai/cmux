@@ -373,6 +373,7 @@ GALLERY_UP_SECONDS = 180
 # The gallery's ranker of touched entries; a tree without it (a branch off main) has no gallery to shoot.
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
+GITHUB_REFS_GENERATOR = "scripts/gen-github-refs-wasm.mjs"
 # These outputs are imported while the gallery ranks touched entries and derives the pane's stylesheet graph. They are
 # ignored build products, so a resident sparse tree can have the same source digest while one has been removed.
 GALLERY_GENERATED_ARTIFACTS = (
@@ -381,6 +382,7 @@ GALLERY_GENERATED_ARTIFACTS = (
     "webviews/src/ui/designTokens.generated.ts",
     "webviews/src/ui/featureTips/tips.generated.json",
 )
+GITHUB_REFS_ARTIFACT = "webviews/src/githubRefs.wasm.ts"
 SEND_SECONDS = 60
 # The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
 # long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
@@ -811,6 +813,9 @@ class Gallery:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
+        if not (self.tree / GITHUB_REFS_ARTIFACT).exists():
+            run([self.worker.bun(), GITHUB_REFS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
+                timeout=INSTALL_SECONDS, what="gen-github-refs-wasm")
         return ran
 
     def strings_digest(self) -> str:
