@@ -27,10 +27,16 @@ public nonisolated struct OtherAppContainers {
         readsContainers || !contains(url)
     }
 
-    /// A side instance's bundle id: `<original>.side-<name>-<6 hex of its root>` (side-instance.sh `make`).
+    /// A side instance's bundle id: `<original>.side-<name>-<6 hex of its root>[-f<6 hex>]` (side-instance.sh `make`,
+    /// with `-f<6 hex>` for `--fresh`).
     public static func isSideInstance(bundleID: String?) -> Bool {
         guard let bundleID else { return false }
-        return bundleID.split(separator: ".").dropFirst().contains { part in
+        return bundleID.split(separator: ".").dropFirst().contains { rawPart in
+            var part = rawPart
+            let fresh = part.suffix(8)
+            if fresh.hasPrefix("-f"), fresh.dropFirst(2).allSatisfy({ $0.isHexDigit && !$0.isUppercase }) {
+                part = part.dropLast(8)
+            }
             let hash = part.suffix(7)
             return part.hasPrefix("side-") && part.count > "side-".count + hash.count && hash.first == "-"
                 && hash.dropFirst().allSatisfy { $0.isHexDigit && !$0.isUppercase }
