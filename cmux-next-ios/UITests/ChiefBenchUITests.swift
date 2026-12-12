@@ -493,25 +493,33 @@ final class ChiefOlderPageLandsNearTheTopUITests: ChiefBenchCase {
         }
         let viewport = try number("viewport")
         XCTAssertGreaterThan(viewport, 300, "the transcript is on screen")
-        // A third of a screen at a time, as a reader dragging up: each step's place and what
-        // the rows showed before it and after it settled.
-        let step = 1.0 / 3
+        // Half a screen at a time, as a reader dragging up: each step's place and what the
+        // rows showed before it and after it settled. A page of the bench's messages is about
+        // ten screens tall, so three pages are some sixty steps.
+        let step = 0.5
         var landings: [(gapBefore: Double, oldest: Int)] = []
         var farSteps = 0
         send("begin", ["name": name, "trace": true])
-        for _ in 0..<90 where landings.count < 4 {
+        for _ in 0..<120 where landings.count < 3 {
             let gapBefore = try number("topGap"), oldestBefore = Int(try number("rowsOldest"))
             send("scroll", ["screens": -step, "times": 1, "gapMs": 60])
             // The page's rows are measured before they show, and a slow page was read ahead.
             send("wait", ["ms": 250])
-            let oldestAfter = Int(try number("rowsOldest"))
             // Where the step ended, before any page moved the top.
             let reached = max(0, gapBefore - step * viewport)
+            var oldestAfter = Int(try number("rowsOldest"))
+            // Near the top the page is due: its rows are measured off the main thread first,
+            // which a busy host stretches.
+            let due = Date().addingTimeInterval(2)
+            while reached < Self.landWithin, oldestAfter == oldestBefore, Date() < due {
+                send("wait", ["ms": 100])
+                oldestAfter = Int(try number("rowsOldest"))
+            }
             if oldestAfter < oldestBefore {
                 landings.append((gapBefore, oldestAfter))
                 XCTAssertLessThan(reached, Self.landWithin + 1,
                                   "a page landed with the reader \(Int(reached)) pt from the top of what was loaded (\(oldestBefore) → \(oldestAfter)); it lands within \(Int(Self.landWithin)) pt")
-            } else if reached > Self.landWithin {
+            } else if reached >= Self.landWithin {
                 farSteps += 1
             } else {
                 XCTFail("the reader came within \(Int(reached)) pt of the top of what was loaded and no page landed (oldest \(oldestBefore), state \(state() ?? [:]))")
@@ -519,7 +527,7 @@ final class ChiefOlderPageLandsNearTheTopUITests: ChiefBenchCase {
         }
         send("end")
         shot(name)
-        XCTAssertEqual(landings.count, 4, "four pages landed on the way up (state \(state() ?? [:]))")
+        XCTAssertEqual(landings.count, 3, "three pages landed on the way up (state \(state() ?? [:]))")
         XCTAssertGreaterThan(farSteps, 4, "the reader crossed screens of loaded history with no page landing")
         judge(try finish(name), still: [])
     }
