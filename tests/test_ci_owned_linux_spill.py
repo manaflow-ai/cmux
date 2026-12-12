@@ -67,6 +67,22 @@ STAYS_OWNED = {
 }
 
 
+# A job that holds a long-lived secret, or any job of a pull_request_target workflow (it runs with the base repository's
+# secrets), keeps its owned label on every attempt: cmux#79871 took the vendor rung and overflow read off 37 such jobs
+# (tests/test_secret_jobs_owned_only_overflow.py, same detector), and the CI coordinator ruled 2026-12-12 that
+# "secret-holding and pull_request_target jobs never spill". Every other job still must spill, by rung or switch.
+SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z0-9_]+|\bsecrets:\s*inherit\b")
+
+
+def holds_secret(job: dict, events: set) -> bool:
+    return "pull_request_target" in events or bool(SECRET.search(yaml.safe_dump(job)))
+
+
+def events_of(document: dict) -> set:
+    on = document.get("on", document.get(True)) or {}
+    return set(on) if isinstance(on, (dict, list)) else {on}
+
+
 def routed_elsewhere(workflow: str, job_id: str, runs_on: str, label: str) -> bool:
     """LABEL in RUNS_ON is left another way than a rung: the overflow switch read first (cmux-linux only), or a job
     that stays owned (STAYS_OWNED)."""
@@ -84,44 +100,25 @@ def protected_environment(job: dict) -> bool:
     return bool(str(name or "").strip()) and "${{" not in str(name)
 
 
-def frozen(path, job_id: str) -> bool:
-    """The job's runs-on line says `# frozen-label`: a credentialed job, kept on its owned label on every attempt.
-
-    tests/test_ci_overflow_holds_no_secret.py refuses a Namespace label on such a line (cmux#80591, 2026-12-11: secrets
-    stay off overflow), so the cmux-linux rung (cmux-infra#4866) skips it, as it skips a release job.
-    """
-    lines = path.read_text().splitlines()
-    head = next((i for i, line in enumerate(lines) if re.match(rf"^  {re.escape(job_id)}:\s*(?:#.*)?$", line)), None)
-    if head is None:
-        return False
-    for line in lines[head + 1:]:
-        if re.match(r"^  \S", line):
-            return False
-        if re.match(r"^    runs-on:", line):
-            return "# frozen-label" in line
-    return False
-
-
 def pull_request_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         document = yaml.safe_load(path.read_text())
         if not isinstance(document, dict):
             continue
-        on = document.get("on", document.get(True)) or {}
-        events = set(on) if isinstance(on, (dict, list)) else {on}
+        events = events_of(document)
         if not events & RESCUED_EVENTS:
             continue
         for job_id, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict) and isinstance(job.get("runs-on"), str):
-                if not frozen(path, job_id):
-                    yield path.name, job_id, job
+                yield path.name, job_id, job, events
 
 
 class OwnedLinuxSpill(unittest.TestCase):
     def test_every_one_job_owned_linux_label_spills_on_a_re_run(self) -> None:
-        offenders = [f"{name} {job_id}: {left}" for name, job_id, job in pull_request_jobs()
+        offenders = [f"{name} {job_id}: {left}" for name, job_id, job, events in pull_request_jobs()
                      if (left := [label for label in spill.unguarded(job["runs-on"])
-                                  if not routed_elsewhere(name, job_id, job["runs-on"], label)]) and not release(job)]
+                                  if not routed_elsewhere(name, job_id, job["runs-on"], label)])
+                     and not release(job) and not holds_secret(job, events)]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL)")
 
     def test_secret_label_spills_on_a_re_run_on_every_event(self) -> None:
@@ -137,12 +134,12 @@ class OwnedLinuxSpill(unittest.TestCase):
             for job_id, job in (document.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
                 if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
-                        and not protected_environment(job)):
+                        and not protected_environment(job) and not holds_secret(job, events_of(document))):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
 
     def test_release_jobs_keep_their_key_label(self) -> None:
-        spilled = [f"{name} {job_id}" for name, job_id, job in pull_request_jobs()
+        spilled = [f"{name} {job_id}" for name, job_id, job, _ in pull_request_jobs()
                    if release(job) and spill.NAMESPACE_LABEL.search(job["runs-on"])]
         self.assertEqual(spilled, [])
 
