@@ -57,6 +57,10 @@ pub unsafe fn process_main() -> Result<()> {
         // SAFETY: as above, before any thread exists.
         unsafe { std::env::remove_var(key) };
     }
+    // A user process handed root's HOME (a root launcher's `sudo -u` without -H) takes its own
+    // account's home, so it and everything it starts read the user's files (account_home.rs).
+    // SAFETY: as above, before any thread exists.
+    unsafe { crate::daemon::pin_account_home() };
     // gh runs through the gh-quota shim in everything this process starts (`gh_shim_path.rs`).
     #[cfg(unix)]
     // SAFETY: as above, before any thread exists.
