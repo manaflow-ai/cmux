@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 import CmuxNextCompat
+internal import CmuxNextHomeModel
 public import CmuxNextWakeups
 public import Foundation
 
@@ -70,9 +71,8 @@ public actor ChiefHomeDirectory {
     /// that root's `isolated/`.
     /// Rust `chief_home.directory_home_parents`; when the rules cannot run, no parents (no tab routes to another home).
     public nonisolated static func homeParents(of home: ChiefHome, root: URL = ChiefHome.chiefRoot()) -> [URL] {
-        struct Request: Encodable { let homeRoot: String; let chiefRoot: String }
-        struct Reply: Decodable { let parents: [String] }
-        let reply: Reply? = try? ChiefHomeRules().call("directory_home_parents", Request(homeRoot: home.root.path, chiefRoot: root.path))
+        let request = HomeRules.DirectoryParentsRequest(homeRoot: home.root.path, chiefRoot: root.path)
+        let reply: HomeRules.DirectoryParentsReply? = try? ChiefHomeRules().call("directory_home_parents", request)
         return (reply?.parents ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
@@ -88,9 +88,8 @@ public actor ChiefHomeDirectory {
     public nonisolated static func admission(of home: ChiefHome, devBuild: Bool) -> @Sendable (URL) -> Bool {
         let own = home.root.path
         return { root in
-            struct Request: Encodable { let homeRoot: String; let devBuild: Bool; let root: String }
-            struct Reply: Decodable { let admits: Bool }
-            let reply: Reply? = try? ChiefHomeRules().call("directory_admits", Request(homeRoot: own, devBuild: devBuild, root: root.path))
+            let request = HomeRules.DirectoryParentsRequest(homeRoot: own, devBuild: devBuild, root: root.path)
+            let reply: HomeRules.DirectoryAdmitsReply? = try? ChiefHomeRules().call("directory_admits", request)
             return reply?.admits ?? (root.standardizedFileURL.path == URL(fileURLWithPath: own).standardizedFileURL.path)
         }
     }
@@ -153,21 +152,13 @@ public actor ChiefHomeDirectory {
     /// The locks and the mark are read here, the decision is Rust `chief_home.directory_owned`; when the rules cannot run,
     /// the home counts as owned, so the tab only attaches and never starts a daemon another build may own.
     nonisolated static func owned(home: ChiefHome, owner: ChiefHome) -> Bool {
-        struct Request: Encodable {
-            let homeRoot: String
-            let ownerRoot: String
-            let homeHostRuns: Bool
-            let ownerHostRuns: Bool
-            let ownerMarkedHome: String?
-        }
-        struct Reply: Decodable { let owned: Bool }
         let homeHostRuns = home.hostRuns
         let separate = owner.root != home.root
         let ownerHostRuns = separate && owner.hostRuns
         let marked = ownerHostRuns ? ChiefAppAcpmuxMove.readMark(owner).home : nil
-        let request = Request(homeRoot: home.root.path, ownerRoot: owner.root.path, homeHostRuns: homeHostRuns,
-                              ownerHostRuns: ownerHostRuns, ownerMarkedHome: marked)
-        return ((try? ChiefHomeRules().call("directory_owned", request)) as Reply?)?.owned ?? true
+        let request = HomeRules.DirectoryOwnedInputs(homeRoot: home.root.path, ownerRoot: owner.root.path, homeHostRuns: homeHostRuns,
+                                                     ownerHostRuns: ownerHostRuns, ownerMarkedHome: marked)
+        return ((try? ChiefHomeRules().call("directory_owned", request)) as HomeRules.DirectoryOwnedReply?)?.owned ?? true
     }
 
     /// Every directory under `parents` by its `chief:<home id>`, each with the named Chiefs' homes
@@ -175,19 +166,16 @@ public actor ChiefHomeDirectory {
     /// The listing is read here, the homes by tab host are Rust `chief_home.directory_homes`; when the rules
     /// cannot run, none (a tab then stays on this Mac's acpmux).
     nonisolated static func homes(in parents: [URL]) -> [String: Found] {
-        struct Listing: Encodable { let parent: String; let directories: [String]; let brains: [String: [String]] }
-        struct Request: Encodable { let listings: [Listing] }
-        struct Home: Decodable { let root: String; let acpmuxOwner: String }
-        struct Reply: Decodable { let homes: [String: Home] }
         let listings = parents.map { parent in
             let names = directories(in: parent)
             // `ChiefHome.brainHome`'s folder: one directory per named Chief.
             let brains = Dictionary(uniqueKeysWithValues: names.map {
                 ($0, directories(in: parent.appendingPathComponent($0, isDirectory: true).appendingPathComponent("c", isDirectory: true)))
             })
-            return Listing(parent: parent.path, directories: names, brains: brains)
+            return HomeRules.DirectoryListing(parent: parent.path, directories: names, brains: brains)
         }
-        guard let reply: Reply = try? ChiefHomeRules().call("directory_homes", Request(listings: listings)) else { return [:] }
+        let request = HomeRules.DirectoryListingsRequest(listings: listings)
+        guard let reply: HomeRules.DirectoryHomesReply = try? ChiefHomeRules().call("directory_homes", request) else { return [:] }
         return reply.homes.mapValues {
             Found(root: URL(fileURLWithPath: $0.root, isDirectory: true), acpmuxOwner: URL(fileURLWithPath: $0.acpmuxOwner, isDirectory: true))
         }
