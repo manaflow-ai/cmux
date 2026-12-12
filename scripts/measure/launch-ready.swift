@@ -158,6 +158,10 @@ var environment: [String: String] = [
 if typesFirstKey { environment["CMUX_NEXT_LAUNCH_TYPE_PROBE"] = "1" }
 // `plain`: an app that is not cmux gets only the home, the temp folder and the shell basics.
 if plainApp { environment = environment.filter { !$0.key.hasPrefix("CMUX_") } }
+if plainApp, modes.contains("hello-floor") {
+    environment["HELLO_FLOOR_OUT"] = tmp.appendingPathComponent("hello-floor-\(label).json").path
+    if modes.contains("early-window") { environment["HELLO_FLOOR_EARLY_WINDOW"] = "1" }
+}
 if let user = ProcessInfo.processInfo.environment["USER"] { environment["USER"] = user; environment["LOGNAME"] = user }
 // A side with its own settings (launch-ready.sh engines=): the app reads HOME_ROOT/cmux-next.json, not the account's.
 let sideConfig = homeRoot.appendingPathComponent("cmux-next.json").path

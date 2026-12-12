@@ -62,7 +62,7 @@ struct AgentPaneChromiumMoveTests {
         var launchImageView: NSView?
         var launchImageInvokesResizeCallback = true
         var onLaunchImageCleared: (() -> Void)?
-        func showLaunchImage(_ image: NSImage, limit _: Duration) {
+        func showLaunchImage(_ image: NSImage, at _: CGRect?, limit _: Duration) {
             let cover = NSImageView(frame: bounds)
             cover.image = image
             addSubview(cover)

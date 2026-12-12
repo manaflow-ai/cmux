@@ -58,6 +58,38 @@ fn short_viewport_pins_footer_and_keeps_selected_action_visible() {
 }
 
 #[test]
+fn body_items_are_the_items_body_y_can_place() {
+    let mut footer_offset = 0;
+    for (first_row, len, stride, height) in
+        [(0, 40, 3, 2), (5, 40, 3, 2), (0, 7, 1, 1), (30, 4, 2, 2), (0, 0, 3, 2)]
+    {
+        for offset in 0..60 {
+            let mut body_offset = offset;
+            let viewport = viewport(
+                Rect { x: 0, y: 0, width: 20, height: 9 },
+                first_row + len * stride,
+                0,
+                &mut body_offset,
+                &mut footer_offset,
+                None,
+                None,
+            );
+            let placed = (0..len)
+                .filter(|index| {
+                    viewport.body_y(RowSpan::new(first_row + index * stride, height)).is_some()
+                })
+                .collect::<Vec<_>>();
+            let range = viewport.body_items(first_row, len, stride);
+            assert!(
+                placed.iter().all(|index| range.contains(index)),
+                "offset {offset}: {placed:?} outside {range:?}"
+            );
+            assert!(range.len() <= 9 / stride + 1, "offset {offset}: {range:?}");
+        }
+    }
+}
+
+#[test]
 fn resizing_clamps_scroll_without_forgetting_a_visible_selection() {
     let mut body_offset = 12;
     let mut footer_offset = 0;

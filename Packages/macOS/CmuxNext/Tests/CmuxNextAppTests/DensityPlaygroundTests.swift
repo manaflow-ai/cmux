@@ -96,6 +96,14 @@ struct DensityPlaygroundTests {
         DensityTokenCatalog.entries(fallbacks: [SidebarRowTuning.densityFallbacks, VerticalTabListMetrics.densityFallbacks, OmnibarMetrics.densityFallbacks])
     }
 
+    /// The omnibar values the tab decides now, in both address bar layouts (Lucas 2026-12-04): the bar takes the tab's
+    /// height (`browserRowHeight`), title size (`tabTitleSize`), icon side (`tabIconSize`) and icon gap
+    /// (`tabIconTitleGap`), so these four values of the playground change nothing chrome draws
+    /// (`OmnibarMetrics.derived`, `OmnibarStyle.tabColumn`). Remove a key here when the catalog drops it or the bar
+    /// reads it again.
+    static let decidedByTheTab: [String: String] = ["omnibarHeight": "browserRowHeight", "omnibarFontSize": "tabTitleSize",
+                                                    "omnibarIconSize": "tabIconSize", "omnibarTextGap": "tabIconTitleGap"]
+
     @Test func everyEntryHasAProbe() {
         let missing = Self.entries.map(\.key).filter { Self.probes[$0] == nil }
         #expect(missing.isEmpty, "no probe for \(missing)")
@@ -106,8 +114,10 @@ struct DensityPlaygroundTests {
     func everyEntryReachesWhatChromeDraws(preset: DensityPreset) {
         let base = CustomDensitiesSetting.duplicate(preset.tokens, name: "Probe", existing: [])
         var dead: [String] = []
-        for entry in Self.entries {
-            guard let probe = Self.probes[entry.key] else { continue }
+        for shown in Self.entries {
+            guard let probe = Self.probes[shown.key] else { continue }
+            // An omnibar value the tab decides: the tab's own value must reach the bar in its place.
+            let entry = Self.decidedByTheTab[shown.key].flatMap { DensityTokenCatalog.entry($0) } ?? shown
             let current = DensityPlaygroundModel.value(entry, in: base) ?? entry.range.lowerBound
             let delta = entry.unit == .factor ? 0.2 : max(4, entry.step * 8)
             let moved = current + delta <= entry.range.upperBound ? current + delta : current - delta
@@ -117,7 +127,7 @@ struct DensityPlaygroundTests {
             let reaches = [moved, entry.range.upperBound, entry.range.lowerBound].contains { value in
                 DensityTokens.$scoped.withValue(DensityTokenCatalog.setting(entry, to: value, in: base)) { probe() } != before
             }
-            if !reaches { dead.append("\(entry.key) (\(current) → \(moved): \(before))") }
+            if !reaches { dead.append("\(shown.key) (\(entry.key) \(current) → \(moved): \(before))") }
         }
         #expect(dead.isEmpty, "\(preset): values that change nothing on screen: \(dead)")
     }

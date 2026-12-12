@@ -36,7 +36,7 @@ fn a_retry_is_a_busy_model_or_an_unavailable_one() {
 
 /// A session of a test hub whose turn `turn-1` runs, and a refused retry at `attempt`.
 async fn running_turn() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"}))
     .unwrap();
@@ -290,4 +290,43 @@ fn a_route_refusal_is_continued_never_signed_out() {
     assert_eq!(crate::turn_errors::resume_cause(&text, &text), Some("transport"));
     assert_eq!(crate::hub::pause_state::cause(&text), "transport");
     crate::claude_auth::forget(id);
+}
+
+fn busy(attempt: u64, delay_ms: u64) -> Value {
+    // cherry-chi-1, 2026-12-01 04:45Z: the fleet's account pool was empty.
+    claude_retry(&json!({"attempt": attempt, "max_retries": 13, "retry_delay_ms": delay_ms,
+        "error_status": 429, "error": "rate_limit"}))
+}
+
+/// cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m" seconds
+/// after Claude logged its 429 retries, each left `stranded: error`. A retry the API answered
+/// starts the stalled count again and holds the turn past its next try; one with no status (a
+/// route that never answered) moves nothing.
+#[tokio::test]
+async fn a_capacity_retry_restarts_the_stalled_count_and_holds_past_its_next_try() {
+    let (hub, session) = running_turn().await;
+    let clock = crate::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    hub.watch_stalled_turn(&session, None);
+    let started = session.heard_at.load(Ordering::Relaxed);
+
+    clock.advance(std::time::Duration::from_secs(600));
+    hub.turn_retrying(&session, unanswered(1));
+    assert_eq!(session.heard_at.load(Ordering::Relaxed), started, "no status: no sign");
+    assert_eq!(session.stalled_recheck.load(Ordering::Relaxed), 0);
+
+    clock.advance(std::time::Duration::from_secs(120));
+    let now = hub.clock_now();
+    hub.turn_retrying(&session, busy(1, 3_600_000));
+    assert_eq!(session.heard_at.load(Ordering::Relaxed), now as i64, "a 429 is the API answering");
+    assert_eq!(
+        session.stalled_recheck.load(Ordering::Relaxed),
+        now + 3_600_000 * 1_000_000,
+        "not due before the next try"
+    );
+    // A later, shorter retry never pulls the floor nearer.
+    hub.turn_retrying(&session, busy(2, 1_000));
+    assert_eq!(session.stalled_recheck.load(Ordering::Relaxed), now + 3_600_000 * 1_000_000);
+    let events = hub.events(&session.id, 0, 1_000).unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "turn_retrying").count(), 3);
 }

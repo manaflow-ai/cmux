@@ -195,10 +195,15 @@ jobs:
         config = (ROOT / ".github" / "actionlint.yaml").read_text(encoding="utf-8")
         pool = re.fullmatch(r"\$\{\{\s*fromJSON\(vars\.RUNNER_POOLS\)\.([A-Za-z0-9_]+)\s*\}\}", label)
         if "'cmux-linux'" in label:
-            # The one Linux label (scripts/ci/one_linux_label.py): its whole expression, no size named.
+            # The one Linux label (scripts/ci/one_linux_label.py), no size named. This job is owned-only (a protected
+            # environment's secrets must not reach a vendor runner), so it skips the overflow switch CANONICAL reads
+            # (cmux-infra#3491): the one label's expression without vars.CI_OVERFLOW_LINUX.
             sys.path.insert(0, str(ROOT / "scripts" / "ci"))
             import one_linux_label
-            self.assertEqual(label, one_linux_label.CANONICAL)
+            owned_only = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR} || "
+                          f"'{one_linux_label.LABEL}' }}}}")
+            self.assertEqual(label, owned_only)
+            self.assertNotIn("CI_OVERFLOW_LINUX", label)
         elif pool:
             self.assertEqual(pool.group(1), "linux_32")
             runners = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))

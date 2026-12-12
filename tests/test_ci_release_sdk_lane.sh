@@ -38,16 +38,18 @@ require_job_contains \
 require_job_contains \
   "$RELEASE_FILE" \
   "build-sign-notarize" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || '\''blacksmith-6vcpu-macos-26'\'' }}' \
-  "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else a literal Blacksmith label, never a raw repository variable"
+  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || '\''cmux-mac'\'' }}' \
+  "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else the literal own-branch Mac label cmux-mac (#68244 retired the Blacksmith literal; tests/test_ci_runs_on_live_set.py), never a raw repository variable"
 
 release_section="$(job_section "$CI_FILE" "release-build")"
+# The macOS 26 fallback is the declared pool (fromJSON(vars.RUNNER_POOLS).macos_26); #68244 retired the
+# blacksmith-6vcpu-macos-26 literal this list used to pin.
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
   "contains(inputs.pr_owned_jobs, ' release-build ')" \
   "vars.MACOS_RUNNER_26" \
-  "blacksmith-6vcpu-macos-26"; do
+  "fromJSON(vars.RUNNER_POOLS).macos_26"; do
   if [[ "$release_section" != *"$needle"* ]]; then
     echo "FAIL: CI release-build must use the trusted fork gate, owned side lane, and macOS 26 fallback" >&2
     exit 1
@@ -64,12 +66,50 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
     echo "FAIL: $(basename "$workflow") must install the prebuilt Ghostty CLI helper into the app" >&2
     exit 1
   fi
+done
 
-  if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must verify the app binary was built with a macOS 26 SDK" >&2
+# release.yml's build-sign-notarize checks the app against the SDK of the Xcode its
+# "Select Xcode" step chose (scripts/ci/xcode-pins.txt: Xcode 27.2 on macOS 26
+# runners since 2026-11-29), never below SDK 26. A literal 26 fails every release
+# built with that pin, as it failed CI's release-build on main (#79526).
+sign_section="$(job_section "$RELEASE_FILE" "build-sign-notarize")"
+# The signing job gets one immutable ci-stable overlay. A duplicated download
+# repeats artifact/network work and can overwrite scripts/ci in a reused runner
+# immediately before signing, which made this release lane slower and flaky.
+overlay_lays="$(grep -Fc '      - name: Lay ci-stable scripts/ci (RFD 0284)' <<<"$sign_section")"
+if [ "$overlay_lays" -ne 1 ]; then
+  echo "FAIL: release build-sign-notarize must lay ci-stable scripts/ci exactly once, got $overlay_lays" >&2
+  exit 1
+fi
+if [[ "$sign_section" == *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
+  echo "FAIL: release.yml must verify the SDK major of the Xcode it selected, not a literal 26" >&2
+  exit 1
+fi
+for needle in \
+  'SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"' \
+  'SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"' \
+  '(( SELECTED_SDK_MAJOR >= 26 ))' \
+  '[[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]'; do
+  if [[ "$sign_section" != *"$needle"* ]]; then
+    echo "FAIL: release.yml must verify the app SDK is the selected Xcode's SDK major, at least 26 (missing: $needle)" >&2
     exit 1
   fi
 done
+
+if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
+  echo "FAIL: CI release-build must verify the SDK major selected by the job" >&2
+  exit 1
+fi
+if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
+  echo "FAIL: CI release-build must require SDK 26 unless it selected Xcode 27" >&2
+  exit 1
+fi
+
+# CI's release-build keeps its own SDK check (#79583 moves it to the selected major).
+if ! grep -Fq '[[ "$SDK_VERSION" == ' "$CI_FILE"; then
+  echo "FAIL: ci-macos.yml must verify the app binary's macOS SDK" >&2
+  exit 1
+fi
 
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
   echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2
@@ -84,12 +124,13 @@ swift_package_section="$(job_section "$CI_FILE" "swift-package-tests")"
 # pull request (or main's full-suite dispatch) whose picker placed
 # ' swift-package ' on an owned Mac, which the
 # picker does only for a run that builds no helper (package_lane_owned()),
-# and the opt-in build-fleet gateway (hq#794), also only without the helper.
+# (the build-fleet gateway route, hq#794, is gone from ci-macos.yml).
+# The last fallback is GitHub's macos-15 image (marked ephemeral-required) since
+# #68244 retired the blacksmith-6vcpu-macos-15 literal (#70115).
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
-  "blacksmith-6vcpu-macos-15" \
-  "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" \
+  "vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15' }}" \
   "contains(inputs.pr_owned_jobs, ' swift-package ')" \
   "vars.MACOS_RUNNER_DUAL_XCODE"; do
   if [[ "$swift_package_section" != *"$needle"* ]]; then

@@ -45,8 +45,11 @@
 //!
 //! So a task runs while anything it started still holds its output, a daemon that left its group
 //! (`setsid cmd &`) included: that output is still the task's, and the task shows as running
-//! until it ends or a stop ends the wait. This is on purpose, never a timer: a task has no
-//! deadline (a dev server runs for days).
+//! until it ends or a stop ends the wait. Ordinary jobs such as dev servers have no deadline.
+//! A bounded wait carries its own deadline in the runner spec.
+
+#[path = "bg_wait_command.rs"]
+pub(crate) mod wait_command;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -87,6 +90,9 @@ pub(crate) fn leader_state(pid: u32) -> Result<bool, ()> {
     }
 }
 
+/// The default upper bound on a background wait. Other tasks may run indefinitely.
+pub(crate) const MAX_TIMEOUT_SECONDS: u64 = 1800;
+
 /// What the daemon hands the runner.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +109,9 @@ pub struct Spec {
     /// Stable workflow tasks need their complete final result, rather than a bounded tail.
     #[serde(default)]
     pub retain_all: bool,
+    /// A wait's deadline, enforced by the supervisor even if the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
     /// The chat folder's generation (`hub/bg_tasks.rs`): its records carry it, so a runner that
     /// outlived a purge never shows in a later folder of the same name.
     #[serde(default)]
@@ -390,9 +399,20 @@ pub fn label(description: Option<&str>, command: &str) -> String {
     cut
 }
 
+/// Why a task's exit may not be its command's own (`bg_exit_masking`), e.g. `last stage is
+/// echo`; never for a task that prints its own outcome last (`resultLine`, `run_wait`).
+pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
+    if view.get("resultLine") == Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    crate::bg_exit_masking::check_end(view.get("command")?.as_str()?)
+}
+
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
-/// line of every `bg_*` result and its `summary`, the status its `status`.
+/// line of every `bg_*` result and its `summary`, the status its `status`. An exit 0 whose
+/// command may hide a failure ([`exit_warning`]) says so: `(exit 0; this command's exit may not
+/// be its own: last stage is echo)`.
 pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
     use serde_json::Value;
     let s = |k: &str| view.get(k).and_then(Value::as_str).unwrap_or_default();
@@ -421,7 +441,14 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
         ),
         "lost" => ("lost", " (its runner ended without recording an exit)".to_owned(), "failed"),
         _ => match int("exitCode") {
-            Some(0) => ("finished", " (exit 0)".to_owned(), "ok"),
+            Some(0) => match exit_warning(view) {
+                Some(why) => (
+                    "finished",
+                    format!(" (exit 0; this command's exit may not be its own: {why})"),
+                    "ok",
+                ),
+                None => ("finished", " (exit 0)".to_owned(), "ok"),
+            },
             Some(n) => ("finished", format!(" (exit {n})"), "failed"),
             None => ("finished", String::new(), "failed"),
         },

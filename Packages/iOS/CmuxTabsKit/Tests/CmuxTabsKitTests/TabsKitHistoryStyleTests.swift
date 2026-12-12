@@ -21,6 +21,22 @@ struct TabsKitHistoryStyleTests {
         let defaults = UserDefaults(suiteName: "tabs-history-style-tests")!
         defaults.removePersistentDomain(forName: "tabs-history-style-tests")
         #expect(TabsKitHistoryStyle.current(defaults: defaults) == .dock)
+        // The developer switch `tabs.history` (CmuxMobileModel's DevSwitches catalog).
+        #expect(TabsKitHistoryStyle.defaultsKey == "devswitch.tabs.history")
+    }
+
+    /// I30 (Aziz, cmux INTERNAL): with the horizontal tabs, a browser's ‹ › showed at the page's
+    /// top left instead of in its bottom row. A tab whose accessory row draws them gets no dock
+    /// under the paged strip; without the strip, or for any other tab, the dock is as before.
+    @Test func anAccessoryRowOwnsTheHistoryUnderTheStrip() {
+        let browser = tab(pageBack: true, forward: true, features: [.web, .accessoryHistory])
+        #expect(!PageHistoryControls(style: .dock, tab: browser, editing: false, accessoryOwnsHistory: true).dock)
+        #expect(PageHistoryControls(style: .dock, tab: browser, editing: false, accessoryOwnsHistory: false).dock)
+        let other = tab(pageBack: true, forward: true)
+        #expect(PageHistoryControls(style: .dock, tab: other, editing: false, accessoryOwnsHistory: true).dock)
+        // The enabled states still follow the page (the row reads the same navigation).
+        let owned = PageHistoryControls(style: .dock, tab: browser, editing: false, accessoryOwnsHistory: true)
+        #expect(owned.backEnabled && owned.forwardEnabled)
     }
 
     /// Only today's Back walks the page; every prototype keeps Back for leaving.

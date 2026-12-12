@@ -19,7 +19,7 @@ import { type TakeBack } from "./turnActions";
 /// the copy/whatever buttons on these steers").
 /// A refusal keeps the controls available. Accepted delivery removes them in the same render.
 /// An X acpmux refuses never does nothing: the row says "Read after this step", so it says why the
-/// message stays (Leo, 2026-10-29: "this fucking edit message thing. It doesn't even fucking work").
+/// message stays (Leo, 2026-10-29: "this edit message thing. It doesn't even work").
 /// The X stays beside it, as does one that failed on the way (an RPC error, attachments not read):
 /// acpmux also refuses for a moment right after the steer is sent, before it has registered it
 /// (it prepares the steer's large images first), and a later click takes the steer back then.

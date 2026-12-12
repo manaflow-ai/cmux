@@ -79,7 +79,7 @@ impl Follows {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn any(&self) -> bool {
+    pub(super) fn any(&self) -> bool {
         self.any.load(Ordering::Relaxed)
     }
 

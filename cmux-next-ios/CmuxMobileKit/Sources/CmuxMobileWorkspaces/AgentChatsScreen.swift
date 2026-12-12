@@ -2,8 +2,10 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -23,10 +25,8 @@ public final class AgentChatsModel {
     public private(set) var chats: [AgentChatListing] = []
     public private(set) var nextCursor: String?
     public private(set) var loadingMore = false
-    /// The last older page failed (the list's edge offers Try Again).
-    public private(set) var moreFailure: String?
     /// The first page is being read again over the rows shown (the ones this run kept): the
-    /// list says nothing while it does. A pull to refresh shows its own progress instead.
+    /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = ""
@@ -41,8 +41,6 @@ public final class AgentChatsModel {
     public private(set) var reconnecting = false
     /// The rows shown are the last ones read: the Mac stayed unreachable past the bound.
     public private(set) var stale = false
-    /// The rows shown came from the Mac's reply in this list's life, not from what the phone kept.
-    public private(set) var listedByMac = false
     @ObservationIgnored private var interruptedSince: ContinuousClock.Instant?
     @ObservationIgnored private var retryAttempt = 0
     @ObservationIgnored private var retryTask: Task<Void, Never>?
@@ -60,6 +58,20 @@ public final class AgentChatsModel {
     @ObservationIgnored private weak var backend: (any AgentChatsBackend)?
     /// Each Mac's chats as this run last listed them: a list opened again starts from them.
     @ObservationIgnored private let memory: AgentChatsMemory?
+    /// The backend's live revision the rows are current to (nil: no page read yet).
+    @ObservationIgnored private var liveSeen: Int?
+    /// Each chat's row, by id: a live change finds its row without a scan.
+    @ObservationIgnored private var positions: [String: Int] = [:]
+    @ObservationIgnored private var positionsValid = false
+    /// Chats told live that a read of the newest page did not list (a peer's, a subagent's, a side
+    /// chat: acpmux leaves them out of the list): never read for again.
+    @ObservationIgnored private var unlisted: Set<String> = []
+    /// The read of the newest page a chat told live but not listed asks for (one at a time).
+    @ObservationIgnored private(set) var headRead: Task<Void, Never>?
+    /// Another such chat was told while it ran: it reads once more.
+    @ObservationIgnored private var headAgain = false
+    /// The chats told but not listed that the next read of the newest page is for.
+    @ObservationIgnored private var toldUnlisted: Set<String> = []
 
     /// Starts from the chats `memory` kept for the Mac (shown at once, then read again by
     /// ``load()``), else from the loading state.
@@ -93,25 +105,18 @@ public final class AgentChatsModel {
         await loadFirstPage(pulled: pulled)
     }
 
-    /// The screen's own retry of a failed first page (``AutoRetry``, never a button): the page
-    /// stays as it is while it asks, and the patience is not started over, so a Mac still
-    /// unreachable past the bound stays failed (and is asked again later) instead of blinking
-    /// back to the spinner on every try.
-    public func retryFailedLoad() async {
-        guard case .failed = phase else { return }
-        retryTask?.cancel()
-        retryTask = nil
-        await loadFirstPage(pulled: false, keepingFailure: true)
-    }
-
-    private func loadFirstPage(pulled: Bool, keepingFailure: Bool = false) async {
+    private func loadFirstPage(pulled: Bool) async {
         guard let backend else {
             phase = .failed("Not connected to the Mac.")
             return
         }
-        if chats.isEmpty, !keepingFailure { phase = .loading }
+        // A pull keeps the list on screen: its refresh control shows the read, and the list owns the
+        // pull's task (the loading page would replace it and cancel the read).
+        if chats.isEmpty, !pulled { phase = .loading }
         listGeneration &+= 1
         let generation = listGeneration
+        // Changes told while the page is read are laid over it once it lands.
+        let revision = backend.agentChatsRevision(on: macID)
         loadingFirstPage = true
         refreshing = !chats.isEmpty && !pulled
         defer {
@@ -123,21 +128,23 @@ public final class AgentChatsModel {
         do {
             let page = try await backend.agentChats(on: macID, cursor: nil)
             guard generation == listGeneration else { return }
-            if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
+            if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
                 // reader in them; the next cursor still reads after them.
                 chats = merged
             } else {
-                chats = page.chats
+                chats = page.chats.uniqueChats()
                 nextCursor = page.nextCursor
             }
-            moreFailure = nil
+            positionsValid = false
             phase = .loaded
-            listedByMac = true
             reconnecting = false
             stale = false
             interruptedSince = nil
             retryAttempt = 0
+            unlisted = []
+            if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
+            liveChanged()
             remember()
         } catch is CancellationError {
         } catch let error as ConnectionInterrupted {
@@ -180,32 +187,134 @@ public final class AgentChatsModel {
     public func loadMore() async {
         guard let backend, let cursor = nextCursor, !loadingMore, !loadingFirstPage else { return }
         loadingMore = true
-        moreFailure = nil
         defer { loadingMore = false }
         let generation = listGeneration
         do {
             let page = try await backend.agentChats(on: macID, cursor: cursor)
             guard generation == listGeneration else { return }
             let known = Set(chats.map(\.id))
-            chats += page.chats.filter { !known.contains($0.id) }
+            chats += page.chats.uniqueChats().filter { !known.contains($0.id) }
+            positionsValid = false
             nextCursor = page.nextCursor
             remember()
-        } catch let error as ConnectionInterrupted {
-            // The connection is coming back: no alert. The edge offers its Try Again; an edge
-            // left at `.more` would be asked again by the list at once, in a loop while the link is down.
-            guard generation == listGeneration else { return }
-            moreFailure = Self.message(error)
+        } catch is ConnectionInterrupted {
+            // The connection is coming back: Show Older Chats can be tapped again, no alert.
         } catch {
             guard generation == listGeneration else { return }
-            moreFailure = Self.message(error)
+            failure = Self.message(error)
         }
     }
 
-    /// The list's paging edge: older chats are read as the reader scrolls near the end.
-    public var edge: PagedListEdge {
-        if loadingMore { return .loading }
-        if let moreFailure { return .failed(moreFailure) }
-        return nextCursor == nil ? .end : .more
+    // MARK: Live (CHATS-LIVE)
+
+    /// The backend's live revision: the list's live follower reads it under observation, so each
+    /// chat the Mac tells this phone about redraws only that follower, once per frame.
+    var liveRevision: Int { backend?.agentChatsRevision(on: macID) ?? 0 }
+
+    /// The Mac told this phone chats changed (once per frame at most, from ``AgentChatsLiveFollower``):
+    /// each row told changed takes its new state in place (its Working and Needs-you dot, its
+    /// title), by id; a chat told but not listed yet (started on the Mac, or an older one working
+    /// again) reads the newest page once, merged over the head (``readHead()``). Rows never move
+    /// here: what lands above the reader is counted by the list, not shown by moving it (SH-11).
+    public func liveChanged() {
+        guard let backend, phase == .loaded, let since = liveSeen else { return }
+        let changes = backend.agentChatChanges(on: macID, since: since)
+        guard changes.revision != since else { return }
+        liveSeen = changes.revision
+        // The chats told by name; nil: a page or a whole list landed, or the backend's revision
+        // went back (another link's hub), so every row shown takes the state held for it.
+        let named = changes.revision > since ? changes.ids : nil
+        if !positionsValid {
+            positions = Dictionary(chats.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            positionsValid = true
+        }
+        let ids = named ?? Set(positions.keys)
+        var next = chats
+        var patched = false
+        var removed: Set<String> = []
+        var unknown: Set<String> = []
+        for id in ids {
+            guard let at = positions[id] else {
+                // Told but not listed: a new chat at the top, unless a read already left it out.
+                if named != nil, !unlisted.contains(id), let live = backend.liveAgentChat(id, on: macID), live.local {
+                    unknown.insert(id)
+                }
+                continue
+            }
+            guard let live = backend.liveAgentChat(id, on: macID) else {
+                // Told gone (purged on the Mac): its row goes. A full pass keeps rows the backend
+                // doesn't hold (it may hold only the newest page).
+                if named != nil { removed.insert(id) }
+                continue
+            }
+            let chat = next[at]
+            // A state older than the row's (a notice that went out before the page was built)
+            // never takes a row back.
+            if let was = chat.updatedAt, let told = live.updatedAt, told < was { continue }
+            let updated = chat.applying(live)
+            if updated != chat {
+                next[at] = updated
+                patched = true
+            }
+        }
+        if !removed.isEmpty {
+            next.removeAll { removed.contains($0.id) }
+            positionsValid = false
+        }
+        if patched || !removed.isEmpty { chats = next }
+        // A row that went changes the list a reopen starts from. A state patched in place does not
+        // (the reopen reads the first page again at once): no write to the phone per change.
+        if !removed.isEmpty { remember() }
+        if !unknown.isEmpty {
+            toldUnlisted.formUnion(unknown)
+            readHead()
+        }
+    }
+
+    /// The newest page, merged over the head: a chat started on the Mac shows at the top. One read
+    /// at a time; a chat told while it runs reads once more after it. A failure says nothing (the
+    /// next change, a pull or a reopen reads again).
+    private func readHead() {
+        guard headRead == nil else {
+            headAgain = true
+            return
+        }
+        headRead = Task { [weak self] in
+            await self?.readHeadOnce()
+            guard let self else { return }
+            self.headRead = nil
+            if self.headAgain {
+                self.headAgain = false
+                self.readHead()
+            }
+        }
+    }
+
+    private func readHeadOnce() async {
+        guard let backend, !loadingFirstPage else { return }
+        let generation = listGeneration
+        // The chats told before this read: one it does not list is not the list's. One told while
+        // it runs may be newer than its page, and is read for again.
+        let asked = toldUnlisted
+        toldUnlisted = []
+        let revision = backend.agentChatsRevision(on: macID)
+        guard let page = try? await backend.agentChats(on: macID, cursor: nil),
+              generation == listGeneration, phase == .loaded else { return }
+        if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
+            chats = merged
+        } else {
+            // More new chats than a page (or the whole list): the page and its cursor replace the
+            // list, as a first page read again does.
+            listGeneration &+= 1
+            chats = page.chats.uniqueChats()
+            nextCursor = page.nextCursor
+        }
+        positionsValid = false
+        unlisted.formUnion(asked.subtracting(page.chats.map(\.id)))
+        if unlisted.count > 4096 { unlisted = asked.subtracting(page.chats.map(\.id)) }
+        remember()
+        if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
+        liveChanged()
     }
 
     /// The chats working now (Stop All Agents' count).
@@ -263,15 +372,6 @@ struct AgentChatsScreen: View {
     let source: WorkspaceTabsSource
     @State private var model: AgentChatsModel
     @State private var confirmingStopAll = false
-    /// A failed first page is read again on its own (no Try Again): the spinner stays, and the
-    /// failure shows only past the quiet bound, without a button.
-    @State private var autoRetry = AutoRetry()
-
-    /// The first page failed with no rows to show.
-    private var loadFailed: Bool {
-        if case .failed = model.phase { return true }
-        return false
-    }
 
     private var stopAllTitle: String {
         let count = model.activeChats.count
@@ -287,10 +387,8 @@ struct AgentChatsScreen: View {
         @Bindable var model = model
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
-            // Like the Workspaces list: a reopen's refresh of the kept rows says nothing; they
-            // update in place (Leo, 2026-11-24: "they dont need to know that it's updating before they KNOW it's updating").
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -313,7 +411,6 @@ struct AgentChatsScreen: View {
                 }
             }
             .task { await model.load() }
-            .autoRetry(autoRetry, failing: loadFailed) { await model.retryFailedLoad() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}
@@ -337,34 +434,25 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            loading
+            CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"),
+                        role: model.reconnecting ? .connecting : .page)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChats.loading")
         case .failed(let message):
-            // Nothing to decide: `autoRetry` reads the list again on its own. The spinner stays
-            // through a short failure; past the quiet bound the page says why, with no button.
-            if autoRetry.isQuietLineShown {
-                ContentUnavailableView {
-                    Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    AutoRetryQuietLine(autoRetry)
-                }
-                .accessibilityIdentifier("agentChats.failed")
-            } else {
-                loading
+            ContentUnavailableView {
+                Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                // The load replaces this page at once (phase .loading), which would cancel a
+                // task owned by the button: the screen's model runs it unowned.
+                RetryButton("Try Again") { Task { await model.load() } }
             }
+            .accessibilityIdentifier("agentChats.failed")
         case .loaded:
             AgentChatsList(model: model, macName: source.macName, openHere: openHere,
                            openNew: { await source.openAgentChatInNewWorkspace($0) })
         }
-    }
-
-    private var loading: some View {
-        // placeholder-ok: no cached chat page exists for this Mac yet.
-        CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityIdentifier("agentChats.loading")
-            .placeholderBound("agentChats.loading", .milliseconds(2000))
     }
 
     /// Opens the chat as a tab here, then goes back to the workspace on it.
@@ -375,54 +463,85 @@ struct AgentChatsScreen: View {
     }
 }
 
-/// The Chats list on the shared infinite-scroll list (``PagedList``), apart from the screen so
-/// its DEBUG gallery (``AgentChatsGallery``) draws the same view on fixed chats.
+/// The Chats list, a SwiftUI `List` as shipped (inset grouped, Show Older Chats at its end), apart
+/// from the screen so its DEBUG gallery (``AgentChatsGallery``) draws the same view on fixed chats.
 struct AgentChatsList: View {
     let model: AgentChatsModel
     let macName: String
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
+    /// Holds "Updating…" until the newest page has been read for ``QuietStatusGate/threshold``: it
+    /// has nothing to tap, so a quick read says nothing.
+    @State private var updatingGate = QuietStatusGate()
 
-    /// The chats, with the link's status row above them while the Mac is reached again.
-    var body: some View {
-        VStack(spacing: 0) {
-            // The kept rows show while the Mac's newest page loads, with no word that they do. A
-            // dropped or quiet link still says so, in its own row (feat-cmux-next's #68450 brought
-            // it back): the row takes its room from the list's top edge, and the rows being read
-            // stay where they are on screen (the list keeps them through a change of its frame).
-            if model.reconnecting {
-                ListStatusRow(model.stale ? .stale : .reconnecting)
-                    .padding(.vertical, 10)
-                    .accessibilityIdentifier("agentChats.reconnecting")
-            }
-            list
+    /// The list's one status line, in the same top toast as every connection line (Aziz,
+    /// 2026-12-05: "we already have a toast in the app that's also used in chief and says
+    /// "Reconnecting", so we should use that same toast as well when updating is happening"; it
+    /// was the rows' section header). Showing chats from earlier wins over Reconnecting, which wins
+    /// over Updating. Reconnecting and the rows from earlier wait their own bounds in the model
+    /// (``ConnectionPatience``); a pull to refresh shows only its wheel (it sets no `refreshing`).
+    private var statusToast: ConnectionBannerState? {
+        guard model.refreshing || model.reconnecting else { return nil }
+        if model.stale {
+            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
+                         symbol: ToastSymbol.warning, id: "agentChats.stale")
         }
+        if model.reconnecting {
+            return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
+        }
+        return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
     }
 
-    /// The chats on the shared infinite-scroll list (``PagedList``): older chats are read as the
-    /// reader nears the end (no Show Older Chats button), and a page that lands never moves the row
-    /// being read.
-    private var list: some View {
-        let busyID = model.busyID
-        let rows = model.visible.map { AgentChatsListItem(chat: $0, busy: busyID == $0.id, locked: busyID != nil) }
-        return PagedList(direction: .down, items: rows, phase: .loaded, edge: model.edge,
-                         loadMore: { Task { await model.loadMore() } },
-                         retry: { await model.loadMore() }) { item in
-            row(item)
-        } empty: {
-            emptyState
+    /// ``statusToast`` as the session timeline's word (its text names nothing, but a word is what is recorded).
+    private var statusToastWord: TimelineWord? {
+        guard statusToast != nil else { return nil }
+        return model.stale ? "stale_rows" : model.reconnecting ? "reconnecting" : "updating"
+    }
+
+    var body: some View {
+        let rows = model.visible
+        List {
+            // The kept rows show while the Mac's newest page loads, with no line over them: the top
+            // toast says it (``statusToast``). Their explicit section keeps the rounded group.
+            Section {
+                ForEach(rows) { chat in
+                    row(chat)
+                }
+            }
+            if model.nextCursor != nil {
+                Section {
+                    Button {
+                        Task { await model.loadMore() }
+                    } label: {
+                        HStack {
+                            Text("Show Older Chats")
+                            Spacer()
+                            if model.loadingMore { CmuxSpinner() }
+                        }
+                    }
+                    .disabled(model.loadingMore)
+                    .accessibilityIdentifier("agentChats.more")
+                } footer: {
+                    if !model.query.isEmpty { Text("Search covers the chats shown so far.") }
+                }
+            }
         }
-        .pagedSwipeActions { item in
-            let chat = item.chat
-            return [PagedListAction(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox",
-                                    tint: chat.archived ? .blue : .indigo) {
-                Task { await model.setArchived(chat, !chat.archived) }
-            }]
+        .listStyle(.insetGrouped)
+        .overlay {
+            if rows.isEmpty, model.nextCursor == nil {
+                // Touches go through to the list under it, so a pull on the empty state refreshes.
+                emptyState.allowsHitTesting(false)
+            }
         }
-        .pagedRefresh { await model.load(pulled: true) }
-        .pagedIdentifier("agentChats.list")
-        // R1/R2: rows kept on this phone, until the Mac's first page lists them.
-        .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)
+        .cmuxRefreshable { await model.load(pulled: true) }
+        .accessibilityIdentifier("agentChats.list")
+        .cmuxMobileBanner(statusToast)
+        // The session timeline: which toast this screen showed, why (the link's phase) and for how long.
+        .onChange(of: statusToastWord?.value, initial: true) { _, _ in SessionTimeline.shared.setShown("chat_banner", state: statusToastWord) }
+        .onDisappear { SessionTimeline.shared.setShown("chat_banner", state: nil) }
+        .onChange(of: model.refreshing, initial: true) { _, on in updatingGate.update(down: on) }
+        // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
+        .background { AgentChatsLiveFollower(model: model) }
     }
 
     @ViewBuilder
@@ -438,20 +557,13 @@ struct AgentChatsList: View {
         }
     }
 
-    private func row(_ item: AgentChatsListItem) -> some View {
-        let chat = item.chat
-        return Button {
+    private func row(_ chat: AgentChatListing) -> some View {
+        Button {
             Task { await model.run(chat) { await openHere(chat) } }
         } label: {
-            AgentChatRow(chat: chat, busy: item.busy)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / 3).padding(.leading, 60)
-                }
+            AgentChatRow(chat: chat, busy: model.busyID == chat.id)
         }
-        .buttonStyle(.cmuxPressFill)
-        .disabled(item.locked)
+        .disabled(model.busyID != nil)
         .contextMenu {
             Button("Open in This Workspace", systemImage: "plus.square.on.square") {
                 Task { await model.run(chat) { await openHere(chat) } }
@@ -461,6 +573,9 @@ struct AgentChatsList: View {
             }
             Divider()
             archiveButton(chat)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            archiveButton(chat).tint(chat.archived ? .blue : .indigo)
         }
         .accessibilityIdentifier("agentChats.row.\(chat.id)")
     }
@@ -472,14 +587,17 @@ struct AgentChatsList: View {
     }
 }
 
-/// One row of the Chats list: the chat and whether a row's work (open, archive) runs now.
-struct AgentChatsListItem: Identifiable, Equatable {
-    let chat: AgentChatListing
-    /// This row's chat is being opened or archived (its row shows progress).
-    let busy: Bool
-    /// Another row's work runs: rows wait.
-    let locked: Bool
-    var id: String { chat.id }
+/// Follows the Mac's live changes for the Chats list (CHATS-LIVE). Only this empty view reads the
+/// backend's revision, so a change redraws it alone; SwiftUI draws it at most once a frame, so a
+/// burst of changes is one ``AgentChatsModel/liveChanged()``, which patches the rows told by id.
+struct AgentChatsLiveFollower: View {
+    let model: AgentChatsModel
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: model.liveRevision) { model.liveChanged() }
+    }
 }
 
 /// One chat: its agent's mark, title, folder and age, and whether it works or waits now.
@@ -558,6 +676,26 @@ struct AgentChatRow: View {
             return (["~"] + parts.dropFirst(2).map(String.init)).joined(separator: "/")
         }
         return path
+    }
+}
+
+extension Array where Element == AgentChatListing {
+    /// Each chat once, at its first place: a page that sends a chat twice lists it once (a `List`
+    /// with a repeated id draws it twice and confuses its updates).
+    func uniqueChats() -> [AgentChatListing] {
+        var seen = Set<String>()
+        return filter { seen.insert($0.id).inserted }
+    }
+
+    /// This list (newest first) with `fresh`, a first page read again, in place of its head: the
+    /// chats after the page's last chat stay, so a reader in the older pages keeps them. Nil when
+    /// the page doesn't reach a chat this list has (more new chats than a page: the rest is
+    /// unknown) or is the whole list (`hasMore` false).
+    func mergingFirstChatsPage(_ fresh: [AgentChatListing], hasMore: Bool) -> [AgentChatListing]? {
+        let fresh = fresh.uniqueChats()
+        guard hasMore, let last = fresh.last, let at = firstIndex(where: { $0.id == last.id }), at + 1 < count else { return nil }
+        let ids = Set(fresh.map(\.id))
+        return fresh + self[(at + 1)...].filter { !ids.contains($0.id) }
     }
 }
 #endif

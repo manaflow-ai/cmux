@@ -80,6 +80,64 @@ public nonisolated struct UpdateRelaunchFocus: Codable, Equatable, Sendable {
     }
 }
 
+/// Companion to ``UpdateRelaunchFocus`` for a relaunch that should come back to the front: a
+/// clicked Restart to Update, `cmux app relaunch`, or an automatic update while cmux was
+/// frontmost. When the old process quits for Sparkle to replace the bundle, macOS activates
+/// whatever app was behind it; on macOS 14+ cooperative `NSApp.activate()` will not pull the
+/// updated build back in front. Recording this once lets the relaunched process activate itself
+/// and focus its front window even if another app became frontmost during the handoff.
+public nonisolated struct UpdateRelaunchFront: Codable, Equatable, Sendable {
+    /// The build Sparkle installs (`CFBundleVersion`); nil when unnamed (e.g. an installed-build
+    /// relaunch already on disk).
+    public var targetBuild: String?
+    public var recordedAt: Date
+
+    public init(targetBuild: String?, recordedAt: Date) {
+        self.targetBuild = targetBuild
+        self.recordedAt = recordedAt
+    }
+
+    public static let key = "cmux.next.updates.relaunchFront"
+    public static let maxAge: TimeInterval = UpdateRelaunchFocus.maxAge
+
+    public func applies(toBuild build: String, now: Date) -> Bool {
+        if let targetBuild, targetBuild != build { return false }
+        let age = now.timeIntervalSince(recordedAt)
+        return age >= -60 && age <= Self.maxAge
+    }
+
+    public static func write(_ record: UpdateRelaunchFront?, defaults: UserDefaults) {
+        guard let record, let data = try? JSONEncoder().encode(record) else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        defaults.set(data, forKey: key)
+    }
+
+    /// Reads and clears the record at launch: non-nil when this launch is the foreground update
+    /// relaunch it was written for, else nil (no record, unreadable, wrong build, or stale).
+    public static func consume(defaults: UserDefaults = .standard, build: String, now: Date = Date()) -> UpdateRelaunchFront? {
+        let data = defaults.data(forKey: key)
+        if data != nil { defaults.removeObject(forKey: key) }
+        guard let record = data.flatMap({ try? JSONDecoder().decode(UpdateRelaunchFront.self, from: $0) }),
+              record.applies(toBuild: build, now: now) else { return nil }
+        return record
+    }
+
+    /// Reads both relaunch-focus records once at launch (`CmuxNextApp.main`): returns whether this
+    /// launch must stay behind (`behind`) or force-activate to the front (`toFront`).
+    public static func consumeAtLaunch(noActivate: Bool, defaults: UserDefaults = .standard,
+                                       build: String = UpdateBuildIdentity.main().build,
+                                       arguments: [String] = ProcessInfo.processInfo.arguments,
+                                       now: Date = Date()) -> (behind: UpdateRelaunchFocus?, toFront: Bool) {
+        guard !noActivate else { return (nil, false) }
+        let behind = UpdateRelaunchFocus.consume(defaults: defaults, build: build, now: now,
+                                                 reopenedBehind: arguments.contains(UpdateRelaunchFocus.reopenArgument))
+        let front = consume(defaults: defaults, build: build, now: now)
+        return (behind, behind == nil && front != nil)
+    }
+}
+
 /// Whether this app is frontmost when a relaunch begins, and which app is.
 public nonisolated struct UpdateFrontmostApp: Equatable, Sendable {
     public var isThisApp: Bool

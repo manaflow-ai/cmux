@@ -80,7 +80,7 @@ final class PopupPressRelease {
 
     /// The enabled row of the popup under `point` (screen), if any.
     func row(at point: CGPoint) -> PopupRowView? {
-        guard let panel, panel.isVisible, let content = panel.contentView, panel.frame.contains(point) else { return nil }
+        guard let panel, panel.isVisible, let content = panel.contentView, panel.popupCardFrame.contains(point) else { return nil }
         let inWindow = panel.convertPoint(fromScreen: point)
         let local = content.superview?.convert(inWindow, from: nil) ?? inWindow
         var view = content.hitTest(local)

@@ -14,9 +14,8 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use axum::extract::ws::WebSocket;
+use super::SocketReader;
 use cmux_remote_protocol::{CircuitId, LaneToken, RelayControl, RelayPermission, RelayRole};
-use futures_util::stream::SplitStream;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -67,7 +66,7 @@ impl Relay {
     /// A daemon's `Standby`: checked as a Register is, then held until a Connect takes it.
     pub(super) async fn hold_standby(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         protocol: u8,
         slot: String,
@@ -146,23 +145,48 @@ impl Relay {
     /// circuit's binary frames.
     async fn run_standby(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         slot: &str,
         mut paired: oneshot::Receiver<CircuitId>,
     ) -> ConnectionResult {
+        let mut silent = peer.silent_expiry.subscribe();
         loop {
+            if *silent.borrow() {
+                return self
+                    .park_silent_daemon(reader, peer, "daemon standby ticket expired")
+                    .await;
+            }
             tokio::select! {
                 biased;
+                changed = silent.changed() => {
+                    if changed.is_ok() && *silent.borrow() {
+                        return self
+                            .park_silent_daemon(reader, peer, "daemon standby ticket expired")
+                            .await;
+                    }
+                }
                 circuit = &mut paired => {
-                    let Ok(circuit) = circuit else {
-                        return Err(ConnectionEnd::Closed);
-                    };
-                    return self.run_circuit(reader, peer, circuit).await;
+                    match circuit {
+                        Ok(circuit) => return self.run_circuit(reader, peer, circuit).await,
+                        Err(_) if peer.is_silently_expired() => {
+                            return self
+                                .park_silent_daemon(reader, peer, "daemon standby ticket expired")
+                                .await;
+                        }
+                        Err(_) => return Err(ConnectionEnd::Closed),
+                    }
                 }
                 control = self.read_authenticated_control(reader, peer) => {
                     match control? {
-                        RelayControl::Ping { nonce } => {
+                        RelayControl::Ping { nonce, .. } => {
+                            if peer.is_silently_expired() {
+                                return Err(ConnectionEnd::Failed(RelayError::policy(
+                                    "lease-expired",
+                                    "daemon standby ticket expired",
+                                    true,
+                                )));
+                            }
                             self.touch_standby(peer.id, slot).await;
                             peer.send_control(RelayControl::Pong { nonce })
                                 .map_err(ConnectionEnd::Failed)?;
@@ -322,24 +346,57 @@ pub(super) fn remove_standby(state: &mut RelayState, slot: &str, peer_id: Connec
     }
 }
 
-/// Removes the standbys whose ticket ran out by `now` and returns their peers to close.
-pub(super) fn expire_standbys(state: &mut RelayState, now: Instant) -> Vec<Peer> {
-    let mut expired = Vec::new();
-    for held in state.standbys.values_mut() {
+/// Detaches every standby held on `slot` (when its daemon control went silent) so they can be
+/// parked silently without triggering `control_idle_timeout` or `lease-expired` closes.
+pub(super) fn detach_slot_standbys(state: &mut RelayState, slot: &str) -> Vec<Peer> {
+    let Some(held) = state.standbys.remove(slot) else {
+        return Vec::new();
+    };
+    let mut peers = Vec::with_capacity(held.len());
+    for standby in held {
+        state.attachments.remove(&standby.peer.id);
+        standby.peer.mark_silently_expired();
+        peers.push(standby.peer);
+    }
+    peers
+}
+
+/// Removes the standbys whose ticket ran out by `now`, splitting awake daemons (to close with
+/// `lease-expired`) from silent/offline ones (to park silently so paused VMs are not woken).
+pub(super) fn expire_standbys(
+    state: &mut RelayState,
+    now: Instant,
+    lease_duration: Duration,
+) -> (Vec<Peer>, Vec<(String, Peer)>) {
+    let mut active_expired = Vec::new();
+    let mut silent_expired = Vec::new();
+    for (slot, held) in &mut state.standbys {
+        let slot_registered = state.controls.contains_key(slot);
         let mut index = 0;
         while index < held.len() {
             if held.get(index).is_some_and(|standby| standby.expiry.is_some_and(|at| at <= now)) {
-                expired.push(held.swap_remove(index).peer);
+                let standby = held.swap_remove(index);
+                let silent = !slot_registered
+                    || now.saturating_duration_since(standby.last_seen) >= lease_duration;
+                if silent {
+                    standby.peer.mark_silently_expired();
+                    silent_expired.push((slot.clone(), standby.peer));
+                } else {
+                    active_expired.push(standby.peer);
+                }
             } else {
                 index += 1;
             }
         }
     }
     state.standbys.retain(|_, held| !held.is_empty());
-    for peer in &expired {
+    for peer in &active_expired {
         state.attachments.remove(&peer.id);
     }
-    expired
+    for (_, peer) in &silent_expired {
+        state.attachments.remove(&peer.id);
+    }
+    (active_expired, silent_expired)
 }
 
 /// Closes `peers`, standbys whose ticket ran out.

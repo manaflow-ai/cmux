@@ -54,12 +54,12 @@ const text = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g,
 
 describe("cmux Cloud plans", () => {
   test("the hours are the price book's minutes on the 4 vCPU machine", () => {
-    expect(includedStandardMachineHours("next_plus")).toBe(375);
+    expect(includedStandardMachineHours("next_plus")).toBe(37.5);
     expect(includedStandardMachineHours("next_pro")).toBe(937.5);
     expect(includedStandardMachineHours("next_max")).toBe(3750);
-    // Every plan is 4,500 machine minutes per dollar (Plan.ts).
+    // Plus is 900 machine minutes per dollar; Pro and Max are 4,500 (Plan.ts).
     for (const plan of cloudPlanFacts()) {
-      expect(NEXT_INCLUDED_MACHINE_MINUTES[plan.id] / plan.monthUsd).toBe(4500);
+      expect(NEXT_INCLUDED_MACHINE_MINUTES[plan.id] / plan.monthUsd).toBe(plan.id === "next_plus" ? 900 : 4500);
     }
     expect(NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD).toBe(0.08);
   });
@@ -67,22 +67,28 @@ describe("cmux Cloud plans", () => {
   test("the page prints each plan's price, hours and the price after", async () => {
     const page = text(await renderPage("en"));
     for (const [name, price, hours] of [
-      ["cmux NEXT Plus", "$20", "375"],
+      ["cmux NEXT Plus", "$10", "37.5"],
       ["cmux NEXT Pro", "$50", "937.5"],
       ["cmux NEXT Max", "$200", "3,750"],
     ]) {
       expect(page).toContain(`${name} ${price} /mo ${hours} hours of your machine a month 4 vCPUs, 16 GB memory`);
     }
-    expect(page).toContain("Then $0.08 an hour");
+    // Only Max sells hours past its pool; Plus and Pro pause or upgrade.
+    expect(page.match(/Then \$0\.08 an hour/g)).toHaveLength(1);
+    expect(page.match(/Then machines pause until next month unless you upgrade\./g)).toHaveLength(2);
     expect(page).toContain("Billed by the second, shown by the minute");
-    expect(page).toContain("Model usage is not included.");
+    // Every plan, and no plan, has free shared-data model usage when signed in; a plan adds zero data retention
+    // (cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
+    expect(page.match(/Model usage is free in shared-data mode for everyone signed in\. Zero data retention usage comes with the plan\./g)).toHaveLength(3);
   });
 
   test("Japanese copy carries the same numbers", async () => {
     const page = text(await renderPage("ja"));
+    expect(page).toContain("あなたのマシンを月 37.5 時間");
     expect(page).toContain("あなたのマシンを月 937.5 時間");
     expect(page).toContain("あなたのマシンを月 3,750 時間");
     expect(page).toContain("超えた分は 1 時間 $0.08");
+    expect(page).toContain("超えた分は翌月まで一時停止、またはアップグレード");
   });
 
   test("no internal words in the copy", async () => {
@@ -99,11 +105,11 @@ describe("agents kept running and hours", () => {
   test("the plan table prints each plan's count beside its hours", async () => {
     const html = await renderPage("en");
     const table = text(html.match(/<table[^>]*data-testid="cloud-plan-table"[\s\S]*?<\/table>/)?.[0] ?? "");
-    expect(table).toContain("cmux NEXT Plus $20 /mo 3 375");
-    expect(table).toContain("cmux NEXT Pro $50 /mo 5 937.5");
-    expect(table).toContain("cmux NEXT Max $200 /mo 50 3,750");
-    expect(text(html)).toContain("Every hour after is $0.08.");
-    expect(text(await renderPage("ja"))).toContain("超えた分は 1 時間 $0.08 です。");
+    expect(table).toContain("cmux NEXT Plus $10 /mo 8 37.5");
+    expect(table).toContain("cmux NEXT Pro $50 /mo 32 937.5");
+    expect(table).toContain("cmux NEXT Max $200 /mo 64 3,750");
+    expect(text(html)).toContain("On cmux NEXT Max every hour after is $0.08; Plus and Pro pause at their hours.");
+    expect(text(await renderPage("ja"))).toContain("cmux NEXT Max では超えた分は 1 時間 $0.08 です。");
   });
 });
 

@@ -22,6 +22,7 @@ struct BrowserChromeTabHooks {
         if let engine = state.suggestionEngine, engine !== bar.suggestionEngine { bar.suggestionEngine = engine }
         bar.tabKey = state.tabKey
         bar.machineBadgeMenu = state.machineBadgeMenu
+        bar.onEgressChoice = state.onEgressChoice
         bar.onBookmarkStar = state.onBookmarkStar
         bar.onPageURLChange = state.onPageURLChange
         bar.rowFavicon = state.rowFavicon
@@ -38,9 +39,7 @@ struct BrowserChromeTabHooks {
         if chrome.accessoryView !== state.accessory?.view {
             chrome.setAccessoryView(state.accessory?.view, height: state.accessory?.height ?? 0)
         }
-        if let notice = state.pendingNotice {
-            state.pendingNotice = nil
-            chrome.showNotice(notice.text, action: notice.action)
-        }
+        // The tab keeps its notice (`BrowserChromeTabState.notice`): each chrome that binds it shows it again.
+        if let notice = state.notice { chrome.showNotice(notice.text, action: notice.action, stays: notice.untilResolved) }
     }
 }

@@ -1,0 +1,28 @@
+{
+  "id": "background-task-line",
+  "title": "A background command's end that acpmux brings the agent (bg-done-<task>) runs as the agent's turn under the Mac's one line, \"Background task finished: <task>\" (failed with its exit, or finished with its exit not verified), never acpmux's notice as an incoming card; an acknowledgement folds under the line, a failure's or a report's reply draws under it",
+  "source": [
+    "regression:background-task-line",
+    "aziz:2026-12-06"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/AgentBackgroundEndTests",
+    "CmuxMobileLiveTests/ChatRowsParityLiveTests",
+    "CmuxMobileLiveTests/BackgroundEndLiveTests"
+  ],
+  "ui": ["BackgroundTaskLineUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentBackgroundEnd.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncoming.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxRecords.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+LinkNotices.swift",
+    "cmux-next-ios/UITests/BackgroundTaskLineUITests.swift"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-30",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "SignpostTally.shared (CmuxNextSignposts/SignpostTally.swift) sums Signposter intervals while `perf.record` is on (Leo, 2026-11-30: opt-in timing measurements from cmux doctor). Signposter's static per-category handles are read at every interval across modules with no injection path, so all must see one switch, the same shape as SignpostMetricKitMirror.shared. Off it is one relaxed atomic load per interval begin; tests inject their own SignpostTally(clock:).",
+  "author": "cmux-doctor-perf-p2 lane (claude opus, cherry-chi-1)",
+  "owner": "cmux-doctor-perf lead lane",
+  "receipt": "Review (independent Claude Opus 5.5 subagent a36f569c178cc3c9c): SHIP at 5be94e674366a9fbe594107451cad56d6e83ee0d",
+  "expiry": "2027-02-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

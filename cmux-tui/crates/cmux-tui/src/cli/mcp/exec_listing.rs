@@ -23,6 +23,14 @@ use sha2::{Digest as _, Sha256};
 
 use super::upstream_listing::{private, write_entry};
 
+/// Whether the client of `initialize` `params` lists the tools again on
+/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
+/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
+pub(super) fn relists_on_change(params: &Value) -> bool {
+    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
+    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
+}
+
 /// The entry name for a chat whose other servers are `upstreams` (name, prefix, what decides its
 /// tools).
 pub(super) fn key(
@@ -54,7 +62,7 @@ fn build() -> Value {
             .map(|at| at.as_nanos().to_string());
         json!([meta.len(), modified])
     });
-    json!({"exe": exe, "stamp": stamp, "commit": option_env!("CMUX_TUI_BUILD_COMMIT")})
+    json!({"exe": exe, "stamp": stamp, "commit": crate::build_identity::stamps().tui_commit})
 }
 
 /// The stored answer under `key`, if there is a whole one.

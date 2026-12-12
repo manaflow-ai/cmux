@@ -210,6 +210,30 @@ pub fn peer_row(peer: &str, index: usize, keys: usize) -> Value {
     Value::Object(row)
 }
 
+/// How long [`append_waiting`] waits for a journaled store's writer to catch up.
+const BACKLOG_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// One record through `store.append`. A journaled store refuses an append while its writer is
+/// behind (`AppendError::Backlog`, "the journal writer is behind"): this fixture writes a chat
+/// as fast as it can, and on a slow runner disk it outran the writer, so the quality report's
+/// `v2_pr03b_catchup_ack` panicked in its setup and reported no measure (run 48114730775). The
+/// fixture waits until every record appended so far is durable and tries once more, as the
+/// store's own repair does (`journal_store/repair.rs`, `append_waiting`).
+fn append_waiting(
+    store: &dyn crate::store::Store,
+    id: &str,
+    rec: &crate::store::EventRecord,
+) -> io::Result<()> {
+    let Err(first) = store.append(id, rec) else { return Ok(()) };
+    let durable = store.wait_durable(BACKLOG_WAIT).map_err(|e| io::Error::other(e.to_string()))?;
+    if !durable {
+        return Err(io::Error::other(format!(
+            "{first}; the store's writer was still behind after {BACKLOG_WAIT:?}"
+        )));
+    }
+    store.append(id, rec).map_err(|e| io::Error::other(e.to_string()))
+}
+
 /// One chat's records: `messages` messages in turns of four (the prompt, a tool call, its output,
 /// the answer), the output padded so the log is about `bytes`. Returns the bytes and the last seq.
 pub(crate) fn append_log(
@@ -233,7 +257,7 @@ pub(crate) fn append_log(
             host_seq: None,
         };
         written += serde_json::to_string(&rec).map(|t| t.len() as u64 + 1).unwrap_or(0);
-        store.append(id, &rec).map_err(|e| io::Error::other(e.to_string()))
+        append_waiting(store, id, &rec)
     };
     let update = |update: Value| json!({"method": "session/update", "params": {"sessionId": id, "update": update}});
     for turn in 0..turns {

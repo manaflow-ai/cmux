@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Device-wide chat index for cmux: read-only adapters that turn each harness's session store into chat metadata (no transcript text beyond titles)"
 
 [dependencies]
+memchr = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

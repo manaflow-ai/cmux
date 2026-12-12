@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copy link"
+            "value" : "Copy Chat Link"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "نسخ الرابط"
+            "value" : "نسخ رابط المحادثة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiraj link"
+            "value" : "Kopiraj link razgovora"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiér link"
+            "value" : "Kopiér chatlink"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Link kopieren"
+            "value" : "Chat-Link kopieren"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar enlace"
+            "value" : "Copiar enlace del chat"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copier le lien"
+            "value" : "Copier le lien du chat"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copia link"
+            "value" : "Copia link della chat"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "リンクをコピー"
+            "value" : "チャットのリンクをコピー"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ចម្លងតំណ"
+            "value" : "ចម្លងតំណជជែក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "링크 복사"
+            "value" : "채팅 링크 복사"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopier lenke"
+            "value" : "Kopier chatlenke"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiuj link"
+            "value" : "Kopiuj link do czatu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar link"
+            "value" : "Copiar link do chat"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Копировать ссылку"
+            "value" : "Копировать ссылку на чат"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "คัดลอกลิงก์"
+            "value" : "คัดลอกลิงก์แชท"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bağlantıyı kopyala"
+            "value" : "Sohbet bağlantısını kopyala"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Копіювати посилання"
+            "value" : "Копіювати посилання на чат"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sao chép liên kết"
+            "value" : "Sao chép liên kết cuộc trò chuyện"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "复制链接"
+            "value" : "复制聊天链接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "複製連結"
+            "value" : "複製聊天連結"
           }
         }
       }

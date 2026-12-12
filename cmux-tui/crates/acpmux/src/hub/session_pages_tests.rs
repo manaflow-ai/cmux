@@ -315,3 +315,48 @@ fn the_mac_and_the_phone_read_one_order() {
         assert_eq!(read, mine, "limit {limit}");
     }
 }
+
+/// `activeOnly` (the app's census, `AcpmuxQuit`): a row it counts stays, an idle chat with
+/// nothing unsent and no work below goes before the page is cut. On 2026-12-08 the census read
+/// 3,025 rows, 2,931 of them such idle chats, 48 pages and 11.4 MB, about once a second while
+/// an update waited for the person to go idle.
+#[test]
+fn active_only_keeps_what_a_census_counts_and_drops_the_quiet_idle_chats() {
+    let mut rows = vec![
+        json!({"sessionId": "a", "updatedAt": 9, "status": "idle"}),
+        json!({"sessionId": "b", "updatedAt": 8, "status": "idle", "hasDraft": true}),
+        json!({"sessionId": "c", "updatedAt": 7, "status": "idle", "workingBelow": true}),
+        json!({"sessionId": "d", "updatedAt": 6, "status": "ready"}),
+        json!({"sessionId": "e", "updatedAt": 5, "status": "running"}),
+        json!({"sessionId": "f", "updatedAt": 4, "status": "waiting"}),
+        json!({"sessionId": "g", "updatedAt": 3, "status": "disconnected"}),
+        json!({"sessionId": "h", "updatedAt": 2, "status": "closed", "hasDraft": true}),
+        json!({"sessionId": "i", "updatedAt": 1, "status": "idle", "hasDraft": false}),
+        json!({"sessionId": "p", "updatedAt": 1, "status": "running", "peer": "huge-blue"}),
+    ];
+    sort_session_summaries(&mut rows);
+    let census = json!({"localOnly": true, "activeOnly": true, "excludeStatus": ["closed"],
+        "orderBy": "sessionId", "limit": 64});
+    assert_eq!(
+        ids(&session_list_reply(rows.clone(), &census).unwrap()),
+        ["b", "c", "d", "e", "f", "g"]
+    );
+    let mut paged = census.clone();
+    paged["limit"] = json!(2);
+    let first = session_list_reply(rows.clone(), &paged).unwrap();
+    assert_eq!(ids(&first), ["b", "c"]);
+    paged["cursor"] = first["nextCursor"].clone();
+    assert_eq!(ids(&session_list_reply(rows.clone(), &paged).unwrap()), ["d", "e"]);
+    // Off or absent: the old reply.
+    let mut off = census.clone();
+    off["activeOnly"] = json!(false);
+    assert_eq!(
+        session_list_reply(rows.clone(), &off).unwrap()["sessions"].as_array().unwrap().len(),
+        8
+    );
+    // A peer's row carries no draft fact of this daemon's: `activeOnly` reads this daemon only.
+    assert!(session_list_reply(rows.clone(), &json!({"activeOnly": true})).is_err());
+    assert!(session_list_reply(rows, &json!({"localOnly": true, "activeOnly": "yes"})).is_err());
+    assert!(refuse_watch_filters(&json!({"activeOnly": true})).is_err());
+    assert!(refuse_watch_filters(&json!({"activeOnly": false})).is_ok());
+}

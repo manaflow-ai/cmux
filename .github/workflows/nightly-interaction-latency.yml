@@ -28,20 +28,26 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
-  # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the
-  # controller"), so this job, which only drives the fleet client, runs on the gateway runner. That runner's
-  # job-started hook takes a job id ending in -fleet and refuses any other: the 2026-11-28 10:07Z run's `benches` was
-  # refused at "Set up runner" and measured nothing. tests/test_ci_gateway_jobs_on_linux.py fails a gateway job the
-  # hook would refuse.
+  # scripts/ci/playwright-install.sh lives only in cmux-infra's ci-stable scripts/ci (RFD 0284); without this
+  # overlay the benches job failed at Install Playwright browsers with exit 127 (run 48943660459).
+  ci-infra-overlay:
+    if: github.repository == 'manaflow-ai/cmux'
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-interaction-latency
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   benches-fleet:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The fleet step's 120 minutes plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 180
     permissions:
       actions: read
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       # Set only when this job published the state; `benches` below measures on Linux whenever it is empty.
       published: ${{ steps.publish.outputs.artifact-id }}
@@ -60,13 +66,40 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
+      # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
+      # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
+      # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
+      # by headroom (the pool Apps have their own hours; Leo, 2026-12-10: "we need that to be useing all our apps"),
+      # and github.token only when no pool App has calls left.
+      - name: Take a CI pool token for the state read
+        id: state-read-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "200"
+        run: |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.state-read-pool.outputs.token || github.token }}
         run: python3 -I scripts/ci/nightly_interaction_latency.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/prev"
 
       - name: Plan the touched interactions
@@ -141,9 +174,9 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
-    needs: benches-fleet
+    needs: [benches-fleet, ci-infra-overlay]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 160
     permissions:
@@ -155,6 +188,13 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       # Trees of feat-cmux-next's recent first-parent line, no blobs: enough to diff this nightly against the last
       # one measured. A base outside it makes every interaction touched, never none.
       - name: Fetch recent history
@@ -164,13 +204,40 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
+      # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
+      # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
+      # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
+      # by headroom (the pool Apps have their own hours; Leo, 2026-12-10: "we need that to be useing all our apps"),
+      # and github.token only when no pool App has calls left.
+      - name: Take a CI pool token for the state read
+        id: state-read-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "200"
+        run: |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.state-read-pool.outputs.token || github.token }}
         run: python3 -I scripts/ci/nightly_interaction_latency.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/prev"
 
       - name: Plan the touched interactions
@@ -203,7 +270,7 @@ jobs:
       - name: Install Playwright browsers
         if: steps.plan.outputs.count != '0'
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/.github/scripts/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Run the touched benches
         if: steps.plan.outputs.count != '0'

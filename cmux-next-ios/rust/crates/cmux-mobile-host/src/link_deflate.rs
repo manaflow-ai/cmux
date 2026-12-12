@@ -30,8 +30,18 @@ pub const DEFLATE: &str = "deflate";
 /// The first byte of an envelope (never the first byte of JSON text).
 pub const MARKER: u8 = 0x00;
 
-/// Messages shorter than this stay text: little to save, and a copy to make (acpmux's own bound).
-pub const MIN_BYTES: usize = 16 << 10;
+/// Messages shorter than this stay text: little to save, and a copy to make.
+///
+/// It was 16 KiB (acpmux's own bound for a WebSocket client). That left out the messages a busy
+/// Mac sends most: a chat's row on every change (`_acpmux/session_changed`, 2 to 12 KB each),
+/// which crossed the link as JSON text, a row or more a second per working chat, to a phone that
+/// shows none of them (2026-12-10: 50 to 170 KB/s of chat traffic to a phone on its Workspaces
+/// screen). A row deflates to about a quarter at the fastest level, in tens of microseconds.
+pub const MIN_BYTES: usize = 1 << 10;
+
+/// The bound for a `daemon` line (the workspace list's pages): unchanged. Terminal output shares
+/// that channel, and its lines are not what this is for.
+pub const DAEMON_MIN_BYTES: usize = 16 << 10;
 
 /// Past this, a message is compressed on a blocking thread (megabytes take milliseconds).
 const BLOCKING_BYTES: usize = 1 << 20;
@@ -116,6 +126,67 @@ mod tests {
         let large = session_list(500);
         assert_eq!(&frame(false, &large).await[..], large.as_bytes());
         assert_eq!(frame(true, &large).await[0], MARKER);
+    }
+
+    /// A chat's row, as acpmux sends one on each change of the chat.
+    fn row_notice() -> String {
+        serde_json::json!({"jsonrpc": "2.0", "method": "_acpmux/session_changed", "params": {
+            "sessionId": "01a24f0f-392c-726f-abf3-53e5a7a62cd3", "kind": "row", "recordKind": "row",
+            "seq": 48211, "listSeq": 99102,
+            "session": {"sessionId": "01a24f0f-392c-726f-abf3-53e5a7a62cd3", "name": "chat 12",
+                "harness": "claude", "family": "claude", "cwd": "/Users/me/work/project",
+                "status": "idle", "state": "running", "title": "Fix the list on cellular",
+                "preview": "The tests pass and the change is ready for review. ".repeat(8),
+                "lastPrompt": "run the whole suite again and tell me what still fails ".repeat(4),
+                "usage": {"inputTokens": 182_331, "outputTokens": 9_120, "cacheReadTokens": 1_204_113},
+                "modes": {"currentModeId": "default", "availableModes": [
+                    {"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"},
+                    {"id": "acceptEdits", "name": "Accept edits"}]},
+                "touchedFiles": (0..24).map(|i| format!("src/module_{i}/file_{i}.rs")).collect::<Vec<_>>()}}})
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_chat_row_of_a_few_kb_goes_as_an_envelope() {
+        let text = row_notice();
+        assert!(text.len() > MIN_BYTES && text.len() < 16 << 10, "{}", text.len());
+        let bytes = frame(true, &text).await;
+        assert_eq!(bytes[0], MARKER);
+        assert!(bytes.len() * 2 < text.len(), "{} of {}", bytes.len(), text.len());
+        let mut back = String::new();
+        DeflateDecoder::new(&bytes[9..]).read_to_string(&mut back).unwrap();
+        assert_eq!(back, text);
+        // A phone that did not ask still reads text.
+        assert_eq!(&frame(false, &text).await[..], text.as_bytes());
+    }
+
+    /// What compressing every chat row costs the Mac: run with `--ignored --nocapture` for the
+    /// numbers (microseconds per row, and the CPU share at 100 rows a second).
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn what_a_row_costs_to_compress() {
+        for kb in [1usize, 2, 4, 8, 12, 15] {
+            let mut text = row_notice();
+            let pad = "The tests pass and the change is ready for review. ";
+            while text.len() < kb << 10 {
+                text.insert_str(text.len() - 3, pad);
+            }
+            let rounds = 2000;
+            let started = std::time::Instant::now();
+            let mut out = 0;
+            for _ in 0..rounds {
+                out = envelope(&text).map_or(text.len(), |bytes| bytes.len());
+            }
+            let micros = started.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+            println!(
+                "ROW-COST text={} envelope={} ratio={:.2} micros={:.1} cpu_at_100_per_s={:.3}%",
+                text.len(),
+                out,
+                out as f64 / text.len() as f64,
+                micros,
+                micros * 100.0 / 1e6 * 100.0
+            );
+        }
     }
 
     #[test]

@@ -127,6 +127,7 @@ struct NotificationSoundPlayerTests {
         let kept = root.appending(path: "Sounds", directoryHint: .isDirectory)
         let library = NotificationSoundLibrary(userDirectory: kept, otherDirectories: [])
         let source = root.appending(path: "Ding.wav")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("ding".utf8).write(to: source)
         #expect(try library.importSound(from: source) == "Ding")
 

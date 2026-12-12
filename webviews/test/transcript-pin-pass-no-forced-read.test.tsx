@@ -46,6 +46,8 @@ const replacements: Record<string, unknown> = {
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  // The transcript reads which list draws it from here (list/listFlag.ts).
+  localStorage: dom.window.localStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
@@ -67,7 +69,8 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 };
 
 // The order of the scroller's reads and of the style writes to the page (a property that changed),
-// cut at the end of each placement pass (`followTrace.update`, its last step). A scroll write is
+// cut at the end of each placement pass: the shipped list's last step is `followTrace.update`, the
+// anchored list's pass is its engine's `pass` (list/listEngine.ts). A scroll write is
 // noted too, but it leaves the page laid out (the browser lays out before it scrolls and the scroll
 // moves nothing in layout): a read after it alone lays nothing out. A read after a style write does.
 type Step = { kind: "read" | "write" | "scroll"; what: string };
@@ -102,6 +105,25 @@ style.removeProperty = function (this: CSSStyleDeclaration, name: string) {
   if (was) log.push({ kind: "write", what: `style -${name}` });
   return was;
 };
+// The anchored list's engine writes a style by its property (`style.height = ...`), which goes by no
+// `setProperty`: those writes are noted inside its pass. Not for the shipped list, whose passes are
+// cut at their end only: React's own style writes in the commit before a pass are none of the pass's.
+let assigned = false;
+// jsdom keeps the properties on the prototype of an element's own style object.
+const properties = Object.getPrototypeOf(dom.window.document.createElement("div").style) as object;
+for (const name of Object.getOwnPropertyNames(properties)) {
+  const own = Object.getOwnPropertyDescriptor(properties, name);
+  if (!own?.get || !own.set || !own.configurable) continue;
+  Object.defineProperty(properties, name, {
+    ...own,
+    set(this: CSSStyleDeclaration, value: unknown) {
+      if (!assigned) return own.set!.call(this, value);
+      const was = own.get!.call(this);
+      own.set!.call(this, value);
+      if (own.get!.call(this) !== was) log.push({ kind: "write", what: `style ${name}` });
+    },
+  });
+}
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -114,9 +136,23 @@ followTrace.update = (...args: Parameters<typeof followTrace.update>) => {
   passes.push(log);
   log = [];
 };
+const { ListEngine } = await import("../src/agent-session/acpmux/list/listEngine");
+const engine = ListEngine.prototype as unknown as { pass: (...args: unknown[]) => unknown };
+const pass = engine.pass;
+engine.pass = function (this: unknown, ...args: unknown[]) {
+  // What came before the pass (a render, another pass's reader) is none of its steps.
+  log = [];
+  assigned = true;
+  const result = pass.apply(this, args);
+  assigned = false;
+  passes.push(log);
+  log = [];
+  return result;
+};
 
 afterAll(async () => {
   followTrace.update = update;
+  engine.pass = pass;
   await settleReact();
   dom.window.close();
   for (const [key, had, value] of saved) {
@@ -150,11 +186,17 @@ const streaming = (tokens: number) => [
   ),
 ];
 
-test("a streamed token's placement pass reads the scroller only before it writes, and follows the bottom", async () => {
+// Each list by name: both follow the bottom with no read of the scroller after a style write.
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const NO_FORCED_READ =
+  "a streamed token's placement pass reads the scroller only before it writes, and follows the bottom (%s list)";
+test.each(["shipped", "anchored"] as const)(NO_FORCED_READ, async (list) => {
+  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (tokens: number) =>
     root.render(
       <VirtualTranscript
+        streams={list === "anchored"}
         rows={turnView(streaming(tokens), new Set())}
         onToggleActivity={() => {}}
         expanded={new Set()}
@@ -194,12 +236,125 @@ test("a streamed token's placement pass reads the scroller only before it writes
     }
     // Each token's passes wrote the new end and its sub-pixel origin (the case that read back), and
     // read nothing after that.
-    console.log(`pin pass: scroller reads after a style write, per streamed token: ${forced.join(", ")}`);
+    console.log(`pin pass (${list}): scroller reads after a style write, per streamed token: ${forced.join(", ")}`);
     expect(scrolled).toBe(TOKENS);
     expect(styled).toBe(TOKENS);
     expect(forced).toEqual(Array.from({ length: TOKENS }, () => 0));
   } finally {
     scroller = undefined;
     await act(async () => root.unmount());
+    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+  }
+});
+
+// WebKit scrolls a passive-wheel scroller off the main thread and delivers the wheel later: a streamed
+// snapshot that commits in between sees an offset the reader moved and no event for it
+// (transcript-scroll-before-wheel.test.ts in a real browser). Each list by name.
+test.each(["shipped", "anchored"] as const)(
+  "a streamed snapshot that commits before the reader's scroll is heard keeps their scroll up (%s list)",
+  async (list) => {
+    dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
+    const root = createRoot(dom.window.document.getElementById("root")!);
+    const render = (tokens: number) =>
+      root.render(
+        <VirtualTranscript
+          streams={list === "anchored"}
+          rows={turnView(streaming(tokens), new Set())}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+    const redraw = async (tokens: number) => {
+      liveHeight = 30.37 + lines(tokens) * 47.41;
+      const node = dom.window.document.querySelector(`[data-row-id="${LIVE}"]`)!;
+      await act(async () => observers.get(node)?.([{ target: node }]));
+    };
+    try {
+      await act(async () => render(0));
+      await redraw(0);
+      await openSettled(dom.window);
+      const node = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      for (let token = 1; token <= 2; token += 1) {
+        await act(async () => render(token));
+        await redraw(token);
+        expect(node.scrollTop).toBe(scrollerEnd(node));
+      }
+      // The reader's scroll reached the scroller; no wheel and no scroll event reached the page yet.
+      const left = node.scrollTop - 120;
+      node.scrollTop = left;
+      await act(async () => render(3));
+      expect(node.scrollTop).toBe(left);
+      // The reply's row drawn at its new height: the reader stays where they went.
+      await redraw(3);
+      expect(node.scrollTop).toBe(left);
+      // The late events of that scroll, then another snapshot.
+      await act(async () => {
+        node.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
+        node.dispatchEvent(new dom.window.Event("scroll"));
+      });
+      await act(async () => render(4));
+      await redraw(4);
+      expect(node.scrollTop).toBe(left);
+      expect(scrollerEnd(node) - node.scrollTop).toBeGreaterThan(119);
+    } finally {
+      await act(async () => root.unmount());
+      dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+    }
+  },
+);
+
+test("a streamed chunk that changes no row's height: the anchored list's pass reads and writes nothing", async () => {
+  // The shipped list skips the placement pass of such a commit (`unmovedPass`, counted in the real
+  // pane by agent-pane-follow-stream-unmoved-pass.test.ts). The anchored list's engine runs its pass
+  // and finds nothing to do: no read of the scroller's offset or size (a forced layout after the
+  // commit's own writes), no style write and no scroll write. The reply keeps its drawn height until
+  // its row's observer reports another.
+  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", "1");
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  /// The reply with `words` more words on its last line: the same lines, so the same drawn height.
+  const rows = (words: number) => {
+    const all = streaming(2);
+    const live = all[all.length - 1]!;
+    all[all.length - 1] = { ...live, text: `${live.text}${" more".repeat(words)}`, version: live.version + words };
+    return all;
+  };
+  const render = (words: number) =>
+    root.render(
+      <VirtualTranscript
+        streams
+        rows={turnView(rows(words), new Set())}
+        onToggleActivity={() => {}}
+        expanded={new Set()}
+      />,
+    );
+  const frame = () => act(() => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve())));
+  try {
+    await act(async () => render(0));
+    liveHeight = 30.37 + lines(2) * 47.41;
+    const node = dom.window.document.querySelector(`[data-row-id="${LIVE}"]`)!;
+    await act(async () => observers.get(node)?.([{ target: node }]));
+    await openSettled(dom.window);
+    // The open's own work is over (its mounted window grows a step a frame): two frames with no pass.
+    for (let quiet = 0, frames = 0; quiet < 2 && frames < 120; frames += 1) {
+      passes.length = 0;
+      await frame();
+      quiet = passes.length === 0 ? quiet + 1 : 0;
+    }
+    scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const end = scrollerEnd(scroller);
+    expect(scroller.scrollTop).toBe(end);
+    for (let words = 1; words <= 6; words += 1) {
+      passes.length = 0;
+      log = [];
+      await act(async () => render(words));
+      // The commit's pass ran, and no other.
+      expect(passes.length).toBe(1);
+      expect(passes[0]!.map((step) => `${step.kind} ${step.what}`).join(", ")).toBe("");
+      expect(scroller.scrollTop).toBe(end);
+    }
+  } finally {
+    scroller = undefined;
+    await act(async () => root.unmount());
+    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
   }
 });

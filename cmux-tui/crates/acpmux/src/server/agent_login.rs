@@ -94,7 +94,11 @@ pub(super) fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     let control = super::remote_guard::control_of(origin, auth, params);
     match origin {
         Origin::Local => auth == ConnAuth::LocalSocket && control == Control::Local,
-        Origin::LocalApp => auth == ConnAuth::LocalApp && control == Control::Local,
+        // The app's pane, or a paired phone with Full access on (`pairing.rs` `origin_of`: the
+        // person's own device), which signs in as the Mac's own pane does.
+        Origin::LocalApp => {
+            matches!(auth, ConnAuth::LocalApp | ConnAuth::Device) && control == Control::Local
+        }
         Origin::Peer => crate::hub::vm_boundary::owner(auth, control, params),
         Origin::Web => false,
     }
@@ -163,7 +167,11 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
     };
     let (command, args) = argv.split_first()?;
     let program = match agent {
-        Agent::Codex => env.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned(),
+        // A gateway launcher (`sr2 codex app-server`) runs its own codex.
+        Agent::Codex => env
+            .get("CODEX_PATH")
+            .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&argv))
+            .cloned(),
         Agent::Claude
         | Agent::Gemini
         | Agent::Antigravity
@@ -174,7 +182,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
     }
     .unwrap_or_else(|| command.clone());
     let globals = match agent {
-        Agent::Codex => crate::cli::harness_login::codex_globals(args).to_vec(),
+        Agent::Codex => crate::harness_login::codex_globals(args).to_vec(),
         Agent::Claude
         | Agent::Gemini
         | Agent::Antigravity
@@ -215,6 +223,27 @@ async fn cli(hub: &Hub, agent: Agent, params: &Value) -> Result<(Cli, Option<Str
             format!("{} is not installed on this machine", agent.name()),
         ))
     })
+}
+
+/// Where `agent`'s own sign-in for `session` is kept: the store its sign-in card signs in to
+/// ([`cli`]), read from the chat's profile and never from a caller. None for a chat on a provider
+/// route, or whose harness is not `agent`'s.
+pub(crate) async fn login_store(
+    hub: &Hub,
+    session: &crate::hub::Session,
+    agent: Agent,
+) -> Option<std::path::PathBuf> {
+    let (profile, route) = hub.login_profile(session, agent.name()).await.ok()?;
+    if route.is_some() {
+        return None;
+    }
+    let cfg = hub.config.read().await;
+    let cli = cli_for(&cfg, agent, Some(profile.clone())).unwrap_or_else(|| {
+        // No CLI on this machine: its store is still where the profile's env says.
+        let env = profile.env.into_iter().filter(|(_, v)| !v.contains("${")).collect();
+        Cli { program: agent.program().to_owned(), env, ..Cli::default() }
+    });
+    Some(cli.store(agent))
 }
 
 pub(super) fn machine(hub: &Hub) -> Machine {
@@ -312,8 +341,8 @@ async fn recovery_session(
     Ok(Some(session))
 }
 
-/// Restart only chats that already use the Claude account being changed.
-async fn restart_claude_account(hub: &Arc<Hub>, store: &Path) -> Result<bool, RpcError> {
+/// Collect chats that currently run on the machine's Claude login store.
+async fn claude_account_sessions(hub: &Hub, store: &Path) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
     for session in hub.sessions() {
         if !hub.has_delivered_credential(&session)
@@ -326,6 +355,12 @@ async fn restart_claude_account(hub: &Arc<Hub>, store: &Path) -> Result<bool, Rp
             }
         }
     }
+    ids
+}
+
+/// Restart only chats that already use the Claude account being changed.
+async fn restart_claude_account(hub: &Arc<Hub>, store: &Path) -> Result<bool, RpcError> {
+    let ids = claude_account_sessions(hub, store).await;
     Ok(hub.restart_harnesses(None, Some(&ids)).await.now > 0)
 }
 
@@ -437,12 +472,12 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
         method::MUX_AGENT_LOGIN_LOGOUT => {
             let agent = agent_of(params)?;
-            if (!login::machine_sign_out::PROVIDERS.contains(&agent) && agent != Agent::Antigravity)
+            if !login::machine_sign_out::PROVIDERS.contains(&agent)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex, Gemini, or Antigravity login",
+                    "expected this machine's Claude, Codex, Gemini, Antigravity, or OpenCode login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -450,17 +485,33 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 Ok((cli, _)) => cli,
                 Err(_) => Cli { program: agent.program().to_owned(), ..Cli::default() },
             };
-            if agent == Agent::Antigravity {
-                login::google_oauth_logout(&machine(hub), &cli, agent).map_err(error)?;
-                hub.login_changed(agent.name(), &cli.store(agent), None).await?;
-                return Ok(json!({"signedIn": false}));
-            }
             let done = login::machine_sign_out::sign_out(&cli, agent).await.map_err(error)?;
             let store = cli.store(agent);
             // Each chat on this login reads its sign-in again: its card says signed out.
             hub.login_changed(agent.name(), &store, None).await?;
             if agent == Agent::Claude {
-                restart_claude_account(hub, &store).await?;
+                // Collect sessions on the machine's Claude login BEFORE fallback updates the
+                // family default binding (otherwise login_profile would see the new default
+                // route instead of `None` and restart zero sessions).
+                let ids = claude_account_sessions(hub, &store).await;
+                super::account_sign_in::fallback_default_after_sign_out(
+                    hub,
+                    "claude",
+                    super::accounts::CLAUDE_LOGIN_ID,
+                )
+                .await;
+                super::connections::announce_later(hub);
+                if !ids.is_empty() {
+                    let _ = hub.restart_harnesses(None, Some(&ids)).await;
+                }
+            } else if agent == Agent::Codex {
+                super::account_sign_in::fallback_default_after_sign_out(
+                    hub,
+                    "codex",
+                    crate::routes::CODEX_LOGIN_ROUTE_ID,
+                )
+                .await;
+                super::connections::announce_later(hub);
             }
             serde_json::to_value(done).map_err(|e| RpcError::internal(e.to_string()))
         }
@@ -567,6 +618,50 @@ mod tests {
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
     use crate::hub::NewRequest;
 
+    /// The device code sign-in a signed-out Codex launch names (`codex_device_sign_in.rs`) is
+    /// started only by this machine, its app, or its owner's own machine: another person's
+    /// client (a Web client, a paired device, a team carrier, a phone's Cloud carrier prompt)
+    /// is refused whatever it presents.
+    #[test]
+    fn another_persons_client_never_starts_a_sign_in_on_this_machine() {
+        let plain = json!({});
+        assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &plain));
+        assert!(allowed(Origin::LocalApp, ConnAuth::LocalApp, &plain));
+        assert!(allowed(Origin::Peer, ConnAuth::PeerToken, &plain));
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::LocalSocket,
+            ConnAuth::ListenerToken,
+            ConnAuth::BrowserApp,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Web, auth, &plain), "a Web client with {auth:?}");
+        }
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::ListenerToken,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Peer, auth, &plain), "a peer with {auth:?}");
+        }
+        // The owner's daemon forwarding for a paired device, or for a Web client.
+        for via in ["device", "web"] {
+            let forwarded = json!({"_meta": {"acpmux": {"via": via}}});
+            assert!(!allowed(Origin::Peer, ConnAuth::PeerToken, &forwarded), "via {via}");
+        }
+        // The owner's phone (its prompt through the Cloud carrier, or its own paired credential
+        // with Full access on) signs in as the Mac's pane does.
+        let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
+        assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
+        assert!(allowed(Origin::LocalApp, ConnAuth::Device, &plain));
+    }
+
     #[tokio::test]
     async fn recovery_uses_the_requested_chat_after_a_retry_and_blocks_redelivery() {
         let home = tempfile::tempdir().unwrap();
@@ -661,5 +756,64 @@ mod tests {
         assert_eq!(status["connection"], "claude-token-2");
         assert_eq!(status["held"], true);
         assert!(status["claudeTokenRecovery"].is_null());
+    }
+
+    #[tokio::test]
+    async fn claude_account_sessions_must_be_collected_before_fallback_changes_default() {
+        let root = tempfile::tempdir().unwrap();
+        let launcher = root.path().join("claude");
+        std::os::unix::fs::symlink("/usr/bin/false", &launcher).unwrap();
+        let claude_home = root.path().join("claude-home");
+        std::fs::create_dir_all(&claude_home).unwrap();
+        let mut config: Config = serde_json::from_value(json!({
+            "store": {"mode": "memory"},
+            "harnesses": {"claude": {"argv": [launcher], "kind": "claude-stdio",
+                "env": {"CLAUDE_CONFIG_DIR": claude_home}}},
+            "defaultHarness": "claude"
+        }))
+        .unwrap();
+        config.path = Some(root.path().join("config.json"));
+        config.profile_sources = crate::config::ProfileSources::none();
+        config.profile_sources.cmux_json = Some(root.path().join("cmux.json"));
+        let (routes_dir, _) = crate::routes::places(&config);
+        let routes_dir = routes_dir.unwrap();
+        std::fs::create_dir_all(&routes_dir).unwrap();
+
+        let alt_home = root.path().join("claude-alt");
+        std::fs::create_dir_all(&alt_home).unwrap();
+        std::fs::write(
+            alt_home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"alt@cmux.dev"}}"#,
+        )
+        .unwrap();
+        let alt_route = crate::routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["claude"],
+            "accountHome": alt_home.display().to_string(),
+        }))
+        .unwrap();
+        crate::routes::add(Some(&routes_dir), "claude-alt", &alt_route, false).unwrap();
+
+        let store = crate::store::open(&config.store, root.path()).unwrap();
+        let hub = Hub::new(config, store);
+        let session = hub
+            .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+            .await
+            .unwrap();
+
+        let before = claude_account_sessions(&hub, &claude_home).await;
+        assert!(before.contains(&session.id), "expected session before fallback: {before:?}");
+
+        super::super::account_sign_in::fallback_default_after_sign_out(
+            &hub,
+            "claude",
+            super::super::accounts::CLAUDE_LOGIN_ID,
+        )
+        .await;
+        let after = claude_account_sessions(&hub, &claude_home).await;
+        assert!(
+            after.is_empty(),
+            "after fallback promotes claude-alt, login_profile sees the new route instead of None"
+        );
     }
 }

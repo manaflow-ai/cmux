@@ -55,8 +55,9 @@ enum AgentTeamsLaunch: CaseIterable {
             let reveal = invocation.allowsViewChange
             Task {
                 do {
+                    let size = servicesSinglePaneTerminalSize(context.services)
                     let surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: nil, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: nil, size: size, on: connection).surface
                     }
                     if let surface { try await connection.send(surface, text: line) }
                     if reveal { context.window(showing: key.rawValue) }
@@ -67,7 +68,7 @@ enum AgentTeamsLaunch: CaseIterable {
             return
         }
         let cwd = scope.tab.flatMap { $0.pane.tab($0.id) }?.cwd
-        let options = SpawnOptions(cwd: cwd, workspace: context.services.workspaceKey(of: pane.pane))
+        let options = SpawnOptions(cwd: cwd, size: pane.newTerminalSize, workspace: context.services.workspaceKey(of: pane.pane))
         let handle = pane.pane.handle
         Task {
             do {

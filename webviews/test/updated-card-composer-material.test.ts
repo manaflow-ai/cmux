@@ -55,7 +55,7 @@ test("the shared rim is the composer's top-lit rim", () => {
   );
 });
 
-// One material family (Leo 2026-11-21: "our shitty multi layer glass + web view. we need to properly do that
+// One material family (Leo 2026-11-21: "our poor multi layer glass + web view. we need to properly do that
 // once and for all."): the composer's card takes the popups' transient share, --ds-transient-web-tint, of
 // its own solid on every window, and the card beside it the same. Before: the popover level (72%, 50% over
 // art).

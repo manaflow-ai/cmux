@@ -785,12 +785,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/review_brief",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/review_verdict",
       "params": true,
       "result": true
@@ -920,14 +914,6 @@
       "name": "_acpmux/agent_home_resolve",
       "params": {
         "$ref": "#/types/AgentHomeResolveParams"
-      },
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/prompt_coach",
-      "params": {
-        "$ref": "#/types/PromptCoachParams"
       },
       "result": true
     },
@@ -1682,6 +1668,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/pick/next",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/queue_remove",
       "params": {
         "$ref": "#/types/QueueRemoveParams"
@@ -1877,6 +1869,12 @@
     {
       "kind": "request",
       "name": "_acpmux/who_else",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/workspace_roster",
       "params": true,
       "result": true
     },
@@ -2777,6 +2775,24 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/accounts/state",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/accounts/models",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/chat/select",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/connections",
       "params": true,
       "result": true
@@ -3051,6 +3067,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true
@@ -3064,6 +3086,12 @@
     {
       "kind": "request",
       "name": "_acpmux/place_chat",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/fork_merge",
       "params": true,
       "result": true
     },
@@ -3183,6 +3211,30 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/read_grants_get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_answer",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_revoke",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_consent_refused",
       "params": true,
       "result": true
@@ -3274,6 +3326,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_signed_in",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_join_apply",
       "params": true,
       "result": true
     },
@@ -3480,6 +3538,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/accounts_changed",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/connections.changed",
       "params": true
     },
@@ -3541,6 +3604,11 @@
     {
       "kind": "notification",
       "name": "_acpmux/admission_waiting",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
       "params": true
     },
     {
@@ -4825,8 +4893,22 @@
             "null"
           ]
         },
+        "cursor": {
+          "description": "With `turns`: the window before the one whose reply gave this cursor (opaque).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "inOrder": {
           "description": "True: answered in order, after every line already queued to this connection, as an attach\nis. A pane's stall check sets it: it compares the newest record with what the stream has\ndelivered, so an answer ahead of the records queued before it reads a healthy stream as\nstalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "includeReplies": {
+          "description": "With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).\n`false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.",
           "type": [
             "boolean",
             "null"
@@ -4882,6 +4964,22 @@
             "string",
             "null"
           ]
+        },
+        "turnOpener": {
+          "description": "Whether to include `turnOpener` for a page that opens mid-turn.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "A window of the chat's newest turns (1 to 200): the records from the prompt that opened\nthe `turns`-th newest turn on, read without walking the rest of the log\n(`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with\n`sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4896,6 +4994,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "cursor": {
+          "description": "With `turns`: the cursor of the window before this one; null when this one reaches the\nlog's start. Sent back as `cursor` with `turns`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -4919,6 +5024,15 @@
         },
         "seenSeq": {
           "description": "The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -7368,6 +7482,8 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "claudeMachineLogin": true,
+        "claudeTeamRoute": true,
         "credentials": true,
         "cwd": true,
         "harness": true,
@@ -7477,17 +7593,6 @@
           "type": "string"
         }
       ]
-    },
-    "PromptCoachParams": {
-      "additionalProperties": false,
-      "properties": {
-        "_meta": {
-          "$ref": "#/types/RequestMeta"
-        },
-        "coachId": true,
-        "sessionId": true
-      },
-      "type": "object"
     },
     "PromptsDeleteParams": {
       "additionalProperties": false,
@@ -8546,6 +8651,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -9548,6 +9657,10 @@
         },
         "enforcement": {
           "$ref": "#/types/Enforcement"
+        },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
         },
         "eventCount": {
           "format": "uint64",
@@ -10898,6 +11011,7 @@
           "$ref": "#/types/RequestMeta"
         },
         "cwd": true,
+        "homeConfirmed": true,
         "level": true,
         "peer": true,
         "sessionId": true
@@ -11284,6 +11398,15 @@
               "type": "null"
             }
           ]
+        },
+        "readThrough": {
+          "description": "The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on\nanother of their clients moved it past what this one sent, and a line drawn from this one's\nown cursor goes over replies they read there.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -11408,8 +11531,12 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "endsOwner": true,
+        "endsTerminal": true,
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "stopsWork": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },

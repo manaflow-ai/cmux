@@ -306,3 +306,50 @@ struct MacScreenStateControlTests {
         #expect(method == MacScreenPages.releaseMethods.first)
     }
 }
+
+/// `mac_screen.state` answers within its own bound while the main actor is busy: the main actor's answer when it
+/// comes in time, else the last one it gave, marked `pending: main_actor` (Leo's NIGHTLY gave the CLI no answer
+/// in 5 s while other socket calls answered).
+struct MacScreenStateBoundTests {
+    @Test func aSlowReadAnswersAtTheBoundNotWhenTheReadEnds() async {
+        let start = ContinuousClock.now
+        let value = await MacScreenPages.answerWithin(.milliseconds(50)) {
+            // wakeup-allow: a test's stand-in for a main actor busy past the bound
+            try? await Task.sleep(for: .seconds(2))
+            return ["tabs": .array([])]
+        }
+        #expect(value == nil)
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
+    @Test func aReadInTimeIsTheAnswer() async {
+        let value = await MacScreenPages.answerWithin(.seconds(5)) { ["tabs": .array([]), "hub": .null] }
+        #expect(value?.objectValue?["tabs"]?.arrayValue?.isEmpty == true)
+    }
+
+    @Test func aCachedReplySaysWhatIsPendingAndFiltersItsTab() throws {
+        let answer: CmuxNextSettings.JSONValue = [
+            "tabs": .array([["tab": "a", "store_tab": "s1"], ["tab": "b", "store_tab": .null]]),
+            "hub": ["running": true],
+        ]
+        let cached = MacScreenPages.stateReply((answer, 1200), tab: "s1", fresh: false)
+        let object = try #require(cached.objectValue)
+        #expect(object["pending"]?.stringValue == "main_actor")
+        #expect(object["cached_age_ms"] == .some(.number(1200)))
+        #expect(object["tabs"]?.arrayValue?.compactMap { $0.objectValue?["tab"]?.stringValue } == ["a"])
+        #expect(object["hub"]?.objectValue?["running"]?.boolValue == true)
+
+        let fresh = try #require(MacScreenPages.stateReply((answer, nil), tab: nil, fresh: true).objectValue)
+        #expect(fresh["pending"] == .some(.null))
+        #expect(!fresh.keys.contains("cached_age_ms"))
+        #expect(fresh["tabs"]?.arrayValue?.count == 2)
+    }
+
+    @Test func withNoAnswerYetTheReplyIsEmptyNotAnError() throws {
+        let object = try #require(MacScreenPages.stateReply(MacScreenStateCache().cached(), tab: nil, fresh: false).objectValue)
+        #expect(object["pending"]?.stringValue == "main_actor")
+        #expect(object["cached_age_ms"] == .some(.null))
+        #expect(object["tabs"]?.arrayValue?.isEmpty == true)
+        #expect(object["hub"] == .some(.null))
+    }
+}

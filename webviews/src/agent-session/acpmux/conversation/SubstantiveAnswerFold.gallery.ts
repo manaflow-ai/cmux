@@ -1,8 +1,10 @@
 // l10n-allow-file: gallery fixtures (sample prompts, tool calls and replies), not shipped UI.
 // An answer before a tool and a short receipt. While the turn runs, both stay visible. Once it ends,
-// the closed fold keeps only the final message in sight (Lawrence, 2026-11-19: "in collapsed,
-// literally everything but final assistant message should be collapsed"); opening it reads the
-// answer and the tool in source order, so the answer is never lost (Leo, 2026-11-13).
+// the closed fold hides the tool and short narration but never the answer prose: a table, list or
+// heading answer stays beside it, and so does a reply the agent only sent on with a message tool
+// (Leo: "bro the text getting overly hidden bug is here again"). Short narration still folds
+// (Lawrence: "in collapsed, literally everything but final assistant message should be collapsed").
+// Opening it reads the answer and the tool in source order.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
@@ -40,6 +42,35 @@ const live = (): AcpmuxRow[] => [
   assistant(answer, 27),
   ask(),
   assistant("I sent the question.", 17),
+];
+
+// Leo's shape: a bulleted answer, one SendMessage, one short sentence.
+const bullets =
+  "Prism could use drumsd's approach, though not its CRIU part.\n\n" +
+  "- **The relevant part is how it gives each environment its own files.** A cheap private top layer over one shared base.\n" +
+  "- **The less likely part is forking a warm process.** Freezing and restoring is tied to the machine's kernel.\n" +
+  "- **What to skip:** drumsd itself and its tenant isolation.\n\n" +
+  "I'm passing this to the helper switching Prism views on by default.";
+
+const sentOn = (): AcpmuxRow[] => [
+  user("ok, and this is pretty kosher with tos?", 30),
+  assistant(bullets, 27),
+  activity(
+    [
+      tool("SendMessage", "other", "completed", {
+        inputSummary: JSON.stringify({
+          to: "prism-views-default",
+          message: "An extra input for prism#40 (P3 mounts).",
+        }),
+      }),
+    ],
+    19,
+  ),
+  assistant(
+    "I've sent the Prism helper the comparison. It's an extra measurement and doesn't hold up landing prism#40.",
+    17,
+  ),
+  summary(16, { durationMs: 16_000, toolCount: 1, status: "completed" }),
 ];
 
 const narration = (): AcpmuxRow[] => [
@@ -90,7 +121,7 @@ export default agentPaneEntry({
   variants: {
     "table-before-tool": variant(
       finished(),
-      "Finished: only the short receipt stays in sight; Worked for holds the answer, its table and the tool.",
+      "Finished: the answer and its table stay in sight above the receipt; Worked for holds only the tool.",
     ),
     "table-before-tool-open": variant(
       finished(),
@@ -101,6 +132,10 @@ export default agentPaneEntry({
       note: "Streaming: the answer and short receipt stay visible while the turn is still working.",
       snapshot: snapshot(live(), true),
     },
+    "bullets-then-send": variant(
+      sentOn(),
+      "Finished, Leo's shape: the bulleted answer stays beside the closed fold; only the SendMessage folds.",
+    ),
     "narration-only": variant(
       narration(),
       "Narration-only: Let me check… and Checking the log next. remain folded with the two tools.",

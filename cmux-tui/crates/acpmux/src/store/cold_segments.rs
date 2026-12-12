@@ -2,7 +2,8 @@
 //! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, off by default).
 //!
 //! An open chat's log only grows: 152 MB at 100k rows, every byte of it local. A segment no longer
-//! written (every one but the newest, never `000000`, a fork's history) is cut into chunks of
+//! written (every one but the newest; `000000`, a fork's or a moved chat's history, too, with
+//! `agents.chats.coldSegmentsHistory` on, the default) is cut into chunks of
 //! about [`CHUNK_RAW`] raw bytes at line ends, each its own zstd frame with its checksum, in
 //! `<session>/cold-segments/NNNNNN.zst`. Its index, `events/NNNNNN.cold.idx` (each chunk's raw and
 //! compressed offset and length and first seq; the raw length and SHA-256), stays beside the hot
@@ -47,7 +48,36 @@
 
 use super::*;
 use sha2::{Digest, Sha256};
-use std::io::{Seek, SeekFrom};
+
+/// How long a segment whose archive failed is left out of later passes: one bad segment (a
+/// line no archive takes, a file no longer owner-only) holds back none of the newer ones, and is
+/// not read again on every pass.
+const SKIP_FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// The segments whose archive failed, by chat folder, and when ([`SKIP_FAILED_FOR`]).
+static FAILED: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<PathBuf, HashMap<u32, std::time::Instant>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The segments of `session` a pass leaves out now; forgets the ones past their wait.
+fn failed_lately(session: &Path) -> std::collections::HashSet<u32> {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    failed.retain(|_, segments| {
+        segments.retain(|_, at| at.elapsed() < SKIP_FAILED_FOR);
+        !segments.is_empty()
+    });
+    failed.get(session).map(|s| s.keys().copied().collect()).unwrap_or_default()
+}
+
+/// An archive failure that is not its segment's own (a full disk, a failed sync): every other
+/// segment would fail the same way, so the pass stops and the next one tries them all again.
+fn fails_every_segment(e: &anyhow::Error) -> bool {
+    e.is::<SyncFailed>()
+        || e.chain().any(|c| {
+            c.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull)
+        })
+}
 
 /// The folder beside `events/` that holds the archives.
 pub(crate) const COLD_DIR: &str = "cold-segments";
@@ -56,9 +86,47 @@ pub(crate) const IDX_SUFFIX: &str = ".cold.idx";
 /// About how many raw bytes one chunk holds: a 400-record page of a coordinator chat is
 /// 100-200 KiB.
 const CHUNK_RAW: usize = 128 * 1024;
+/// The most raw bytes one chunk holds: a line longer than this goes in pieces, so no chunk passes
+/// the readers' bound (`segment_file::CHUNK_MAX`, `4 * CHUNK_RAW` and 1 MiB of slack).
+const CHUNK_PIECE: usize = 4 * CHUNK_RAW;
 const SCHEMA: &str = "acpmux.cold-seg.v1";
 /// zstd's level when the setting names none.
 pub const DEFAULT_LEVEL: i32 = 3;
+
+/// Whether segment `000000` (a fork's or a moved chat's history, written whole by
+/// `Store::history_writer`, never appended to) goes cold with the others:
+/// `agents.chats.coldSegmentsHistory`, on unless set false. Forked and moved chats keep most of
+/// their bytes there.
+/// Written again (a failed meta save, a move received again), the new one is the log: see
+/// [`supersede_history`].
+static HISTORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Sets [`HISTORY`] (`hub/cold_segments.rs`, from the settings at each move).
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "test builds keep the default; the worker call is not(test)")
+)]
+pub(crate) fn set_history(on: bool) {
+    HISTORY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn history_goes_cold() -> bool {
+    HISTORY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A `000000` just renamed into `events` (`Store::history_writer`'s commit, under the writers'
+/// lock, so a move's commit, which checks and removes the segment under it too, never removes the
+/// new one) supersedes a cold archive of the old one: its index goes aside, so the next settle
+/// removes the archive as never committed. A crash before this leaves both; the settle then sets
+/// the archive aside for `000000`, whose rewrite always wins.
+pub(crate) fn supersede_history(events: &Path) -> Result<()> {
+    let idx = events.join(format!("{:06}{IDX_SUFFIX}", 0));
+    if crate::home_fs::try_exists_nofollow(&idx)? {
+        let aside = events.join(format!("{:06}{IDX_SUFFIX}.superseded-{}", 0, now_ms()));
+        crate::home_fs::rename(&idx, &aside)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -155,252 +223,9 @@ pub(crate) fn read_index(session: &Path, index: u32) -> Result<Index> {
     Ok(doc)
 }
 
-/// A segment's file, local or cold.
-pub(crate) enum SegmentFile {
-    Local(File),
-    Cold(Box<ColdFile>),
-}
-
-impl SegmentFile {
-    /// The local file, for the readers that key a copy on its inode (`Stamp::of`).
-    pub(crate) fn local(&self) -> Option<&File> {
-        match self {
-            Self::Local(file) => Some(file),
-            Self::Cold(_) => None,
-        }
-    }
-
-    /// The segment's length in raw bytes.
-    pub(crate) fn len(&self) -> std::io::Result<u64> {
-        match self {
-            Self::Local(file) => Ok(file.metadata()?.len()),
-            Self::Cold(cold) => Ok(cold.index.raw_len),
-        }
-    }
-
-    /// The file's metadata: the archive's for a cold segment (its identity, never its length).
-    pub(crate) fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
-        match self {
-            Self::Local(file) => file.metadata(),
-            Self::Cold(cold) => cold.file.metadata(),
-        }
-    }
-}
-
-impl Read for SegmentFile {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Local(f) => f.read(buf),
-            Self::Cold(f) => f.read(buf),
-        }
-    }
-}
-
-impl Seek for SegmentFile {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        match self {
-            Self::Local(f) => f.seek(pos),
-            Self::Cold(f) => f.seek(pos),
-        }
-    }
-}
-
-/// Opens a path a listing gave: the archive when it is a cold segment's, and the archive too when
-/// a `.ndjson` the listing named went cold since (its index is committed: the move removes the
-/// segment only after).
-pub(crate) fn open_segment(path: &Path) -> Result<SegmentFile> {
-    if is_cold(path) {
-        return match ColdFile::open(path) {
-            Ok(cold) => Ok(SegmentFile::Cold(Box::new(cold))),
-            // Warmed since it was listed (`cmux chats warm`): its `.ndjson` is in place before its
-            // index and archive go, so it is the segment now.
-            Err(e) => match session_and_index(path) {
-                Some((session, index))
-                    if crate::home_fs::try_exists_nofollow(ndjson_path(session, index))
-                        .unwrap_or(false) =>
-                {
-                    Ok(SegmentFile::Local(crate::config::private_state_file(&ndjson_path(
-                        session, index,
-                    ))?))
-                }
-                _ => Err(e),
-            },
-        };
-    }
-    match crate::config::private_state_file(path) {
-        Ok(file) => Ok(SegmentFile::Local(file)),
-        Err(e)
-            if e.downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            match session_and_index(path) {
-                Some((session, index))
-                    if crate::home_fs::try_exists_nofollow(idx_path(session, index))
-                        .unwrap_or(false) =>
-                {
-                    Ok(SegmentFile::Cold(Box::new(ColdFile::open(&zst_path(session, index))?)))
-                }
-                _ => Err(e),
-            }
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// A cold segment's raw bytes, `Read + Seek`, decoding a chunk when a read reaches it.
-pub(crate) struct ColdFile {
-    file: File,
-    path: PathBuf,
-    index: Index,
-    pos: u64,
-    /// The last two chunks decoded, `(chunk, bytes)`: a backwards block read that spans two
-    /// chunks decodes each once.
-    held: [Option<(usize, Vec<u8>)>; 2],
-    next: usize,
-}
-
-impl ColdFile {
-    fn open(path: &Path) -> Result<Self> {
-        let (session, index) = session_and_index(path)
-            .ok_or_else(|| anyhow::anyhow!("{} is not a cold segment", path.display()))?;
-        let index = read_index(session, index)?;
-        let file = crate::config::private_state_file(path)
-            .with_context(|| format!("open cold segment {}", path.display()))?;
-        Ok(Self { file, path: path.to_owned(), index, pos: 0, held: [None, None], next: 0 })
-    }
-
-    /// `log_line::offset_of_seq` from the index: the chunks' first seqs name the one chunk the
-    /// offset is in, and only that one is decoded.
-    pub(crate) fn offset_of_seq(&mut self, before: u64) -> Result<u64> {
-        let chunks = self.index.chunks.clone();
-        if chunks.iter().any(|c| c[4] == 0) {
-            return log_line::offset_of_seq(self, before);
-        }
-        // The first chunk that starts at or past `before`: the offset is in the one before it.
-        let next = chunks.partition_point(|c| c[4] < before);
-        let Some(i) = next.checked_sub(1) else { return Ok(0) };
-        let Some(&[start, ..]) = chunks.get(i) else { return Ok(0) };
-        let fallback = chunks.get(next).map_or(self.index.raw_len, |c| c[0]);
-        let bytes = self.chunk(i)?;
-        let mut off = 0usize;
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if record_seq(line).is_some_and(|seq| seq >= before) {
-                return Ok(start + off as u64);
-            }
-            off += line.len();
-        }
-        Ok(fallback)
-    }
-
-    /// Its index: what names its bytes (`kind_index::Stamp::cold`).
-    pub(crate) fn index(&self) -> &Index {
-        &self.index
-    }
-
-    /// The segment's first seq, from its index: nothing decoded.
-    pub(crate) fn first_seq(&self) -> Option<u64> {
-        self.index.chunks.first().map(|c| c[4]).filter(|s| *s > 0)
-    }
-
-    fn chunk(&mut self, i: usize) -> std::io::Result<&[u8]> {
-        let slot = match self.held.iter().position(|h| h.as_ref().is_some_and(|(c, _)| *c == i)) {
-            Some(slot) => slot,
-            None => {
-                let damaged = |e: &dyn std::fmt::Display| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!(
-                            "cold segment {} is damaged at chunk {i}: {e}",
-                            self.path.display()
-                        ),
-                    )
-                };
-                let chunk = *self.index.chunks.get(i).ok_or_else(|| damaged(&"no such chunk"))?;
-                let raw = decode_chunk(&mut self.file, &chunk).map_err(|e| damaged(&e))?;
-                let slot = self.next;
-                self.next = (self.next + 1) % 2;
-                if let Some(held) = self.held.get_mut(slot) {
-                    *held = Some((i, raw));
-                }
-                slot
-            }
-        };
-        let held = self.held.get(slot).and_then(Option::as_ref);
-        Ok(held.map(|(_, b)| b.as_slice()).unwrap_or_default())
-    }
-}
-
-/// The most bytes one chunk's frame may name: a chunk holds about [`CHUNK_RAW`] raw bytes cut at a
-/// line end, and zstd never grows data by more than a small fraction.
-const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + 1024 * 1024;
-
-/// One chunk's raw bytes, its frame's checksum and length checked. A length the index names past
-/// [`CHUNK_MAX`] or past the archive's end is damage, never an allocation (#43562 review F4).
-fn decode_chunk(file: &mut File, chunk: &[u64; 5]) -> std::io::Result<Vec<u8>> {
-    let [_, raw_len, comp_off, comp_len, _] = *chunk;
-    let file_len = file.metadata()?.len();
-    if comp_len > CHUNK_MAX
-        || raw_len > CHUNK_MAX
-        || comp_off.checked_add(comp_len).is_none_or(|end| end > file_len)
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "the index names {comp_len} bytes at {comp_off} ({raw_len} raw) in a {file_len}-byte archive"
-            ),
-        ));
-    }
-    #[cfg(test)]
-    DECODED.with(|n| n.set(n.get() + raw_len));
-    let mut comp = vec![0u8; comp_len as usize];
-    file.seek(SeekFrom::Start(comp_off))?;
-    file.read_exact(&mut comp)?;
-    // Decoded no further than the index's length and one byte, so a frame that expands past it
-    // is an error, never a buffer of its size (#43562 review F5).
-    let mut raw = Vec::with_capacity(raw_len as usize);
-    zstd::stream::Decoder::new(comp.as_slice())?.take(raw_len + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 != raw_len {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{} bytes where the index says {raw_len}", raw.len()),
-        ));
-    }
-    Ok(raw)
-}
-
-impl Read for ColdFile {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos >= self.index.raw_len || buf.is_empty() {
-            return Ok(0);
-        }
-        let pos = self.pos;
-        let i = self.index.chunks.partition_point(|c| c[0] <= pos).saturating_sub(1);
-        let Some(&[start, ..]) = self.index.chunks.get(i) else { return Ok(0) };
-        let bytes = self.chunk(i)?;
-        let from = usize::try_from(pos.saturating_sub(start)).unwrap_or(usize::MAX);
-        let rest = bytes.get(from..).unwrap_or_default();
-        let n = buf.len().min(rest.len());
-        let (Some(to), Some(rest)) = (buf.get_mut(..n), rest.get(..n)) else { return Ok(0) };
-        to.copy_from_slice(rest);
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
-impl Seek for ColdFile {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        let to = match pos {
-            SeekFrom::Start(n) => i128::from(n),
-            SeekFrom::End(d) => i128::from(self.index.raw_len) + i128::from(d),
-            SeekFrom::Current(d) => i128::from(self.pos) + i128::from(d),
-        };
-        if to < 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before 0"));
-        }
-        self.pos = u64::try_from(to).unwrap_or(u64::MAX);
-        Ok(self.pos)
-    }
-}
+mod segment_file;
+use segment_file::decode_chunk;
+pub(crate) use segment_file::{SegmentFile, open_segment};
 
 /// Whether the archive at `zst` decodes to `index`'s bytes (its SHA-256 and length).
 fn archive_holds(zst: &Path, index: &Index) -> Result<()> {
@@ -519,6 +344,19 @@ thread_local! {
     pub(crate) static HOLD_SETTLE_BEFORE_REMOVE: super::log_sync::HoldSlot =
         const { std::cell::RefCell::new(None) };
 }
+
+/// A segment's archive that did not decode back to the segment (`write_archive`): that segment
+/// stays plain, and the move goes on to the chat's next one (`stage_cold_segments`).
+#[derive(Debug)]
+pub(crate) struct ReadBack;
+
+impl std::fmt::Display for ReadBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive does not decode back to the segment")
+    }
+}
+
+impl std::error::Error for ReadBack {}
 
 /// An injected crash ([`Step`]).
 #[derive(Debug)]
@@ -692,10 +530,35 @@ fn write_archive(
                 break;
             }
             hash.update(&line);
+            anyhow::ensure!(
+                line.len() as u64 <= segment_file::LINE_MAX,
+                "{} holds a {}-byte line, past the {} a cold segment takes",
+                src.display(),
+                line.len(),
+                segment_file::LINE_MAX
+            );
+            // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
+            // line is a chunk on its own and every chunk's first seq is a line's.
+            if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+                flush(&mut chunk, &mut first, &mut out)?;
+            }
             if first.is_none() {
                 first = record_seq(&line);
             }
-            chunk.extend_from_slice(&line);
+            // A line longer than a chunk may hold goes in pieces of at most [`CHUNK_PIECE`]. Whole,
+            // its chunk passed `CHUNK_MAX`, never read back, and its segment, the oldest still hot,
+            // stopped every later one going cold (2026-12-09: a 1.6 MB line in segment 30 of
+            // a coordinator chat; 28 of its 1,151 segments cold). A chunk that
+            // starts inside a line names no first seq (0), so `offset_of_seq` scans its segment.
+            let mut rest = line.as_slice();
+            while chunk.len() + rest.len() > CHUNK_PIECE {
+                let (head, tail) = rest.split_at(CHUNK_PIECE - chunk.len());
+                chunk.extend_from_slice(head);
+                rest = tail;
+                flush(&mut chunk, &mut first, &mut out)?;
+                first = Some(0);
+            }
+            chunk.extend_from_slice(rest);
             if chunk.len() >= CHUNK_RAW {
                 flush(&mut chunk, &mut first, &mut out)?;
             }
@@ -727,6 +590,7 @@ fn write_archive(
         }
         // Every chunk decoded back from the disk and checked before anything is in place.
         archive_holds(&tmp, &doc)
+            .context(ReadBack)
             .with_context(|| format!("the archive of {} does not read back", src.display()))?;
         let synced = crate::config::private_state_file(&tmp)?;
         synced.sync_all().map_err(SyncFailed)?;
@@ -830,36 +694,70 @@ impl LocalStore {
             return Ok(None);
         }
         let newest = segments.last().map_or(0, |(i, _)| *i);
-        let mut todo = segments
+        let session = self.dir(id);
+        let failed = failed_lately(&session);
+        let todo = segments
             .into_iter()
-            .filter(|(i, path)| *i > 0 && *i < newest && !is_cold(path))
+            .filter(|(i, path)| {
+                (*i > 0 || history_goes_cold())
+                    && *i < newest
+                    && !is_cold(path)
+                    && !failed.contains(i)
+            })
             .collect::<Vec<_>>();
         if todo.is_empty() {
             return Ok(None);
         }
-        let more = todo.len() > max;
-        todo.truncate(max);
-        let session = self.dir(id);
         crate::config::private_state_dir(&session.join(COLD_DIR))?;
         let mut staged = StagedColdSegments {
             session: session.clone(),
             segments: Vec::new(),
-            more,
+            more: false,
             lsn: None,
             crashed: false,
         };
-        for (index, src) in todo {
+        let mut skipped = None;
+        let mut todo = todo.into_iter();
+        for (index, src) in todo.by_ref() {
             let dst = zst_path(&session, index);
-            let (tmp, doc, len, file) = match write_archive(&src, &dst, level, &self.cold_tag) {
-                Ok(written) => written,
-                Err(e) => {
+            match write_archive(&src, &dst, level, &self.cold_tag) {
+                Ok((tmp, doc, len, file)) => {
+                    staged.segments.push(StagedSegment {
+                        index,
+                        src,
+                        len,
+                        file,
+                        doc,
+                        tmp: Some(tmp),
+                    });
+                    if staged.segments.len() >= max {
+                        break;
+                    }
+                }
+                Err(e) if e.is::<Crash>() || fails_every_segment(&e) => {
                     staged.crashed = e.is::<Crash>();
                     return Err(e);
                 }
-            };
-            staged.segments.push(StagedSegment { index, src, len, file, doc, tmp: Some(tmp) });
+                // This segment's own failure: it stays hot, as it is, and the newer ones go on.
+                Err(e) => {
+                    tracing::warn!(segment = %src.display(), "cold segments: left hot: {e:#}");
+                    FAILED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(session.clone())
+                        .or_default()
+                        .insert(index, std::time::Instant::now());
+                    skipped = Some(e);
+                }
+            }
         }
-        Ok(Some(staged))
+        staged.more = todo.len() > 0;
+        match skipped {
+            // Every segment it tried failed: the last failure, as a pass that moved none.
+            Some(e) if staged.segments.is_empty() => Err(e),
+            _ if staged.segments.is_empty() => Ok(None),
+            _ => Ok(Some(staged)),
+        }
     }
 
     /// Puts staged archives in place (module docs, steps 2-4), each segment its own commit, oldest
@@ -1090,6 +988,18 @@ impl LocalStore {
                         #[cfg(test)]
                         super::log_sync::hold(&HOLD_SETTLE_BEFORE_REMOVE);
                         crate::home_fs::remove_file(&src)?;
+                    } else if index == 0 {
+                        // `000000` written again (`supersede_history`): the rewrite is the log.
+                        let at = now_ms();
+                        crate::home_fs::rename(
+                            &idx,
+                            events.join(format!("{index:06}{IDX_SUFFIX}.superseded-{at}")),
+                        )?;
+                        crate::home_fs::rename(
+                            &path,
+                            cold_dir.join(format!("{name}.superseded-{at}")),
+                        )?;
+                        changed.1 = true;
                     } else {
                         let aside = events.join(format!("{index:06}.ndjson.orphan-{}", now_ms()));
                         tracing::warn!(session = %id, index, "a segment beside its committed archive reads differently: kept as {}", aside.display());

@@ -205,6 +205,7 @@
     "method:_acpmux/dispatch",
     "method:_acpmux/export",
     "method:_acpmux/felt_snapshot",
+    "method:_acpmux/fork_merge",
     "method:_acpmux/forum/ack",
     "method:_acpmux/forum/announce",
     "method:_acpmux/forum/post",
@@ -283,7 +284,9 @@
     "method:_acpmux/peers",
     "method:_acpmux/perf",
     "method:_acpmux/person_enroll",
+    "method:_acpmux/pick/next",
     "method:_acpmux/place",
+    "method:_acpmux/place_cancel",
     "method:_acpmux/place_chat",
     "method:_acpmux/place_get",
     "method:_acpmux/place_set",
@@ -307,7 +310,6 @@
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
     "method:_acpmux/retention",
-    "method:_acpmux/review_brief",
     "method:_acpmux/review_queue",
     "method:_acpmux/review_verdict",
     "method:_acpmux/role",
@@ -397,6 +399,7 @@
     "method:session/request_permission",
     "method:session/signature",
     "notify:_acpmux/admission_waiting",
+    "notify:_acpmux/adopt_shown",
     "notify:_acpmux/cancel_refused",
     "notify:_acpmux/chat_changed",
     "notify:_acpmux/chats_lagged",
@@ -492,7 +495,9 @@
     "param:_acpmux/draft_set#text",
     "param:_acpmux/events#afterSeq",
     "param:_acpmux/events#beforeSeq",
+    "param:_acpmux/events#cursor",
     "param:_acpmux/events#inOrder",
+    "param:_acpmux/events#includeReplies",
     "param:_acpmux/events#kinds",
     "param:_acpmux/events#limit",
     "param:_acpmux/events#maxBytes",
@@ -500,6 +505,8 @@
     "param:_acpmux/events#sessionId",
     "param:_acpmux/events#sinceSeen",
     "param:_acpmux/events#subagent",
+    "param:_acpmux/events#turnOpener",
+    "param:_acpmux/events#turns",
     "param:_acpmux/follow#target",
     "param:_acpmux/handoff_discard#handoffId",
     "param:_acpmux/handoff_draft#capsule",
@@ -608,6 +615,8 @@
     "param:_acpmux/permission_respond#optionId",
     "param:_acpmux/permission_respond#permissionId",
     "param:_acpmux/permission_respond#sessionId",
+    "param:_acpmux/prewarm#claudeMachineLogin",
+    "param:_acpmux/prewarm#claudeTeamRoute",
     "param:_acpmux/prewarm#credentials",
     "param:_acpmux/prewarm#cwd",
     "param:_acpmux/prewarm#harness",
@@ -632,8 +641,6 @@
     "param:_acpmux/process/tail#maxBytes",
     "param:_acpmux/process/tail#processId",
     "param:_acpmux/process/tail#sessionId",
-    "param:_acpmux/prompt_coach#coachId",
-    "param:_acpmux/prompt_coach#sessionId",
     "param:_acpmux/prompts_delete#name",
     "param:_acpmux/prompts_save#name",
     "param:_acpmux/prompts_save#text",
@@ -742,8 +749,12 @@
     "param:_acpmux/watch#limit",
     "param:_acpmux/watch#listEpoch",
     "param:_acpmux/watch#withTools",
+    "param:_acpmux/watch_take_over#endsOwner",
+    "param:_acpmux/watch_take_over#endsTerminal",
     "param:_acpmux/watch_take_over#ifLive",
     "param:_acpmux/watch_take_over#sessionId",
+    "param:_acpmux/watch_take_over#stopsWork",
+    "param:_acpmux/watch_take_over#waitWhileLive",
     "param:acp.session.fork#beforePromptId",
     "param:acp.session.fork#cancelToken",
     "param:acp.session.fork#harness",
@@ -758,6 +769,7 @@
     "param:acp.trust.get#peer",
     "param:acp.trust.get#sessionId",
     "param:acp.trust.set#cwd",
+    "param:acp.trust.set#homeConfirmed",
     "param:acp.trust.set#level",
     "param:acp.trust.set#peer",
     "param:acp.trust.set#sessionId",
@@ -781,6 +793,12 @@
     "param:session/signature#sessionIds"
   ],
   "capabilities": {
+    "accounts-events-v1": [
+      "method:_acpmux/accounts/models",
+      "method:_acpmux/accounts/state",
+      "method:_acpmux/chat/select",
+      "notify:_acpmux/accounts_changed"
+    ],
     "acp.session.fork.subagent.v1": [
       "method:acp.session.fork"
     ],
@@ -1127,6 +1145,9 @@
       "method:_acpmux/machine_enroll",
       "method:_acpmux/machine_leave_if_auto"
     ],
+    "machine-join-live-v1": [
+      "method:_acpmux/machine_join_apply"
+    ],
     "machine-join-ssh-v1": [
       "method:_acpmux/machine_candidates",
       "method:_acpmux/machine_join_ssh"
@@ -1195,9 +1216,6 @@
       "method:_acpmux/process/tail",
       "notify:_acpmux/process_update"
     ],
-    "prompt-coach-v1": [
-      "method:_acpmux/prompt_coach"
-    ],
     "prompt-library-v1": [
       "method:_acpmux/prompts_delete",
       "method:_acpmux/prompts_list",
@@ -1220,6 +1238,12 @@
     ],
     "queue-text-v1": [
       "method:_acpmux/queue_text"
+    ],
+    "read-grants-v1": [
+      "method:_acpmux/read_grant_answer",
+      "method:_acpmux/read_grant_revoke",
+      "method:_acpmux/read_grant_set",
+      "method:_acpmux/read_grants_get"
     ],
     "read-through-v1": [
       "method:_acpmux/seen"
@@ -1393,6 +1417,9 @@
     ],
     "turn-shots-v1": [
       "method:_acpmux/turn_shots"
+    ],
+    "turn-window-v1": [
+      "method:_acpmux/events"
     ],
     "who-else-v1": [
       "method:_acpmux/who_else"

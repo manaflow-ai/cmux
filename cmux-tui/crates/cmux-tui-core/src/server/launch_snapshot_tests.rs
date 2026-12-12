@@ -1,5 +1,6 @@
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn temp_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -172,7 +173,7 @@ fn the_streamed_launch_snapshot_matches_the_value_form_byte_for_byte() {
     let body = launch_snapshot_body(&mux, &parts, &keep).unwrap();
     assert!(same_snapshot_on_disk(&path, &body));
     assert!(!same_snapshot_on_disk(&path, &body[..body.len() - 1]));
-    let mut other = body.clone();
+    let mut other = body;
     other[1] = b' ';
     assert!(!same_snapshot_on_disk(&path, &other));
     mux.create_empty_workspace(Some("three".into()), None, None).unwrap();

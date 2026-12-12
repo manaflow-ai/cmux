@@ -4,7 +4,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Leo 2026-11-10 (ask-7778f8202e): "our fucking thing is too slow to scroll through the side bar /
+/// Leo 2026-11-10 (ask-7778f8202e): "our thing is too slow to scroll through the side bar /
 /// where's our performance". A scroll under a still pointer moves the hover to a new row almost every
 /// frame. Each hovered row used to tell the app at once: the chat page on screen got a
 /// `chat.prefetch` script (`AgentPaneView.forwardHover`, an `evaluateScript` into the page's renderer)

@@ -223,20 +223,17 @@ final class RemoteHoverToolbar: NSView {
         let placeholder = NSMenuItem(title: RemoteViewStrings.displayPlaceholder, action: nil, keyEquivalent: "")
         placeholder.isEnabled = false
         menu.addItem(placeholder)
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: 4), in: displayButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: PopupPlacement.defaultGap), in: displayButton)
     }
 
     /// More: Keep Toolbar Shown, checked while it is on.
     private func showMoreMenu() {
         let menu = NSMenu()
-        let target = RemoteMenuTarget { [weak self] in self?.onKeepShown?() }
-        let keep = NSMenuItem(title: RemoteViewStrings.keepToolbarShown, action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
-        keep.target = target
-        keep.representedObject = target
+        let keep = RemoteMenuTarget.item(title: RemoteViewStrings.keepToolbarShown) { [weak self] in self?.onKeepShown?() }
         keep.state = keepsShown ? .on : .off
         keep.setAccessibilityIdentifier("remote.keepToolbarShown")
         menu.addItem(keep)
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: 4), in: moreButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: PopupPlacement.defaultGap), in: moreButton)
     }
 
     /// Presses More › Keep Toolbar Shown (tests).
@@ -248,15 +245,11 @@ final class RemoteHoverToolbar: NSView {
     private func showQualityMenu() {
         let menu = NSMenu()
         for preset in RemoteQualityPreset.allCases {
-            let target = RemoteMenuTarget { [weak self] in self?.onSelectQuality?(preset) }
-            let item = NSMenuItem(title: RemoteViewStrings.quality(preset), action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
-            item.target = target
-            // The menu item keeps its target alive while the menu exists.
-            item.representedObject = target
+            let item = RemoteMenuTarget.item(title: RemoteViewStrings.quality(preset)) { [weak self] in self?.onSelectQuality?(preset) }
             item.state = preset == quality ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: 4), in: qualityButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: PopupPlacement.defaultGap), in: qualityButton)
     }
 }
 
@@ -270,4 +263,15 @@ final class RemoteMenuTarget: NSObject {
     }
 
     @objc func run() { handler() }
+
+    /// A row that runs `handler`: the toolbar's own view state (quality, keep shown), which no registry action owns.
+    /// The one closure row this file's baseline allows (scripts/cmux-next/check-menu-actions-baseline.txt).
+    static func item(title: String, handler: @escaping () -> Void) -> NSMenuItem {
+        let target = RemoteMenuTarget(handler: handler)
+        let item = NSMenuItem(title: title, action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
+        item.target = target
+        // The menu item keeps its target alive while the menu exists.
+        item.representedObject = target
+        return item
+    }
 }

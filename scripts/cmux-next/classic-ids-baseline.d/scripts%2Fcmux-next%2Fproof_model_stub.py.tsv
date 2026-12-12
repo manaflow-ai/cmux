@@ -1,0 +1,1 @@
+scripts/cmux-next/proof_model_stub.py	.config/cmux	1	move	lane A: proof harness writes the guest Claude choice where acpmux codex_cloud_auth.rs CHOICE_DIR reads it; changes with the roots (lane/next-own-state-roots)

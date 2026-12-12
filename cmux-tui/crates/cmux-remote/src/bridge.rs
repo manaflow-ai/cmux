@@ -428,8 +428,8 @@ where
                 if mux_input_v1 && let Some(input) = crate::mux_input::encode_local_line(&line)? {
                     remote.send_on(cmux_remote_protocol::Lane::Interactive, input).await?;
                 } else {
-                    let lane = crate::mux_lanes::classify_client_line(&line);
-                    for packet in crate::mux_codec::encode_line(message, &line)? {
+                    let (sanitized, lane) = crate::mux_lanes::prepare_client_line(&line);
+                    for packet in crate::mux_codec::encode_line(message, &sanitized)? {
                         remote.send_on(lane, packet).await?;
                     }
                 }
@@ -443,6 +443,11 @@ where
             Option<crate::service::StreamBudget>,
         >::with_maximum(MAX_MUX_DOWNLOAD_LINE_BYTES)
         .accepting_zlib(mux_line_zlib_v1);
+        // RFD 0164 A6: with snapshot resume on, a READY can overtake replayed
+        // output on the control lane; restore the stream's order before the
+        // local socket sees it. Off by default: lines pass through untouched.
+        let mut resume_order = crate::client::snapshot_resume_from_env()
+            .then(crate::mux_resume_order::SnapshotResumeOrder::default);
         loop {
             let chunk = if let Some(chunk) = initial.pop_front() {
                 Some(chunk)
@@ -453,7 +458,14 @@ where
             if !chunk.payload.is_empty() {
                 let budget = chunk.take_budget();
                 if let Some(line) = assembler.push_retaining(chunk.lane, chunk.payload, budget)? {
-                    local_writer.write_all(line.payload()).await?;
+                    match resume_order.as_mut() {
+                        Some(order) => {
+                            for ordered in order.admit(line.payload()) {
+                                local_writer.write_all(&ordered).await?;
+                            }
+                        }
+                        None => local_writer.write_all(line.payload()).await?,
+                    }
                 }
             }
             if chunk.finished || chunk.reset {

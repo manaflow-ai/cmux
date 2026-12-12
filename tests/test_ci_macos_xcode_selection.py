@@ -48,14 +48,10 @@ EXEMPT = {
         "runs the relay TLS verifier under Xcode 16.2 / Swift 6, below the "
         "floor on purpose",
     ("remote-daemon.yml", "remote-daemon-macos-tests"): "Go only; no Xcode",
-    ("auto-journey.yml", "nightly-journal-recovery"):
-        "unpacks a published NIGHTLY and drives it with Bun, Node and the Claude CLI; builds nothing, no Xcode",
     ("acpmux-harness-parity-nightly.yml", "parity-fleet"):
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
         "submits a fleet-client step that moves a chat in a published NIGHTLY on a display Mac; builds nothing, no Xcode",
-    ("cloud-mvp-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that reads a published NIGHTLY back on a display Mac; builds nothing, no Xcode",
     ("cmux-next-crash-notice.yml", "notice"):
         "crashes the installed NIGHTLY and reads its restart notice with a shell probe; builds nothing, no Xcode",
     ("nightly-next-launch-smoke.yml", "smoke"):
@@ -65,14 +61,18 @@ EXEMPT = {
     ("stable-next-update-e2e.yml", "update"):
         "installs the published cmux NEXT Stable and has Sparkle update it with Python (#64600); builds nothing, no Xcode",
     ("cmux-tui.yml", "lint"): "Rust only; no Xcode",
+    ("cmux-next-base-autofix.yml", "objc-probe"):
+        "asks the ObjC runtime which selectors respond (check-objc-selectors.py --probe, ctypes, python3 -I); "
+        "compiles nothing, no Xcode",
+    ("cmux-next-objc-probe-heal.yml", "probe"):
+        "the same ctypes selector probe as cmux-next-base-autofix.yml objc-probe; compiles nothing, no Xcode",
+    ("nightly.yml", "macos-matrix-vm-fallback"):
+        "runs macos-matrix-vm's steps (*macos-matrix-leg-steps) again on a retry host: gates the handed-over "
+        "published DMG on each macOS major, builds nothing, no Xcode",
     ("cmux-rd-windows.yml", "live-macos-viewer"):
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
-    ("gateway-e2e.yml", "mac"): "runs the published cmux CLI and Bun against the inference gateway; builds nothing, no Xcode",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
     ("cmux-tui.yml", "test"): "Rust only; no Xcode",
-    ("cmux-next-daemon-macos-shadow.yml", "cmux-next-daemon-macos-shadow"):
-        "Rust only; no Xcode (the macOS-only daemon tests, a non-blocking shadow "
-        "of the Linux promotion gate)",
     ("cmux-tui.yml", "cdp-browser-smoke"): "Rust only; no Xcode",
     ("cmux-tui.yml", "macos"):
         "Rust and Zig only (cargo clippy/test with libghostty-vt from Zig); no "
@@ -86,7 +86,7 @@ EXEMPT = {
         "as the nightly and release callers always have; pinning it would "
         "change published artifacts",
     ("relay-publish-npm.yml", "smoke"): "npm package smoke test; no Xcode",
-    ("stable-next.yml", "perf-budgets"):
+    ("stable-next.yml", "perf-budgets-fleet"):
         "only submits the perf budgets to the build fleet (cmux-ci run, exclusive measure step); "
         "builds nothing here",
     ("stable-next.yml", "smoke-27"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
@@ -127,7 +127,7 @@ EXEMPT = {
     ("cmux-next.yml", "app-compile-fleet"):
         "reads the build fleet's posted compile result (fleet_compile_result.py); "
         "the compile runs on a fleet worker, not on this runner",
-    ("cmux-next.yml", "fast-tier-fleet-mac"):
+    ("cmux-next.yml", "fast-tier-mac-fleet"):
         "mac fallback build-fleet gateway: checks nothing out and only runs "
         "cmux-ci run (package-test-lane.sh suites); the suites build on a "
         "fleet worker, never with this runner's Xcode",
@@ -243,6 +243,7 @@ def is_macos(job: str) -> bool:
     if "matrix." in target:
         matrix = re.search(r"^    strategy:\n((?:      .*\n?|\s*\n)+)", job, re.M)
         target += matrix.group(1) if matrix else ""
+    target = re.sub(r"fromJSON\(vars\.CI_LINUX_SPLIT[^)]*\)\[[^\]]+\]", "", target)
     return "macos" in target.lower()
 
 

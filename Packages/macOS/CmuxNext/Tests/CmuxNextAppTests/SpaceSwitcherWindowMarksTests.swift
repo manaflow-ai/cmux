@@ -53,7 +53,7 @@ import Testing
         #expect(click(.ring, Self.keys[1], elsewhere: SpaceElsewhere(windowID: "incognito", incognito: true)) == .goToWindow,
                 "one choice is no menu")
         #expect(click(.menu, Self.keys[0]) == .spaceMenu)
-        #expect(SpaceSwitcherStyle.tunable.defaultValue == .ring, "the gallery's pick is the default for the new marker only")
+        #expect(SpaceSwitcherStyle.tunable.defaultValue == .plain, "a click switches this window, as in Arc: windows are views of spaces")
     }
 
     // MARK: The bar

@@ -67,10 +67,13 @@ pub fn harness_choice(
     (turn, compactor)
 }
 
-/// The compactor's harness when none is set (Lawrence 2026-10-09: "just
+/// The compactor's Claude route when none is set (Lawrence 2026-10-09: "just
 /// always use haiku for default compactor"): the turns' own when it is a
 /// Claude harness (claude-sr stays claude-sr), else `claude`, the Claude
-/// route acpmux has (the user's own login).
+/// route acpmux has (the user's own login). Memory compaction itself follows
+/// the turns' harness (compactor_follow.rs, Lucas 2026-12-08); this route
+/// describes images, judges reactions, and compacts when the turns run on a
+/// harness compaction cannot follow.
 pub fn default_compactor_harness(turn: &str, family: Family, claude: &str) -> String {
     if family == Family::Claude {
         turn.to_owned()
@@ -104,6 +107,42 @@ pub fn compactor_harness_for(
         .unwrap_or(turn);
     let family = crate::harness_gate::plan(answer, turn).family;
     default_compactor_harness(turn, family, default_harness(answer))
+}
+
+/// The subagents' harness at host start, from acpmux's start-up `answer`:
+/// the set one (`OPTCHAT_SUBAGENT_HARNESS`), else engine.json's `harness`
+/// when acpmux admits it as a Claude harness, else the host's `turn`. As the
+/// compactor (``compactor_harness_for``): engine.json is the person's choice
+/// of Claude, so a Chief whose turns run on `claude-sr2-pipe` never sends its
+/// subagents to a `claude` route the Mac refuses (reported 2026-12-08: every
+/// spawn said "Chief answers through Claude Code, which is not on this Mac
+/// yet" while every turn answered on Claude Code).
+pub fn subagent_harness_for(
+    answer: &serde_json::Value,
+    set: Option<&str>,
+    turn: &str,
+    engine: &crate::engine::EngineChoice,
+) -> String {
+    if let Some(set) = set {
+        return set.to_owned();
+    }
+    engine
+        .harness
+        .as_deref()
+        .filter(|h| {
+            let plan = crate::harness_gate::plan(answer, h);
+            plan.admitted.is_ok() && plan.family == Family::Claude
+        })
+        .unwrap_or(turn)
+        .to_owned()
+}
+
+/// Whether compactor sessions of `family` run at the fast tier for the set
+/// compactor `speed` (a speed the family does not have runs at the default).
+fn compactor_speed_fast(speed: Option<&str>, family: Family) -> bool {
+    speed.is_some_and(|s| {
+        crate::engine::check_speed(s, family).is_ok() && crate::engine::is_fast(Some(s))
+    })
 }
 
 /// `ACPMUX_PROBE_HARNESSES` of the acpmux daemon this host starts: the
@@ -435,13 +474,15 @@ pub fn subagent_claude_args() -> Vec<String> {
     vec!["--disallowedTools".to_owned(), denied.join(",")]
 }
 
-/// The turn preset's name: `optchat-chief-<home id>`, and
-/// `optchat-chief-codex-<home id>` for codex, so both can be installed and
-/// a turn can swap harness families (engine.rs).
+/// The turn preset's name: `optchat-chief-<home id>` for Claude,
+/// `optchat-chief-codex-<home id>` for codex, and `optchat-chief-other-<home id>`
+/// for any other harness (gemini, opencode, antigravity, pi, ...), so all three
+/// can be installed and a turn can swap between any harness families (engine.rs).
 pub fn turn_preset_name(home: &std::path::Path, family: Family) -> String {
     match family {
+        Family::Claude => format!("optchat-chief-{}", crate::paths::home_id(home)),
         Family::Codex => format!("optchat-chief-codex-{}", crate::paths::home_id(home)),
-        _ => format!("optchat-chief-{}", crate::paths::home_id(home)),
+        Family::Other => format!("optchat-chief-other-{}", crate::paths::home_id(home)),
     }
 }
 
@@ -1044,13 +1085,13 @@ fn start(
         // Nothing set: the user's own Claude CLI (default_harness).
         if chief_set.is_none() {
             harness = default_harness(&answer).to_owned();
-            if sub_set.is_none() {
-                sub_harness = harness.clone();
-            }
         }
-        // The compactor runs on a Claude route unless set otherwise: the
-        // turns' engine harness when it is one, else the default route
-        // (engine.json may swap the turns to codex per turn).
+        // Subagents follow engine.json's Claude harness as the compactor does.
+        sub_harness =
+            subagent_harness_for(&answer, sub_set.as_deref(), &harness, &engine_choice_file);
+        // The compactor's Claude route unless set otherwise: the turns'
+        // engine harness when it is one, else the default route. Memory
+        // compaction follows the turns' harness (compactor_follow.rs).
         compactor_harness = compactor_harness_for(
             &answer,
             compactor_set.as_deref(),
@@ -1062,7 +1103,38 @@ fn start(
             plan(&compactor_harness, "compactor"),
             plan(&sub_harness, "subagent"),
         );
-        record_resolved(home, [&turn, &compactor, &sub]);
+        // If memory compaction follows the turns' harness at startup, record
+        // the active followed harness in engine-resolved.json (not the Claude
+        // fallback when engine.json already picked Codex or Antigravity).
+        let active_compactor = (route == CompactRoute::Acpmux
+            && env("OPTCHAT_COMPACTOR_HARNESS").is_none())
+        .then(|| {
+            let followable: BTreeMap<String, Family> = families
+                .iter()
+                .filter(|(name, _)| {
+                    crate::brain_home::brain(name).is_none()
+                        && !brain_states
+                            .values()
+                            .any(|s| s.harness.as_deref() == Some(name.as_str()))
+                })
+                .map(|(name, f)| (name.clone(), *f))
+                .collect();
+            let inputs = crate::compactor_follow::RouteInputs {
+                set_harness: None,
+                set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+                followable,
+                families: families.clone(),
+                turn: harness.clone(),
+                claude: compactor_harness.clone(),
+            };
+            crate::compactor_follow::route(&engine_choice_file, &inputs).harness
+        })
+        .filter(|h| h != &compactor_harness)
+        .map(|h| crate::harness_gate::plan(&answer, &h));
+        record_resolved(
+            home,
+            [&turn, active_compactor.as_ref().unwrap_or(&compactor), &sub],
+        );
         (
             turn.family,
             compactor.family,
@@ -1083,17 +1155,44 @@ fn start(
     };
     // The profiles the presets name (the session itself asks by its route).
     let [turn_profile, compactor_profile, sub_profile] = profiles;
-    // The first harness of a family (the default harness when it is one):
-    // the other family's turn preset names it.
+    // Open-source brains get their own per-brain turn preset (`optchat-chief-<brain>-<id>`),
+    // never the generic `Family::Other` turn or subagent preset.
+    let is_brain = |name: &str| {
+        crate::brain_home::brain(name).is_some()
+            || brain_states
+                .values()
+                .any(|s| s.harness.as_deref() == Some(name))
+    };
+    // The first non-brain harness of a family (the default harness when it is one):
+    // each family's turn and subagent presets name it.
     let first_of = |f: Family| -> Option<String> {
-        if family == f {
+        if family == f && !(f == Family::Other && is_brain(&harness)) {
             return Some(harness.clone());
         }
         families
             .iter()
-            .find(|(_, v)| **v == f)
+            .find(|(k, v)| **v == f && !(f == Family::Other && is_brain(k)))
             .map(|(k, _)| k.clone())
     };
+    // Compaction (and image descriptions, reactions, and nightly memory
+    // review) follows the turns' harness (compactor_follow.rs) unless
+    // OPTCHAT_COMPACTOR_HARNESS pins it: any admitted harness but an
+    // open-source brain's, else the Claude route chosen above.
+    let mut follow = (uses_acpmux
+        && route == CompactRoute::Acpmux
+        && env("OPTCHAT_COMPACTOR_HARNESS").is_none())
+    .then(|| crate::compactor_follow::RouteInputs {
+        set_harness: None,
+        set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+        followable: families
+            .iter()
+            .filter(|(name, _)| !is_brain(name))
+            .map(|(name, f)| (name.clone(), *f))
+            .collect(),
+        families: families.clone(),
+        turn: harness.clone(),
+        claude: compactor_harness.clone(),
+    });
     let claude = family == Family::Claude;
     // A Claude Code harness reads the optchat MCP server from the session
     // directory; acpmux gives no other harness the optchat server (only its
@@ -1181,31 +1280,39 @@ fn start(
     // (the cached layout), with or without the isolation.
     let isolate = env("OPTCHAT_CHIEF_ISOLATE").as_deref() != Some("0");
     // The Claude turn preset carries the Claude system text (MCP tools).
-    let mut preset = turn_preset(paths, home, &turn_profile, family, isolate, &claude_text);
-    // A harness without the project settings' env (codex) reads its tools'
-    // env from the acpmux daemon and the preset: the preset pins cmux.
+    let mut preset = (!is_brain(&harness))
+        .then(|| turn_preset(paths, home, &turn_profile, family, isolate, &claude_text))
+        .flatten();
+    // A harness without the project settings' env (codex, gemini, ...) reads its
+    // tools' env from the acpmux daemon and the preset: the preset pins cmux.
     if let Some(preset) = preset.as_mut() {
         preset.env.extend(pinned.clone());
     }
     let claude_preset_name = turn_preset_name(home, Family::Claude);
-    // The other family's turn preset, for a swap between turns.
-    let other_family = if family == Family::Codex {
-        Family::Claude
-    } else {
-        Family::Codex
+    // Prepare turn presets for every family that has an admitted non-brain
+    // harness, so swapping between Claude, Codex, Gemini, OpenCode, etc. works
+    // regardless of which family the host started on.
+    let mut extra_turn_presets = Vec::new();
+    let mut prepare_family_preset = |target: Family| -> bool {
+        if family == target && preset.is_some() {
+            return true;
+        }
+        let Some(h) = first_of(target) else {
+            return false;
+        };
+        let p = profiles_by_name.get(&h).cloned().unwrap_or(h);
+        let Some(mut built) = turn_preset(paths, home, &p, target, isolate, &claude_text) else {
+            return false;
+        };
+        built.env.extend(pinned.clone());
+        extra_turn_presets.push(built);
+        true
     };
-    let other_preset = first_of(other_family)
-        .map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        .and_then(|p| turn_preset(paths, home, &p, other_family, isolate, &claude_text))
-        .map(|mut p| {
-            p.env.extend(pinned.clone());
-            p
-        });
-    let claude_installed =
-        family == Family::Claude || (other_family == Family::Claude && other_preset.is_some());
-    let codex_preset = (family == Family::Codex
-        || (other_family == Family::Codex && other_preset.is_some()))
-    .then(|| turn_preset_name(home, Family::Codex));
+    let claude_installed = prepare_family_preset(Family::Claude);
+    let codex_preset =
+        prepare_family_preset(Family::Codex).then(|| turn_preset_name(home, Family::Codex));
+    let other_preset =
+        prepare_family_preset(Family::Other).then(|| turn_preset_name(home, Family::Other));
     if codex_preset.is_some() || compactor_family == Family::Codex {
         trace_codex(paths, &trace, &log);
     }
@@ -1240,6 +1347,10 @@ fn start(
         None => false,
     };
     let mut required = Vec::new();
+    // Each compactor family's first slot (`CompactorSpec::slot_offset`):
+    // the host's own family at 0, each other family compaction may follow
+    // after it.
+    let mut slot_offsets: Vec<(Family, usize)> = vec![(compactor_family, 0)];
     if route == CompactRoute::Acpmux {
         crate::compactor::prepare_config(&paths.compactor_config)
             .map_err(|e| format!("creating {}: {e}", paths.compactor_config.display()))?;
@@ -1256,6 +1367,49 @@ fn start(
             &compactor_profile,
             compactor_family,
         ));
+        // Each other family compaction may follow: its own presets on its
+        // own slot range (and codex its slot homes), so a pick needs no host
+        // restart. acpmux knows slots up to MAX_PRESET_SLOT only.
+        let count = crate::compactor::compactor_slot_count();
+        let mut unprepared = Vec::new();
+        for (name, f) in follow.iter().flat_map(|inputs| &inputs.followable) {
+            if slot_offsets.iter().any(|(done, _)| done == f) {
+                continue;
+            }
+            let offset = slot_offsets.len() * count;
+            if offset + count > crate::compactor::MAX_PRESET_SLOT + 1 {
+                log(format!(
+                    "compactor: {count} slots per family leave no slot range for {name}'s family; it does not follow the turns there"
+                ));
+                unprepared.push(*f);
+                continue;
+            }
+            if *f == Family::Codex
+                && let Err(e) = crate::compactor::prepare_codex_homes_in(
+                    paths,
+                    &crate::compactor::user_codex_home(),
+                    compactor_speed_fast(compactor_speed.as_deref(), Family::Codex),
+                    offset..offset + count,
+                )
+            {
+                log(format!(
+                    "compactor: preparing codex's slot homes: {e}; it does not follow the turns to codex"
+                ));
+                unprepared.push(*f);
+                continue;
+            }
+            let profile = profiles_by_name
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.clone());
+            required.extend(crate::compactor::compactor_presets_at(
+                paths, home, &profile, *f, offset,
+            ));
+            slot_offsets.push((*f, offset));
+        }
+        if let Some(inputs) = follow.as_mut() {
+            inputs.followable.retain(|_, f| !unprepared.contains(f));
+        }
     }
     // The subagent preset: required, so a subagent never falls back to the
     // turn preset (whose system prompt is the Chief's view).
@@ -1271,35 +1425,41 @@ fn start(
             &sub_text,
         ));
         // Subagents follow the turn's engine (engine.json) unless pinned:
-        // the other family's subagent preset, and its instructions.
-        let sub_other = if sub_family == Family::Codex {
-            Family::Claude
-        } else {
-            Family::Codex
-        };
-        if sub_set.is_none()
-            && let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
-            && let Some(profile) =
-                first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        {
-            let other_tools = if sub_other == Family::Claude {
-                crate::prompt::Tools::Mcp
-            } else {
-                crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
-            };
-            let other_text =
-                crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
-            if sub_other == Family::Codex
-                && let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text)
-            {
-                log(format!("writing the subagent directory's AGENTS.md: {e}"));
+        // prepare the other families' subagent presets and instructions.
+        if sub_set.is_none() {
+            let mut wrote_agents_md = sub_family != Family::Claude;
+            for sub_other in [Family::Claude, Family::Codex, Family::Other] {
+                if sub_other == sub_family {
+                    continue;
+                }
+                let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
+                else {
+                    continue;
+                };
+                let Some(profile) =
+                    first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
+                else {
+                    continue;
+                };
+                let other_tools = if sub_other == Family::Claude {
+                    crate::prompt::Tools::Mcp
+                } else {
+                    crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
+                };
+                let other_text =
+                    crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
+                if sub_other != Family::Claude && !wrote_agents_md {
+                    if let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text) {
+                        log(format!("writing the subagent directory's AGENTS.md: {e}"));
+                    } else {
+                        wrote_agents_md = true;
+                    }
+                }
+                required.push(sub_preset(name, &profile, sub_other, &other_text));
             }
-            required.push(sub_preset(name, &profile, sub_other, &other_text));
         }
     }
-    if let Some(other) = other_preset {
-        required.push(other);
-    }
+    required.extend(extra_turn_presets);
     // Each installed brain's turn preset: the Chief's own home for it, cmux's Chief tools only.
     let mut brains = crate::brain_home::BrainTurns {
         root: Some(paths.root.clone()),
@@ -1458,6 +1618,10 @@ fn start(
     // acpmux model on its own nodes; the Messages API route has none, so a
     // reaction there is a quiet note.
     let mut judge: Option<Arc<dyn crate::brain::ReactionJudge>> = None;
+    // The compactor that follows the turns' harness, when it does.
+    let mut follower: Option<Arc<crate::compactor_follow::FollowingCompactor>> = None;
+    // The compactor's startup route (used when `follower` is None).
+    let mut static_compactor_model: Option<String> = None;
     let (model, fallback, route_text, describer): Route = match route {
         CompactRoute::Api => (
             Arc::new(AnthropicModel::new(&config)),
@@ -1476,9 +1640,18 @@ fn start(
             // its own default model unless OPTCHAT_COMPACTOR_MODEL names one,
             // and has no refusal fallback model.
             let compactor_claude = compactor_family == Family::Claude;
-            let compactor_model = env("OPTCHAT_COMPACTOR_MODEL")
-                .or_else(|| engine_choice_file.compactor_model.clone())
-                .or_else(|| crate::compactor::compactor_model_for(compactor_family));
+            let compactor_model = crate::compactor::sanitize_model_for_family(
+                compactor_family,
+                env("OPTCHAT_COMPACTOR_MODEL"),
+            )
+            .or_else(|| {
+                crate::compactor::sanitize_model_for_family(
+                    compactor_family,
+                    engine_choice_file.compactor_model.clone(),
+                )
+            })
+            .or_else(|| crate::compactor::compactor_model_for(compactor_family));
+            static_compactor_model = compactor_model.clone();
             let compactor_effort = env("OPTCHAT_COMPACTOR_EFFORT");
             let port: Arc<dyn AgentPort> = agents.clone();
             // One gate: at most COMPACTOR_SESSIONS sessions across both models.
@@ -1533,14 +1706,105 @@ fn start(
                 .with_model_fallback(env("OPTCHAT_CHIEF_MODEL"))
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
-            let describer = main.clone() as Arc<dyn crate::brain::images::Describe>;
-            judge = Some(main.clone() as Arc<dyn crate::brain::ReactionJudge>);
-            (
-                main as Arc<dyn CompactModel>,
-                fallback,
-                text,
-                Some(describer),
-            )
+            // Memory compaction, image descriptions, reaction classification,
+            // and the nightly memory review all follow the turns' harness:
+            // `main` serves its own route, another route's compactor is built
+            // at its first call, on the same slots.
+            let (compact, text, describer): (
+                Arc<dyn CompactModel>,
+                String,
+                Arc<dyn crate::brain::images::Describe>,
+            ) = match follow.take() {
+                Some(inputs) => {
+                    let start = crate::compactor_follow::Route {
+                        harness: compactor_harness.clone(),
+                        family: compactor_family,
+                        model: compactor_model.clone(),
+                    };
+                    let build_route: crate::compactor_follow::Build = {
+                        let (paths, home) = (paths.clone(), home.to_path_buf());
+                        let (port, slots, trace) = (port.clone(), slots.clone(), trace.clone());
+                        let (log, ttl) = (compactor_log.clone(), shared_ttl.clone());
+                        let (effort, speed) = (compactor_effort.clone(), compactor_speed.clone());
+                        let alternate = env("OPTCHAT_COMPACTOR_ALT_HARNESS");
+                        let model_fallback = env("OPTCHAT_CHIEF_MODEL");
+                        let admitted = admitted.clone();
+                        let slot_offsets = slot_offsets.clone();
+                        Box::new(move |r: &crate::compactor_follow::Route| {
+                            let spec = compactor_spec(
+                                &paths,
+                                &home,
+                                &r.harness,
+                                r.family,
+                                r.model.as_deref(),
+                            );
+                            let spec = crate::compactor::CompactorSpec {
+                                effort: effort.clone().or(spec.effort.clone()),
+                                fast: compactor_speed_fast(speed.as_deref(), r.family),
+                                // Every followed family has its range (the
+                                // others left `followable` above).
+                                slot_offset: slot_offsets
+                                    .iter()
+                                    .find(|(f, _)| *f == r.family)
+                                    .map_or(0, |(_, o)| *o),
+                                ..spec
+                            };
+                            // The env's alternate and model fallback are
+                            // for the host's own family; another route takes
+                            // only its derived alternate.
+                            let own = r.family == compactor_family;
+                            let alternate = alternate.clone().filter(|_| own).or_else(|| {
+                                crate::compactor::derived_alternate(&r.harness, &admitted)
+                            });
+                            AcpmuxCompactor::new(port.clone(), spec, slots.clone())
+                                .with_log(log.clone())
+                                .with_trace(trace.clone())
+                                .with_cache_ttl(ttl.clone())
+                                .with_alternate_harness(alternate)
+                                .with_model_fallback(model_fallback.clone().filter(|_| own))
+                                .with_warm(crate::compactor::WARM_SESSIONS)
+                                .shared()
+                                as Arc<dyn crate::compactor_follow::RouteCompactor>
+                        })
+                    };
+                    let following = Arc::new(
+                        crate::compactor_follow::FollowingCompactor::from_engine(
+                            crate::engine::path(home),
+                            inputs,
+                            build_route,
+                            compactor_log.clone(),
+                        )
+                        .with_built(start, main.clone()),
+                    );
+                    let now = following.route();
+                    follower = Some(following.clone());
+                    judge = Some(following.clone() as Arc<dyn crate::brain::ReactionJudge>);
+                    (
+                        following.clone() as Arc<dyn CompactModel>,
+                        format!(
+                            "follows the turns' harness (now {} with {})",
+                            now.harness,
+                            now.model.as_deref().unwrap_or("its default model")
+                        ),
+                        following as Arc<dyn crate::brain::images::Describe>,
+                    )
+                }
+                None => {
+                    judge = Some(main.clone() as Arc<dyn crate::brain::ReactionJudge>);
+                    let describer = main.clone() as Arc<dyn crate::brain::images::Describe>;
+                    (main as Arc<dyn CompactModel>, text, describer)
+                }
+            };
+            let fallback = match (&follower, fallback) {
+                (Some(f), Some(fb)) => {
+                    Some(Arc::new(crate::compactor_follow::ClaudeOnlyFallback::new(
+                        f.clone(),
+                        fb,
+                    )) as Arc<dyn CompactModel>)
+                }
+                (_, fb) => fb,
+            };
+            (compact, fallback, text, Some(describer))
         }
     };
     log(format!(
@@ -2080,6 +2344,7 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        other_preset,
         brains,
         settings_file: paths.root.join("settings.json"),
         trace_dir: Some(paths.root.join("traces")),
@@ -2132,6 +2397,13 @@ fn start(
     // The app watches only the default Chief's state/ (cx-oqnw3 review): another
     // Chief still hears a compactor fault as its message until the app watches its home.
     .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
+    .with_compactor_route(match follower.clone() {
+        Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
+        None => (route == CompactRoute::Acpmux).then(|| {
+            let h = compactor_harness.clone();
+            Arc::new(move || h.clone()) as crate::brain::CompactorHarness
+        }),
+    })
     .with_workspaces(workspaces)
     // Sign-ins that wait on the person go to the app's Feed (Needs you).
     .with_feed(
@@ -2210,26 +2482,56 @@ fn start(
     ));
     // The nightly memory review (dream.rs) on the same deny-all sessions as
     // the reaction classifier; the Messages API route has none.
-    // Opus 5.5 on a Claude compactor; another family needs the model named.
-    let review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL")
-        .or_else(|| (compactor_family == Family::Claude).then(|| "claude-opus-5-5".to_owned()));
-    match (&judge, review_model) {
-        (Some(judge), Some(model)) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {
+    // Follows the active compactor route: Opus 5.5 on Claude, else the route's
+    // own model (or harness default), unless OPTCHAT_MEMORY_REVIEW_MODEL names one.
+    let explicit_review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL");
+    match &judge {
+        Some(judge) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {
+            let static_route = crate::compactor_follow::Route {
+                harness: compactor_harness.clone(),
+                family: compactor_family,
+                model: static_compactor_model.clone(),
+            };
+            let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
+                match follower.clone() {
+                    Some(f) => Arc::new(move || f.route()),
+                    None => Arc::new(move || static_route.clone()),
+                };
+            let pick_route_and_model: Arc<
+                dyn Fn() -> (Option<String>, Option<String>) + Send + Sync,
+            > = {
+                let pick_route = pick_route.clone();
+                let explicit = explicit_review_model.clone();
+                let pinned = follower.is_none();
+                Arc::new(move || {
+                    let route = pick_route();
+                    let model = crate::dream::model_for_route(explicit.as_deref(), &route);
+                    let harness = (!pinned).then_some(route.harness);
+                    (harness, model)
+                })
+            };
+            let pick_label: Arc<dyn Fn() -> String + Send + Sync> = {
+                let pick_route = pick_route.clone();
+                let explicit = explicit_review_model.clone();
+                Arc::new(move || {
+                    let route = pick_route();
+                    let model = crate::dream::model_for_route(explicit.as_deref(), &route);
+                    crate::dream::model_label(model.as_deref(), Some(&route.harness))
+                })
+            };
             crate::dream::spawn_nightly(
                 Arc::new(crate::dream::JudgeDream {
                     judge: judge.clone(),
-                    model: model.clone(),
+                    pick_route: pick_route_and_model,
                 }),
-                model,
+                pick_label,
                 memory_files.clone(),
                 paths.memory_db.clone(),
                 paths.person.clone(),
                 Arc::new(|line: &str| log(line)),
             );
         }
-        _ => log(
-            "memory review: off (no deny-all model route, a compactor family with no OPTCHAT_MEMORY_REVIEW_MODEL, or OPTCHAT_MEMORY_REVIEW=0)",
-        ),
+        _ => log("memory review: off (no deny-all model route or OPTCHAT_MEMORY_REVIEW=0)"),
     }
     if let Some(judge) = judge {
         brain.set_reaction_judge(judge);
@@ -2239,10 +2541,18 @@ fn start(
         brain.set_previewer(Arc::new(crate::link_preview::HttpFetcher::new()));
     }
     let probe_delay = Arc::new(ProbeDelay::default());
+    // Only probe the Claude refusal fallback when the active compactor route
+    // is Claude (a Codex/Antigravity Chief on a Mac without Claude must never
+    // fail start-up probing Claude).
+    let probe_fallback = fallback.clone().filter(|_| {
+        follower
+            .as_ref()
+            .is_none_or(|f| f.route().family == Family::Claude)
+    });
     spawn_probe(
         probe_delay.clone(),
         model,
-        fallback,
+        probe_fallback,
         system,
         route,
         tx.clone(),

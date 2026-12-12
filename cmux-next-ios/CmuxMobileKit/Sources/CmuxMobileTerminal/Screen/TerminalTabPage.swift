@@ -22,9 +22,26 @@ public final class TerminalTabHost {
     private var controllerMade = false
     /// A place handed over before the controller was made.
     private var handedPlace: TerminalScrollPlace?
+    /// The pages that show the controller (`SharedContentHomes`).
+    private var pageHomes = SharedContentHomes<TerminalPageHome>()
 
     public init(model: TerminalModel) {
         self.model = model
+    }
+
+    /// A page's home was made: the controller moves into it (from a page being replaced).
+    func claimPage(_ home: TerminalPageHome) {
+        pageHomes.claim(home)
+        home.adopt(controller)
+    }
+
+    /// A page's home goes. If it held the controller, the newest page left takes it, so the
+    /// page that stays never ends up empty.
+    func releasePage(_ home: TerminalPageHome) {
+        guard controllerMade else { return }
+        if let next = pageHomes.release(home, held: controller.parent === home) {
+            next.adopt(controller)
+        }
     }
 
     /// Where the reader is in the scrollback, kept by the tab when the warm
@@ -56,35 +73,12 @@ public final class TerminalTabHost {
     }
 
     public func prepareCard() {
-        // Runs in the tabs button's tap: the still is composed off the main
-        // thread, never in the zoom's first frame.
-        model.captureSnapshotOffMain()
+        model.captureSnapshot()
         // The grid opens: the page becomes a picture in its card. TabsKit
         // does not lay the page out again until it zooms back in, so it is
         // taken out of accessibility and hit-testing here; the page's next
         // interactive update puts it back (V3-4, T-TABS-14).
         controller.viewIfLoaded.map { Self.expose($0, false) }
-    }
-
-    /// The page that last appeared. A retained tab can show on a new page before SwiftUI
-    /// tears the old one down; only the current owner may change the size claim, so the
-    /// outgoing page's late disappearance cannot release it from under the visible one.
-    private var pageOwner: UUID?
-
-    func pageAppeared(_ page: UUID, interactive: Bool) {
-        pageOwner = page
-        model.setPageShown(interactive)
-    }
-
-    func pageSettled(_ page: UUID, interactive: Bool) {
-        guard pageOwner == page else { return }
-        model.setPageShown(interactive)
-    }
-
-    func pageDisappeared(_ page: UUID) {
-        guard pageOwner == page else { return }
-        pageOwner = nil
-        model.setPageShown(false)
     }
 }
 
@@ -96,32 +90,22 @@ public final class TerminalTabHost {
 /// the composer and its top is clipped under the status bar.
 public struct TerminalTabPage: View {
     let host: TerminalTabHost
-    /// Status bar (top) and toolbar (bottom) over the page.
+    /// Status bar (top) and toolbar (bottom) over the page, and the screen's side insets.
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
-    /// This page's own identity for the host's size-claim ownership.
-    @State private var pageID = UUID()
-    /// When the connecting cover went up (nil: no cover), for ``TerminalLoadWatch``.
-    @State private var coverSince: ContinuousClock.Instant?
-    /// The cover has been up past ``TerminalLoadWatch/bound``.
-    @State private var coverOverdue = false
+    /// Something of the workspace covers the page while it stays settled (its chat face, a
+    /// sheet that takes the screen): it takes input as before, but its size goes back to the Mac.
+    let isCovered: Bool
+    /// A live page beside the active one (a warm neighbour of the horizontal tabs).
+    let isNeighbour: Bool
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool) {
+    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isCovered: Bool = false, isNeighbour: Bool = false) {
         self.host = host
         self.insets = insets
         self.isInteractive = isInteractive
-    }
-
-    /// How far above the page's bottom inset its rows end now: the dock at rest (key row
-    /// and one-line composer) over the keyboard when it is up (``TerminalConnectingView``).
-    private var rowsLift: CGFloat {
-        let model = host.model
-        let stack = TerminalDockMetrics().restingStackHeight(
-            lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
-            visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
-        let keyboard = model.keyboardVisible ? TerminalKeyboardHeight.shared.height : 0
-        return max(0, keyboard - insets.bottom) + stack + TerminalDocumentLayout.composerGap
+        self.isCovered = isCovered
+        self.isNeighbour = isNeighbour
     }
 
     public var body: some View {
@@ -131,79 +115,31 @@ public struct TerminalTabPage: View {
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
             // Only a page on screen, settled and taking input sizes the Mac's
-            // terminal; the grid, a swipe away, another tab or leaving the
-            // workspace release it (PROTOCOL.md, "Terminal size claims").
-            .onAppear { host.pageAppeared(pageID, interactive: isInteractive) }
-            .onChange(of: isInteractive) { _, interactive in host.pageSettled(pageID, interactive: interactive) }
-            .onDisappear { host.pageDisappeared(pageID) }
-            .ignoresSafeArea()
-            .background(Color.black)
-            // Not attached: the page as last seen on this phone, as it was (a
-            // warm surface keeps its own rows, live and scrollable, under
-            // nothing). A skeleton only for a terminal never opened here. No
-            // status over the content: the connection's line is by the
-            // composer after 10 s (`TerminalModel.connectionLine`).
-            .overlay {
-                let warm = model.connectionState.keepsWarmFrame
-                let cover = Self.showsCover(attached: model.connectionState.isAttached, keepsWarmFrame: warm,
-                                            heldFrame: model.coldFrame != nil)
-                let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
-                    : .loading
-                // A saved copy (the Mac's screen text or the page's last still) stays up past the
-                // bound; the title pill says the Mac is offline and how old it is.
-                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
-                Group {
-                    if cover {
-                        // One view from connecting to live (R2-5): a tab back from the warm
-                        // set or a cold restore shows its last frame at once; once attached the
-                        // frame stays until the live rows are drawn, then goes in one frame: a
-                        // cut, never a fade over live rows at other positions (R3-4). A warm
-                        // surface keeps its own rows: only a kept frame goes over them. Its rows
-                        // are laid out for the page as it is now (keyboard up or down).
-                        // This draws the Mac's screen text, else the page's last still, and keeps
-                        // drawing it past the bound (Leo, 2026-11-25: "be able to still like
-                        // interact with the rest of the app with that saved copy"). Only with no
-                        // saved copy at all does the page, past its bound, draw no gray bars:
-                        // words and Retry instead.
-                        TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: Self.coverFrame(coldFrame: model.coldFrame, screenText: model.cardScreenText),
-                                               showsPlaceholder: !warm && (stage == .loading || hasSavedCopy),
-                                               screenText: model.cardScreenText,
-                                               rowsLift: rowsLift,
-                                               theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
-                            .ignoresSafeArea()
-                            .padding(.bottom, insets.bottom)
-                            .transition(.identity)
-                            .placeholderBound("terminal.page.connecting", .milliseconds(2000))
-                        if stage == .stalled, !hasSavedCopy {
-                            TerminalLoadStalledPanel(state: model.connectionState, linkStatus: model.linkStatus?()) { retryAttach() }
-                                .padding(.top, insets.top)
-                                .padding(.bottom, insets.bottom + rowsLift)
-                        }
-                    }
-                }
-                .allowsHitTesting(isInteractive)
-                .accessibilityHidden(!isInteractive)
-                // The cover's bound: past it, the page says so and tries the attach again by
-                // itself, again after each retry delay, for as long as the cover is up.
-                .task(id: cover) {
-                    guard cover else {
-                        coverSince = nil
-                        coverOverdue = false
-                        return
-                    }
-                    coverSince = coverSince ?? .now
-                    try? await Task.sleep(until: coverSince! + TerminalLoadWatch.bound, clock: .continuous)
-                    guard !Task.isCancelled else { return }
-                    coverOverdue = true
-                    var attempt = 0
-                    while !Task.isCancelled {
-                        retryAttach()
-                        try? await Task.sleep(for: TerminalLoadWatch.retryDelay(attempt))
-                        attempt += 1
-                    }
-                }
+            // terminal; the grid, a swipe away, another tab, its chat face, a
+            // sheet over it or leaving the workspace release it (PROTOCOL.md,
+            // "Terminal size claims"). A neighbour says so before it says it
+            // is not shown, so one never shown releases at once.
+            .onAppear {
+                host.model.setPageNeighbour(isNeighbour)
+                host.model.setCoveredByWorkspace(isCovered)
+                host.model.setPageShown(isInteractive)
             }
+            .onChange(of: isNeighbour) { _, neighbour in host.model.setPageNeighbour(neighbour) }
+            .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
+            .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
+            .onDisappear { host.model.setPageShown(false) }
+            // No `.ignoresSafeArea()`: TabsKit lays the page out full screen and its insets
+            // (`insets`) place the rows. SwiftUI measures a view's safe area on screen, through
+            // the zoom's scale: ignoring it stretched the zooming page out to the screen's edges
+            // wherever it crossed one (the Duo's Workspaces list, the side strip, the status bar
+            // and toolbar), so the terminal was laid out again mid-zoom at another width and
+            // place: its rows cut or gone from the card, rewrapped, or a row lower for a frame.
+            .background(Color.black)
+            // Not attached, the page as last seen on this phone (or a skeleton for a terminal
+            // never opened here) is drawn by the controller under the key row and the composer
+            // (`TerminalPageCover`): an overlay here covered them until the attach. No status
+            // over the content: the connection's line is the workspace's top toast after the
+            // link's grace, 3.5 s (`TerminalModel.connectionLine`, `LinkNoticeGrace.delay`).
             // Presented by the controller (UIKit), not with `.sheet` here: a
             // SwiftUI sheet presented from inside the TabsKit page left the
             // controller's keyboard layout guide at 172 pt with no keyboard
@@ -214,48 +150,25 @@ public struct TerminalTabPage: View {
     }
 }
 
-extension TerminalTabPage {
-    /// Tries the attach again: the shell's recovery (the Mac's link, the tab's live session
-    /// in place of a placeholder, the session's attach), when there is one.
-    @MainActor func retryAttach() {
-        guard let reconnect = host.model.reconnect else { return }
-        Task { await reconnect() }
-    }
-
-    /// Whether the page draws the connecting cover over its surface: the page as last seen
-    /// (its kept frame) until the Mac's rows are drawn; else, while not attached, the Mac's
-    /// screen text or a skeleton. A warm surface (reattaching, its Mac offline) keeps its own
-    /// rows under nothing but a kept frame.
-    /// The frame the cover draws: the page's own last frame whenever it has one. That frame is a
-    /// Ghostty render of this page, in its Mac's terminal theme, font and grid; the Mac's screen
-    /// as plain text (`read-screen`) only stands in where the page has none
-    /// (``TerminalConnectingView/content(hasLastFrame:showsPlaceholder:hasScreenText:)``).
-    /// #56636 passed nil here whenever the screen text existed, so a page waiting on its Mac drew
-    /// that uncolored text in place of its real terminal (Leo, 2026-11-30: "this is still the
-    /// fucked up version of the terminal though").
-    static func coverFrame(coldFrame: UIImage?, screenText: String?) -> UIImage? {
-        coldFrame
-    }
-
-    static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {
-        if keepsWarmFrame { return heldFrame }
-        return !attached || heldFrame
-    }
-}
-
 /// The tab's grid card: the last snapshot of the page (no second live
 /// surface), or a quiet placeholder before the page has been on screen.
 public struct TerminalTabCard: View {
     let model: TerminalModel
     let insets: EdgeInsets
-    /// A picture of the tab from elsewhere (the Mac's thumbnail, kept across launches), drawn in place
-    /// of the labeled placeholder: a card never blanks while any picture of its tab is known.
-    let fallback: UIImage?
+    /// A frozen preview (the quick slide's dock): the page's own last frame wins over the Mac's
+    /// screen as text, and text with no frame is drawn at the page's font size, so the preview is
+    /// the page at its real scale (Aziz, 2026-12-03: a 120-column Mac screen fitted to the phone's
+    /// width drew the terminal tiny in the card's corner).
+    let prefersFrame: Bool
+    /// The grid card's height over its width (TabsKit's `tabsKitCardAspect`): how much of the page it shows.
+    let cardAspect: CGFloat
 
-    public init(model: TerminalModel, insets: EdgeInsets, fallback: UIImage? = nil) {
+    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false,
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect) {
+        self.cardAspect = cardAspect
         self.model = model
         self.insets = insets
-        self.fallback = fallback
+        self.prefersFrame = prefersFrame
     }
 
     public var body: some View {
@@ -264,29 +177,25 @@ public struct TerminalTabCard: View {
         cardContent.accessibilityHidden(true)
     }
 
-    /// What the card draws: also read by the UI tests' face probe (`TabCardFaceRecord`).
-    public var content: TerminalCardContent {
-        let started = model.controller?.started == true
-        return TerminalCardContent.choose(sessionStarted: started,
-                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                          hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
-                                          screenTextIsNewer: model.cardScreenTextIsNewer)
-    }
-
     private var cardContent: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                // The page's ground: the Mac's wallpaper under the terminal background's tint, else that background.
-                CmuxMobileBackdrop(background: Color(uiColor: (model.hostTheme
-                        ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))?.backgroundColor
-                    ?? CmuxMobileGhosttyApp.background))
+                // The page's ground (`pageBackground`, which the top bar's band paints too).
+                Color(uiColor: model.pageBackground)
+                let started = model.controller?.started == true
+                let chosen = TerminalCardContent.choose(sessionStarted: started,
+                                                        connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
+                                                        hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
+                                                        screenTextIsNewer: model.cardScreenTextIsNewer)
+                let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
-                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
-                        .placeholderBound("tabgrid.terminal.connecting", .milliseconds(1000))
+                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
+                                           leading: insets.leading, trailing: insets.trailing)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
-                                           theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
+                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
+                                           cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -296,43 +205,41 @@ public struct TerminalTabCard: View {
                         lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
-                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale)
-                    // The newest rows and the prompt at the card's bottom edge (V5-6).
+                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: cardAspect)
+                    // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
+                    // preview is the page as the page shows it: the frame's top on the card's top. Cut
+                    // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
+                    // off the card's top and the dock showed an empty card (Aziz, 2026-12-03).
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.medium)
                         .frame(width: geo.size.width, height: crop.imageHeight)
-                        .offset(y: crop.imageTop)
+                        .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame))
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                         // A frame from an earlier launch stands in, dimmed like a page
                         // that is not live, until the Mac's screen arrives (T-TABS-01).
-                        .opacity(content.isCurrent ? 1 : 0.55)
+                        // A frozen preview is the page as it was left, drawn as the page is.
+                        .opacity(content.isCurrent || prefersFrame ? 1 : 0.55)
                     }
                 case .placeholder:
-                    // A picture of the tab from elsewhere (the Mac's thumbnail) when there is one,
-                    // else the labeled placeholder.
-                    if let fallback {
-                        Image(uiImage: fallback).resizable().interpolation(.medium)
-                            .frame(width: geo.size.width, height: geo.size.width * fallback.size.height / max(1, fallback.size.width))
-                            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-                            .clipped()
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(model.programName) — \(model.title)")
-                                .foregroundStyle(Color.white.opacity(0.45))
-                            HStack(spacing: 0) {
-                                Text("$ ")
-                                Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(model.programName) — \(model.title)")
+                            .foregroundStyle(Color.white.opacity(0.45))
+                        HStack(spacing: 0) {
+                            Text("$ ")
+                            Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
                         }
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.9))
-                        .padding(.horizontal, 12)
-                        .padding(.top, insets.top + 8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .placeholderBound("tabgrid.terminal.placeholder", .milliseconds(1000))
                     }
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    // Where the page's rows start: between the side insets (iPhone Duo's Workspaces list
+                    // and side strip), which is the part of the page a card of its band shows. At 12 pt
+                    // from the page's edge the prompt sat under the list and the dock's card was black.
+                    .padding(.leading, 12 + insets.leading)
+                    .padding(.trailing, 12 + insets.trailing)
+                    .padding(.top, insets.top + 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
         }
@@ -346,32 +253,33 @@ struct TerminalCardScreenText: View {
     let text: String
     let topInset: CGFloat
     let width: CGFloat
-    /// The height the rows may fill: a page's room above its composer. Nil: a grid card's crop.
-    var visibleHeight: CGFloat? = nil
-    /// The terminal theme of the tab's Mac: the rows draw in its foreground color and terminal
-    /// font, as the page's Ghostty surface does. Nil (no Mac ever sent one): light gray in the
-    /// system monospaced face.
-    var theme: CmuxMobileTerminalTheme? = nil
+    /// Draw the rows at the page's own terminal font size and clip what runs past the right
+    /// edge, as the page shows them, instead of shrinking the font until the Mac's widest row fits.
+    var pageFont = false
+    /// The page's height above its composer (a frozen preview laid out as the page): the rows that
+    /// fit there show, not the grid card's share of it.
+    var pageHeight: CGFloat? = nil
+    /// The grid card's height over its width (`TerminalCardCrop.aspect`).
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
+    /// The page's side insets (iPhone Duo: the floating Workspaces list, the side strip): the rows
+    /// start and fit where the page's terminal does, which is what a card of the page's band shows.
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
 
-    /// The rows' color and font family: the Mac's terminal foreground and its font when this
-    /// phone has it (``CmuxMobileTerminalTheme/installedFontFamily``).
-    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, fontFamily: String?) {
-        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil) }
-        return (theme.foregroundColor, theme.installedFontFamily)
+    /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
+    /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
+    static func fontSize(width: CGFloat, columns: Int, pageFont: Bool) -> CGFloat {
+        if pageFont { return CGFloat(CmuxMobilePreferences.terminalFontSize()) }
+        return min(13, max(5, (width - 12) / (CGFloat(max(40, columns)) * 0.6)))
     }
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
-        let columns = max(40, all.map(\.count).max() ?? 40)
-        // A Menlo cell is about 0.6 em wide.
-        let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
+        let size = Self.fontSize(width: width - leading - trailing, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
-        let style = Self.style(theme)
-        let uiFont = style.fontFamily.flatMap { UIFont(name: $0, size: size) }
-            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let lineHeight = uiFont.lineHeight
+        let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
-            visibleHeight: visibleHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
+            visibleHeight: pageHeight ?? width * cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 Text(String(line).isEmpty ? " " : String(line))
@@ -379,9 +287,10 @@ struct TerminalCardScreenText: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .font(Font(uiFont as CTFont))
-        .foregroundStyle(Color(uiColor: style.foreground))
-        .padding(.horizontal, 6)
+        .font(.system(size: size, design: .monospaced))
+        .foregroundStyle(Color.white.opacity(0.88))
+        .padding(.leading, 6 + leading)
+        .padding(.trailing, 6 + trailing)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
@@ -393,57 +302,112 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
     let insets: EdgeInsets
     let isInteractive: Bool
 
-    func makeUIViewController(context: Context) -> EmbeddedTerminalContainer {
-        EmbeddedTerminalContainer(terminal: host.controller)
+    func makeUIViewController(context: Context) -> TerminalPageHome {
+        // The same controller comes back when the tab is shown again, and a page being
+        // replaced may still hold it for a moment: each page is a home of its own, and the
+        // host moves the controller between them (`TerminalTabHost.claimPage`).
+        let home = TerminalPageHome(host: host)
+        host.claimPage(home)
+        return home
     }
 
-    func updateUIViewController(_ container: EmbeddedTerminalContainer, context: Context) {
-        container.loadViewIfNeeded()
-        let controller = container.terminal
-        guard controller.parent === container else { return }
-        controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
+    func updateUIViewController(_ home: TerminalPageHome, context: Context) {
+        let controller = host.controller
+        // The side insets too (iPhone Duo's vertical bar): the rows, the grid the phone claims and
+        // the composer keep between them. The hosted controller has no safe area of its own.
+        controller.setEmbeddedInsets(UIEdgeInsets(insets, layoutDirection: context.environment.layoutDirection))
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
         TerminalTabHost.expose(controller.view, isInteractive)
-        // A zoom to the grid, a swipe or the page menu takes the page: the
-        // keyboard goes, as in Safari.
-        if !isInteractive, host.model.keyboardVisible {
+        // A zoom to the grid, a swipe or the page menu takes the page: its
+        // keyboard goes, as in Safari. Only on the update the page stops taking
+        // input, and only a keyboard its own composer or terminal holds: every
+        // live page hears every keyboard, so the page sliding out took down the
+        // keyboard of the tab New Tab slid in, and that tab's own page, not yet
+        // taking input mid-slide, took down the keyboard its composer raised as
+        // it reached the window (I24: the keyboard rose and fell during the slide).
+        let wasInteractive = context.coordinator.wasInteractive
+        context.coordinator.wasInteractive = isInteractive
+        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
+           host.model.keyboardVisible, controller.view.holdsFirstResponder {
             controller.hideKeyboard()
         }
     }
 
-    static func dismantleUIViewController(_ controller: EmbeddedTerminalContainer, coordinator: ()) {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Whether the page took input on its last update (nil before its first).
+    final class Coordinator {
+        var wasInteractive: Bool?
+    }
+
+    static func dismantleUIViewController(_ home: TerminalPageHome, coordinator: Coordinator) {
+        home.host?.releasePage(home)
+    }
 }
 
-/// SwiftUI owns one container per representable lifetime. The terminal survives
-/// those lifetimes, so returning it directly lets an outgoing representable's
-/// delayed teardown detach the controller already used by the incoming page.
-/// Only the child moves; tearing down the old container cannot remove it again.
-final class EmbeddedTerminalContainer: UIViewController {
-    let terminal: TerminalViewController
+/// One page's place for its tab's terminal controller (see `TerminalTabHost.claimPage`).
+final class TerminalPageHome: UIViewController {
+    private(set) weak var host: TerminalTabHost?
 
-    init(terminal: TerminalViewController) {
-        self.terminal = terminal
+    init(host: TerminalTabHost) {
+        self.host = host
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if terminal.parent != nil {
-            terminal.willMove(toParent: nil)
-            terminal.view.removeFromSuperview()
-            terminal.removeFromParent()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (home: TerminalPageHome, _: UITraitCollection) in
+            home.passInterfaceStyle()
         }
-        addChild(terminal)
-        terminal.view.translatesAutoresizingMaskIntoConstraints = true
-        terminal.view.frame = view.bounds
-        terminal.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(terminal.view)
-        terminal.didMove(toParent: self)
+    }
+
+    /// Takes the controller from wherever it is.
+    func adopt(_ controller: UIViewController) {
+        guard controller.parent !== self else { return }
+        if controller.parent != nil {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        addChild(controller)
+        passInterfaceStyle()
+        controller.view.frame = view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(controller.view)
+        controller.didMove(toParent: self)
+    }
+
+    /// The page's light or dark goes to the controller over the controller's own terminal style, as
+    /// SwiftUI gives it to a controller it hosts with no home between them. With the controller's
+    /// style the page's top scroll edge drew dark over a light page: a 1 px line under the status
+    /// bar and a darker blur in light mode on iPhone.
+    private func passInterfaceStyle() {
+        let style = UITraitCollection(userInterfaceStyle: traitCollection.userInterfaceStyle)
+        for child in children {
+            setOverrideTraitCollection(style, forChild: child)
+        }
+    }
+}
+
+extension TerminalTabPage {
+    /// The page stops taking input on this update (a zoom, a swipe or the page menu takes it). A
+    /// page built not taking input (a tab sliding in, a live host a takeover put in a page's place)
+    /// never stopped: the keyboard it raises stays.
+    static func stopsTakingInput(wasInteractive: Bool?, isInteractive: Bool) -> Bool {
+        wasInteractive == true && !isInteractive
+    }
+}
+
+private extension UIView {
+    /// This view or one inside it holds the keyboard.
+    var holdsFirstResponder: Bool {
+        isFirstResponder || subviews.contains { $0.holdsFirstResponder }
     }
 }
 #endif

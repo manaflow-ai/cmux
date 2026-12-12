@@ -1,6 +1,6 @@
 //! An icon image made to fit [`MAX_IMAGE_BYTES`] before `acpmux icon` sends it, so a site's
-//! favicon is taken whatever its size (Leo, 2026-11-22: "SYMBOLS, SVGS, EMOJIS, FAVICONS,
-//! WHATEVER ... AND WE'D BETTER NOT HAVE BULLSHIT LOCKS"). The cap stays: the icon rides every
+//! favicon is taken whatever its size (Leo, 2026-11-22: "Symbols, svgs, emojis, favicons,
+//! WHATEVER ... And we'd better not have nonsense locks"). The cap stays: the icon rides every
 //! summary of the chat (`session_icon.rs`). What changes is that a too-large image is made
 //! smaller here instead of refused:
 //!

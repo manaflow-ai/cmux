@@ -121,13 +121,13 @@ struct PaletteLargeTextTests {
         view.displayIfNeeded()
 
         let field = view.searchBar.field
-        #expect(field.font?.pointSize == Typography.search.pointSize, "\(label): the field draws in the current search size")
+        #expect(field.font?.pointSize == PaletteLayout.fieldFont.pointSize, "\(label): the field draws in the current search size")
         #expect(field.frame.minY >= -0.5 && field.frame.maxY <= view.searchBar.bounds.height + 0.5,
                 "\(label): the field spans \(field.frame.minY)...\(field.frame.maxY) in a \(view.searchBar.bounds.height) pt bar")
         if field.stringValue.isEmpty {
             let placeholder = try #require(field.placeholderAttributedString, "\(label)")
             let placeholderFont = try #require(placeholder.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
-            #expect(placeholderFont.pointSize == Typography.search.pointSize, "\(label): the placeholder draws in the field's size")
+            #expect(placeholderFont.pointSize == PaletteLayout.fieldFont.pointSize, "\(label): the placeholder draws in the field's size")
             let style = placeholder.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
             #expect(style?.lineBreakMode == .byTruncatingTail, "\(label): a long placeholder truncates with an ellipsis, on one line")
         }
@@ -170,7 +170,7 @@ struct PaletteLargeTextTests {
         bar.layoutSubtreeIfNeeded()
         let field = bar.field
         let placeholder = try #require(field.placeholderAttributedString, "\(label)")
-        let full = (PaletteStrings.searchEverythingPlaceholder as NSString).size(withAttributes: [.font: Typography.search]).width
+        let full = (PaletteStrings.searchEverythingPlaceholder as NSString).size(withAttributes: [.font: PaletteLayout.fieldFont]).width
         if label.contains("20 pt") {
             #expect(full > field.bounds.width, "\(label): placeholder \(full) pt in a \(field.bounds.width) pt field")
         }

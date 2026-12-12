@@ -113,13 +113,45 @@ pub(super) fn chief_of(m: &SessionMeta) -> Option<String> {
 /// The resume cause of a turn of `session` cut with `error` (`turn_errors::resume_cause`); a turn
 /// of a chat whose goal is open that acpmux ended as stalled (`stalled_turn.rs`) goes on as a cut
 /// connection does, `transport`, with its attempts: its model went quiet mid-turn, and its owner
-/// waits for the result (acp-chief-issues 2026-11-27 08:25). Any other stalled turn waits for its
-/// next prompt, as before.
+/// waits for the result (acp-chief-issues 2026-11-27 08:25). Any other stalled turn goes on as one
+/// whose agent died, `agent_exited`, once ([`stalled_once`]): its harness was hung, and the
+/// person should not have to notice and type "continue" (Leo, 2026-11-30).
 pub(super) fn cut_cause(session: &Session, error: &str) -> Option<&'static str> {
     super::turn_errors::resume_cause(error, error).or_else(|| {
-        (Hub::is_stalled_error(error) && session.read_meta(super::stop_condition::goal_open))
-            .then_some("transport")
+        Hub::is_stalled_error(error).then(|| {
+            if session.read_meta(super::stop_condition::goal_open) {
+                "transport"
+            } else {
+                "agent_exited"
+            }
+        })
     })
+}
+
+/// Whether a turn of `session` cut with `error` goes on at most once: a stalled turn outside an
+/// open goal. A continuation that stalls again is no transient error a second wait answers.
+pub(super) fn stalled_once(session: &Session, error: &str) -> bool {
+    Hub::is_stalled_error(error) && !session.read_meta(super::stop_condition::goal_open)
+}
+
+/// [`cut_cause`] and [`stalled_once`] of a cut turn's `error`, for `auto_resume.rs`
+/// `schedule_auto_resume` (read before the mark's lock: the chat's meta is never taken under it).
+///
+/// An Antigravity chat's cut turn is never continued by itself: agents sending prompts to `agy`
+/// on a person's consumer Google sign-in "is not supported... and can trigger automated 403
+/// restrictions" (Google support, discuss.ai.google.dev/t/200310). Leo, 2026-12-03: "people have
+/// been getting banned... i dont wanna risk too much". It stays stranded until a person acts.
+pub(super) fn cut_plan(session: &Session, error: Option<&str>) -> (Option<&'static str>, bool) {
+    let Some(error) = error else { return (None, false) };
+    if session.read_meta(super::stream::is_antigravity_meta) {
+        return (None, false);
+    }
+    (cut_cause(session, error), stalled_once(session, error))
+}
+
+/// The configured waits `delays`, only the first when the cut turn goes on once ([`stalled_once`]).
+pub(super) fn once_capped(once: bool, delays: Vec<u64>) -> Vec<u64> {
+    if once { delays.into_iter().take(1).collect() } else { delays }
 }
 
 /// The nudge's words for a goal `objective`.

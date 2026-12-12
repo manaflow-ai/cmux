@@ -151,7 +151,7 @@ fn wedge_a_peer_lookup_never_waits_behind_a_notice_waiting_on_the_rows_writer() 
         std::thread::spawn(move || {
             // A purge: before, it took the registry, then waited on the rows writer.
             let purge = PeerNotice::SessionChanged {
-                session: json!({"sessionId": "s2"}),
+                session: std::sync::Arc::new(json!({"sessionId": "s2"})),
                 kind: "purged".into(),
                 seq: 1,
             };
@@ -232,7 +232,9 @@ async fn a_chat_that_closes_drops_the_oldest_closed_row_past_the_bound() {
         "vm",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            ),
             kind: "status".into(),
             seq: 1,
         },
@@ -261,7 +263,7 @@ fn a_kept_closed_row_that_leaves_makes_the_next_link_read_the_whole_list() {
     let closed =
         |n: usize| json!({"sessionId": format!("c{n}"), "status": "closed", "updatedAt": 10 + n});
     let changed = |session: Value, kind: &str| PeerNotice::SessionChanged {
-        session,
+        session: std::sync::Arc::new(session),
         kind: kind.to_owned(),
         seq: 2,
     };
@@ -306,4 +308,89 @@ fn a_kept_closed_row_that_leaves_makes_the_next_link_read_the_whole_list() {
     let ids = listed_ids(&hub);
     assert_eq!(ids.len(), CLOSED_KEPT);
     assert!(ids.contains(&"c0".to_owned()), "{ids:?}");
+}
+
+/// A closed chat older than the peer's newest closed ones, and not held here, is not taken when
+/// the peer sends a change of it (its cold archive, its time breakdown): before, the row went to
+/// every watcher whole, and at once again as a purge when the bound dropped it, on each change.
+/// On a Mac linked to 124 machines that was about 600 of each a minute to every watcher, a
+/// phone's chat list among them (2026-11-30). A closed chat newer than the oldest kept still
+/// comes in, and the oldest goes as before.
+#[test]
+fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
+    use crate::peer::PeerNotice;
+    let (hub, peer) = hub_with_peer("vm");
+    let closed = |n: usize, updated: usize| json!({"sessionId": format!("c{n}"), "status": "closed", "updatedAt": updated});
+    let rows: Vec<Value> = (0..CLOSED_KEPT).map(|n| closed(n, 100 + n)).collect();
+    hub.apply_peer_notice("vm", peer.generation, PeerNotice::sessions_from_values(rows));
+    let kept = listed_ids(&hub);
+    assert_eq!(kept.len(), CLOSED_KEPT);
+    let mut events = hub.events.subscribe();
+    for kind in ["cold_archive", "time_breakdown", "status", "cold_archive"] {
+        hub.apply_peer_notice(
+            "vm",
+            peer.generation,
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(closed(99, 1)),
+                kind: kind.into(),
+                seq: 1,
+            },
+        );
+    }
+    assert_eq!(listed_ids(&hub), kept, "the bound keeps the same rows");
+    let mut heard = Vec::new();
+    while let Ok(ev) = events.try_recv() {
+        if ev.remote.is_some() {
+            heard.push((ev.session_id.clone(), ev.record.kind.clone()));
+        }
+    }
+    assert!(heard.is_empty(), "no row and no purge for a chat no list holds: {heard:?}");
+
+    // Newer than the oldest kept: it comes in, and the oldest goes.
+    hub.apply_peer_notice(
+        "vm",
+        peer.generation,
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(closed(98, 1_000)),
+            kind: "status".into(),
+            seq: 2,
+        },
+    );
+    let ids = listed_ids(&hub);
+    assert!(ids.contains(&"c98".to_owned()) && !ids.contains(&"c0".to_owned()), "{ids:?}");
+    let mut heard = Vec::new();
+    while let Ok(ev) = events.try_recv() {
+        if ev.remote.is_some() {
+            heard.push((ev.session_id.clone(), ev.record.kind.clone()));
+        }
+    }
+    assert_eq!(
+        heard,
+        [("c98".to_owned(), "status".to_owned()), ("c0".to_owned(), "purged".to_owned())]
+    );
+}
+
+/// Under the bound every closed chat comes in, however old.
+#[test]
+fn under_the_bound_an_old_closed_row_still_comes_in() {
+    use crate::peer::PeerNotice;
+    let (hub, peer) = hub_with_peer("vm");
+    let rows: Vec<Value> = (0..CLOSED_KEPT - 1)
+        .map(|n| json!({"sessionId": format!("c{n}"), "status": "closed", "updatedAt": 100 + n}))
+        .collect();
+    hub.apply_peer_notice("vm", peer.generation, PeerNotice::sessions_from_values(rows));
+    hub.apply_peer_notice(
+        "vm",
+        peer.generation,
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(
+                json!({"sessionId": "old", "status": "closed", "updatedAt": 1}),
+            ),
+            kind: "cold_archive".into(),
+            seq: 1,
+        },
+    );
+    let ids = listed_ids(&hub);
+    assert_eq!(ids.len(), CLOSED_KEPT);
+    assert!(ids.contains(&"old".to_owned()), "{ids:?}");
 }

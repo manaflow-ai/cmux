@@ -36,8 +36,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Workflows whose shape a security guard pins, so they keep the form it allows: nightly-sign.yml's env may hold no
 # `${{ }}` expression and fetch only at a pinned commit (tests/test_nightly_sign_shadow_workflow.py), and
-# merge-group-policy-checks.yml is fixed no-op jobs (tests/test_ci_merge_queue_required_checks.py).
-OWN_FORM = {"nightly-sign.yml", "merge-group-policy-checks.yml"}
+OWN_FORM = {"nightly-sign.yml"}
 
 
 # language-boundaries.yml fails its own check unless Leo approves it (leo-approved-port; scripts/ci/one_linux_label.py

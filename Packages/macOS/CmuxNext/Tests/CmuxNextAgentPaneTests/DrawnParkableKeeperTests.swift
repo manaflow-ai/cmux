@@ -7,7 +7,7 @@ import Testing
 /// The drawn-parking keeper (``AgentPageDrawnParking``) holds any ``DrawnParkable`` page, not only chats: an internal page
 /// (Settings, Markdown) waits drawn too, so its switch back shows its last frame. These pin the keeper's limits and
 /// eviction across view types with stub pages (no engine), mixed in one window.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor
 struct DrawnParkableKeeperTests {
     private static let size = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -85,7 +85,7 @@ struct DrawnParkableKeeperTests {
             var launchImageView: NSView?
             var launchImageInvokesResizeCallback = false
             var onLaunchImageCleared: (() -> Void)?
-            func showLaunchImage(_ image: NSImage, limit: Duration) {}
+            func showLaunchImage(_ image: NSImage, at _: CGRect?, limit: Duration) {}
             func clearLaunchImage(ifShowing image: NSView) {}
         }
         let installed = AgentPageDrawnParking.install(page, in: pane, at: pane.bounds, fills: true, cover: Cover())

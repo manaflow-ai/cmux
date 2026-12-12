@@ -1,5 +1,6 @@
 use super::*;
 use crate::cli::app::AppCommand;
+use crate::cli::app::perf::Command::Doctor;
 
 fn args(text: &str) -> Vec<String> {
     text.split_whitespace().map(String::from).collect()
@@ -7,13 +8,23 @@ fn args(text: &str) -> Vec<String> {
 
 #[test]
 fn parse_defaults_writes_no_log() {
-    let AppCommand::PerfDoctor(command) = parse(&args("perf doctor")).unwrap() else { panic!() };
-    assert_eq!(command, Command { seconds: DEFAULT_SECONDS, top: DEFAULT_TOP, log: None });
+    let AppCommand::Perf(Doctor(command)) = parse(&args("perf doctor")).unwrap() else { panic!() };
+    assert_eq!(
+        command,
+        Command {
+            seconds: DEFAULT_SECONDS,
+            top: DEFAULT_TOP,
+            log: None,
+            record: false,
+            probe: None,
+            gpu: false,
+        }
+    );
 }
 
 #[test]
 fn parse_takes_seconds_top_and_log_file() {
-    let AppCommand::PerfDoctor(command) =
+    let AppCommand::Perf(Doctor(command)) =
         parse(&args("perf doctor --seconds 30 --top 5 --log-file /tmp/x.jsonl")).unwrap()
     else {
         panic!()
@@ -33,6 +44,14 @@ fn parse_refuses_out_of_range_and_other_verbs() {
         "perf doctor --top 0",
         "perf doctor --top 51",
         "perf doctor --wat",
+        "perf doctor --record",
+        "perf doctor --record 0s",
+        "perf doctor --record 121s",
+        "perf doctor --record 60m",
+        "perf doctor --record 60s --seconds 60",
+        "perf doctor --probe-samples 0",
+        "perf doctor --probe-samples 501",
+        "perf doctor --probe-samples x",
     ] {
         assert!(parse(&args(bad)).is_err(), "{bad}");
     }
@@ -223,4 +242,100 @@ fn log_appends_one_line_per_run() {
     append_line(&path, &json!({"a": 1})).unwrap();
     append_line(&path, &json!({"a": 2})).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}\n{\"a\":2}\n");
+}
+
+#[test]
+fn parse_record_takes_its_window_in_seconds() {
+    for text in ["perf doctor --record 60s", "perf doctor --record 60"] {
+        let AppCommand::Perf(Doctor(command)) = parse(&args(text)).unwrap() else { panic!() };
+        assert_eq!((command.seconds, command.record, command.log), (60, true, None), "{text}");
+    }
+}
+
+fn recorded() -> Value {
+    json!({
+        "recording": false, "window_ms": 60000.0,
+        "spans": [
+            {"name": "stall.sidebar_rows", "count": 120, "total_ms": 900.0, "max_ms": 40.0, "share_pct": 1.5},
+            {"name": "stall.main_task", "detail": "owner=workspace", "count": 3, "total_ms": 300.0, "max_ms": 250.0, "share_pct": 0.5},
+        ],
+        "stalls_over_100ms": 1,
+        "stalls": [{"duration_ms": 250.0, "cpu_ms": 240.0, "task": "workspace.apply",
+                    "frames": ["0 CmuxNext SidebarListView.layoutRows() + 12", "1 CmuxNext WorkspaceStore.apply(_:) + 40"]}],
+    })
+}
+
+#[test]
+fn record_names_each_pass_share_and_stall_frames() {
+    let measured = Measured { seconds: 60, record: Some(Ok(recorded())), ..Measured::default() };
+    let report = report(&measured);
+    assert_eq!(report["passes"]["spans"][0]["name"], "stall.sidebar_rows");
+    let text = human(&report);
+    assert!(text.contains("passes (60000 ms):"), "{text}");
+    let sidebar = text.lines().find(|line| line.contains("stall.sidebar_rows")).unwrap();
+    assert!(sidebar.contains("1.50%") && sidebar.contains("900 ms"), "{sidebar}");
+    assert!(text.contains("stall.main_task owner=workspace"), "{text}");
+    assert!(text.contains("stalls over 100 ms: 1"), "{text}");
+    assert!(text.contains("250 ms (cpu 240 ms) workspace.apply"), "{text}");
+    assert!(text.contains("      0 CmuxNext SidebarListView.layoutRows() + 12"), "{text}");
+}
+
+#[test]
+fn without_record_there_are_no_passes_and_an_old_app_says_unavailable() {
+    let plain = report(&Measured { seconds: 10, ..Measured::default() });
+    assert!(plain.get("passes").is_none());
+    assert!(!human(&plain).contains("passes"));
+    let old = Measured {
+        seconds: 10,
+        record: Some(Err(json!({"code": "method_not_found"}))),
+        ..Measured::default()
+    };
+    let report = report(&old);
+    assert_eq!(report["passes"]["unavailable"], true);
+    assert!(human(&report).contains("passes: unavailable:"));
+}
+
+#[test]
+fn parse_takes_probe_and_gpu() {
+    let parsed = |text: &str| {
+        let AppCommand::Perf(Doctor(command)) = parse(&args(text)).unwrap() else { panic!() };
+        (command.probe, command.gpu)
+    };
+    assert_eq!(
+        parsed("perf doctor --probe"),
+        (Some(super::super::perf::DEFAULT_PROBE_SAMPLES), false)
+    );
+    assert_eq!(parsed("perf doctor --probe --probe-samples 12"), (Some(12), false));
+    assert_eq!(parsed("perf doctor --probe-samples 12"), (Some(12), false));
+    assert_eq!(
+        parsed("perf doctor --probe-samples 30"),
+        (Some(super::super::perf::DEFAULT_PROBE_SAMPLES), false)
+    );
+    assert_eq!(parsed("perf doctor --gpu"), (None, true));
+}
+
+#[test]
+fn probe_and_gpu_add_their_sections_and_lines() {
+    let plain = report(&Measured { seconds: 10, ..Measured::default() });
+    assert!(plain.get("interactions").is_none() && plain.get("host").is_none());
+    let interactions = json!({
+        "samples_per_action": 6, "rounds": 4, "elapsed_s": 12.0, "window_s": 10, "extended": true,
+        "sim_terminals": 0, "budget_ms": 16.67,
+        "elements": { "sidebar": { "count": 6, "failed": 0, "p50_ms": 2.75, "p95_ms": 31.71, "max_ms": 31.71, "low_n": true } },
+    });
+    let measured = Measured {
+        seconds: 10,
+        interactions: Some(interactions.clone()),
+        gpu: Some(vec![10.0, 30.0]),
+        ..Measured::default()
+    };
+    let report = report(&measured);
+    assert_eq!(report["interactions"], interactions);
+    assert_eq!(report["host"]["gpu_avg_pct"], 20.0);
+    let text = human(&report);
+    assert!(text.contains("interactions (4 rounds"), "{text}");
+    assert!(text.contains("sidebar"), "{text}");
+    assert!(text.contains("GPU (host-wide): 20% average, 30% peak over 2 samples"), "{text}");
+    let off = human(&json!({ "host": super::super::perf::host::section(&[]) }));
+    assert!(off.contains("GPU: unavailable"), "{off}");
 }

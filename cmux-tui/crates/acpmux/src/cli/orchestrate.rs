@@ -3,10 +3,10 @@
 //! called by another agent or a script, so output is stable and errors
 //! carry exit codes (see errors.rs).
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::*;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::errors::{AppError, Code};
+use crate::output::*;
 use crate::rpc::{Message, method};
 use crate::transcript::Transcript;
 use anyhow::{Result, anyhow};
@@ -184,7 +184,7 @@ async fn wait_inner(
     });
     let v = match client.request(method::MUX_WAIT, params.clone()).await {
         Ok(value) => value,
-        Err(error) if crate::cli::output::daemon_closed_error(&error) => {
+        Err(error) if crate::output::daemon_closed_error(&error) => {
             let budget = opts.timeout.map(|s| {
                 std::time::Duration::from_secs(s.saturating_sub(started.elapsed().as_secs()))
             });
@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        crate::cli::errors::exit_code(code);
+        crate::errors::exit_code(code);
     }
     Ok(())
 }
@@ -520,7 +520,7 @@ async fn wait_match_once(
             return Err(client.closed("following the session events"));
         }
         let p = params.unwrap_or(Value::Null);
-        let Ok(sid) = crate::cli::resolve::routed_id(&p) else { continue };
+        let Ok(sid) = crate::resolve::routed_id(&p) else { continue };
         let Some(i) = transcripts.iter().position(|(_, id, _)| *id == sid) else {
             continue;
         };
@@ -716,7 +716,7 @@ pub(crate) async fn ensure(
     if json_out {
         let mut out = v.clone();
         out["created"] = json!(created);
-        print_json(&crate::cli::output::session_record(out, full_record));
+        print_json(&crate::output::session_record(out, full_record));
     } else {
         println!(
             "{} {name} ({})",
@@ -794,6 +794,13 @@ pub(crate) async fn history(
     if turns.is_empty() {
         println!("no turns yet");
         return Ok(());
+    }
+    // Its peer did not answer: the turns this machine kept of the chat.
+    if v.get("stale").and_then(Value::as_bool) == Some(true) {
+        println!(
+            "peer {} did not answer: turns from this machine's copy of the chat",
+            v.get("peer").and_then(Value::as_str).unwrap_or("?")
+        );
     }
     let secs = |t: &Value, k: &str| {
         t.get(k)
@@ -995,7 +1002,7 @@ pub(crate) async fn compare(
             .await;
         let row = match created {
             Err(e) => {
-                let app = crate::cli::errors::classify(&e);
+                let app = crate::errors::classify(&e);
                 worst = worst.max(app.code as i32);
                 json!({"harness": spec, "status": "error", "error": e.to_string()})
             }
@@ -1013,7 +1020,7 @@ pub(crate) async fn compare(
                         retries: 0,
                         steer: false,
                     },
-                    &crate::cli::output::PromptId::new(None),
+                    &crate::output::PromptId::new(None),
                 )
                 .await;
                 let wall = started.elapsed().as_millis() as u64;
@@ -1025,7 +1032,7 @@ pub(crate) async fn compare(
                         json!({"harness": spec, "status": if r.stop_reason == "cancelled" { "cancelled" } else { "ok" }, "stopReason": r.stop_reason, "wallMs": wall, "tokens": stats.0, "toolCalls": stats.1, "permissions": r.permissions_asked, "permissionsDenied": r.permissions_denied, "reply": r.reply.chars().take(200).collect::<String>()})
                     }
                     Err(e) => {
-                        let app = crate::cli::errors::classify(&e);
+                        let app = crate::errors::classify(&e);
                         worst = worst.max(app.code as i32);
                         json!({"harness": spec, "status": app.code.name(), "wallMs": wall, "error": app.message})
                     }

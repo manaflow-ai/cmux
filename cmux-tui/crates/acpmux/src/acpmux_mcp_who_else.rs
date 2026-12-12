@@ -38,8 +38,8 @@ const BRIEF_TIERS: [(usize, usize); 3] = [(3, 120), (1, 60), (0, 40)];
 
 /// The instruction the server gives with the tool.
 pub(super) const STEER: &str = "Before changing files another agent may be working on, or to \
-learn who owns an area, call who_else (files, topic, or nothing) instead of reading git log or \
-PR lists.";
+learn who owns an area, call who_else (files, topic, or nothing) instead of git log or PR \
+lists.";
 
 pub(super) fn tool() -> Value {
     json!({
@@ -139,7 +139,16 @@ fn brief_row(row: &Value, list: usize, field: usize, cut: &mut usize) -> Value {
     if !row.is_object() {
         return row.clone();
     }
-    brief_value(row, list, field, cut)
+    let mut brief = brief_value(row, list, field, cut);
+    // Shorten display text only. A clipped session id can address another chat.
+    if let Some(obj) = brief.as_object_mut() {
+        for key in ["agent_link", "tab_link"] {
+            if let Some(link) = row.get(key) {
+                obj.insert(key.into(), link.clone());
+            }
+        }
+    }
+    brief
 }
 
 /// The daemon's answer under `MAX_CHARS`: the `lines` summary with its rows, each row clipped

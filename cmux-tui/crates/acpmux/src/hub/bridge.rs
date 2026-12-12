@@ -1,7 +1,7 @@
 //! A prompt to a watched Claude Code or Codex chat whose app still runs it, delivered into that
 //! app's session (`claude_peers.rs`, `codex_desktop.rs`) instead of refused as `watch.read_only`.
 //!
-//! With `agents.desktopBridge.enabled`, `prompt_with` hands a watched bridged chat's prompt here.
+//! `prompt_with` hands a listed chat's prompt here (`desktop_bridge.rs` says which take one).
 //! When the conversation's own Claude Code is registered and live, the prompt goes to its inbox
 //! as a message with a fresh `uuid`, and is accepted at once. The app runs it as a turn and writes
 //! it to the transcript with that uuid; the watch (`watch.rs`) shows that line as this prompt,
@@ -455,9 +455,10 @@ impl Hub {
         let acpmux_home = crate::config::home();
         let chat_id = session.id.clone();
         tokio::task::spawn_blocking(move || -> Result<Target, Option<Unreached>> {
-            // A chat its session registered is bridged whatever the setting says: the session
-            // asked for it from its own shell (`register.rs`).
-            if !registered && !crate::claude_peers::enabled() {
+            // A registered chat is bridged whatever the settings say (`register.rs`). Any other
+            // only while listed: Codex by its queue, Claude by `by_setting` (the peer key, as a
+            // Claude CLI session's own `SendMessage` opens it).
+            if !registered && !crate::claude_peers::listing_enabled() {
                 return Err(None);
             }
             // A chat nobody registered: the app's own record must name an entrypoint (Claude
@@ -475,7 +476,7 @@ impl Hub {
                 return Ok(Target::Codex { home: homes.codex, thread });
             }
             let by_setting = |p: &crate::claude_peers::Peer| {
-                crate::claude_peers::enabled()
+                crate::claude_peers::delivers()
                     && p.entrypoint.as_ref().is_some_and(|e| listed.contains(e))
             };
             if registered {
@@ -602,8 +603,13 @@ impl Hub {
                         // again, instead of failing as a read-only chat's would, and says why. A
                         // person's own prompt still gets the read-only refusal, with Take Over.
                         let name = session.read_meta(|m| m.name.clone());
-                        return (registered && retried_client(client))
-                            .then(|| Err(unreached_error(&name, why.as_ref())));
+                        return (registered && retried_client(client)).then(|| {
+                            Err(unless_archived(
+                                session,
+                                &name,
+                                unreached_error(&name, why.as_ref()),
+                            ))
+                        });
                     }
                 }
             }
@@ -613,8 +619,10 @@ impl Hub {
             // carries (here, or a peer's forwarded) waits and is tried again, instead of failing
             // as a read-only chat's would. A person's own prompt still gets the read-only
             // refusal, with Take Over.
-            return (registered && retried_client(client))
-                .then(|| Err(not_running(&session.read_meta(|m| m.name.clone()))));
+            return (registered && retried_client(client)).then(|| {
+                let name = session.read_meta(|m| m.name.clone());
+                Err(unless_archived(session, &name, not_running(&name)))
+            });
         };
         let text_only =
             blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text"))
@@ -690,7 +698,7 @@ impl Hub {
         // sent with the others the hold kept as one message (`bridge_hold.rs`). The hold resumes
         // through the inbox, so a prompt typed into a terminal with none is never parked.
         let parked = match target {
-            Route::Inbox(_) => hold::park(&session.id, &prompt_id, &text, &wire, &sender),
+            Route::Inbox(_) => hold::park(&session.id, &prompt_id, &text, &wire, &sender, opts),
             Route::Typed(_) => None,
         };
         match parked {
@@ -941,6 +949,30 @@ fn not_running(name: &str) -> RpcError {
         ),
     )
     .with_data(json!({"reason": "bridge.not_running", "retryable": true}))
+}
+
+/// A registered chat the lifecycle archived (`plan_build::ARCHIVED_TAG`): its app has been gone
+/// long enough to be put away and nothing runs it again on its own, so a send the outbox carries
+/// fails now (not retryable: the outbox records it failed and the sender's `--status` says why)
+/// instead of waiting out the outbox's day as `bridge.not_running`. Seen: reports to an archived
+/// registered chat held a full day, counted only by the outbox-age gauge. Registering again
+/// reaches a live target before this is asked, so it never refuses a chat that runs.
+fn unless_archived(session: &Session, name: &str, waiting: RpcError) -> RpcError {
+    let archived = session.read_meta(|m| {
+        m.tags
+            .get(super::plan_build::ARCHIVED_TAG)
+            .is_some_and(|t| !t.value.is_empty() && t.value != "false")
+    });
+    if !archived {
+        return waiting;
+    }
+    RpcError::new(
+        -32000,
+        format!(
+            "bridge.archived: {name} was archived and its app no longer runs it, so the message is not kept; send to a live session, or run `acpmux register {name}` in that chat and send again"
+        ),
+    )
+    .with_data(json!({"reason": "bridge.archived", "retryable": false}))
 }
 
 /// The tag that says, on a registered chat's row, why its daemon cannot reach it

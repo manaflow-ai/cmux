@@ -94,7 +94,10 @@ public struct CEFChatRendererRecycle {
     }
 
     /// Whether the renderer's pages let it be recycled now: every page is a spare or an idle chat, the person
-    /// is away and the app is not quitting. A renderer with no chat is left alone (nothing to win).
+    /// is away and the app is not quitting. A renderer left holding only spares is recycled too: its released
+    /// chats' memory stays with it whether or not one is still there (bench f9aa8a05 at 36e7c5ea: 676 MB resident,
+    /// 212 MB footprint, holding only the New Tab spare and the reserved Cmd-N page, about 230 MB over a fresh one).
+    /// A renderer with no page at all is left alone (it exits by itself).
     public static func decide(_ pages: [Page], personIdle: Bool, shuttingDown: Bool) -> Decision {
         if shuttingDown { return .skip("shutting down") }
         if !personIdle { return .skip("the person is using the app") }
@@ -109,7 +112,7 @@ public struct CEFChatRendererRecycle {
                 if shown { show.append(key) }
             }
         }
-        return release.isEmpty ? .skip("no chat page") : .recycle(release: release, show: show)
+        return pages.isEmpty ? .skip("no page") : .recycle(release: release, show: show)
     }
 
     /// Renderer `renderer` holds `resident` bytes: whether it is due (past its bound, out of the cooldown). The

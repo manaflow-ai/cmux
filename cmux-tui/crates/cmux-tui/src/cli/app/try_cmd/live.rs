@@ -704,16 +704,103 @@ impl Store {
 
     /// Holds the store's lock while it lives: one try or undo at a time.
     pub(super) fn lock(&self) -> Result<cmux_file_lock::FileLock, String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-        let file = fs::OpenOptions::new()
+        store_lock(&self.root)
+    }
+}
+
+/// How long a try waits for another try's hold on the same store (`CMUX_APP_TRY_LOCK_WAIT_S`).
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(300);
+pub(super) const LOCK_WAIT_ENV: &str = "CMUX_APP_TRY_LOCK_WAIT_S";
+
+/// The store's `lock` under ROOT, exclusive, waited for at most [`LOCK_WAIT`]. The holder writes
+/// its pid and start into the file, so a waiter says at once who it waits on, and a wait that
+/// runs out ends with that holder named instead of printing nothing.
+///
+/// Before (2026-12-09, a fleet Mac): `cmux app try .` printed nothing for 25 minutes once and hit a
+/// 15-minute timeout once; `Store::lock` was an unbounded `flock`, so a try behind a wedged
+/// earlier try (or its swap) waited forever with no output.
+pub(super) fn store_lock(root: &Path) -> Result<cmux_file_lock::FileLock, String> {
+    let budget = std::env::var(LOCK_WAIT_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(LOCK_WAIT, Duration::from_secs);
+    store_lock_within(root, budget)
+}
+
+pub(super) fn store_lock_within(
+    root: &Path,
+    budget: Duration,
+) -> Result<cmux_file_lock::FileLock, String> {
+    use cmux_file_lock::{FileLock, Kind, LockError};
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let path = root.join("lock");
+    let open = || {
+        fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(self.root.join("lock"))
-            .map_err(|e| e.to_string())?;
-        cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-            .map_err(|e| e.to_string())
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let lock = match FileLock::try_take(open()?, Kind::Exclusive) {
+        Ok(lock) => lock,
+        Err(LockError::Io(error)) => return Err(format!("{}: {error}", path.display())),
+        Err(LockError::Busy(file)) => {
+            let holder = lock_holder(&path);
+            eprintln!(
+                "cmux app try: another try holds {} ({holder}); waiting up to {} s",
+                path.display(),
+                budget.as_secs()
+            );
+            match FileLock::take_within(file, Kind::Exclusive, budget, Duration::from_millis(250)) {
+                Ok(lock) => lock,
+                Err(LockError::Busy(_)) => {
+                    return Err(format!(
+                        "another cmux app try still holds {} after {} s ({}); let it finish or end that process, then run this again (wait longer: {LOCK_WAIT_ENV}=SECONDS)",
+                        path.display(),
+                        budget.as_secs(),
+                        lock_holder(&path)
+                    ));
+                }
+                Err(LockError::Io(error)) => return Err(format!("{}: {error}", path.display())),
+            }
+        }
+    };
+    let _ = write_holder(lock.file());
+    Ok(lock)
+}
+
+fn write_holder(mut file: &fs::File) -> std::io::Result<()> {
+    use std::io::{Seek as _, Write as _};
+    file.set_len(0)?;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    writeln!(file, "pid={} started_unix={started}", std::process::id())
+}
+
+/// Who wrote the lock last, as it reads ("pid=N started_unix=T"), or "holder unknown".
+pub(super) fn lock_holder(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let line = text.lines().next().unwrap_or("").trim();
+    let Some(pid) = line.strip_prefix("pid=").and_then(|r| r.split_whitespace().next()) else {
+        return "holder unknown".to_owned();
+    };
+    let started = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("started_unix="))
+        .and_then(|t| t.parse::<u64>().ok());
+    let age = started.and_then(|t| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|now| now.as_secs().saturating_sub(t))
+    });
+    match age {
+        Some(age) => format!("pid {pid}, holding for {age} s"),
+        None => format!("pid {pid}"),
     }
 }
 
@@ -776,8 +863,11 @@ impl Daemon for AppDaemon {
             };
         }
         let pid = status_pid(&out).ok_or_else(|| format!("{probe}: an answer with no pid"))?;
-        let exe = super::super::super::live_code::process_executable(i64::from(pid))
-            .ok_or_else(|| format!("no executable for the daemon pid {pid}"))?;
+        // A daemon whose executable the platform cannot name (its file is gone, as after an
+        // update removed a Sparkle staging copy) is still the owner: an empty path, which
+        // `replaceable_exe` treats as one to hand over, not a reason to refuse.
+        let exe =
+            super::super::super::live_code::process_executable(i64::from(pid)).unwrap_or_default();
         // Linux names a file renamed over since the process started "PATH (deleted)".
         let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_owned();
         Ok(Some((pid, PathBuf::from(exe))))
@@ -809,6 +899,15 @@ pub(super) fn status_error(err: &str) -> Option<String> {
     let value: Value = serde_json::from_str(err.trim()).ok()?;
     let code = |value: &Value| value.get("code").and_then(Value::as_str).map(str::to_owned);
     code(&value).or_else(|| value.get("error").and_then(code))
+}
+
+/// An owner executable the hand-over may replace whatever app it came from: none named, a file
+/// that is gone, or a copy inside Sparkle's staging folder (`org.sparkle-project.Sparkle`, which
+/// the updater deletes after the install, so a daemon run from there is stale).
+pub(super) fn replaceable_exe(exe: &Path) -> bool {
+    exe.as_os_str().is_empty()
+        || !exe.exists()
+        || exe.components().any(|part| part.as_os_str() == "org.sparkle-project.Sparkle")
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {
@@ -927,6 +1026,7 @@ pub(super) fn apply(
         .owner()
         .map_err(|error| format!("{error}: the daemon is unknown; nothing changed"))?;
     if let Some((_, exe)) = &owner
+        && !replaceable_exe(exe)
         && !same_file(exe, &cmux)
     {
         return Err(format!(
@@ -1105,4 +1205,22 @@ pub(super) fn undo_changes(app: &Path, receipt: &Value) -> Result<Vec<Change>, S
             Ok(Change { file: file.clone(), to, expect })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod store_lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_store_lock_ends_within_its_bound_naming_the_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = store_lock_within(dir.path(), Duration::from_secs(1)).unwrap();
+        let started = Instant::now();
+        let error = store_lock_within(dir.path(), Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
+        assert!(error.contains(&format!("pid {}", std::process::id())), "{error}");
+        assert!(error.contains(LOCK_WAIT_ENV), "{error}");
+        drop(held);
+        store_lock_within(dir.path(), Duration::from_millis(300)).unwrap();
+    }
 }

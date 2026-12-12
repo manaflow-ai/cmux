@@ -65,7 +65,7 @@ fn joined_on(home: &std::path::Path, fingerprint: Option<&str>) -> Vec<u8> {
         ..Default::default()
     };
     super::save_at(home, &record).unwrap();
-    crate::cli::mesh_node_key::load_or_create_at(home).unwrap();
+    crate::mesh_node_key::load_or_create_at(home).unwrap();
     std::fs::read(home.join("node.wg.key")).unwrap()
 }
 
@@ -194,7 +194,7 @@ fn the_shared_clone_check_reads_the_named_home() {
 #[test]
 #[cfg(unix)]
 fn a_found_copy_is_recorded_before_a_leave_removes_its_record() {
-    use crate::cli::mesh_node_key::{COPIED_KEY, serves_copied_key};
+    use crate::mesh_node_key::{COPIED_KEY, serves_copied_key};
     let home = tempfile::tempdir().unwrap();
     joined_on(home.path(), Some("box-a"));
     // The link adopted the key: a leave keeps it.
@@ -233,7 +233,7 @@ fn a_found_copy_is_recorded_before_a_leave_removes_its_record() {
 #[test]
 #[cfg(unix)]
 fn a_copy_of_a_settled_copy_is_found_and_settled_again() {
-    use crate::cli::mesh_node_key::{public_key_at, serves_copied_key};
+    use crate::mesh_node_key::{public_key_at, serves_copied_key};
     for rejoined in [false, true] {
         let home = tempfile::tempdir().unwrap();
         joined_on(home.path(), Some("box-a"));
@@ -279,7 +279,7 @@ fn a_copy_of_a_settled_copy_is_found_and_settled_again() {
         let key_c = public_key_at(home.path()).unwrap();
         assert!(key_c != key_a && key_c != key_b);
         let named: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(home.path().join(crate::cli::mesh_node_key::COPIED_KEY)).unwrap(),
+            &std::fs::read(home.path().join(crate::mesh_node_key::COPIED_KEY)).unwrap(),
         )
         .unwrap();
         let named = named["public_keys"].as_array().unwrap().len();
@@ -311,7 +311,7 @@ fn pending_on(home: &std::path::Path, made: &str) {
 #[test]
 #[cfg(unix)]
 fn a_start_on_a_copied_home_racing_a_host_join_keeps_the_registered_key() {
-    use crate::cli::mesh_node_key::{
+    use crate::mesh_node_key::{
         load_or_create_at, public_key_at, record_copied_key, replace_copied_at, serves_copied_key,
     };
     use base64::Engine as _;
@@ -361,7 +361,7 @@ fn a_start_on_a_copied_home_racing_a_host_join_keeps_the_registered_key() {
 #[test]
 #[cfg(unix)]
 fn a_link_refusal_with_no_recorded_key_is_finished_and_the_key_replaced_at_start() {
-    use crate::cli::mesh_node_key::{
+    use crate::mesh_node_key::{
         COPIED_KEY, LINK_COPIED, load_or_create_at, public_key_at, serves_copied_key,
     };
     use base64::Engine as _;
@@ -395,7 +395,7 @@ fn a_link_refusal_with_no_recorded_key_is_finished_and_the_key_replaced_at_start
 #[test]
 #[cfg(unix)]
 fn a_record_read_before_a_settle_and_rejoin_never_marks_the_new_key() {
-    use crate::cli::mesh_node_key::{public_key_at, serves_copied_key};
+    use crate::mesh_node_key::{public_key_at, serves_copied_key};
     let home = tempfile::tempdir().unwrap();
     joined_on(home.path(), Some("box-a"));
     let stale = super::load_at(home.path()).unwrap().unwrap();
@@ -423,7 +423,7 @@ fn a_record_read_before_a_settle_and_rejoin_never_marks_the_new_key() {
 #[test]
 #[cfg(unix)]
 fn a_pending_join_begun_on_another_box_makes_the_home_a_copy_for_every_caller() {
-    use crate::cli::mesh_node_key::{load_or_create_at, serves_copied_key};
+    use crate::mesh_node_key::{load_or_create_at, serves_copied_key};
     let home = tempfile::tempdir().unwrap();
     crate::config::private_state_dir(home.path()).unwrap();
     load_or_create_at(home.path()).unwrap();
@@ -665,9 +665,7 @@ fn a_heartbeat_rewrites_the_credential_only_once_the_stored_one_ages() {
     // A clock that stepped back never pins an old heartbeat as fresh.
     assert!(!super::heartbeat_fresh(&at(Some(now + 5_000)), now));
     const {
-        assert!(
-            super::HEARTBEAT_PERSIST_MS * 2 < crate::cli::host_join_doctor::HEARTBEAT_WITHIN_MS
-        );
+        assert!(super::HEARTBEAT_PERSIST_MS * 2 < crate::host_join_doctor::HEARTBEAT_WITHIN_MS);
     }
 }
 

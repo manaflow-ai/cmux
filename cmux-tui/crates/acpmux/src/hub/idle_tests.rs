@@ -5,7 +5,7 @@ use crate::config::{Config, StoreMode};
 use std::path::Path;
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -28,7 +28,7 @@ async fn automatic_restart_after_harness_update_waits_for_unreported_work() {
     let home = &root.path().canonicalize().unwrap();
     let version = home.join("version");
     let program = home.join(".local/share/claude/versions/fake-harness");
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(&version, "2.0.5\n").unwrap();
     fs::write(
@@ -388,7 +388,7 @@ async fn an_unstored_chat_claude_stored_after_all_may_sleep() {
     let _ = std::fs::remove_dir_all(&root);
     let cwd = root.join("work");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"CLAUDE_CONFIG_DIR": root}}},
         "defaultHarness": "fake",
@@ -419,4 +419,29 @@ async fn an_unstored_chat_claude_stored_after_all_may_sleep() {
     assert!(hub.idle_eligible(&session), "a stored conversation may sleep");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// A prompt to a chat that moved away answers where it went at once, even while a turn holds the
+/// tombstone's lock: it never waits for admission and is never refused as busy, so a sender's
+/// outbox follows the move (2026-12-07: a message to `chief`, moved to another machine, bounced
+/// `retry.busy`).
+#[tokio::test]
+async fn a_prompt_to_a_moved_chat_answers_moved_at_once_even_while_it_is_busy() {
+    let (hub, session) = chat().await;
+    session.meta.lock().unwrap().moved_to =
+        Some(json!({"host": "peer-a", "sessionId": session.id.clone()}));
+    let _busy = session.turn_lock.try_lock().expect("the turn lock is free");
+    let blocks = vec![json!({"type": "text", "text": "DONE test"})];
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        hub.prompt(&session, blocks, "test", false),
+    )
+    .await
+    .expect("answered at once, not after the turn");
+    let error = answer.expect_err("a moved chat runs no prompt");
+    assert!(error.message.starts_with("transfer.moved"), "{}", error.message);
+    let to = error.data.as_ref().and_then(|d| d.get("movedTo")).cloned().unwrap_or_default();
+    assert_eq!(to["host"], "peer-a", "{error:?}");
+    drop(_busy);
+    hub.shutdown_all().await;
 }

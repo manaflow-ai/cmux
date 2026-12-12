@@ -85,7 +85,7 @@ impl HostError {
     }
 
     /// Whether the page's own retries can outlast this failure, so the pane shows nothing while it
-    /// lasts (`details.reconnecting`). Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". A
+    /// lasts (`details.reconnecting`). Leo, 2026-10-29: "Stop showing nonsense on load". A
     /// daemon starting, restarting, handed off by an update, still loading, losing the start's lock
     /// race, or stopped while the page keeps looking for it all end without the person. A refusal
     /// nothing retries away is said at once: acpmux missing, another build's daemon (holder or

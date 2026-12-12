@@ -95,8 +95,10 @@ class IndexNowTests(unittest.TestCase):
 
     def test_workflow_uses_public_shared_configuration_and_no_private_secret(self):
         workflow = (ROOT / ".github/workflows/indexnow.yml").read_text()
-        self.assertEqual(workflow_jobs.secret_names(workflow), set())
-        for name, job in workflow_jobs.jobs(workflow).items():
+        # RFD 0284's ci-infra-overlay job alone passes the cmux-infra read token (tests/test_ci_infra_overlay_steps.py).
+        own = workflow_jobs.without_ci_infra_overlay(workflow)
+        self.assertEqual(workflow_jobs.secret_names(own), set())
+        for name, job in workflow_jobs.jobs(own).items():
             self.assertEqual(workflow_jobs.secret_names(job), set(), name)
         self.assertNotIn("api/cron/indexnow", workflow)
         self.assertIn("web/app/lib/indexnow.ts", workflow)

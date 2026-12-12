@@ -525,6 +525,137 @@
         }
       }
     },
+    "control.error.responseTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الرد بحجم %1$lld بايت يتجاوز حد الرد الواحد البالغ %2$lld بايت؛ اطلب أقل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odgovor od %1$lld bajtova prelazi ograničenje od %2$lld bajtova za jedan odgovor; zatražite manje"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte overskrider grænsen på %2$lld byte for ét svar; bed om mindre"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Antwort mit %1$lld Bytes überschreitet das Limit von %2$lld Bytes pro Antwort; fordere weniger an"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La respuesta de %1$lld bytes supera el límite de %2$lld bytes por respuesta; pide menos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La réponse de %1$lld octets dépasse la limite de %2$lld octets par réponse ; demandez moins"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La risposta di %1$lld byte supera il limite di %2$lld byte per risposta; chiedine meno"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "応答 (%1$lld バイト) が 1 回の応答の上限 %2$lld バイトを超えています。要求を減らしてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការឆ្លើយតប %1$lld បៃ លើសដែនកំណត់ %2$lld បៃ សម្រាប់ការឆ្លើយតបមួយ; សូមស្នើតិចជាងនេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "응답 크기 %1$lld바이트가 응답 1회 한도 %2$lld바이트를 넘습니다. 더 적게 요청하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte er over grensen på %2$lld byte for ett svar; be om mindre"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odpowiedź o rozmiarze %1$lld B przekracza limit %2$lld B na jedną odpowiedź; poproś o mniej"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A resposta de %1$lld bytes passa do limite de %2$lld bytes por resposta; peça menos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ответ размером %1$lld байт превышает лимит %2$lld байт на один ответ; запросите меньше"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การตอบกลับขนาด %1$lld ไบต์เกินขีดจำกัด %2$lld ไบต์ต่อการตอบกลับหนึ่งครั้ง โปรดขอให้น้อยลง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld baytlık yanıt, tek yanıt için %2$lld baytlık sınırı aşıyor; daha azını isteyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відповідь розміром %1$lld байт перевищує ліміт %2$lld байт на одну відповідь; запитайте менше"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phản hồi %1$lld byte vượt giới hạn %2$lld byte cho một phản hồi; hãy yêu cầu ít hơn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "响应大小 %1$lld 字节，超过单次响应 %2$lld 字节的上限；请减少请求的内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "回應大小 %1$lld 位元組，超過單次回應 %2$lld 位元組的上限；請減少要求的內容"
+          }
+        }
+      }
+    },
     "control.error.scrollOffset": {
       "extractionState": "manual",
       "localizations": {
@@ -1186,127 +1317,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No browser in workspace %@ or its window; list every tab with `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)"
+            "value": "No browser in workspace %@; open your own there (`cmux browser right navigate URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يوجد متصفح في مساحة العمل %@ أو نافذتها؛ اعرض كل علامات التبويب باستخدام `cmux browser page tabs --all` وسمِّ واحدة (`cmux browser tab_… <verb>`)"
+            "value": "لا يوجد متصفح في مساحة العمل %@؛ افتح متصفحك الخاص هناك (`cmux browser right navigate URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nema preglednika u radnom prostoru %@ ni u njegovom prozoru; izlistajte sve kartice sa `cmux browser page tabs --all` i navedite jednu (`cmux browser tab_… <verb>`)"
+            "value": "Nema preglednika u radnom prostoru %@; otvorite svoj tamo (`cmux browser right navigate URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen browser i arbejdsområdet %@ eller dets vindue; vis alle faner med `cmux browser page tabs --all` og angiv én (`cmux browser tab_… <verb>`)"
+            "value": "Ingen browser i arbejdsområdet %@; åbn din egen der (`cmux browser right navigate URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kein Browser im Arbeitsbereich %@ oder seinem Fenster; liste alle Tabs mit `cmux browser page tabs --all` auf und nenne einen (`cmux browser tab_… <verb>`)"
+            "value": "Kein Browser im Arbeitsbereich %@; öffne dort deinen eigenen (`cmux browser right navigate URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay navegador en el espacio de trabajo %@ ni en su ventana; lista todas las pestañas con `cmux browser page tabs --all` y nombra una (`cmux browser tab_… <verb>`)"
+            "value": "No hay navegador en el espacio de trabajo %@; abre el tuyo allí (`cmux browser right navigate URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun navigateur dans l’espace de travail %@ ni dans sa fenêtre ; listez tous les onglets avec `cmux browser page tabs --all` et nommez-en un (`cmux browser tab_… <verb>`)"
+            "value": "Aucun navigateur dans l’espace de travail %@ ; ouvrez le vôtre là (`cmux browser right navigate URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nessun browser nell’area di lavoro %@ o nella sua finestra; elenca tutte le schede con `cmux browser page tabs --all` e indicane una (`cmux browser tab_… <verb>`)"
+            "value": "Nessun browser nell’area di lavoro %@; aprine uno tuo lì (`cmux browser right navigate URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ワークスペース %@ とそのウインドウにブラウザがありません。`cmux browser page tabs --all` ですべてのタブを一覧表示し、1 つを指定してください (`cmux browser tab_… <verb>`)"
+            "value": "ワークスペース %@ にブラウザがありません。そこに自分のブラウザを開く (`cmux browser right navigate URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ឬបង្អួចរបស់វាទេ; បង្ហាញផ្ទាំងទាំងអស់ដោយ `cmux browser page tabs --all` ហើយដាក់ឈ្មោះមួយ (`cmux browser tab_… <verb>`)"
+            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ទេ; បើកកម្មវិធីរុករកផ្ទាល់ខ្លួនរបស់អ្នកនៅទីនោះ (`cmux browser right navigate URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "워크스페이스 %@ 또는 그 창에 브라우저가 없습니다. `cmux browser page tabs --all`로 모든 탭을 나열하고 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
+            "value": "워크스페이스 %@에 브라우저가 없습니다. 그곳에 자신의 브라우저를 열거나 (`cmux browser right navigate URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen nettleser i arbeidsområdet %@ eller vinduet; list alle faner med `cmux browser page tabs --all` og angi én (`cmux browser tab_… <verb>`)"
+            "value": "Ingen nettleser i arbeidsområdet %@; åpne din egen der (`cmux browser right navigate URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brak przeglądarki w obszarze roboczym %@ ani w jego oknie; wypisz wszystkie karty poleceniem `cmux browser page tabs --all` i wskaż jedną (`cmux browser tab_… <verb>`)"
+            "value": "Brak przeglądarki w obszarze roboczym %@; otwórz tam własną (`cmux browser right navigate URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum navegador no espaço de trabalho %@ ou na janela dele; liste todas as abas com `cmux browser page tabs --all` e indique uma (`cmux browser tab_… <verb>`)"
+            "value": "Nenhum navegador no espaço de trabalho %@; abra o seu lá (`cmux browser right navigate URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В рабочем пространстве %@ и его окне нет браузера; выведите все вкладки командой `cmux browser page tabs --all` и укажите одну (`cmux browser tab_… <verb>`)"
+            "value": "В рабочем пространстве %@ нет браузера; откройте там свой (`cmux browser right navigate URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ หรือหน้าต่างของมัน แสดงแท็บทั้งหมดด้วย `cmux browser page tabs --all` แล้วระบุหนึ่งแท็บ (`cmux browser tab_… <verb>`)"
+            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ เปิดเบราว์เซอร์ของคุณเองที่นั่น (`cmux browser right navigate URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ çalışma alanında veya penceresinde tarayıcı yok; tüm sekmeleri `cmux browser page tabs --all` ile listeleyin ve birini belirtin (`cmux browser tab_… <verb>`)"
+            "value": "%@ çalışma alanında tarayıcı yok; orada kendi tarayıcınızı açın (`cmux browser right navigate URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У робочому просторі %@ і його вікні немає браузера; виведіть усі вкладки командою `cmux browser page tabs --all` і вкажіть одну (`cmux browser tab_… <verb>`)"
+            "value": "У робочому просторі %@ немає браузера; відкрийте там свій (`cmux browser right navigate URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không có trình duyệt trong không gian làm việc %@ hoặc cửa sổ của nó; liệt kê mọi tab bằng `cmux browser page tabs --all` và chỉ định một tab (`cmux browser tab_… <verb>`)"
+            "value": "Không có trình duyệt trong không gian làm việc %@; mở trình duyệt của riêng bạn ở đó (`cmux browser right navigate URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区 %@ 及其窗口中没有浏览器；用 `cmux browser page tabs --all` 列出所有标签页并指定一个（`cmux browser tab_… <verb>`）"
+            "value": "工作区 %@ 中没有浏览器；在那里打开你自己的浏览器（`cmux browser right navigate URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作區 %@ 及其視窗中沒有瀏覽器；用 `cmux browser page tabs --all` 列出所有分頁並指定一個（`cmux browser tab_… <verb>`）"
+            "value": "工作區 %@ 中沒有瀏覽器；在那裡開啟你自己的瀏覽器（`cmux browser right navigate URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
           }
         }
       }
@@ -8517,6 +8648,137 @@
         }
       }
     },
+    "control.error.layoutSettling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux is still placing its windows; retry"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux はまだウィンドウを配置しています。再試行してください"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يزال cmux يرتب نوافذه؛ أعد المحاولة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux još postavlja svoje prozore; pokušajte ponovo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux placerer stadig sine vinduer; prøv igen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ordnet seine Fenster noch an; erneut versuchen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux todavía está colocando sus ventanas; vuelve a intentarlo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux place encore ses fenêtres ; réessayez"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux sta ancora posizionando le sue finestre; riprova"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux កំពុងរៀបចំបង្អួចរបស់វានៅឡើយ សូមព្យាយាមម្តងទៀត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 아직 창을 배치하는 중입니다. 다시 시도하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux plasserer fortsatt vinduene sine; prøv igjen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux wciąż rozmieszcza swoje okna; spróbuj ponownie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "o cmux ainda está posicionando suas janelas; tente novamente"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ещё размещает свои окна; повторите попытку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ยังจัดวางหน้าต่างอยู่ ลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux pencerelerini hâlâ yerleştiriyor; yeniden deneyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ще розміщує свої вікна; повторіть спробу"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux vẫn đang sắp xếp các cửa sổ; hãy thử lại"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在放置窗口，请重试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在放置視窗，請重試"
+          }
+        }
+      }
+    },
     "control.error.personOnly": {
       "extractionState": "manual",
       "localizations": {
@@ -12851,6 +13113,138 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "顯示的分頁屬於使用者：只能讀取，或用 `cmux browser right navigate <url>` 開啟你自己的分頁"
+          }
+        }
+      }
+    },
+    "control.error.rightNoTab": {
+      "comment": "cmux browser right: an agent ran a verb other than navigate with no tab of its own to run it on; no blank tab opens. Keep the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد علامة تبويب خاصة بك لتشغيل هذا عليها: افتح واحدة باستخدام `cmux browser right navigate <url>`"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nemaš svoju karticu na kojoj bi ovo pokrenuo: otvori je sa `cmux browser right navigate <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane at køre dette på: åbn en med `cmux browser right navigate <url>`"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kein eigener Tab, auf dem das laufen kann: Öffne einen mit `cmux browser right navigate <url>`"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No tienes una pestaña propia donde ejecutar esto: abre una con `cmux browser right navigate <url>`"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucun onglet à vous sur lequel exécuter ceci : ouvrez-en un avec `cmux browser right navigate <url>`"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna scheda tua su cui eseguirlo: aprine una con `cmux browser right navigate <url>`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "これを実行する自分のタブがありません: `cmux browser right navigate <url>` で開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំងរបស់អ្នកសម្រាប់ដំណើរការនេះទេ៖ បើកមួយដោយ `cmux browser right navigate <url>`"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 작업을 실행할 내 탭이 없습니다: `cmux browser right navigate <url>`로 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane å kjøre dette på: åpne en med `cmux browser right navigate <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Brak własnej karty, na której można to uruchomić: otwórz ją przez `cmux browser right navigate <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma aba sua para executar isto: abra uma com `cmux browser right navigate <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нет вашей вкладки для этого: откройте её командой `cmux browser right navigate <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีแท็บของคุณให้เรียกใช้คำสั่งนี้: เปิดแท็บด้วย `cmux browser right navigate <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bunu çalıştıracak kendi sekmen yok: `cmux browser right navigate <url>` ile bir tane aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Немає вашої вкладки для цього: відкрийте її командою `cmux browser right navigate <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có thẻ nào của bạn để chạy lệnh này: mở một thẻ bằng `cmux browser right navigate <url>`"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有你自己的标签页可运行此命令：用 `cmux browser right navigate <url>` 打开一个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有你自己的分頁可執行此命令：用 `cmux browser right navigate <url>` 開啟一個"
           }
         }
       }

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 public import Foundation
 import os
@@ -84,25 +85,21 @@ nonisolated enum AcpmuxPathPolicy {
         public var home: String? = nil
         /// Folders the user added or picked by a gesture: roots as given.
         public var granted: [String] = []
-        /// The pane's cmux workspace key, from the host (never the page): a local `session/new`
-        /// carries it as `_meta.acpmux.workspaceId` (``stampWorkspace(_:id:)``).
+        /// Broad folders above `~` (e.g. `/`) explicitly confirmed via "Trust folder": exact match only.
+        public var confirmedExactFolders: [String] = []
+        /// The pane's cmux workspace key (`_meta.acpmux.workspaceId`).
         public var workspaceID: String?
-        /// The folders the host itself handed the page as a new chat's folder (the handshake's,
-        /// the tab's, the workspace's), as given: a `session/new` cwd equal to one that no longer
-        /// exists was never the person's pick, so it re-resolves like a missing cwd (to
-        /// ``fillCwd``, else ``agentHome``) instead of refusing the start (a reboot wipes them).
+        /// Inherited host folders; if missing after reboot, re-resolves instead of refusing.
         public var inheritedCwds: [String] = []
+        /// Adopted terminal agent metadata (`_meta.acpmux.endsTerminal`).
+        public var endsTerminal: AgentPaneAdopt?
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
-                    home: String? = nil, granted: [String] = [], workspaceID: String? = nil, inheritedCwds: [String] = []) {
-            self.inheritedCwds = inheritedCwds
-            self.roots = roots
-            self.gestureRoots = gestureRoots
-            self.fillCwd = fillCwd
-            self.agentHome = agentHome
-            self.home = home
-            self.granted = granted
-            self.workspaceID = workspaceID
+                    home: String? = nil, granted: [String] = [], confirmedExactFolders: [String] = [],
+                    workspaceID: String? = nil, inheritedCwds: [String] = []) {
+            self.inheritedCwds = inheritedCwds; self.roots = roots; self.gestureRoots = gestureRoots
+            self.fillCwd = fillCwd; self.agentHome = agentHome; self.home = home; self.granted = granted
+            self.confirmedExactFolders = confirmedExactFolders; self.workspaceID = workspaceID
         }
     }
 
@@ -137,6 +134,7 @@ nonisolated enum AcpmuxPathPolicy {
         var context = Context(roots: scope.roots.compactMap(canonical).filter { !homeOrAbove($0) }
                                   + scope.granted.compactMap(canonical).filter { $0 == userHome || !homeOrAbove($0) },
                               gestureRoots: scope.gestureRoots.compactMap(canonical).filter { !homeOrAbove($0) },
+                              exactFolders: Set(scope.confirmedExactFolders.compactMap(canonical)),
                               home: userHome)
         // The agent-home folder is a root once it exists (a running chat may still name it).
         if let fill = scope.agentHome, let path = fill.home.path(for: fill.workspace), canonical(path) == path, !homeOrAbove(path) {
@@ -185,7 +183,8 @@ nonisolated enum AcpmuxPathPolicy {
             let hadNoProject = acpmux?.removeValue(forKey: "noProject") != nil
             // The pane's workspace, which acpmux holds the chat to (its sub-session limit, its
             // computer use display); the host's value, never the page's.
-            if stampWorkspace(&acpmux, id: scope.workspaceID) || hadNoProject {
+            let namesAgent = stampEndsTerminal(&acpmux, of: scope.endsTerminal)
+            if stampWorkspace(&acpmux, id: scope.workspaceID) || hadNoProject || namesAgent {
                 meta = meta ?? [:]
                 meta?["acpmux"] = acpmux
                 fields["_meta"] = meta
@@ -302,6 +301,8 @@ nonisolated enum AcpmuxPathPolicy {
     struct Context {
         var roots: [String]
         var gestureRoots: [String]
+        /// Explicitly confirmed broad folders matched by exact canonical equality only (never subtree).
+        var exactFolders: Set<String> = []
         /// The user's canonical home folder, if any.
         var home: String? = nil
         var changed = false
@@ -336,6 +337,7 @@ nonisolated enum AcpmuxPathPolicy {
             throw Refusal(error: .pathInvalid, requestID: nil, method: nil)
         }
         if context.roots.contains(where: { contains(root: $0, path: resolved) }) { return resolved }
+        if context.exactFolders.contains(resolved) { return resolved }
         if let root = context.gestureRoots.first(where: { contains(root: $0, path: resolved) }) {
             context.used.insert(root)
             return resolved
@@ -367,6 +369,9 @@ nonisolated enum AcpmuxPathPolicy {
     /// normalization-insensitive and realpath keeps the typed spelling), then NFC. Off the main
     /// actor (``check(_:roots:)``): it touches the disk.
     public static func canonical(_ path: String) -> String? {
+        // A seam of the main-thread blocking detector: realpath and getattrlist wait on the disk, 1.1 s and
+        // 10.9 s on the main thread in Leo's NIGHTLY (https://github.com/manaflow-ai/cmux/issues/79960).
+        assertBlockingAllowed(.fileIO)
         guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
         let real = String(cString: resolved)
         free(resolved)
@@ -402,8 +407,20 @@ nonisolated enum AcpmuxPathPolicy {
     }
 
     static func isDirectory(_ path: String) -> Bool {
+        assertBlockingAllowed(.fileIO)
         var info = stat()
         return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// ``canonical(_:)`` of a folder the account names (``AccountFolders``: the home folder, the agent-home
+    /// anchors, the home folder's sensitive folders) from the launch's snapshot, read off the main thread
+    /// (``AgentHome/warmInBackground()``); any other path is read now. The main actor asks for these on every
+    /// New Tab page, reply link and chat root (``AgentHome/standard``, ``AgentPanePrimaryRoot/resolve()``, a
+    /// chat's roots), where the read waited up to 10.9 s on `getattrlist` under load
+    /// (https://github.com/manaflow-ai/cmux/issues/79960).
+    public static func stableCanonical(_ path: String) -> String? {
+        if let known = AccountFolders.current.canonical[path] { return known }
+        return canonical(path)
     }
 
     /// Whether canonical `path` is canonical `root` or under it, by components.
@@ -411,5 +428,33 @@ nonisolated enum AcpmuxPathPolicy {
         let rootParts = root.split(separator: "/", omittingEmptySubsequences: true)
         let pathParts = path.split(separator: "/", omittingEmptySubsequences: true)
         return pathParts.count >= rootParts.count && zip(rootParts, pathParts).allSatisfy { $0 == $1 }
+    }
+}
+
+/// The account's own folders in canonical form, read once per launch, off the main thread
+/// (``AgentHome/warmInBackground()`` touches ``current`` first): the home folder, the agent-home anchors
+/// (``AgentHome/anchors``) and the home folder's sensitive folders
+/// (``AgentPaneTransport/sensitiveHomeSubfolders``). They do not move while the app runs; a sensitive folder
+/// made after launch is still refused by its spelled path, and by its link target from the next launch.
+nonisolated struct AccountFolders: Sendable {
+    /// path as spelled -> its canonical form (nil: it does not exist).
+    let canonical: [String: String?]
+
+    static let current = AccountFolders(home: NSHomeDirectory(), anchors: AgentHome.anchors)
+
+    init(home: String, anchors: [String]) {
+        var canonical: [String: String?] = [:]
+        func read(_ path: String) -> String? {
+            if let known = canonical[path] { return known }
+            let found = AcpmuxPathPolicy.canonical(path)
+            canonical[path] = found
+            return found
+        }
+        for anchor in anchors { _ = read(anchor); _ = read((anchor as NSString).standardizingPath) }
+        let homes = [home, read(home)].compactMap { $0 }
+        for base in homes {
+            for relative in AgentPaneTransport.sensitiveHomeSubfolders { _ = read(base + "/" + relative) }
+        }
+        self.canonical = canonical
     }
 }

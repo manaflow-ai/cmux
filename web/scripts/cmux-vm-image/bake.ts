@@ -158,6 +158,7 @@ import {
   type LayerName,
   type ListedSnapshot,
 } from "./layers";
+import { PAGE_IN_SCRIPT, PAGE_IN_UNIT, pageInEnableCommand, pageInScript, pageInUnit } from "./page-in";
 import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostConfig, hostUnit } from "./host-agent";
 import {
   METADATA_GUARD_FILE,
@@ -218,7 +219,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const GUEST_DIR = path.resolve(HERE, "../../../images/cmux-vm/guest");
 /** Cloud VM shell defaults shared with the Chief VM bake (cmux-shell.sh: TERM fallback, UTF-8, truecolor). */
 export const SHELL_DIR = path.resolve(HERE, "../../services/vms/images/shell");
-const DPKG_LIST = "dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\n' | LC_ALL=C sort";
+export const DPKG_LIST = "dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\n' | LC_ALL=C sort";
 const PGDG_KEY = "/usr/share/keyrings/cmux-pgdg.asc";
 const DAEMON_UNIT = HOST_UNIT;
 const DISABLED_TIMERS = ["apt-daily.timer", "apt-daily-upgrade.timer", "man-db.timer", "motd-news.timer"];
@@ -687,7 +688,7 @@ export function snapshotReadyCommand(root = ""): string {
 }
 
 /** Agent CLIs a first session starts; their entry files are read back into the snapshot's page cache. */
-const WARM_AGENT_BINS = ["claude", "codex", "opencode", "pi", "cursor-agent", "gh", "git"] as const;
+const WARM_AGENT_BINS = ["claude", "codex", "opencode", "pi", "pi-acp", "cursor-agent", "gh", "git"] as const;
 
 /** Drop the page cache, then read back what a clone's bind path touches first, then the agent CLIs. */
 function warmBindPathCommand(): string {
@@ -983,6 +984,15 @@ async function installMetadataGuard(ctx: Ctx): Promise<void> {
 }
 
 /** Loopback sshd that trusts only the CA bind writes (cloud-automation.md 5, D-A4). No key material is baked. */
+/** Agent CLIs read back in after each clone or resume (page-in.ts), started now so the parked snapshot carries it. */
+async function installPageIn(ctx: Ctx): Promise<void> {
+  const { vm, L } = ctx;
+  await writeGuestFile(vm, PAGE_IN_SCRIPT, pageInScript(), 0o755);
+  await L.step(vm, "page-in-script", `bash -n ${PAGE_IN_SCRIPT}`);
+  await writeGuestFile(vm, `/etc/systemd/system/${PAGE_IN_UNIT}`, pageInUnit(), 0o644);
+  ctx.result.pageIn = (await L.step(vm, "page-in", pageInEnableCommand(), 180_000)).trim().split("\n").at(-1);
+}
+
 async function configureSshd(ctx: Ctx): Promise<void> {
   const { vm, L } = ctx;
   await writeGuestFile(vm, SSHD_DROP_IN, sshdDropIn(DEVBOX_WORK_USER), 0o644);
@@ -1519,7 +1529,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
  * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
  */
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
-  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", "installPageIn", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
   return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
@@ -1542,6 +1552,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     configureSystem: () => configureSystem(ctx),
     installMetadataGuard: () => installMetadataGuard(ctx),
     configureSshd: () => configureSshd(ctx),
+    installPageIn: () => installPageIn(ctx),
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),

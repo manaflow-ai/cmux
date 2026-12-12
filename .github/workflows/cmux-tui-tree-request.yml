@@ -1,4 +1,7 @@
 name: cmux-tui tree request
+# The title names the commit (or PR), so a caller can see its own earlier request in the run list
+# (scripts/cmux-next/ask-golden-tree.sh).
+run-name: cmux-tui tree request ${{ inputs.commit || inputs.pr && format('pr {0}', inputs.pr) || github.event_name }}
 
 # Starts the publish of one feat-cmux-next commit's cmux-tui tree on demand
 # (cx-73f2). The app's SSH installer needs
@@ -62,16 +65,25 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-tree-request
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   request:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request the cmux-tui tree publish
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Up to an hour waiting out the installation's API limit (gh_budget_wait.sh below), then the few calls.
     timeout-minutes: 70
     permissions:
       # actions: write re-runs a cmux-tui artifacts run.
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -152,9 +164,30 @@ jobs:
           echo "$COMMIT is on feat-cmux-next ($TIP)."
           git checkout --quiet --detach "$COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
+      # CI_POOL_FIRST: the calls go out on a CI pool App first (quota-goblin-N, each its own installation hour), then
+      # github.token, and gh_budget_wait.sh moves a rate-limited call to the next pool at once. On github.token alone a
+      # request that met the spent hour slept on its runner until the reset: 23 of 86 requests in the 24 h to
+      # 2026-11-30 22:30Z held a cmux-need-xl runner 617 min doing nothing, then all re-ran their artifacts runs
+      # in one burst at :56 (runs 46493779628, 46494824640 at 19:56Z). No pool, a refused mint: github.token, as before.
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+
       - name: Wait out the API limit on every gh call
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
@@ -165,7 +198,8 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
           COMMIT: ${{ inputs.commit }}
           TIP: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
         run: |
@@ -372,6 +406,8 @@ jobs:
           # failed jobs, so the legs that passed are not built again; at 3 failed attempts it stops
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
+          # A stopped run whose build leg never got a runner re-runs in full: a failed-jobs re-run keeps the select
+          # jobs' runner label, and release run 48411368153 waited 45 min while its legs queued on it again.
           # PUBLISHED_AFTER_WAIT: the check above ran before the first gh call, and gh_budget_wait.sh can hold that
           # call up to an hour (every request queued in one API hour fires at its reset, about :56). On 2026-11-30
           # run 46525583135 checked at 22:21Z, waited 2,075 s, and requests of that burst re-ran runs whose tree
@@ -423,7 +459,7 @@ jobs:
   request-pr:
     name: request the pull request head's tree and Mac live update
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Up to an hour waiting out the installation's API limit (below), then the two calls.
     timeout-minutes: 70
     permissions:
@@ -491,5 +527,5 @@ jobs:
             exit 0
           fi
           # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
-          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true || past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false  # MAC_LIVE_ONLY: darwin leg only (a branch older than the input takes the full build)
           echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

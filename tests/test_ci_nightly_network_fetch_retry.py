@@ -64,18 +64,27 @@ NO_RETRY_NEEDED = {
         "BASH_ENV's api_call_log copy: 5 s per file, a miss loads nothing (unset BASH_ENV), never fails a step",
     (".github/workflows/nightly.yml", "- name: Read the preflight without a git fetch"):
         "a step name, not a fetch",
-    (".github/workflows/nightly.yml", "submodule update --init --force --no-fetch"):
+    ("scripts/ci/nightly-steps/fetch-private-names.sh", "clone --quiet --bare --depth=1 --filter=blob:none"):
+        "best effort, each git call bounded at 60 s: a miss leaves CMUX_RELEASE_PRIVATE_NAMES unset and the release is never held on it",
+    ("scripts/ci/nightly-steps/warm-checkout.sh", "submodule update --init --force --no-fetch"):
         "--no-fetch with https disallowed: local objects only",
-    (".github/workflows/nightly.yml", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
+    ("scripts/ci/nightly-steps/warm-checkout.sh", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
         "from_mirror(): the host's own mirror, called inside the warm checkout's 5-try backoff loop",
-    (".github/workflows/nightly.yml", "npm ci --prefix scripts/ci/attest-offline"):
+    # #80778 moved the step's run block into this script verbatim; the step is still continue-on-error.
+    ("scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh", "npm ci --prefix scripts/ci/attest-offline"):
         "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
         "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
-    ("scripts/ci/nightly-steps/newer-push-waiting.sh", "refs/heads/nightly-next"):
+    ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --filter=blob:none origin --stdin"):
+        "one batched prefetch of the CI blobs, bounded at 40 s: a miss leaves git's own on-demand fetch per blob, "
+        "and a digest that still fails reads unknown (no shadow reuse)",
+    ("scripts/ci/nightly-steps/retry-ask-push-group.sh", "git -c http.extraheader= ls-remote"):
+        "the first of two sources, bounded at GH_CALL_SECONDS: a miss falls to the API read right after it",
+    ("scripts/ci/nightly-steps/newer-push-waiting.sh", 'timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs'):
         "one bounded read on purpose: an unknown answer keeps the job's tail, as before",
-    ("scripts/ci/nightly-steps/resolve-tree-pending.sh", 'origin "$fallback_source" 2>/dev/null || true'):
-        "best effort, bounded at 90 s: a miss keeps the fallback, as before (the bundle step checks it again)",
+    ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):
+        "one bounded read inside NEWER_CHECK_SECONDS on purpose (#71443): a failed read answers `down`, which leaves "
+        "the slot as before, the same answer main's tick takes from its own single read (request-nightly-next.sh)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", 'curl -sfL --max-time 100 -o "$prev_dmg"'):
         "the previous DMG for a size comparison: a miss skips the comparison (exit 0)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", "curl -sfIL --max-time 20"):

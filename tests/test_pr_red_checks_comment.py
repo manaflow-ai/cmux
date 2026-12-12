@@ -13,6 +13,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "pr_red_checks_comment.py"
@@ -636,6 +637,34 @@ def test_a_null_step_or_annotation_leaves_that_run_to_rest():
     gh = GH()
     red.prefetch_details(gh, [{"id": i, "node_id": f"n{i}"} for i in (1, 2, 3)], query=lambda q, v: data)
     assert sorted(gh.details) == [3]
+
+def test_the_fleet_release_compile_is_marked_and_a_merge_without_it_is_listed():
+    import pr_red_checks_comment as red
+    # Leo 12-05: "certain ones can be marked (we've already doen this) so we can keep track of it". The last
+    # seven NEXT nightly reds were merges whose Release compile was pending or red (#74425 merged with it pending).
+    name = "cmux-next fleet Release compile"
+    assert red.tracked(name)
+    run = lambda i, status, conclusion, n=name: {"id": i, "name": n, "status": status, "conclusion": conclusion,
+                                                 "started_at": f"2026-12-04T00:0{i}:00Z"}
+    assert red.unverified([run(1, "completed", "success")]) == []
+    assert red.unverified([run(1, "completed", "failure"), run(2, "in_progress", None)]) == [(name, "pending")]
+    assert red.unverified([run(1, "completed", "cancelled")]) == [(name, "cancelled")]
+    assert red.unverified([run(1, "completed", "failure", "some untracked job")]) == []
+    assert red.unverified([]) == []  # not routed (no native change): nothing to record
+    import yaml
+    jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+    assert jobs["compile-status"]["name"] == name
+    call = jobs["pr-red-checks-compile"]
+    assert call["needs"] == ["compile-status"] and "needs.compile-status.result != 'skipped'" in call["if"]
+    assert call["uses"] == "./.github/workflows/pr-red-checks-comment.yml"
+    assert call["with"]["own_checks_green"] == (
+        "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
+    recorder = yaml.safe_load((ROOT / ".github/workflows/cmux-next-head-compile.yml").read_text())["jobs"]
+    assert "unverified" in recorder["merged-unverified"]["steps"][-1]["run"]
+    # A superseded or queued compile never drops the record: the recorder waits on nothing but the ci-stable
+    # scripts/ci overlay it reads (RFD 0284), which runs on every push.
+    assert recorder["merged-unverified"].get("needs", "ci-infra-overlay") in ("ci-infra-overlay", ["ci-infra-overlay"])
+
 
 def test_ci_and_cmux_next_call_only_after_their_tracked_job_ran():
     # A call after a skipped tracked job has no red of its own to add; cmux-next-guards.yml's call on every

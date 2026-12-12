@@ -204,24 +204,21 @@ function Scaffold({
   const sources = !agents && !make && state.importer != null ? <ImportSources importer={state.importer} /> : null;
   // A network blip says nothing; only an outage past the shared quiet bound shows the line.
   const offlineShown = useConnectionQuiet(!online);
+  const importStep = state.step === "importData";
   return (
     <div className="onb-scaffold" data-step={state.step}>
-      <header className="onb-header">
-        <h1 className="onb-title">
-          {agents
-            ? strings.t("onboarding.agents.heading")
-            : make
-              ? strings.t(makeText.title)
-              : strings.t("onboarding.import.title2")}
-        </h1>
-        {agents && <p className="onb-sentence">{strings.t("onboarding.agents.body")}</p>}
-        {make && <p className="onb-sentence">{strings.t(makeText.body)}</p>}
-        {offlineShown && (
-          <output className="onb-offline" aria-live="polite">
-            {strings.t("onboarding.offline")}
-          </output>
-        )}
-      </header>
+      {!importStep && (
+        <header className="onb-header">
+          <h1 className="onb-title">{agents ? strings.t("onboarding.agents.heading") : strings.t(makeText.title)}</h1>
+          {agents && <p className="onb-sentence">{strings.t("onboarding.agents.body")}</p>}
+          {make && <p className="onb-sentence">{strings.t(makeText.body)}</p>}
+          {offlineShown && (
+            <output className="onb-offline" aria-live="polite">
+              {strings.t("onboarding.offline")}
+            </output>
+          )}
+        </header>
+      )}
       <div className="onb-body">
         {agents ? (
           <AgentsStep agents={state.agents} look={agentsLook} readiness={readiness} />
@@ -233,7 +230,11 @@ function Scaffold({
             opened={opened}
           />
         ) : state.importer != null ? (
-          <ImportStep importer={state.importer} progress={state.footer.progress} />
+          <ImportStep
+            importer={state.importer}
+            progress={state.footer.progress}
+            offlineLine={offlineShown ? strings.t("onboarding.offline") : null}
+          />
         ) : null}
       </div>
       <Footer footer={state.footer} step={state.step} leading={sources} walk={walkOn ? walk : undefined} />

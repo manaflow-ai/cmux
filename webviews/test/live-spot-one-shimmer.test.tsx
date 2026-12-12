@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts and tool titles, not shipped UI.
 // The live spot (the running turn's "Thinking" line, Thinking.tsx) draws every status under ONE shimmer, and a turn the agent runs on its own
 // (a helper finished, a message to send) has that line too. Leo, 2026-11-22: "these situations,
-// there's no glimmer because... well shit i dont know. you sending messages or whatever aren't being
+// there's no glimmer because... well stuff i dont know. you sending messages or whatever aren't being
 // accounted properly a la the "thinking" thing." and "the "waiting" also shouldnt be special cased as
 // white. all in the "thinking" spot should glimmer like that". Scenarios ST-03 and ST-04.
 import { afterEach, expect, test } from "bun:test";
@@ -88,9 +88,6 @@ const statuses: [string, ReactNode, RegExp][] = [
   ]),
 ];
 
-// A wait on subagents is the turn running: the line draws the subagents' mark and count, no words
-// (Leo, 2026-11-23: ""running" doesn't need text. it can usually just be. you can put symbols for
-// state."). Its words stay its hover and its spoken name, so the names (Leo, 2026-11-22) are kept.
 const subagentWaits: [string, ReactNode, string][] = [
   [
     "waiting on subagents",
@@ -134,12 +131,11 @@ const subagentWaits: [string, ReactNode, string][] = [
     "Waiting on subagent lint and 3 more",
   ],
 ];
-for (const [name, node, said] of subagentWaits)
-  test(`the live line's "${name}" status is the subagents' mark and count, its words only spoken`, () => {
+for (const [name, node, label] of subagentWaits)
+  test(`the live line shows "${name}" in the usual shimmer`, () => {
     const html = renderToStaticMarkup(node);
-    expect(words(html)).not.toMatch(/Waiting/);
-    expect(html).toContain("acpmux-live-count");
-    expect(html).toContain(`aria-label="${said}"`);
+    expect(words(html)).toStartWith(label);
+    expect(html).not.toContain("acpmux-live-count");
     expect(shimmers(html)).toBe(true);
   });
 

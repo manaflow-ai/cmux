@@ -3,7 +3,7 @@
 
 extension AgentBrandID {
     /// Every brand with a mark, in manifest order.
-    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
+    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
     public static let claude = AgentBrandID(rawValue: "claude")
     public static let anthropic = AgentBrandID(rawValue: "anthropic")
     public static let openai = AgentBrandID(rawValue: "openai")
@@ -13,6 +13,7 @@ extension AgentBrandID {
     public static let hermes = AgentBrandID(rawValue: "hermes")
     public static let deepseek = AgentBrandID(rawValue: "deepseek")
     public static let gemini = AgentBrandID(rawValue: "gemini")
+    public static let antigravity = AgentBrandID(rawValue: "antigravity")
     public static let cursor = AgentBrandID(rawValue: "cursor")
     public static let amp = AgentBrandID(rawValue: "amp")
     public static let copilot = AgentBrandID(rawValue: "copilot")
@@ -22,6 +23,8 @@ extension AgentBrandID {
     public static let factory = AgentBrandID(rawValue: "factory")
     public static let qoder = AgentBrandID(rawValue: "qoder")
     public static let kimi = AgentBrandID(rawValue: "kimi")
+    public static let particle = AgentBrandID(rawValue: "particle")
+    public static let cmux = AgentBrandID(rawValue: "cmux")
     public static let meta = AgentBrandID(rawValue: "meta")
     public static let codebuddy = AgentBrandID(rawValue: "codebuddy")
     public static let rovodev = AgentBrandID(rawValue: "rovodev")
@@ -170,6 +173,22 @@ extension AgentBrandCatalog {
                 AgentBrandGradient(x1: 3.5, y1: 13.5, x2: 17.5, y2: 12, stops: [AgentBrandGradientStop(offset: 0, color: 0xFABC12, opacity: 1), AgentBrandGradientStop(offset: 0.46, color: 0xFABC12, opacity: 0)]),
             ]
         ),
+        .antigravity: AgentBrandSpec(
+            name: "Antigravity",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 13.9, y: 15.1, width: 83.6, height: 83.6),
+            tone: AgentBrandTone(dark: 0x3186FF, light: 0x3186FF),
+            paths: [
+                AgentBrandPathSpec(d: "M89.7 93.7C94.37 97.2 101.37 94.86 94.95 88.44C75.7 69.78 79.78 18.44 55.87 18.44C31.95 18.44 36.03 69.78 16.78 88.44C9.78 95.44 17.37 97.19 22.03 93.69C40.12 81.44 38.95 59.86 55.87 59.86C72.78 59.86 71.62 81.44 89.7 93.69"),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: [
+                AgentBrandGradient(x1: 24, y1: 42, x2: 52, y2: 66, stops: [AgentBrandGradientStop(offset: 0, color: 0x08B962, opacity: 1), AgentBrandGradientStop(offset: 0.72, color: 0x08B962, opacity: 0)]),
+                AgentBrandGradient(x1: 82, y1: 32, x2: 56, y2: 64, stops: [AgentBrandGradientStop(offset: 0, color: 0xF94543, opacity: 1), AgentBrandGradientStop(offset: 0.85, color: 0xF94543, opacity: 0)]),
+                AgentBrandGradient(x1: 50, y1: 16, x2: 56, y2: 48, stops: [AgentBrandGradientStop(offset: 0, color: 0xFABC12, opacity: 1), AgentBrandGradientStop(offset: 0.75, color: 0xFABC12, opacity: 0)]),
+            ]
+        ),
         .cursor: AgentBrandSpec(
             name: "Cursor",
             isWordmark: false,
@@ -280,6 +299,33 @@ extension AgentBrandCatalog {
             small: nil,
             tile: nil,
             overlays: []
+        ),
+        .particle: AgentBrandSpec(
+            name: "Particle",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 0, y: 0, width: 34.75, height: 34.75),
+            tone: AgentBrandTone(dark: 0xFFFFFF, light: 0x000000),
+            paths: [
+                AgentBrandPathSpec(d: "M0.2 14.68L0.09 15.61L19 34.67L19.93 34.56ZM2.3 26.03C4.56 28.22 7.86 31.4 9.44 32.83L10.02 33.13C7.131 29.949 4.191 26.815 1.2 23.73C1.513 24.523 1.88 25.29 2.3 26.03M1.57 10.14L1.21 11.01C3.62 13.36 10.66 20.21 10.81 20.06C10.96 19.91 3.63 12.28 1.58 10.14M0.66 22.12C0.813 22.653 0.99 23.18 1.19 23.7L10.92 33.5C11.44 33.72 11.967 33.903 12.5 34.05ZM0.1 19.22C0.14 19.64 0.197 20.05 0.27 20.45L14.17 34.45C14.57 34.517 14.977 34.577 15.39 34.63ZM0.1 19.18C2.82 21.84 9.13 27.96 9.26 27.82C9.42 27.67 2.02 19.97 0.01 17.87C0.017 18.31 0.043 18.747 0.09 19.18M0.61 12.77L0.4 13.61L21 34.36C21.28 34.307 21.56 34.24 21.84 34.16ZM0.91 11.8C0.797 12.12 0.697 12.437 0.61 12.75C3.09 15.15 10.01 21.88 10.15 21.75C10.3 21.59 2.94 13.92 0.91 11.8M9.34 25.58C9.49 25.43 2.09 17.72 0.08 15.63C0.04 16.01 0.013 16.393 0 16.78C2.62 19.33 9.2 25.72 9.34 25.58M9.65 23.57C9.8 23.42 2.42 15.72 0.4 13.62L0.2 14.66C2.74 17.13 9.51 23.71 9.65 23.56M9.51 30.39C9.66 30.24 2.31 22.59 0.27 20.46C0.363 20.993 0.483 21.52 0.63 22.04C3.49 24.82 9.37 30.52 9.51 30.39M9.53 1.85L32.82 25.31L33.16 24.61L10.24 1.51C9.993 1.617 9.76 1.73 9.54 1.85M7.3 3.21L6.7 3.66L31 28.14L31.45 27.54ZM12.9 0.58L34.13 21.98L34.33 21.14L13.74 0.38ZM11.14 1.15L33.54 23.72L33.83 22.95L11.9 0.88ZM6.01 4.23L5.46 4.73L29.93 29.38L30.43 28.84ZM1.2 11.03C1.1 11.277 1.007 11.53 0.92 11.79L22.83 33.87L23.6 33.59ZM4.82 5.36L4.32 5.91L28.74 30.51C28.927 30.35 29.11 30.183 29.29 30.01ZM1.92 9.43L1.58 10.13L24.5 33.22L25.2 32.88ZM2.77 7.96C2.637 8.16 2.503 8.373 2.37 8.6L26.03 32.44L26.68 32.04ZM3.74 6.6L3.29 7.2L27.44 31.53L28.04 31.09ZM8.71 2.3L8.07 2.7L31.97 26.79L32.37 26.14ZM23.86 1.25C25.76 3.12 31.51 8.7 33.17 10.15L32.89 9.55C30.672 7.127 28.422 4.733 26.14 2.37C25.4 1.943 24.64 1.57 23.86 1.25M34.09 12.63C33.943 12.09 33.763 11.56 33.55 11.04L23.82 1.24C23.3 1.027 22.773 0.843 22.24 0.69ZM34.47 14.29L20.58 0.3C20.18 0.233 19.773 0.173 19.36 0.12L34.65 15.52C34.603 15.12 34.543 14.713 34.47 14.3M27.88 9.35C28.02 9.22 21.94 2.86 19.31 0.12C18.877 0.073 18.443 0.04 18.01 0.02C20.08 2.05 27.73 9.5 27.88 9.35M30.46 9.62C30.59 9.49 24.93 3.56 22.17 0.68C21.657 0.533 21.133 0.407 20.6 0.3C22.72 2.37 30.3 9.76 30.45 9.61M32.32 8.53C30.849 6.05 28.788 3.972 26.32 2.48ZM2.41 26.22C3.882 28.697 5.943 30.771 8.41 32.26ZM2.37 8.62C2.217 8.873 2.07 9.14 1.93 9.42C4.29 11.72 11.43 18.66 11.58 18.52C11.73 18.38 4.45 10.78 2.37 8.62M34.73 17.94C34.75 17.587 34.75 17.237 34.73 16.89L17.99 0.01L16.95 0.01ZM16.92 0L15.76 0.07C17.84 2.09 25.5 9.55 25.65 9.4C25.79 9.26 19.45 2.64 16.92 0M0 16.8L0 17.84L16.75 34.72C17.103 34.733 17.453 34.733 17.8 34.72ZM8.05 2.7C7.797 2.853 7.553 3.02 7.32 3.2C9.5 5.32 16.98 12.6 17.12 12.46C17.26 12.32 10.3 5.05 8.05 2.7M14.59 14.56C14.74 14.41 7.61 6.98 5.45 4.73L5.13 5.03L4.83 5.35C7.07 7.53 14.44 14.71 14.59 14.56M6.69 3.66L6.02 4.21C8.22 6.37 15.65 13.61 15.8 13.45C15.95 13.31 8.9 5.95 6.7 3.65M3.3 7.2C3.12 7.44 2.95 7.683 2.79 7.93C5.11 10.19 12.34 17.23 12.49 17.08C12.64 16.93 5.39 9.39 3.29 7.2M4.3 5.92C4.1 6.14 3.913 6.363 3.74 6.59C6.01 8.81 13.32 15.92 13.47 15.78C13.62 15.64 6.45 8.14 4.3 5.92M12.87 0.59C12.55 0.677 12.237 0.77 11.93 0.87C14.03 2.92 21.64 10.34 21.79 10.19C21.94 10.04 15.26 3.08 12.87 0.59M14.78 0.19C14.433 0.243 14.09 0.31 13.75 0.39C15.83 2.41 23.47 9.86 23.62 9.71C23.77 9.57 17.24 2.75 14.78 0.19M15.74 0.08L14.81 0.18L34.54 20.06C34.587 19.753 34.627 19.443 34.66 19.13ZM9.52 1.87L8.72 2.3C10.87 4.4 18.41 11.73 18.56 11.58C18.7 11.44 11.81 4.25 9.52 1.87M11.12 1.16C10.827 1.267 10.54 1.387 10.26 1.52C12.39 3.6 19.96 10.97 20.11 10.82C20.25 10.67 13.46 3.59 11.13 1.16"),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: []
+        ),
+        .cmux: AgentBrandSpec(
+            name: "cmux",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 0, y: 0, width: 126, height: 126),
+            tone: AgentBrandTone(dark: 0x2D8CFF, light: 0x2D8CFF),
+            paths: [
+                AgentBrandPathSpec(d: "M19 0L107 63L19 126L19 86L67 63L19 40Z"),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: [
+                AgentBrandGradient(x1: 19, y1: 63, x2: 107, y2: 63, stops: [AgentBrandGradientStop(offset: 0, color: 0x12C7F5, opacity: 1), AgentBrandGradientStop(offset: 0.52, color: 0x12C7F5, opacity: 0)]),
+                AgentBrandGradient(x1: 19, y1: 63, x2: 107, y2: 63, stops: [AgentBrandGradientStop(offset: 0.52, color: 0x6C5CFF, opacity: 0), AgentBrandGradientStop(offset: 1, color: 0x6C5CFF, opacity: 1)]),
+            ]
         ),
         .meta: AgentBrandSpec(
             name: "Meta",
@@ -598,12 +644,12 @@ extension AgentBrandCatalog {
     /// Agent, alias, provider and brand ids, lowercased, to a brand; nil means known but without a mark.
     static let lookup: [String: AgentBrandID?] = [
         "acli": .rovodev,
-        "agy": .gemini,
+        "agy": .antigravity,
         "aider": .aider,
         "amazon-bedrock": .bedrock,
         "amp": .amp,
         "anthropic": .anthropic,
-        "antigravity": .gemini,
+        "antigravity": .antigravity,
         "azure": .azure,
         "baseten": .baseten,
         "bedrock": .bedrock,
@@ -616,6 +662,7 @@ extension AgentBrandCatalog {
         "claude_code": .claude,
         "claudecode": .claude,
         "cloudflare": .cloudflare,
+        "cmux": .cmux,
         "codebuddy": .codebuddy,
         "codex": .openai,
         "codex-acp": .openai,
@@ -667,6 +714,7 @@ extension AgentBrandCatalog {
         "opencode-v2": .opencode,
         "opencode2": .opencode,
         "openrouter": .openrouter,
+        "particle": .particle,
         "pi": .pi,
         "pi-acp": .pi,
         "pi-agent": .pi,
@@ -703,7 +751,7 @@ extension AgentBrandCatalog {
         AgentDescriptor(id: "copilot", name: "GitHub Copilot", brand: .copilot),
         AgentDescriptor(id: "grok", name: "Grok", brand: .grok),
         AgentDescriptor(id: "kiro", name: "Kiro", brand: .kiro),
-        AgentDescriptor(id: "antigravity", name: "Antigravity", brand: .gemini),
+        AgentDescriptor(id: "antigravity", name: "Antigravity", brand: .antigravity),
         AgentDescriptor(id: "factory", name: "Factory Droid", brand: .factory),
         AgentDescriptor(id: "qoder", name: "Qoder", brand: .qoder),
         AgentDescriptor(id: "kimi", name: "Kimi", brand: .kimi),
@@ -742,8 +790,8 @@ extension AgentBrandCatalog {
         ("grok-build", .grok),
         ("factory-droid", .factory),
         ("qwen-code", .qwen),
-        ("antigravity-acp", .gemini),
-        ("agy", .gemini),
+        ("antigravity-acp", .antigravity),
+        ("agy", .antigravity),
         ("amp-acp", .amp),
         ("codebuddy-code", .codebuddy),
         ("prime-agent", .prime),

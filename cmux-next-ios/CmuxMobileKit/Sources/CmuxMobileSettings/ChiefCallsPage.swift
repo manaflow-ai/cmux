@@ -49,9 +49,13 @@ struct ChiefCallsPage: View {
                     Button {
                         callChief()
                     } label: {
-                        Label("Call Chief", systemImage: "phone.fill")
-                            .font(theme.type.rowTitle)
-                            .foregroundStyle(theme.colors.success.color)
+                        // On the page's icon and text columns, as Sign out is.
+                        CmuxMobileGutterRow {
+                            SettingsIcon("phone.fill").accessibilityHidden(true)
+                        } content: {
+                            Text("Call Chief").font(theme.type.rowTitle.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.colors.success)
                     }
                     .accessibilityIdentifier("settings.chiefCalls.call")
                 }
@@ -181,10 +185,10 @@ struct ChiefCallsPage: View {
         Button(role: .destructive) {
             confirmsRemove = true
         } label: {
-            Label {
+            CmuxMobileGutterRow {
+                SettingsIcon("trash").accessibilityHidden(true)
+            } content: {
                 Text("Remove Key").font(theme.type.rowTitle)
-            } icon: {
-                SettingsIcon("trash")
             }
             .foregroundStyle(theme.colors.danger)
         }

@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // Leo 2026-11-14, on the Updated popover's blobby black Cloud glyph, its Other header with no glyph,
 // and rows like "Redesign Cloud connection gates with human targets" and "The plan's Loading... waits
-// 1 s, as the page's first read does": "theese are kinda crappy looking icons and stuff".
+// 1 s, as the page's first read does": "theese are kinda poor looking icons and stuff".
 //
 // Every group the popover heads draws a real symbol from the app's own set (never a filled blob,
 // never blank, Other included), and no row it shows reads as an engineering note: the real nightly

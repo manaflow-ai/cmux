@@ -3,15 +3,26 @@
 // Playwright) on the settings dev server with the in-memory mock (`?mock`):
 // - the matching rows are visible. Regression: Tailwind's `collapse` utility
 //   (`visibility: collapse`) matched the page's open/close class, so a search showed an empty pane;
-// - the groups without a match take no space. Regression: the refined look's group margin outranked
-//   the closed group's, so each hidden group left a gap above the matches;
-// - a query without a match says so.
+// - the groups without a match are not drawn, so they take no space. Regression: the refined look's
+//   group margin outranked the closed group's, so each hidden group left a gap above the matches;
+// - nothing moves: a keystroke's results show at once (no transition runs after a search), and the
+//   key that ends it shows the category page at once. Regression: the sidebar link of the page shown
+//   faded its color out as a search started and back in as it ended (a 120 ms transition), frames of
+//   work for each such key;
+// - a query without a match says so;
+// - a key draws the matching groups and rows near the viewport (and the last match, for End), never
+//   every match: a category or group past the viewport waits as one box as tall as its rows, so the
+//   results do not move as they draw, and Up and Down step onto it. Regressions (Lawrence 2026-12-02, "search
+//   in settings feels laggy"): every row any earlier search had drawn stayed drawn, so a one-letter
+//   search, which matches most of the 300+ settings, drew them all again; then a slot per row (and
+//   per non-matching row, hidden) still cost the first letter 25 ms in the app.
 //
 // The engines come from `playwright install chromium webkit`. Where one is not installed, its
 // cases are skipped and say so.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type BrowserType, type Page } from "playwright";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -61,15 +72,20 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
     await page.goto(`${base}/?mock`);
     await page.addStyleTag({ content: utilities });
     await page.waitForSelector("[data-settings-search]");
+    // The loaded page settles first: a sidebar badge pops in (120 ms) when the page's data arrives,
+    // and a search typed under it would be charged with its motion.
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
     await page.fill("[data-settings-search]", query);
     await page.waitForSelector("[data-search-results]");
-    // The collapse transitions end; the results no longer move.
-    await page.waitForFunction(() => !document.getAnimations().some((animation) => animation instanceof CSSTransition));
+    // The rows near the viewport draw (nearViewport.ts) within two frames.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))),
+    );
   };
 
   for (const [name, engine] of engines) {
     describe(name, () => {
-      test("the matching rows are visible and the groups without a match take no space", async () => {
+      test("the matching rows are visible and the groups without a match are not drawn", async () => {
         const browser = await engine.launch({ headless: true });
         try {
           const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -77,11 +93,14 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
           const state = await page.evaluate(() => {
             const sections = [...document.querySelectorAll(".result-section[data-open]")];
             const rows = sections.flatMap((section) => [
-              ...section.querySelectorAll(".collapse[data-open] [data-row-key]"),
+              ...section.querySelectorAll(".search-slot[data-open] [data-row-key]"),
             ]);
-            const hidden = sections.flatMap((section) => [
-              ...section.querySelectorAll(".group.collapse:not([data-open])"),
-            ]);
+            // Groups and categories without a match draw nothing (SearchResults, GroupList).
+            const hidden = [
+              ...document.querySelectorAll(
+                "[data-search-results] .group[data-group]:not([data-open]), [data-search-results] .result-section:not([data-open])",
+              ),
+            ];
             return {
               sections: sections.length,
               rows: rows.map((row) => ({
@@ -91,17 +110,26 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
               })),
               hiddenGroupSpace: hidden.map((group) => {
                 const style = getComputedStyle(group);
-                return (
-                  group.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
-                );
+                // A group without a box (display: none) takes no room, whatever its margins say.
+                return style.display === "none"
+                  ? 0
+                  : group.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
               }),
+              moving: document.getAnimations().filter((animation) => animation.playState === "running").length,
             };
           });
           expect(state.sections).toBeGreaterThan(0);
           expect(state.rows.length).toBeGreaterThan(0);
           expect(state.rows.filter((row) => row.visibility !== "visible" || row.height === 0)).toEqual([]);
-          expect(state.hiddenGroupSpace.length).toBeGreaterThan(0);
-          expect(state.hiddenGroupSpace.filter((space) => space > 0)).toEqual([]);
+          expect(state.hiddenGroupSpace).toEqual([]);
+          expect(state.moving).toBe(0);
+          // The key that ends the search: the category page shows, and nothing moves either.
+          await page.fill("[data-settings-search]", "");
+          await page.waitForSelector("[data-category-page][data-shown]");
+          const moving = await page.evaluate(
+            () => document.getAnimations().filter((animation) => animation.playState === "running").length,
+          );
+          expect(moving).toBe(0);
         } finally {
           await browser.close();
         }
@@ -113,23 +141,24 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
           const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
           await search(page, "font");
           const cards = await page.evaluate(() =>
-            [...document.querySelectorAll(".result-section[data-open] .group.collapse[data-open] .rows")].map(
-              (card) => {
-                const shown = [...card.querySelectorAll(":scope > .collapse[data-open] > .collapse-body > .row")];
-                const style = (row: Element) => getComputedStyle(row);
-                return {
-                  group: card.closest("[data-group]")?.getAttribute("data-group"),
-                  shown: shown.length,
-                  // The card is the rounded, outlined box (look.css); its rows are square inside it.
-                  cardRadius: style(card).borderTopLeftRadius,
-                  // A hairline sits on top of each shown row after the first, drawn as a background
-                  // line, so none sits over the first row or under the last.
-                  firstLine: shown.length > 0 && style(shown[0]!).backgroundImage !== "none",
-                  lastDivider: style(shown.at(-1)!).boxShadow,
-                  missingLines: shown.slice(1).filter((row) => style(row).backgroundImage === "none").length,
-                };
-              },
-            ),
+            [...document.querySelectorAll(".result-section[data-open] .group[data-open] .rows")].flatMap((card) => {
+              const shown = [...card.querySelectorAll(":scope > .search-slot[data-open] > .row")];
+              // A card far below the viewport still holds sketches (rows not drawn yet): its edges
+              // are drawn with its rows.
+              if (shown.length === 0 || card.querySelector(":scope > .search-slot[data-sketch]")) return [];
+              const style = (row: Element) => getComputedStyle(row);
+              return {
+                group: card.closest("[data-group]")?.getAttribute("data-group"),
+                shown: shown.length,
+                // The card is the rounded, outlined box (look.css); its rows are square inside it.
+                cardRadius: style(card).borderTopLeftRadius,
+                // A hairline sits on top of each shown row after the first, drawn as a background
+                // line, so none sits over the first row or under the last.
+                firstLine: shown.length > 0 && style(shown[0]!).backgroundImage !== "none",
+                lastDivider: style(shown.at(-1)!).boxShadow,
+                missingLines: shown.slice(1).filter((row) => style(row).backgroundImage === "none").length,
+              };
+            }),
           );
           expect(cards.length).toBeGreaterThan(0);
           expect(cards.some((card) => card.shown > 1)).toBe(true);
@@ -137,6 +166,286 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
           expect(cards.filter((card) => card.lastDivider !== "none")).toEqual([]);
           expect(cards.filter((card) => card.firstLine || card.missingLines > 0)).toEqual([]);
           expect(cards.filter((card) => card.cardRadius === "0px")).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      });
+
+      test("a broad search draws the groups and rows near the viewport, not every match", async () => {
+        const browser = await engine.launch({ headless: true });
+        try {
+          const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+          await installPaintedFrames(page);
+          // The results follow the key in a deferred render; then the groups and rows near the
+          // viewport draw (nearViewport.ts, SearchGroup, SearchSlot) within a few frames: six
+          // painted ones go by before a read.
+          const settled = async (ready: string) => {
+            await page.waitForFunction(ready);
+            await page.evaluate(
+              () =>
+                new Promise((done) => {
+                  let frames = 6;
+                  window.cmuxAfterPaint(() => {
+                    frames -= 1;
+                    if (frames === 0) done(null);
+                    return frames > 0;
+                  });
+                }),
+            );
+          };
+          const MATCHES = 'Number(document.querySelector("[data-search-results]")?.getAttribute("data-matches") ?? 0)';
+          const measure = () =>
+            page.evaluate(() => {
+              const results = document.querySelector<HTMLElement>("[data-search-results]")!;
+              const slots = [...results.querySelectorAll<HTMLElement>(".search-slot")];
+              const drawn = (slot: Element) => slot.querySelector("[data-row-key]") !== null;
+              const boxes = [...results.querySelectorAll<HTMLElement>("[data-group-sketch]")];
+              const last = slots.at(-1);
+              // A sketch takes about its rows' room (their titles, summaries and keys), not an empty
+              // line, and holds no text: some 200 sketches' words cost a one-letter key 40 ms in the app.
+              const rowHeights = slots
+                .filter(drawn)
+                .map((slot) => slot.getBoundingClientRect().height)
+                .sort((a, b) => a - b);
+              const perRow = boxes.map(
+                (box) => box.getBoundingClientRect().height / Number(box.style.getPropertyValue("--sketch-rows")),
+              );
+              return {
+                matches: Number(results.getAttribute("data-matches")),
+                slots: slots.length,
+                drawn: slots.filter(drawn).length,
+                boxes: boxes.length,
+                categoryBoxes: results.querySelectorAll("[data-category-sketch]").length,
+                lastDrawn: last ? drawn(last) && !last.closest(".group")?.nextElementSibling : false,
+                // How far below the viewport's top the lowest drawn row but the last group's starts, in viewports.
+                lowest:
+                  Math.max(
+                    0,
+                    ...slots
+                      .filter((slot) => slot.closest(".group") !== last?.closest(".group") && drawn(slot))
+                      .map((slot) => slot.getBoundingClientRect().top),
+                  ) / innerHeight,
+                boxRowHeights: [Math.min(...perRow), Math.max(...perRow)],
+                rowHeight: rowHeights[Math.floor(rowHeights.length / 2)] ?? 0,
+                sketchText: [...boxes, ...slots.filter((slot) => !drawn(slot))].map((box) => box.textContent).join(""),
+              };
+            });
+          await search(page, "e");
+          await settled(`${MATCHES} > 100`);
+          const broad = await measure();
+          expect(broad.matches).toBeGreaterThan(100);
+          // The far groups are one box each; the near ones hold a slot per matching row.
+          expect(broad.boxes).toBeGreaterThan(5);
+          expect(broad.slots).toBeLessThan(broad.matches / 2);
+          expect(broad.drawn).toBeGreaterThan(0);
+          expect(broad.lastDrawn).toBe(true);
+          // Groups near the viewport (the observer's margin) draw; drawn rows, taller than their
+          // sketches, push the lowest of them a little further.
+          expect(broad.lowest).toBeLessThan(4);
+          expect(broad.sketchText).toBe("");
+          expect(broad.boxRowHeights[0]).toBeGreaterThan(broad.rowHeight / 2);
+          expect(broad.boxRowHeights[1]).toBeLessThan(broad.rowHeight * 2);
+          // The far categories are one box each (SearchCategory), not a box per group.
+          expect(broad.categoryBoxes).toBeGreaterThan(0);
+          const STOPS =
+            "[data-search-results] [data-row-key], [data-search-results] .search-slot[data-sketch], [data-search-results] [data-group-sketch]";
+          // Down from the last drawn row before a box (a group's or a category's) steps onto that
+          // box: it draws and its first row takes the focus (keyboard.ts, SearchGroup or
+          // SearchCategory, whose first group's box hands it on), never a row further down.
+          const down = await page.evaluate((selector) => {
+            const stops = [...document.querySelectorAll<HTMLElement>(selector)];
+            const at = stops.findIndex(
+              (stop, index) =>
+                index > 0 && stop.hasAttribute("data-group-sketch") && stops[index - 1]!.hasAttribute("data-row-key"),
+            );
+            if (at < 1) return null;
+            stops[at - 1]!.focus({ preventScroll: true });
+            (stops[at]!.closest(".group") ?? stops[at]!.closest(".result-section"))!.setAttribute(
+              "data-step-target",
+              "",
+            );
+            stops[at]!.setAttribute("data-step-box", "");
+            return stops[at - 1]!.getAttribute("data-row-key");
+          }, STOPS);
+          expect(down).not.toBeNull();
+          await page.keyboard.press("ArrowDown");
+          await page.waitForFunction(() => document.activeElement?.closest("[data-step-target]") != null);
+          const stepped = await page.evaluate(() => {
+            const target = document.querySelector("[data-step-target]")!;
+            target.removeAttribute("data-step-target");
+            return {
+              row: document.activeElement?.getAttribute("data-row-key") ?? null,
+              first: target.querySelector("[data-row-key]") === document.activeElement,
+              box: document.querySelector("[data-step-box]") !== null,
+            };
+          });
+          expect(stepped.row).not.toBeNull();
+          expect(stepped.first).toBe(true);
+          expect(stepped.box).toBe(false);
+          // Up from the last group's first row onto the box above it (a group's or a category's): it
+          // draws and its last row takes the focus.
+          const up = await page.evaluate((selector) => {
+            const stops = [...document.querySelectorAll<HTMLElement>(selector)];
+            const groups = [...document.querySelectorAll<HTMLElement>("[data-search-results] .group")];
+            const first = groups.at(-1)!.querySelector<HTMLElement>("[data-row-key]")!;
+            const box = stops[stops.indexOf(first) - 1];
+            if (!box?.hasAttribute("data-group-sketch")) return null;
+            (box.closest(".group") ?? box.closest(".result-section"))!.setAttribute("data-step-target", "");
+            first.focus({ preventScroll: true });
+            return box.hasAttribute("data-category-sketch") ? "category" : "group";
+          }, STOPS);
+          expect(up).not.toBeNull();
+          await page.keyboard.press("ArrowUp");
+          await page.waitForFunction(() => document.activeElement?.closest("[data-step-target]") != null);
+          const climbed = await page.evaluate(() => {
+            const target = document.querySelector("[data-step-target]")!;
+            const rows = [...target.querySelectorAll("[data-row-key]")];
+            return { last: rows.at(-1) === document.activeElement, rows: rows.length };
+          });
+          expect(climbed.rows).toBeGreaterThan(0);
+          expect(climbed.last).toBe(true);
+          // A category's box that takes the focus draws its groups and hands the focus on to its first
+          // row, through its first group's box when that group is not drawn yet.
+          const entered = await page.evaluate(() => {
+            const box = document.querySelector<HTMLElement>("[data-search-results] [data-category-sketch]");
+            if (!box) return null;
+            const section = box.closest(".result-section")!;
+            // From nowhere: a box takes the focus from its top unless the focus came from below.
+            (document.activeElement as HTMLElement | null)?.blur();
+            box.focus({ preventScroll: true });
+            return { section: section.getAttribute("data-section") };
+          });
+          expect(entered).not.toBeNull();
+          await page.waitForFunction(
+            (id) =>
+              document.activeElement?.matches("[data-row-key]") === true &&
+              document.activeElement.closest(`[data-search-results] .result-section[data-section="${id}"]`) != null,
+            entered!.section,
+          );
+          const handed = await page.evaluate((id) => {
+            const section = document.querySelector(`[data-search-results] .result-section[data-section="${id}"]`)!;
+            return {
+              first: section.querySelector("[data-row-key]") === document.activeElement,
+              box: section.querySelector("[data-category-sketch]") !== null,
+            };
+          }, entered!.section);
+          expect(handed).toEqual({ first: true, box: false });
+          // A narrower query: only its matching rows have slots, and they all draw.
+          await page.fill("[data-settings-search]", "font family");
+          await settled(`${MATCHES} > 0 && ${MATCHES} < 20`);
+          const narrow = await measure();
+          expect(narrow.slots).toBeLessThanOrEqual(narrow.matches);
+          expect(narrow.boxes).toBe(0);
+          expect(narrow.drawn).toBe(narrow.slots);
+          // A group's box is as tall as its rows' sketches together, also in a look whose rows are
+          // taller than one line's sketch (review, 2026-12-03: the two summed the lines differently,
+          // so a box drawing above the viewport moved what it shows).
+          const parity = await page.evaluate(() => {
+            const rows = document.querySelector("[data-search-results] .rows")!;
+            return ["0px", "120px"].map((tall) => {
+              const probe = document.createElement("div");
+              probe.className = "rows";
+              probe.style.setProperty("--look-row-min-h", tall);
+              probe.innerHTML =
+                [1, 3, 4].map((lines) => `<div class="search-slot" data-sketch="${lines}"></div>`).join("") +
+                '<div class="group-sketch" style="--sketch-rows: 3; --sketch-more-lines: 5"></div>';
+              rows.after(probe);
+              const height = (element: Element) => parseFloat(getComputedStyle(element).height);
+              const slots = [...probe.querySelectorAll(".search-slot")].reduce((sum, slot) => sum + height(slot), 0);
+              const box = height(probe.querySelector(".group-sketch")!);
+              probe.remove();
+              return Math.round(Math.abs(box - slots));
+            });
+          });
+          expect(parity).toEqual([0, 0]);
+          // A category's box is as tall as its groups would be as boxes, in the page's look: a titled
+          // group not drawn yet (its title, its card's border, its box and its spacing below) against
+          // a category box of that one group (review, 2026-12-03: the box took the base look's spacing).
+          await page.fill("[data-settings-search]", "e");
+          await settled(`${MATCHES} > 100`);
+          const categoryParity = await page.evaluate(() => {
+            const box = [...document.querySelectorAll<HTMLElement>("[data-search-results] .group .group-sketch")].find(
+              (sketch) => sketch.closest(".group")!.querySelector(".group-title") !== null,
+            );
+            if (!box) return null;
+            const group = box.closest<HTMLElement>(".group")!;
+            const probe = document.createElement("div");
+            probe.className = "category-sketch";
+            probe.style.setProperty("--sketch-groups", "1");
+            probe.style.setProperty("--sketch-titled", "1");
+            probe.style.setProperty("--sketch-rows", box.style.getPropertyValue("--sketch-rows"));
+            probe.style.setProperty("--sketch-more-lines", box.style.getPropertyValue("--sketch-more-lines") || "0");
+            group.after(probe);
+            const drawn = group.getBoundingClientRect().height + parseFloat(getComputedStyle(group).marginBottom);
+            const sketched = probe.getBoundingClientRect().height;
+            probe.remove();
+            return Math.round(Math.abs(drawn - sketched));
+          });
+          expect(categoryParity).not.toBeNull();
+          expect(categoryParity!).toBeLessThanOrEqual(2);
+        } finally {
+          await browser.close();
+        }
+      });
+
+      test("a search result's switch and menu look the same before and after they draw", async () => {
+        const browser = await engine.launch({ headless: true });
+        try {
+          const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+          await search(page, "cursor");
+          // Each control's boxes and paint, from the row's control slot down (editors/EditorFace.tsx).
+          const look = (key: string) =>
+            page.evaluate((key) => {
+              const row = document.querySelector(`[data-search-results] [data-row-key="${key}"]`)!;
+              const slot = row.querySelector(".row-control")!;
+              const origin = slot.getBoundingClientRect();
+              // What draws: a box wider and taller than a pixel (the switch's form input is a
+              // visually hidden 1 px box, and the menu's native mirror is hidden).
+              const shown = [...slot.querySelectorAll<HTMLElement>("*")].filter((node) => {
+                const box = node.getBoundingClientRect();
+                return box.width > 1 && box.height > 1 && getComputedStyle(node).visibility === "visible";
+              });
+              return {
+                face: row.querySelector("[data-face]") !== null,
+                slot: [origin.width, origin.height],
+                parts: shown.map((node) => {
+                  const box = node.getBoundingClientRect();
+                  const style = getComputedStyle(node);
+                  return {
+                    name: node.className,
+                    box: [box.left - origin.left, box.top - origin.top, box.width, box.height].map((n) =>
+                      Math.round(n),
+                    ),
+                    paint: [
+                      style.backgroundColor,
+                      style.color,
+                      style.borderRadius,
+                      style.boxShadow,
+                      style.translate,
+                    ].join(" "),
+                    text: node.childElementCount === 0 ? node.textContent : "",
+                  };
+                }),
+              };
+            }, key);
+          for (const key of ["browser.showAgentCursor", "editor.cursorStyle"]) {
+            const before = await look(key);
+            expect(before.face).toBe(true);
+            await page.hover(`[data-search-results] [data-row-key="${key}"] .row-title`);
+            await page.waitForFunction(
+              (key) => !document.querySelector(`[data-search-results] [data-row-key="${key}"] [data-face]`),
+              key,
+            );
+            // The hover's own paint (a row's hover fill) is not the face's: move away first.
+            await page.mouse.move(0, 0);
+            await page.evaluate(
+              () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))),
+            );
+            const after = await look(key);
+            expect(after.face).toBe(false);
+            expect(after.slot).toEqual(before.slot);
+            expect(after.parts).toEqual(before.parts);
+          }
         } finally {
           await browser.close();
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A feat-cmux-next dispatch of cmux-tui-artifacts.yml moves the acpmux channel, as a push does.
 
-Leo, 2026-11-25: "accelerate the shit out of efficiency improvements dev builds etc. they cannot be slow. do not
+Leo, 2026-11-25: "really accelerate efficiency improvements dev builds etc. they cannot be slow. do not
 catch-22 yourselves." Pushes coalesce into one build an hour, so only a dispatch gets a merged acpmux fix to the
 Linux hosts sooner; point-feat-channel ran on pushes only. The point script (tests/test_cmux_tui_point_channel.py)
 records GITHUB_SHA, the run's own commit, moves only forward and only to a daemon-tested tree.
@@ -84,7 +84,8 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                               "needs.tree-preflight.result": "skipped",
                               "needs.coalesce.outputs.run": "false"}
                     self.assertTrue(evaluate(self.keeper["if"], values))
-        self.assertFalse(self.keeper.get("needs"), "keeper must start before the publisher completes")
+        # Only RFD 0284's ci-infra-overlay, a fetch that ends long before any publisher.
+        self.assertIn(self.keeper.get("needs"), (None, "ci-infra-overlay"), "keeper must start before the publisher completes")
 
     def test_untrusted_events_and_other_branches_cannot_point(self):
         values = {"github.repository": "manaflow-ai/cmux", "github.event_name": "push",
@@ -102,7 +103,9 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
         repair = steps[checkout + 1]
         self.assertEqual(repair["name"], "Repair a reused self-hosted checkout")
         self.assertEqual(repair["if"], "runner.os == 'Linux'")
-        self.assertIn("cmux_tui_channel_keeper.py", steps[checkout + 2]["run"])
+        keeper = next(i for i, step in enumerate(steps)
+                      if "cmux_tui_channel_keeper.py" in step.get("run", ""))
+        self.assertGreater(keeper, checkout + 1)
         fx = Fixture()
         self.addCleanup(fx.close)
         git(fx.ws, "sparse-checkout", "set", "--cone", "a")
@@ -111,7 +114,7 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                 self.assertFalse((fx.ws / "b/y").exists())
                 env = git_fixture_env.fixture_env({**os.environ, "RUNNER_ENVIRONMENT": environment})
                 result = subprocess.run(["bash", "-e", "-c", repair["run"]],
-                                        cwd=fx.ws, env=env, capture_output=True, text=True)
+                                        cwd=fx.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((fx.ws / "b/y").exists(), environment == "self-hosted")
 

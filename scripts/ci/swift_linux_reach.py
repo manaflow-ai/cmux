@@ -76,6 +76,7 @@ EXTRA_INPUTS = {
     "cmux-next-ios/CmuxMobileKit": (
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
         "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+        "cmux-next-ios/contract/telemetry/connection_window.json",
         "cmux-next-ios/verify/agent-cli-hybrid/",
         "schemas/deeplinks/agent-link.json",
         "schemas/notice-timing/notice-timing.json",
@@ -83,6 +84,18 @@ EXTRA_INPUTS = {
     ),
     # AppThemeVectorTests replays the web module's output (webviews/scripts/theme/export-app-theme-vectors.ts).
     "Packages/Shared/CmuxTheme": ("schemas/theme/app-theme-vectors.json",),
+    # NoSystemSpinnerTests reads every app source under these for a system spinner. Before 12-05 none of them
+    # reached its row, so #74353's ProgressView() in the terminal composer ran the kit row only and the guard
+    # failed on the push after the merge, then on every pull request the listed group ran it for.
+    # tests/test_swift_linux_reach.py reads the guard's roots and checks each is one of these.
+    "Packages/Shared/CmuxSpinner": (
+        "cmux-next-ios/App/",
+        "cmux-next-ios/CmuxMobileKit/",
+        "cmux-next-ios/NotificationContent/",
+        "cmux-next-ios/NotificationService/",
+        "Packages/Shared/",
+        "Packages/iOS/",
+    ),
 }
 
 

@@ -240,36 +240,55 @@ pub fn in_background() -> bool {
     BACKGROUND.with(Cell::get)
 }
 
-/// Lowers `pid` (a process this thread just started) to background priority
-/// when this thread holds a [`background`] guard. Best effort: a process
-/// that has already exited only makes it fail.
-pub fn lower_if_background(pid: u32) {
+/// Makes `command` start at background priority when this thread holds a
+/// [`background`] guard. The child lowers itself between fork and exec, so
+/// git runs lowered from its first instruction and every process it starts
+/// (`pack-objects` under `bundle create`, `index-pack`) inherits it: a
+/// renice of git's pid after the spawn raced git's own forks and left a
+/// `pack-objects` at full priority beside the person at the machine. Nice
+/// 19 everywhere (inherited across fork on every unix) and, on macOS,
+/// `PRIO_DARWIN_BG` too (lowest CPU tier, throttled disk I/O).
+pub fn lower_command_if_background(command: &mut Command) {
     if in_background() {
-        lower(pid);
+        lower_command(command);
     }
 }
 
-#[cfg(target_os = "macos")]
-fn lower(pid: u32) {
-    // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
-    const PRIO_DARWIN_PROCESS: libc::c_int = 4;
-    const PRIO_DARWIN_BG: libc::c_int = 0x1000;
-    // SAFETY: setpriority(2) on a child this process started.
+#[cfg(unix)]
+fn lower_command(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setpriority(2) on the child itself (pid 0) between fork and
+    // exec: a plain syscall, no allocation, no shared state. Failing to
+    // lower is not a reason to stop the run.
     unsafe {
-        libc::setpriority(PRIO_DARWIN_PROCESS, pid as libc::id_t, PRIO_DARWIN_BG);
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn lower(pid: u32) {
-    // SAFETY: setpriority(2) on a child this process started.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS as _, pid as libc::id_t, 19);
+        command.pre_exec(|| {
+            lower_self();
+            Ok(())
+        });
     }
 }
 
 #[cfg(not(unix))]
-fn lower(_pid: u32) {}
+fn lower_command(_command: &mut Command) {}
+
+/// Lowers the calling process. Async-signal-safe: only setpriority(2).
+#[cfg(unix)]
+fn lower_self() {
+    // SAFETY: setpriority(2) on this process; failure only leaves it as is.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
+        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+        // SAFETY: as above, on this process.
+        unsafe {
+            libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -310,6 +329,8 @@ fn run(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(unix)]
+    bound_cpu(&mut command, deadline);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -339,8 +360,8 @@ fn run(
             }
         }
     }
+    lower_command_if_background(&mut command);
     let mut child = command.spawn().map_err(|error| GitFailure::Unavailable(error.to_string()))?;
-    lower_if_background(child.id());
     // Both are piped above; a missing one is a spawn failure, not a panic.
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut child);
@@ -516,6 +537,47 @@ fn explained(stderr: &str) -> String {
         )
     } else {
         stderr.to_string()
+    }
+}
+
+/// Threads' worth of the deadline a git may spend on CPU before the kernel
+/// stops it: `git status` preloads the index on several threads.
+const CPU_THREADS: u64 = 4;
+
+/// The CPU seconds a git run with `deadline` may use: the deadline (rounded
+/// up) on [`CPU_THREADS`] threads, plus one.
+pub fn cpu_seconds(deadline: Duration) -> u64 {
+    deadline.as_secs().saturating_add(1).saturating_mul(CPU_THREADS).saturating_add(1)
+}
+
+/// Caps the CPU time of the program `command` starts ([`cpu_seconds`]):
+/// SIGXCPU at the soft limit, SIGKILL five seconds later. The caller's
+/// deadline stops the child only while the caller lives; this bound is the
+/// kernel's, so a git whose app or daemon exited mid-run (an update swap, a
+/// crash) still stops instead of reparenting to launchd and running on. An
+/// orphaned `rev-list --count HEAD --not --remotes` from the worktree
+/// inventory was seen running 34 min past its 20 s deadline at 2.3 GB RSS.
+#[cfg(unix)]
+pub fn bound_cpu(command: &mut Command, deadline: Duration) {
+    use std::os::unix::process::CommandExt;
+    let soft = cpu_seconds(deadline) as libc::rlim_t;
+    // SAFETY: the closure only lowers a resource limit in the child, between
+    // fork and exec; getrlimit and setrlimit are async-signal-safe and it
+    // touches no shared state.
+    unsafe {
+        command.pre_exec(move || {
+            let mut resource = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::getrlimit(libc::RLIMIT_CPU as _, &mut resource) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            resource.rlim_cur = resource.rlim_cur.min(soft);
+            resource.rlim_max = resource.rlim_max.min(soft.saturating_add(5));
+            if libc::setrlimit(libc::RLIMIT_CPU as _, &resource) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
 

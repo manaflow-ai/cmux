@@ -84,12 +84,13 @@ import { watchPress } from "../../../ui/pressRelease";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
+import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { foldMotion, useFold } from "../conversation/fold";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { type PaneLanguage, usePaneLanguage, useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
-import { type BackgroundCommand, sendLabel } from "../session-info/processes";
+import { type BackgroundCommand, sendLabel, stopId } from "../session-info/processes";
 import { commandRead } from "../session-info/commandRules";
 import { ROW_WIDTH, trimRawCommand } from "../conversation/shortCommand";
 import { currentCommandRules } from "../session-info/commandLabelSettings";
@@ -119,6 +120,8 @@ import { canResume } from "./resumeState";
 import { useResume } from "./useResume";
 import { SubagentHarnessContext, ticking } from "./subagentGroupModel";
 import { Elapsed } from "./Elapsed";
+import { ElapsedUnits } from "./elapsedUnits";
+import { useCrownFit } from "./crownFit";
 import { commandStatus, itemStart, trayItemKey, type TrayItem, SILENT_TURN_ICON } from "./runningTray";
 import type { SilentTurn } from "../conversation/silentTurns";
 import { backgroundTurnLabel } from "../conversation/backgroundTurns";
@@ -183,8 +186,8 @@ const stopKey = (item: TrayItem): string | undefined =>
     ? item.agent.state === "running" && !item.agent.command
       ? `agent:${item.agent.id}`
       : undefined
-    : item.kind === "command" && item.command.processId
-      ? `process:${item.command.processId}`
+    : item.kind === "command" && stopId(item.command)
+      ? `process:${stopId(item.command)}`
       : undefined;
 
 /// A line's menu with nothing to stop.
@@ -537,7 +540,7 @@ export const SubagentTray = memo(function SubagentTray({
   if (since !== runStart) setRunStart(since);
   // A header over several items: no time (`none`, each line has its own), the longest still-running
   // item's (`running`), or the run's (`run`, before). Leo, 2026-11-22, on "… 5 stopped 1h 23m 25s":
-  // "what the fuck are you timing man" (trayHeadClock.experiment.ts).
+  // "what are you timing man" (trayHeadClock.experiment.ts).
   const leadStart = leading[0] === undefined ? undefined : itemStart(leading[0]);
   const itemsSince = headClock === "run" ? since : headClock === "running" ? leadStart : undefined;
   const ordered = useMemo(() => attentionFirst(items, finished, waiting), [items, finished, waiting]);
@@ -579,6 +582,9 @@ export const SubagentTray = memo(function SubagentTray({
   const crownHead = foldHead === "crown";
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
+  // The crown's bar gives things up in one order as it narrows, never drawing one over another (crownFit.ts).
+  const [crownBar, setCrownBar] = useState<HTMLDivElement | null>(null);
+  useCrownFit(crownBar);
   // The crown's header says the same sentence for more than one item, on its opaque backing (Leo,
   // 2026-11-27: "i want this / new semantic text, but just bring back the opaque hat. like before").
   // A lone item keeps its own name.
@@ -630,8 +636,8 @@ export const SubagentTray = memo(function SubagentTray({
   // the line's own time; its words slide to the counts and its muted step narrows on the same clock;
   // the line grows in under it on the shared fold.
   // The `tally` arm counts a lone running item like several: its mark and 1, no step words swapping
-  // in (Leo, 2026-11-23: "just like how the "running a command" is inherently bullshit, and the
-  // swap-in animation for it is even more additional bullshit"). Only one with nothing left to count
+  // in (Leo, 2026-11-23: "just like how the "running a command" is inherently nonsense, and the
+  // swap-in animation for it is even more additional nonsense"). Only one with nothing left to count
   // keeps its own head.
   // The `summary` arm (default) counts as tally does, in words while they fit (HeadSummary.tsx).
   const summaryHead = (foldHead === "summary" || groupsHead) && headParts.length > 0;
@@ -852,7 +858,7 @@ export const SubagentTray = memo(function SubagentTray({
       data-look={look}
       data-row={row}
       // Nothing runs: the ended lines sit over the composer in the settled surface, joined to its top as
-      // one glass (Leo, 2026-10-31: "why is this still so ass").
+      // one glass (Leo, 2026-10-31: "why is this still so bad").
       data-settled={items.length === 0 || undefined}
       // A headed tray keeps its own settled surface: slightly lighter or darker glass plus a hairline rim
       // (Leo, 2026-11-01: "you can't just have it be the exact same glass as the background").
@@ -1283,8 +1289,9 @@ export const SubagentTray = memo(function SubagentTray({
         ),
       };
     }
-    if (item.kind === "command" && commandStatus(item.command) === "running" && item.command.processId && stopProcess) {
-      const processId = item.command.processId;
+    const commandStopId = item.kind === "command" ? stopId(item.command) : undefined;
+    if (item.kind === "command" && commandStatus(item.command) === "running" && commandStopId && stopProcess) {
+      const processId = commandStopId;
       return {
         control: (
           <ProcessStopButton
@@ -1364,32 +1371,58 @@ export const SubagentTray = memo(function SubagentTray({
     return (
       <span className="acpmux-crown__tools">
         <span className="acpmux-crown__vdiv" aria-hidden="true" />
-        {showHide && (
-          <Tooltip label={t("tray.tuck")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__tuck"
-              aria-label={t("tray.tuck")}
-              onClick={onTuck}
-            >
-              <Icon name="action.hide" size={12} />
-            </Button>
-          </Tooltip>
-        )}
-        {showPanel && (
-          <Tooltip label={t("backgroundTasks.open")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__open"
-              aria-label={t("backgroundTasks.open")}
-              onClick={onOpenPanel}
-            >
-              <Icon name="panel.right" size={12} />
-            </Button>
-          </Tooltip>
-        )}
+        {/* Where the bar has no room for both, Hide and Panel fold into one More menu (crownFit.ts `tools`). */}
+        <span className="acpmux-crown__tool-set">
+          {showHide && (
+            <Tooltip label={t("tray.tuck")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__tuck"
+                aria-label={t("tray.tuck")}
+                onClick={onTuck}
+              >
+                <Icon name="action.hide" size={12} />
+              </Button>
+            </Tooltip>
+          )}
+          {showPanel && (
+            <Tooltip label={t("backgroundTasks.open")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__open"
+                aria-label={t("backgroundTasks.open")}
+                onClick={onOpenPanel}
+              >
+                <Icon name="panel.right" size={12} />
+              </Button>
+            </Tooltip>
+          )}
+        </span>
+        <Menu>
+          <MenuButton
+            className="acpmux-crown__tool acpmux-crown__more"
+            data-menu="crown-more"
+            label={t("tray.more")}
+            title={t("tray.more")}
+            aria-haspopup="menu"
+          >
+            <Icon name="action.more" size={12} />
+          </MenuButton>
+          <MenuPopup side="top" align="end" className="acpmux-quick-menu" label={t("tray.more")}>
+            {showHide && onTuck && (
+              <MenuItem className="acpmux-quick-item" onSelect={onTuck}>
+                {t("tray.tuck")}
+              </MenuItem>
+            )}
+            {showPanel && (
+              <MenuItem className="acpmux-quick-item" onSelect={onOpenPanel}>
+                {t("backgroundTasks.open")}
+              </MenuItem>
+            )}
+          </MenuPopup>
+        </Menu>
       </span>
     );
   }
@@ -1410,6 +1443,7 @@ export const SubagentTray = memo(function SubagentTray({
           : t(STATUS_LABEL[status]);
       return menu(
         <div
+          ref={setCrownBar}
           className="acpmux-crown__bar"
           data-single=""
           data-status={status}
@@ -1439,7 +1473,11 @@ export const SubagentTray = memo(function SubagentTray({
               {/* The spinner is aria-hidden: a running or idle one says its state to a screen reader here. */}
               {isActive && <span className="acpmux-agent-line__sr">{stateWord}</span>}
             </span>
-            {time !== undefined && <span className="acpmux-crown__time">{time}</span>}
+            {time !== undefined && (
+              <span className="acpmux-crown__time">
+                <ElapsedUnits value={true}>{time}</ElapsedUnits>
+              </span>
+            )}
           </Button>
           {crownStateGlyph(status, stopControl)}
           {renderCrownTools()}
@@ -1480,7 +1518,12 @@ export const SubagentTray = memo(function SubagentTray({
     ) : null;
 
     return menu(
-      <div className="acpmux-crown__bar" data-status={headStatus} data-done={!crown.anyRunning || undefined}>
+      <div
+        ref={setCrownBar}
+        className="acpmux-crown__bar"
+        data-status={headStatus}
+        data-done={!crown.anyRunning || undefined}
+      >
         <Button
           bare
           type="button"
@@ -1500,7 +1543,11 @@ export const SubagentTray = memo(function SubagentTray({
             </span>
             {!lineText && headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
           </span>
-          {leadTime !== undefined && <span className="acpmux-crown__time">{leadTime}</span>}
+          {leadTime !== undefined && (
+            <span className="acpmux-crown__time">
+              <ElapsedUnits value={true}>{leadTime}</ElapsedUnits>
+            </span>
+          )}
         </Button>
         {crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
@@ -1680,7 +1727,7 @@ export const SubagentTray = memo(function SubagentTray({
       // running one stops.
       const status = commandStatus(item.command);
       const runs = status === "running";
-      const processId = runs ? item.command.processId : undefined;
+      const processId = runs ? stopId(item.command) : undefined;
       const commandElapsed = commandTime(item.command);
       const ownerParent =
         item.owner?.parent === null || item.owner?.parent === undefined ? undefined : agentsById.get(item.owner.parent);
@@ -1987,12 +2034,12 @@ const NO_FACES: readonly HatFace[] = [];
 /// How many names a kind's hover lists; the rest are a count.
 const PART_NAMES = 8;
 
-/// A command's stop, where it has one: only a registry process can be killed.
+/// A command's stop, where it has one: only a registry process acpmux can stop (`stopId`).
 function commandStop(
   command: BackgroundCommand,
   stopProcess: (processId: string) => Promise<unknown>,
 ): (() => Promise<unknown>) | undefined {
-  const { processId } = command;
+  const processId = stopId(command);
   return processId === undefined ? undefined : () => stopProcess(processId);
 }
 
@@ -2044,7 +2091,7 @@ function HeadKinds({
       {parts.map((part, index) => (
         // A kind and its separator are one unit, so a kind that does not fit drops whole onto the hidden
         // second line (subagents.css; Leo, 2026-11-22: "this should not be cutting off so harshly like this.
-        // we basically never want that kinda shit").
+        // we basically never want that kinda stuff").
         <span key={part.key} className="acpmux-running-tray__kind-unit">
           {!tally && index > 0 && <span className="acpmux-running-tray__kind-sep">{separator}</span>}
           <HeadKind t={t} part={part} chatHarness={chatHarness} faced={faces !== undefined} tally={tally} />

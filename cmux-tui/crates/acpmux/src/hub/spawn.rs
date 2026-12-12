@@ -2,6 +2,9 @@
 //! spawns with: its profile, its preset's env, args and system prompt file.
 
 use super::*;
+use crate::claude_cloud_auth::cloud_without_route as no_route;
+
+mod legacy_harness_state;
 
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
@@ -29,129 +32,6 @@ fn require_launch_credential(
 ) -> Result<(), RpcError> {
     if meta.credential_withdrawn || (meta.credential_connection.is_some() && credential.is_none()) {
         return Err(super::credentials::credential_needed());
-    }
-    Ok(())
-}
-
-fn pi_session_for(root: &Path, agent_id: &str) -> std::io::Result<Option<PathBuf>> {
-    let Ok(entries) = std::fs::read_dir(root) else { return Ok(None) };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        if !meta.file_type().is_file() || path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        {
-            continue;
-        }
-        let bytes = std::fs::read(&path)?;
-        let first = bytes.splitn(2, |b| *b == 10).next().unwrap_or_default();
-        let Ok(header) = serde_json::from_slice::<Value>(first) else { continue };
-        if header.get("type").and_then(Value::as_str) == Some("session")
-            && header.get("id").and_then(Value::as_str) == Some(agent_id)
-            && header.get("cwd").and_then(Value::as_str).is_some()
-        {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
-}
-
-fn copy_legacy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(src)?;
-    if meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is symlinked",
-        ));
-    }
-    if meta.file_type().is_dir() {
-        crate::home_fs::create_dirs(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            copy_legacy_tree(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        std::fs::File::open(dst)?.sync_all()?;
-    } else if meta.file_type().is_file() {
-        if std::fs::symlink_metadata(dst).is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "new durable state is occupied",
-            ));
-        }
-        crate::home_fs::copy(src, dst)?;
-        std::fs::File::open(dst)?.sync_all()?;
-    } else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is not a file or directory",
-        ));
-    }
-    Ok(())
-}
-
-fn copy_legacy_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(dst).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "migration destination is occupied",
-        ));
-    }
-    let name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("state");
-    let tmp = dst.with_file_name(format!(".{name}.migrating"));
-    if let Ok(meta) = std::fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_dir() {
-            crate::home_fs::remove_dir_all(&tmp)?;
-        } else {
-            crate::home_fs::remove_file(&tmp)?;
-        }
-    }
-    copy_legacy_tree(src, &tmp)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    crate::home_fs::rename(&tmp, dst)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    Ok(())
-}
-
-fn migrate_legacy_harness_state(
-    new_root: &Path,
-    agent_id: &str,
-    home: &Path,
-) -> std::io::Result<()> {
-    let legacy_root = home.join(".cmux-harness").join("sessions");
-    let legacy_store = home.join(".cmux-harness").join("durable").join(agent_id);
-    if new_root == legacy_root {
-        return Ok(());
-    }
-    if pi_session_for(new_root, agent_id)?.is_none()
-        && let Some(old_pi) = pi_session_for(&legacy_root, agent_id)?
-    {
-        crate::home_fs::create_dirs(new_root)?;
-        let target = new_root.join(old_pi.file_name().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "legacy Pi filename missing")
-        })?);
-        copy_legacy_atomic(&old_pi, &target)?;
-    }
-    let new_store = new_root.join(agent_id);
-    if std::fs::symlink_metadata(&new_store).is_err()
-        && std::fs::symlink_metadata(&legacy_store).is_ok()
-    {
-        copy_legacy_atomic(&legacy_store, &new_store)?;
-    }
-    let legacy_events = home.join(".cmux-harness").join("events");
-    let new_events = new_root.parent().unwrap_or(new_root).join("events");
-    for suffix in ["continuity.jsonl", "events.jsonl"] {
-        let source = legacy_events.join(format!("{agent_id}.{suffix}"));
-        if std::fs::symlink_metadata(&source).is_ok() {
-            crate::home_fs::create_dirs(&new_events)?;
-            let target = new_events.join(format!("{agent_id}.{suffix}"));
-            if std::fs::symlink_metadata(&target).is_err() {
-                copy_legacy_atomic(&source, &target)?;
-            }
-        }
     }
     Ok(())
 }
@@ -219,6 +99,8 @@ impl Hub {
         }
         if let Some(id) = session_id {
             params.set("sessionId", json!(id));
+        } else if let Some(rules) = crate::context_inventory::new_session_rules(meta, profile) {
+            crate::context_inventory::send_session_rules(&mut params, rules);
         }
         params
     }
@@ -265,9 +147,7 @@ impl Hub {
                 .cmux_context
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), m.auto_session.as_ref().is_some_and(|a| a.auto))
-            })
+            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
         }) else {
             return;
         };
@@ -403,7 +283,13 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(&cfg, &meta.harness, &mut p, defaults_env)?;
+            super::resolve::admit_remote_profile(
+                &cfg,
+                &meta.harness,
+                &mut p,
+                defaults_env,
+                Some(meta.cwd.as_path()),
+            )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();
@@ -417,7 +303,13 @@ impl Hub {
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
         // values were checked as given (session_env.rs).
-        let requested_claude_team = launch_requires_claude_team(meta);
+        // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
+        // machine's own choice, pointed at the stub, decides the route over the start's.
+        let ci_model_stub = crate::key_check::ci_model_stub_base(&home);
+        if let Some(base) = ci_model_stub.as_deref() {
+            tracing::warn!(session = %meta.id, %base, code = "credentials.ci_model_stub", "a CI model stub on this machine's loopback: the start's team route and delivered credential are set aside");
+        }
+        let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
         for (k, v) in &meta.session_env {
             if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
                 continue;
@@ -426,10 +318,7 @@ impl Hub {
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
-        crate::sr2_priority::mark(
-            &mut p.env,
-            meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
-        );
+        crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
         // A remote-origin chat with no answer of its own (a phone or Web client started it; one
         // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
         // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
@@ -468,9 +357,10 @@ impl Hub {
             {
                 let root = dir.to_string_lossy().into_owned();
                 if let Some(agent_id) = meta.agent_session_id.as_deref() {
-                    migrate_legacy_harness_state(&dir, agent_id, &home).map_err(|e| {
-                        RpcError::internal(format!("cmux-harness state migration: {e}"))
-                    })?;
+                    legacy_harness_state::migrate_legacy_harness_state(&dir, agent_id, &home)
+                        .map_err(|e| {
+                            RpcError::internal(format!("cmux-harness state migration: {e}"))
+                        })?;
                 }
                 // Keep Pi's ACP JSONL and cmux-harness's durable journal in the
                 // same transferable root. The harness session id is learned from
@@ -541,8 +431,8 @@ impl Hub {
         }
         // The owner's Cloud credential: straight to the provider, no coderouter route
         // (`agent_credentials.rs`). Its names only are logged, never a value.
-        let direct = if let Some(c) =
-            credential.filter(|_| !requested_claude_team && !requires_claude_login)
+        let direct = if let Some(c) = credential
+            .filter(|_| !requested_claude_team && !requires_claude_login && ci_model_stub.is_none())
         {
             c.check_launch_destination()?;
             let family = crate::config::derive_family(&meta.harness, &p);
@@ -578,9 +468,11 @@ impl Hub {
             self.apply_route(meta, forking, profile, &mut p.env).await?
         };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
-        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
+        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead,
+        // and so does a gateway launcher (`sr2 codex app-server`): it signs in and routes itself.
         if !direct
             && crate::codex_app_server::is_profile_launch(&p.argv)
+            && !crate::codex_app_server::is_profile_launcher(&p.argv)
             && !p.env.contains_key(crate::routes::NAME_KEY)
         {
             let env = p.env.clone();
@@ -640,10 +532,8 @@ impl Hub {
                     if crate::codex_signed_out::says_not_logged_in(program, &probe_env).await {
                         let host = crate::hand::pair::hostname();
                         tracing::warn!(session = %meta.id, %host, code = "codex.no_sign_in", "codex has no sign-in, key or provider on this machine");
-                        return Err(RpcError::invalid_params(crate::codex_signed_out::refusal(
-                            &host,
-                            &meta.harness,
-                        )));
+                        let on = (root.as_path(), home.as_path());
+                        return Err(crate::codex_signed_out::refused(&host, meta, on));
                     }
                 }
                 match crate::codex_cloud_auth::own_reason(
@@ -870,6 +760,11 @@ impl Hub {
             if requires_claude_team && pair.is_none() {
                 return Err(claude_route_unavailable(team_gate));
             }
+            // A Cloud Claude with no pair and no sign-in of its own has no model route (2026-11-29).
+            let no_pair = claude_on_cloud && pair.is_none();
+            if no_pair && no_route(&inputs, &env, &flag, cwd, &meta.id) {
+                return Err(claude_route_unavailable("claude.cloud.no_route"));
+            }
             if pair.is_none()
                 && let (Some(join), Ok(flag)) = (&claude_join, &flag)
             {
@@ -991,7 +886,10 @@ impl Hub {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
             // inside `harness_command`, so freeze that final program too.
-            if crate::codex_app_server::is_profile_launch(&p.argv) {
+            // A gateway launcher (`sr2 codex app-server`) runs as itself: `CODEX_PATH` is unused.
+            if crate::codex_app_server::is_profile_launch(&p.argv)
+                && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            {
                 if let Some(program) = p.env.get_mut("CODEX_PATH").filter(|p| !p.is_empty()) {
                     *program = super::resolve::remote_executable(program)?;
                     super::resolve::refuse_remote_cwd_executable(program, &meta.cwd)?;
@@ -1086,6 +984,32 @@ impl Hub {
                 &mut p.argv,
                 Path::new(&meta.cwd),
             );
+        }
+        // Hook entries of Claude Code's user settings a registered hook provider owns
+        // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
+        // file that drifted back to them runs nothing beside the provider. Last of the
+        // `--settings` writers, so it merges under their one value. A remote chain refuses a
+        // profile `--settings`; a launcher of its own may pass a `--settings` over this one.
+        // A wrapper launcher gets the same settings as a file named in its env instead.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
+            let home = crate::config::home();
+            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
+            if !owns.is_empty()
+                && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
+            {
+                let cwd = Path::new(&meta.cwd);
+                let left_out = if crate::claude_cloud_auth::launches_claude_itself(&p.argv) {
+                    crate::hook_owned_settings::apply(&mut p.argv, cwd, &dir, &owns)
+                } else {
+                    crate::hook_owned_settings::export_for_wrapper(
+                        &mut p.env, &home, cwd, &dir, &owns,
+                    )
+                };
+                if left_out > 0 {
+                    crate::gauges::hook_owned().left_out(left_out);
+                    tracing::info!(session = %meta.id, left_out, "hook providers: owned entries left out of the user settings");
+                }
+            }
         }
         // The MCP servers this chat turned off (`tools.rs`): Claude Code never calls their tools.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio {

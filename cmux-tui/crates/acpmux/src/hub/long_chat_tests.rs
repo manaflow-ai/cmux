@@ -54,7 +54,7 @@ fn long_log(turns: u64) -> Vec<EventRecord> {
 }
 
 fn hub_over(sessions: &std::path::Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -183,7 +183,7 @@ fn per_turn_reads(turns: u64, print: bool) -> Vec<String> {
 /// or a hold; `restore_auto_resume`, a turn start or result) read the log's copies, not the log:
 /// on a chat with no boundary near its end (a watched chat, a long streamed turn) each read the
 /// whole log back from its end at every daemon start, one thread's CPU for seconds on a god chat
-/// (ask-5136ca7948: "that shit i was saying about startup time and whatnot").
+/// (ask-5136ca7948: "that stuff i was saying about startup time and whatnot").
 #[test]
 fn a_starts_reads_back_to_the_newest_turn_never_read_a_long_chats_whole_log() {
     if !cfg!(target_os = "linux") {

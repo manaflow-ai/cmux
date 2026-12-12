@@ -163,7 +163,7 @@ enum RoomHandlers {
         bind("space.previous") { _ in try step(-1, context) }
         bind("space.selectByNumber") { invocation in
             guard let number = invocation["index"]?.intValue, let state = context.activeWindow?.state else { return }
-            let order = context.services.machines.local.store.profileIDs
+            let order = context.services.windows.listedSpaces(for: state.id) // the window's own instance's (`SpaceInstances`)
             // 9 and past the end are the last space (`targets::ordinal`).
             guard let index = WindowRules().ordinal(number, count: order.count, pastEnd: .clamp), order.indices.contains(index) else { return }
             context.services.windows.switchProfile(order[index], in: state)
@@ -174,7 +174,6 @@ enum RoomHandlers {
             context.services.windows.switchProfile(room.id, in: window.state)
         }
         RoomMoveHandlers.bind(bind, context: context)
-        registry.installSpacesGate(reason: RoomStrings.spacesOff) { context.services.windows.spacesOn } // #48355: off by default
     }
 
     /// A new space with the next free color and its own first workspace.
@@ -185,16 +184,22 @@ enum RoomHandlers {
     /// `incognito` (New Incognito Space, spaces-overhaul-DESIGN.md rule 2): named Incognito with the eyeglasses
     /// icon, shown in a new incognito window (`WindowManager.newIncognitoWindow(space:)`), which deletes it when
     /// it closes; it starts on the default browser profile, as an incognito window's pages never use another.
+    /// `newInstance` (New Window): the space starts an instance of its own, shown in a new window (`SpaceInstances`).
+    /// Any other new space joins the instance of the active window, so that window lists it.
     static func create(invocation: ActionInvocation, _ context: AppActionContext, action: ActionID = "space.new",
-                       inNewWindow: Bool = false, incognito: Bool = false,
-                       enter: (@MainActor @Sendable (ProfileID, WindowState) -> Void)? = nil) throws {
-        let store = context.services.machines.local.store
-        let name = invocation["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-            ?? (incognito ? RoomStrings.incognitoName : RoomStrings.defaultName(store.profileIDs.count + 1))
-        let color = invocation["color"]?.stringValue.flatMap(GroupColor.init(rawValue:))
-            ?? GroupColor.automatic(after: store.profiles.compactMap(\.color))
-        let icon = invocation["icon"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? (incognito ? "eyeglasses" : nil)
+                       inNewWindow: Bool = false, incognito: Bool = false, newInstance: Bool = false,
+                       enter: (@MainActor @Sendable (ProfileID, WindowState) -> Void)? = nil,
+                       onCancel: (@MainActor @Sendable () -> Void)? = nil) throws {
+        let store = context.services.machines.local.store, windows = context.services.windows
         let active = context.activeWindow?.state
+        let instance = newInstance ? UUID().uuidString.lowercased() : incognito ? nil : active.flatMap { windows.instance(ofWindow: $0.id) }
+        // Named and colored after the spaces of its own instance: a new instance's first space is Space 1.
+        let siblings = Set(windows.spaceInstances.listed(store.profileIDs, for: instance).map(\.rawValue))
+        let name = invocation["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (incognito ? RoomStrings.incognitoName : RoomStrings.defaultName(siblings.count + 1))
+        let color = invocation["color"]?.stringValue.flatMap(GroupColor.init(rawValue:))
+            ?? GroupColor.automatic(after: store.profiles.filter { siblings.contains($0.id.rawValue) }.compactMap(\.color))
+        let icon = invocation["icon"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? (incognito ? "eyeglasses" : nil)
         // A new room shares the current room's browser profile, so logins
         // keep working (data-model.md 5).
         let browser = incognito ? nil : active.flatMap { store.profile($0.profileID)?.browserProfileID }
@@ -202,7 +207,20 @@ enum RoomHandlers {
         let services = context.services
         // Marked before the daemon mirrors it, so no normal window's space bar lists it for a frame.
         if incognito { services.windows.incognitoSpaceMarks.mark(id) }
+        if let instance { services.windows.spaceInstances.assign(id, to: instance) }
+        if newInstance, let connection = services.machines.local.connection {
+            let made = Task { // before the window enters it (cx-d8x5); the action answers once it is made, or with its error
+                _ = try await connection.createProfile(name: name, id: id, color: color.rawValue, icon: icon, browserProfileID: browser)
+                await services.machines.local.store.mirrored(profile: id)
+            }
+            services.registry.track(Task { do { try await made.value; return nil } catch { return ActionWorkFailure(action.rawValue, error) } })
+            // A person's keys typed from the press on go to its page (cx-kql5h); a run without focus permission takes none.
+            let keys = ActionRunScope.viewChangeAllowed() ? services.windows.active?.window : nil
+            services.windows.newWindow(space: id, holdingKeysFrom: keys) { try await made.value }
+            return
+        }
         services.registry.track(Task {
+            var didEnter = false; defer { if !didEnter { onCancel?() } }
             guard let connection = services.machines.local.connection else { return ActionWorkFailure(action.rawValue, DaemonError.notConnected) }
             do {
                 _ = try await connection.createProfile(name: name, id: id, color: color.rawValue, icon: icon, browserProfileID: browser)
@@ -214,6 +232,7 @@ enum RoomHandlers {
                 if incognito {
                     services.windows.newIncognitoWindow(space: id)
                 } else if let enter, let active, let state = services.windows.states[active.id] {
+                    didEnter = true
                     enter(id, state)
                 } else {
                     try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,
@@ -250,16 +269,18 @@ enum RoomHandlers {
         _ = try await windows.createWorkspace(spawn, into: newWindow)
     }
 
-    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP): a new window on a new space with
-    /// its own first workspace (spaces-overhaul-DESIGN.md rule 3), through New Space's one path. Without
-    /// spaces on the local daemon (no `profiles-v1`, personal state not loaded) a plain new window.
+    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP): a separate window, as a fresh cmux (Lucas
+    /// 2026-12-06). It starts an instance (`SpaceInstances`) whose first space and workspace are its own: no other
+    /// window lists them, and it lists none of theirs (spaces-overhaul-DESIGN.md rule 3). A window on a space another
+    /// window shows stays New Window in Space… (`space.newWindow`). Without spaces on the local daemon (no
+    /// `profiles-v1`, personal state not loaded) a plain new window.
     static func newWindow(_ invocation: ActionInvocation, _ context: AppActionContext) {
-        let services = context.services, local = services.machines.local
+        let services = context.services, local = services.machines.local, windows = services.windows
         guard local.supports(DaemonCapability.profiles.rawValue), local.store.personal.isLoaded else {
-            services.windows.newWindow(holdingKeysFrom: services.windows.active?.window)
+            windows.newWindow(holdingKeysFrom: windows.active?.window)
             return
         }
-        try? create(invocation: invocation, context, action: "newWindow", inNewWindow: true) // create only throws for a bad argument; New Window passes none it reads
+        try? create(invocation: invocation, context, action: "newWindow", inNewWindow: true, newInstance: true) // create only throws for a bad argument; New Window passes none it reads
     }
 
     /// Move Left/Right, to Start/End and to Position: `target` maps (position, count) to the new position.

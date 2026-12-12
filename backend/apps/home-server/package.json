@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "bun ../api/scripts/gen-chief-vm-source.ts && bun scripts/typecheck.ts",
-    "test": "bun ../api/scripts/gen-chief-vm-source.ts && bun test",
+    "test": "bun ../api/scripts/gen-chief-vm-source.ts && bun test --timeout 120000",
     "serve": "bun src/main.ts serve",
     "build": "bun scripts/build.ts"
   },

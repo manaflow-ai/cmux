@@ -6,6 +6,13 @@ inputs:
     description: Pre-resolved trusted Python 3 command.
     required: false
     default: ""
+  targets:
+    description: >-
+      Space-separated extra Rust targets the job needs (aarch64-apple-ios ...). They are installed with the
+      toolchain. If the pinned toolchain lacks a target and its installation directory is read-only or
+      on a different volume from Rustup's temporary files, the job installs into a private RUSTUP_HOME.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -17,9 +24,33 @@ runs:
     - name: Restore the pinned Rust toolchain from the CI cache bucket
       shell: bash
       continue-on-error: true
+      env:
+        REQUESTED_RUST_TARGETS: ${{ inputs.targets }}
+        UNIX_RUST_BUNDLE_TARGETS: "wasm32-unknown-unknown aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
       run: |
         script="$GITHUB_ACTION_PATH/../../../scripts/ci/toolchain-r2.sh"
-        [[ ! -f "$script" ]] || bash "$script" restore rust "$GITHUB_ACTION_PATH/../../../cmux-tui/rust-toolchain.toml" || true
+        pin="$GITHUB_ACTION_PATH/../../../cmux-tui/rust-toolchain.toml"
+        [[ -f "$script" ]] || exit 0
+        # One bundle per Linux host architecture serves all Unix package legs.
+        # Do not fetch the larger bundle for native-only or unrelated targets.
+        if [[ "$(uname -s)" == Linux && -n "$REQUESTED_RUST_TARGETS" ]]; then
+          read -r -a requested <<<"$REQUESTED_RUST_TARGETS"
+          covered=true
+          for target in "${requested[@]}"; do
+            case " $UNIX_RUST_BUNDLE_TARGETS " in
+              *" $target "*) ;;
+              *) covered=false ;;
+            esac
+          done
+          if [[ "$covered" == true && "${#requested[@]}" -gt 0 ]]; then
+            # Old overlay copies do not support the target-aware key mode.
+            # A cold or unavailable bundle still falls back to the native cache.
+            if key="$(TOOLCHAIN_R2_RUST_TARGETS="$UNIX_RUST_BUNDLE_TARGETS" bash "$script" key rust "$pin" 2>/dev/null)" && [[ "$key" == *-targets-*-v2 ]]; then
+              TOOLCHAIN_R2_RUST_TARGETS="$UNIX_RUST_BUNDLE_TARGETS" bash "$script" restore rust "$pin" || true
+            fi
+          fi
+        fi
+        TOOLCHAIN_R2_RUST_TARGETS="" bash "$script" restore rust "$pin" || true
     # Hosted images ship rustup; a self-hosted image may not,
     # or may keep it in ~/.cargo/bin off the runner's PATH. Provision the same
     # way scripts/install-rust-ci.sh does, leaving the toolchain to the pinned
@@ -27,12 +58,17 @@ runs:
     # rustup-init print "error: cannot install while Rust is installed" before
     # it goes on under -y; that line read as a failure in triage, so the PATH
     # check is skipped (rustup's own switch for adopting a distro Rust).
+    #
+    # ~/.cargo/bin goes in front of the zig an earlier step installed (setup-zig
+    # for ghostty-next), so keep-job-zig-first.sh puts that zig back in front.
     - name: Ensure rustup is available
       shell: bash
       env:
         RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
+        KEEP_JOB_ZIG_FIRST: ${{ github.action_path }}/../../../scripts/ci/keep-job-zig-first.sh
       run: |
         set -euo pipefail
+        job_zig="$(command -v zig || true)"
         # GITHUB_PATH goes in front of everything, so writing ~/.cargo/bin there when PATH
         # already has it moves it ahead of tools set up earlier in the job: cmux10s keeps a
         # zig 0.16 in ~/.cargo/bin, which then hid setup-zig's 0.17 (run 44982697930).
@@ -42,11 +78,24 @@ runs:
         esac
         export PATH="$HOME/.cargo/bin:$PATH"
         if ! command -v rustup >/dev/null 2>&1; then
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+          rustup_init_sh="$(mktemp "${RUNNER_TEMP:-/tmp}/rustup-init.XXXXXX.sh")"
+          trap 'rm -f "$rustup_init_sh"' EXIT
+          curl --proto '=https' --tlsv1.2 -sSf --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 \
+            -o "$rustup_init_sh" https://sh.rustup.rs
+          if ! sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path; then
+            if [[ -n "${RUSTUP_UPDATE_ROOT:-}${RUSTUP_DIST_SERVER:-}" ]]; then
+              echo "::warning::rustup-init failed against local rustup mirror; retrying directly from upstream" >&2
+              env -u RUSTUP_UPDATE_ROOT -u RUSTUP_DIST_SERVER \
+                sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path
+            else
+              sleep 5
+              sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path
+            fi
+          fi
         fi
         if [[ "$cargo_bin_on_path" != true ]]; then
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          bash "$KEEP_JOB_ZIG_FIRST" "$job_zig" >/dev/null
         fi
         "$HOME/.cargo/bin/rustup" --version || rustup --version
     - name: Install pinned Rust toolchain
@@ -54,6 +103,7 @@ runs:
       env:
         TOOLCHAIN_FILE: ${{ github.action_path }}/../../../cmux-tui/rust-toolchain.toml
         REQUESTED_PYTHON_COMMAND: ${{ inputs.python-command }}
+        CMUX_RUST_TARGETS: ${{ inputs.targets }}
       run: |
         if [[ -n "$REQUESTED_PYTHON_COMMAND" ]]; then
           python_cmd="$REQUESTED_PYTHON_COMMAND"
@@ -71,6 +121,7 @@ runs:
         import re
         import shutil
         import subprocess
+        import time
 
         contents = pathlib.Path(os.environ["TOOLCHAIN_FILE"]).read_text(encoding="utf-8")
 
@@ -96,22 +147,53 @@ runs:
         rustup_home = pathlib.Path(
             os.environ.get("RUSTUP_HOME") or pathlib.Path.home() / ".rustup"
         )
-        lock_file = None
-        try:
-            import fcntl
+        # A runner host can carry a rustup home the runner user cannot write (a root-owned /opt/rustup:
+        # "could not create temp file ... Permission denied", every job on that host red). Use a private
+        # home under the runner's temp dir for this job instead, and tell the later steps.
+        def use_private_home(why):
+            private_home = pathlib.Path(os.environ.get("RUNNER_TEMP") or "/tmp") / "rustup-home"
+            print(f"::warning::{why}; using {private_home}")
+            private_home.mkdir(parents=True, exist_ok=True)
+            os.environ["RUSTUP_HOME"] = str(private_home)
+            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                print(f"RUSTUP_HOME={private_home}", file=env_file)
+            return private_home
 
-            rustup_home.mkdir(parents=True, exist_ok=True)
-            lock_fd = os.open(rustup_home / "cmux-toolchain.lock", os.O_RDWR | os.O_CREAT, 0o666)
-            lock_file = os.fdopen(lock_fd, "w")
-            fcntl.flock(lock_file, fcntl.LOCK_EX)
-        except (ImportError, OSError) as error:
-            print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
+        targets = os.environ.get("CMUX_RUST_TARGETS", "").split()
+
+        def missing_targets():
+            if not targets:
+                return []
+            listed = subprocess.run(
+                ["rustup", "target", "list", "--installed", "--toolchain", channel],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            have = set(listed.stdout.split()) if listed.returncode == 0 else set()
+            return [target for target in targets if target not in have]
+
+        # A download that fails on a short network outage is retried with backoff
+        # before the install counts as failed. Run 46580221953 (2026-12-01) read
+        # static.rust-lang.org's channel manifest twice inside 30 s, once timed out
+        # and once with "Temporary failure in name resolution", and failed the job;
+        # the next two runs of the same workflow passed with no change.
+        install_waits = (10, 30, 60)
 
         def install():
             command = ["rustup", "toolchain", "install", channel, "--profile", profile]
             for component in components:
                 command.extend(["--component", component])
-            return subprocess.run(command, check=False).returncode == 0
+            for target in targets:
+                command.extend(["--target", target])
+            for wait in install_waits + (None,):
+                if subprocess.run(command, check=False).returncode == 0:
+                    return True
+                if wait is None:
+                    return False
+                print(f"::warning::rustup toolchain install {channel} failed; retrying in {wait} s")
+                time.sleep(wait)
+            return False
 
         def tool_path(tool):
             result = subprocess.run(
@@ -141,9 +223,92 @@ runs:
                     return f"{channel} {tool} --version failed: {version.stderr.strip()}"
             return None
 
-        installed = install()
-        problem = None if installed else f"rustup toolchain install {channel} failed"
-        problem = problem or broken()
+        def missing_components():
+            """The pinned components the toolchain lacks (all of them when rustup cannot list them)."""
+            listed = subprocess.run(
+                ["rustup", "component", "list", "--toolchain", channel, "--installed"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if listed.returncode != 0:
+                return list(components)
+            have = listed.stdout.split()
+            return [c for c in components if not any(h == c or h.startswith(f"{c}-") for h in have)]
+
+        def export_selected_tools():
+            cargo = tool_path("cargo")
+            with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
+                print(pathlib.Path(cargo).parent, file=path_file)
+            rustdoc = tool_path("rustdoc")
+            subprocess.run([rustdoc, "--version"], check=True)
+            with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
+                print(pathlib.Path(rustdoc).parent, file=path_file)
+            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                print(f"CMUX_TUI_RUSTDOC={rustdoc}", file=env_file)
+
+        # A complete baked-in toolchain needs no staging directory, lock, or default change.
+        # Disable rustup auto-install only for these read-only probes.
+        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
+            previous_auto_install = os.environ.get("RUSTUP_AUTO_INSTALL")
+            os.environ["RUSTUP_AUTO_INSTALL"] = "0"
+            try:
+                selected = subprocess.run(["rustup", "default"], capture_output=True, text=True, check=False)
+                fields = selected.stdout.split()
+                default_is_pinned = (selected.returncode == 0 and fields
+                                     and (fields[0] == channel or fields[0].startswith(channel + "-")))
+                if default_is_pinned and broken() is None and not missing_components() and not missing_targets():
+                    export_selected_tools()
+                    print(f"pinned Rust {channel}: complete read-only toolchain; no installation or writes")
+                    raise SystemExit(0)
+            finally:
+                if previous_auto_install is None:
+                    os.environ.pop("RUSTUP_AUTO_INSTALL", None)
+                else:
+                    os.environ["RUSTUP_AUTO_INSTALL"] = previous_auto_install
+            rustup_home = use_private_home(f"{rustup_home} is not writable and cannot serve the complete pinned toolchain")
+
+        # Rustup renames the staged component into rustlib. A writable shared toolchain can still
+        # be on a different volume from its staging directory (Intel parity job 148984649134).
+        missing = missing_targets()
+        if missing and rustup_home.is_dir():
+            staging = rustup_home / "tmp"
+            staging_device = (staging if staging.is_dir() else rustup_home).stat().st_dev
+            for toolchain in (rustup_home / "toolchains").glob(f"{channel}-*"):
+                rustlib = toolchain / "lib" / "rustlib"
+                destination = rustlib if rustlib.is_dir() else toolchain
+                if not os.access(destination, os.W_OK | os.X_OK):
+                    reason = "is read-only"
+                elif destination.stat().st_dev != staging_device:
+                    reason = f"is on a different volume from {staging}"
+                else:
+                    continue
+                rustup_home = use_private_home(f"{destination} {reason} and lacks {' '.join(missing)}")
+                break
+        lock_file = None
+        try:
+            import fcntl
+
+            rustup_home.mkdir(parents=True, exist_ok=True)
+            lock_fd = os.open(rustup_home / "cmux-toolchain.lock", os.O_RDWR | os.O_CREAT, 0o666)
+            lock_file = os.fdopen(lock_fd, "w")
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+        except (ImportError, OSError) as error:
+            print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
+
+        # A toolchain that already runs with every pinned component is used as found: no install, no write to
+        # the rustup home. A runner image that bakes the toolchain into a root-owned RUSTUP_HOME (/opt/rustup,
+        # the owned container slots) refused every write, so "rustup toolchain install" failed four times, the
+        # repair could not remove it either, and the job failed with the toolchain it needed already in place
+        # (cmux-tui headless debug daemon, run 47510666100, 2026-12-05).
+        problem = broken()
+        if problem is None and not missing_components() and not missing_targets():
+            print(f"pinned Rust {channel}: already installed and runs; nothing to install")
+        else:
+            installed = install()
+            problem = broken()
+            if not installed and problem is None:
+                raise SystemExit(f"rustup toolchain install {channel} failed")
         if problem is not None:
             print(f"::warning::pinned Rust {channel} is broken ({problem}); reinstalling it")
             if subprocess.run(["rustup", "toolchain", "uninstall", channel], check=False).returncode != 0:
@@ -153,27 +318,24 @@ runs:
                     shutil.rmtree(leftover, ignore_errors=True)
                 for leftover in (rustup_home / "update-hashes").glob(f"{channel}-*"):
                     leftover.unlink(missing_ok=True)
-            install()
+            if not install():
+                raise SystemExit(f"rustup toolchain install {channel} failed after a reinstall")
             problem = broken()
             if problem is not None:
                 raise SystemExit(
                     f"pinned Rust {channel} is still broken after a reinstall ({problem}); "
                     "see cmuxterm-hq REPAIR.md for the rustup toolchain repair"
                 )
-        subprocess.run(["rustup", "default", channel], check=True)
+        missing = missing_targets()
+        if missing:
+            raise SystemExit(f"pinned Rust {channel} is missing requested targets: {' '.join(missing)}")
+        current_default = subprocess.run(["rustup", "default"], check=False, capture_output=True, text=True)
+        if current_default.returncode != 0 or not current_default.stdout.strip().startswith(channel):
+            subprocess.run(["rustup", "default", channel], check=True)
         if lock_file is not None:
             lock_file.close()
 
-        cargo = tool_path("cargo")
-        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-            print(pathlib.Path(cargo).parent, file=path_file)
-
-        rustdoc = tool_path("rustdoc")
-        subprocess.run([rustdoc, "--version"], check=True)
-        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-            print(pathlib.Path(rustdoc).parent, file=path_file)
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-            print(f"CMUX_TUI_RUSTDOC={rustdoc}", file=env_file)
+        export_selected_tools()
         PY
         cargo --version
         rustc --version
@@ -222,3 +384,13 @@ runs:
     - name: Give this runner instance its own CARGO_HOME
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
+    # The ten highest-minute CI rows that compile or test cmux-tui all reach Cargo
+    # through this action. Populate this runner's CARGO_HOME from lock checksums
+    # first, so a warm source-CAS object avoids a crates.io transfer. The helper
+    # keeps its verified upstream fallback and prints one key-addressed line per
+    # source-cache read, plus the aggregate counters used by nightly readback.
+    - name: Read Cargo sources from the hash cache
+      if: ${{ runner.os != 'Windows' }}
+      continue-on-error: true
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/source-cache-cargo.sh"

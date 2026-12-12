@@ -29,7 +29,15 @@ import Testing
         Caller(call: #"\bwelcomeRule\("#, declaration: #"func welcomeRule<"#),
         Caller(call: #"\bdockRule\("#, declaration: #"func dockRule<"#),
         Caller(call: #"\bHomeChiefRenameFailure\.ruled\("#, declaration: #"static func ruled\("#),
-        Caller(call: #"\bChiefHomeRules\(\)\.call(?:JSON)?\("#, declaration: #"struct ChiefHomeRules\b"#),
+        // The instance calls add `chief_home.`; the static `rule` (#69461) takes a full name.
+        Caller(call: #"\bChiefHomeRules\(\)\.call(?:JSON)?\("#, declaration: #"package func call<In: Encodable, Out: Decodable>\(_ name: String, _ input: In\) throws"#),
+        Caller(call: #"\bChiefHomeRules\.rule\("#, declaration: #"package static func rule<In: Encodable, Out: Decodable>\(_ op"#),
+        Caller(call: #"\bSidebarRules\.call\("#, declaration: #"enum SidebarRules\b"#),
+        Caller(call: #"\bSelf\.timing\("#, declaration: #"static func timing\(_ op: String"#),
+        Caller(call: #"\bcomposeRule\("#, declaration: #"static func composeRule\(_ name"#),
+        Caller(call: #"\bnamedRule\("#, declaration: #"static func namedRule\(_ op"#),
+        Caller(call: #"\bsourceRule\("#, declaration: #"static func sourceRule<"#),
+        Caller(call: #"\bHomeInboxRules\(\)\.call\("#, declaration: #"struct HomeInboxRules\b"#),
         Caller(call: #"\bHomeComposeRules\(\)\.call\("#, declaration: #"struct HomeComposeRules\b"#),
         Caller(call: #"\bmappingRule\("#, declaration: #"func mappingRule<"#),
     ]
@@ -38,22 +46,28 @@ import Testing
     /// goes here and into ``callers``, so the names its callers pass are checked. HostedChiefRules
     /// forwards `ChiefRules.Op.path`, a typed op that HostedChiefRulesOpsTests checks.
     static let wrappers: Set<String> = [
-        "CmuxNextChiefPetWiring/WelcomeRule.swift",
         "CmuxNextChiefViews/WelcomeRule.swift",
+        "CmuxNextAgentLanes/ChiefSidebar.swift",
         "CmuxNextHomeEngine/ChiefHome.swift",
+        "CmuxNextHomeEngine/GitHubAppLease.swift",
+        "CmuxNextHomeEngine/HomeDirectoryRules.swift",
+        "CmuxNextHomeEngine/HomeGroupActionsRules.swift",
+        "CmuxNextHomeEngine/HomeInboxSourceRules.swift",
         "CmuxNextHomeEngine/DockRule.swift",
         "CmuxNextHomeEngine/HomeChiefNames.swift",
         "CmuxNextHomeEngine/HomeCoreMapping+Rules.swift",
         "CmuxNextHomeEngine/WelcomeRule.swift",
         "CmuxNextHomeModel/Conversations/HomeComposeRules.swift",
+        "CmuxNextHomeModel/Conversations/HomeInboxRules.swift",
         "CmuxNextHomeModel/WelcomeRule.swift",
         "CmuxNextHostedChief/HostedChiefRules.swift",
     ]
 
     /// A call that hands the home rules a name it was given: `HomeRules.call(op`, `"area." + name`,
-    /// `"area.\(name)"` or `area + name` (a constant of the wrapper's). Group 1 is the callee, group
+    /// `"area.\(name)"` or `area + name` (a constant of the wrapper's); an area may end in a name prefix
+    /// (`"inbox.source_\(name)"`). Group 1 is the callee, group
     /// 2 or 3 the area it adds as a literal, group 4 the constant that holds it.
-    static let forward = #"\b(HomeRules|HomeEngineRules)\.call(?:JSON)?\(\s*(?:"([a-z_]+\.)"\s*\+\s*|"([a-z_]+\.)\\\(|([A-Za-z_]\w*)\s*\+\s*)?[a-z]\w*"#
+    static let forward = #"\b(HomeRules|HomeEngineRules)\.call(?:JSON)?\(\s*(?:"([a-z_]+\.[a-z_]*)"\s*\+\s*|"([a-z_]+\.[a-z_]*)\\\(|([A-Za-z_]\w*)\s*\+\s*)?[a-z]\w*"#
 
     /// The literal first argument of a call (no interpolation, followed by `,` or `)`).
     static let literal = #"\s*"([^"\\]+)"\s*[,)]"#
@@ -114,8 +128,8 @@ import Testing
         return areas.isEmpty ? nil : areas
     }
 
-    @Test func everyOpTheAppNamesIsInTheLinkedRules() throws {
-        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+    /// Every op name the app's Swift passes to a home rules caller, with the files that name it.
+    static func namedOps() throws -> [String: Set<String>] {
         let files = try Self.swiftFiles()
         var named: [String: Set<String>] = [:]
         var silent: [String] = []
@@ -135,9 +149,27 @@ import Testing
         // The scan still reads real calls: a caller none of whose calls match has changed shape.
         #expect(silent.isEmpty, "callers whose calls the scan no longer finds (update its pattern): \(silent)")
         #expect(named.count > 100, "the scan found only \(named.count) op names")
+        return named
+    }
+
+    @Test func everyOpTheAppNamesIsInTheLinkedRules() throws {
+        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+        let named = try Self.namedOps()
         let unknown = named.keys.filter { !known.contains($0) }.sorted()
         let report = unknown.map { "\($0) (\(named[$0, default: []].sorted().joined(separator: ", ")))" }.joined(separator: "; ")
         #expect(unknown.isEmpty, "ops the linked home rules do not know: \(report)")
+    }
+
+    /// RFD 0226 piece 2: each op's cost class is declared once, in the Rust op table, and `ops.classes`
+    /// answers it. Every caller here is synchronous, so none may name a `blocking` op (that op's wrapper is
+    /// `async` and `nonisolated`, and calling it from main does not compile).
+    @Test func noSynchronousCallerNamesABlockingOp() throws {
+        let classes = try HomeRules.call("ops.classes", HomeRules.Empty()) as [String: String]
+        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+        #expect(Set(classes.keys) == known, "ops.classes and ops.list disagree")
+        #expect(Set(classes.values).isSubset(of: ["constant", "derived", "blocking"]), "\(Set(classes.values))")
+        let blocking = try Self.namedOps().keys.filter { classes[$0] == "blocking" }.sorted()
+        #expect(blocking.isEmpty, "blocking ops called synchronously (give each an async, nonisolated wrapper): \(blocking)")
     }
 
     @Test func everyWrapperIsChecked() throws {

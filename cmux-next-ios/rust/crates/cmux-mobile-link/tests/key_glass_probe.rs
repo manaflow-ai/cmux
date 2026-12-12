@@ -1,13 +1,16 @@
 //! RFD 0229 Next 3: one key-to-glass harness for every PR on the phone's typing path, run over
-//! LAN direct and over cmux's relay, printing one JSON line per path:
+//! LAN direct and over a relay, printing one JSON line per path:
 //!
-//! `KEY_GLASS {"path":"direct","device":"loopback-rust","keys":200,"echo":{p50,p95,p99,max},"paint":{...}}`
+//! `KEY_GLASS {"path":"direct","device":"loopback-rust","keys":200,"echo":{n,p50,p95,p99,max}}`
 //!
-//! Each key is a one-byte send on an echo channel, timed from its "tap" to its echo's bytes
-//! (what `key_echo` records), then fed to `key_paint`'s meter tagged with the route, so the
-//! same p50/p95 and buckets a phone's debug read prints come out here. On this Rust leg the
-//! paint is the echo's arrival (no frame). The real-iPhone leg (the frame on glass) is the next
-//! PR; `KEY_GLASS_DEVICE` names the device a line came from.
+//! Each key is a one-byte send on an echo channel, timed from its "tap" to its echo's bytes.
+//! On this Rust leg the paint is the echo's arrival (no frame); `KEY_GLASS_DEVICE` names the
+//! device a line came from.
+//!
+//! This is the probe ported to the 2026-11-22 link (#73277 put `cmux-mobile-link` back there):
+//! that link has no HTTPS relay, `key_echo` or `key_paint`, so the relay leg rides its TURN
+//! relay (`relay_only` through the crate's test TURN server, path `turn`) and the echo summary
+//! is computed here. The line keeps its shape for the nightly workflow (two lines, `echo.n`).
 //!
 //! The test always runs (it asserts the probe works and the relay is the path it says); the
 //! numbers are the output, not a gate, so a slow runner does not fail it.
@@ -15,11 +18,8 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use cmux_mobile_link::dial::relay::RelayEndpoint;
 use cmux_mobile_link::dial::{self, SessionEvents};
-use cmux_mobile_link::key_echo::Summary;
-use cmux_mobile_link::key_paint::Meter;
-use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
+use cmux_mobile_link::testing::{FakeOptions, FakeSignaling, TestTurn};
 use cmux_mobile_link::{ChannelEvent, DialOptions, LinkConfig, LinkPath, SignalingClient, TransportKind};
 
 /// Keys typed per path (`KEY_GLASS_KEYS` overrides).
@@ -28,22 +28,11 @@ const KEYS: usize = 200;
 const KEY_GAP: Duration = Duration::from_millis(15);
 
 fn options() -> DialOptions {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_test_writer()
-        .try_init();
     DialOptions { include_loopback: true, timeout: Duration::from_secs(20), ..DialOptions::default() }
 }
 
-fn relay(server: &FakeSignaling, device: &str) -> Option<RelayEndpoint> {
-    Some(RelayEndpoint::with_token(server.base_url.clone(), None, device, "user:alice"))
-}
-
 /// A Mac that echoes every channel, as the terminal echoes a typed key.
-fn spawn_echo_mac(server: &FakeSignaling, mac: SignalingClient, mac_id: &str) {
-    let endpoint = relay(server, mac_id);
-    let mac_options = options();
-    mac.accept_early_relay_cue(mac_options.relay_first);
+fn spawn_echo_mac(mac: SignalingClient) {
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let events = SessionEvents {
@@ -52,10 +41,9 @@ fn spawn_echo_mac(server: &FakeSignaling, mac: SignalingClient, mac_id: &str) {
                 session: session.events,
             };
             let mac = mac.clone();
-            let options = DialOptions { relay: endpoint.clone(), ..mac_options.clone() };
             tokio::spawn(async move {
                 let Ok(connected) =
-                    dial::answer(&mac, session.first, events, &options, LinkConfig::default()).await
+                    dial::answer(&mac, session.first, events, &options(), LinkConfig::default()).await
                 else {
                     return;
                 };
@@ -73,35 +61,56 @@ fn spawn_echo_mac(server: &FakeSignaling, mac: SignalingClient, mac_id: &str) {
     });
 }
 
-/// Dial (forcing the relay when asked), type `keys` keys, return the JSON line.
-async fn probe(force_relay: bool, keys: usize) -> serde_json::Value {
+/// p50/p95/p99/max of the echo times, nearest rank.
+fn summary(ms: &[u32]) -> serde_json::Value {
+    let mut sorted = ms.to_vec();
+    sorted.sort_unstable();
+    let rank = |q: f64| -> u32 {
+        if sorted.is_empty() {
+            return 0;
+        }
+        let i = ((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1;
+        sorted[i]
+    };
+    serde_json::json!({
+        "n": sorted.len(),
+        "p50": rank(0.50),
+        "p95": rank(0.95),
+        "p99": rank(0.99),
+        "max": sorted.last().copied().unwrap_or(0),
+    })
+}
+
+/// Dial (through TURN only when asked), type `keys` keys, return the JSON line.
+async fn probe(relay: bool, keys: usize) -> serde_json::Value {
+    let turn = if relay { Some(TestTurn::start().await) } else { None };
     let server = FakeSignaling::start(FakeOptions::default()).await;
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    spawn_echo_mac(&server, mac, &mac_id);
+    spawn_echo_mac(mac);
     let phone_id = uuid::Uuid::new_v4().to_string();
     let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
-    let dial_options = DialOptions {
-        force_relay,
-        relay: relay(&server, &phone_id),
-        relay_first: !force_relay && options().relay_first,
-        ..options()
+    let dial_options = match &turn {
+        Some(turn) => DialOptions {
+            relay_only: true,
+            ice_servers: vec![turn.ice.clone()],
+            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            ..options()
+        },
+        None => options(),
     };
     let connected =
         dial::connect(&phone, &mac_id, TransportKind::WireGuard, &dial_options, LinkConfig::default())
             .await
             .expect("dial");
-    let path = *connected.path.borrow();
-    let want = if force_relay { LinkPath::HttpsRelay } else { LinkPath::Direct };
     let mut channel = connected.link.open("echo", serde_json::json!({})).await.unwrap();
     // One warm-up key: the first send opens the channel's stream.
     channel.send(Bytes::from_static(b"w")).await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(20), channel.recv()).await.expect("warm-up echo");
+    let path = *connected.path.borrow();
+    let want = if relay { LinkPath::Turn } else { LinkPath::Direct };
 
-    let tag = path_tag(path);
     let mut echo_ms = Vec::with_capacity(keys);
-    let mut meter = Meter::default();
-    let start = Instant::now();
     for i in 0..keys {
         let tap = Instant::now();
         channel.send(Bytes::from(vec![b'a' + (i % 26) as u8])).await.unwrap();
@@ -109,9 +118,7 @@ async fn probe(force_relay: bool, keys: usize) -> serde_json::Value {
             Some(ChannelEvent::Data(bytes)) => assert_eq!(bytes.len(), 1),
             other => panic!("unexpected {other:?}"),
         }
-        let ms = u32::try_from(tap.elapsed().as_millis()).unwrap_or(u32::MAX);
-        echo_ms.push(ms);
-        meter.record(ms, "loopback", tag, start.elapsed());
+        echo_ms.push(u32::try_from(tap.elapsed().as_millis()).unwrap_or(u32::MAX));
         tokio::time::sleep(KEY_GAP).await;
     }
     let final_path = *connected.path.borrow();
@@ -119,24 +126,12 @@ async fn probe(force_relay: bool, keys: usize) -> serde_json::Value {
     assert_eq!(path, want, "the probe rides the path it names");
     assert_eq!(final_path, want, "and stays on it while typing");
 
-    let snapshot = meter.snapshot();
-    let paint = snapshot.tags.first().map(|tag| serde_json::to_value(tag).unwrap());
     serde_json::json!({
-        "path": tag,
+        "path": path.as_str(),
         "device": std::env::var("KEY_GLASS_DEVICE").unwrap_or_else(|_| "loopback-rust".to_owned()),
         "keys": keys,
-        "echo": Summary::of(&echo_ms),
-        "paint": paint,
-        "spikes": snapshot.spike_count,
+        "echo": summary(&echo_ms),
     })
-}
-
-fn path_tag(path: LinkPath) -> &'static str {
-    match path {
-        LinkPath::Direct => "direct",
-        LinkPath::HttpsRelay => "https-relay",
-        _ => "other",
-    }
 }
 
 fn keys() -> usize {

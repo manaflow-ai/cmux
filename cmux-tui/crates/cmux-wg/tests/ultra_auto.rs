@@ -319,3 +319,143 @@ async fn segments_crossing_after_a_silence_leave_auto_off() {
     client.shutdown().await;
     server.shutdown().await;
 }
+
+const CLIENT_CLASSES: &str = "192.0.2.102:51820";
+const SERVER_CLASSES: &str = "192.0.2.103:51820";
+
+/// A carrier that lets small datagrams overtake large ones, as one that
+/// queues by class does (a TURN allocation over TLS, a relay socket): a
+/// large datagram leaves one pass after its own, a small one at once.
+struct SmallFirst<U> {
+    inner: U,
+    held: Vec<Vec<u8>>,
+    fresh: Vec<Vec<u8>>,
+}
+
+impl<U: Underlay> Underlay for SmallFirst<U> {
+    fn send(&mut self, datagram: &[u8]) {
+        if datagram.first() == Some(&DATA) && datagram.len() > CARRIES_DATA {
+            self.fresh.push(datagram.to_vec());
+        } else {
+            self.inner.send(datagram);
+        }
+    }
+    fn send_on(&mut self, path: PathId, datagram: &[u8]) {
+        self.inner.send_on(path, datagram);
+    }
+    fn flush(&mut self) {
+        for datagram in std::mem::replace(&mut self.held, std::mem::take(&mut self.fresh)) {
+            self.inner.send(&datagram);
+        }
+        self.inner.flush();
+    }
+    fn backlogged(&self) -> bool {
+        self.inner.backlogged()
+    }
+    fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.inner.poll_flush(cx)
+    }
+    fn poll_recv(&mut self, cx: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<Received>> {
+        self.inner.poll_recv(cx, buffer)
+    }
+    fn authenticated(&mut self, origin: Origin) {
+        self.inner.authenticated(origin);
+    }
+    fn has_peer(&self) -> bool {
+        self.inner.has_peer()
+    }
+    fn peer_hint(&self) -> Option<SocketAddr> {
+        self.inner.peer_hint()
+    }
+    fn reorders(&self) -> bool {
+        true
+    }
+}
+
+/// An upload beside a ping every 10 ms, through a carrier whose small
+/// datagrams overtake its large ones. Nothing is lost, but the receiver sees
+/// a gap at every ping and its late fill right behind. Auto took each gap
+/// for a loss and each fill for its end: repair went on and off at every
+/// ping, each turn told in a hello the peer answered, and those hellos
+/// overtook the queue too. Between a phone and its Mac on a 20 Mbit/s
+/// relayed path that grew to about 14 000 hellos a second each way.
+#[tokio::test(start_paused = true)]
+async fn small_datagrams_that_overtake_large_ones_turn_auto_on_once() {
+    pin_loss_based_congestion();
+    let sim = SimNet::new();
+    let link = LinkProfile { latency: Duration::from_millis(30), ..LinkProfile::default() };
+    sim.set_link(addr(CLIENT_CLASSES), addr(SERVER_CLASSES), link);
+    let configs = config_pair(addr(SERVER_CLASSES));
+    // Both ends are the kind of carrier that says so ([`Underlay::reorders`]),
+    // as the two ends of the iPhone link are.
+    let server_path = SmallFirst {
+        inner: SocketPath::new(sim.bind(addr(SERVER_CLASSES)).unwrap(), None),
+        held: Vec::new(),
+        fresh: Vec::new(),
+    };
+    let server = WgNet::start_with_choice(configs.server, server_path, UltraChoice::AUTO).unwrap();
+    let mut listener = server.listen(7000).await.unwrap();
+    tokio::spawn(async move {
+        while let Some(mut stream) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut kind = [0u8; 1];
+                if stream.read_exact(&mut kind).await.is_err() {
+                    return;
+                }
+                if kind[0] == 1 {
+                    // The upload: read it all, then say so.
+                    let mut body = vec![0u8; DOWNLOAD];
+                    if stream.read_exact(&mut body).await.is_ok() {
+                        let _ = stream.write_all(&[9]).await;
+                    }
+                } else {
+                    // The pings: answer each.
+                    let mut ping = [0u8; 1];
+                    while stream.read_exact(&mut ping).await.is_ok() {
+                        if stream.write_all(&ping).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let client_path = SmallFirst {
+        inner: SocketPath::new(sim.bind(addr(CLIENT_CLASSES)).unwrap(), Some(addr(SERVER_CLASSES))),
+        held: Vec::new(),
+        fresh: Vec::new(),
+    };
+    let client = WgNet::start_with_choice(configs.client, client_path, UltraChoice::AUTO).unwrap();
+    let to = SocketAddr::new(configs.server_v4, 7000);
+    let mut pings = client.connect(to).await.unwrap();
+    let mut upload = client.connect(to).await.unwrap();
+    let pinging = tokio::spawn(async move {
+        let mut answered = 0u32;
+        if pings.write_all(&[2]).await.is_err() {
+            return answered;
+        }
+        let mut pong = [0u8; 1];
+        loop {
+            if pings.write_all(&[7]).await.is_err() || pings.read_exact(&mut pong).await.is_err() {
+                return answered;
+            }
+            answered += 1;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    upload.write_all(&[1]).await.expect("request");
+    upload.write_all(&vec![7u8; DOWNLOAD]).await.expect("upload");
+    let mut done = [0u8; 1];
+    tokio::time::timeout(Duration::from_secs(120), upload.read_exact(&mut done))
+        .await
+        .expect("upload within 120 s")
+        .expect("read");
+    pinging.abort();
+    let stats = (client.ultra_stats(), server.ultra_stats());
+    eprintln!("small first: client {:?}; server {:?}", stats.0, stats.1);
+    for stats in [stats.0, stats.1] {
+        assert!(stats.auto_on <= 1, "reordering turns Auto on at most once: {stats:?}");
+    }
+    client.shutdown().await;
+    server.shutdown().await;
+}

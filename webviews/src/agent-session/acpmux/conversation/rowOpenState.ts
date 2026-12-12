@@ -6,7 +6,7 @@
 // (VirtualTranscript.tsx `DrawnHeight.open`, model.ts `RowHeights`): a height drawn with a run, a
 // group, a call, a thought, a card or a message open never places the row once the reader closed it
 // (or the other way), which left a hole between activity rows (Leo, 2026-11-17: "why is there this
-// big gap when i have shit expanded").
+// big gap when i have stuff expanded").
 //
 // The stores: the reader's disclosure choices (transcriptDisclosureModel.ts, which runs, groups,
 // calls and prompts open by), the messages they opened (incomingOpened.ts, which "Received N

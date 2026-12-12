@@ -1608,6 +1608,30 @@ def parse_args(argv):
     return check, swift_out
 
 
+def check_former_defaults(facts, loaded):
+    """A former default that is the row's current default (a default flipped back) is no former
+    default: SettingsSchema.formerDefaults would say a stored copy of today's default is an old one
+    (StoredDefaultsTests.formerDefaultsNameSchemaKeys)."""
+    defaults = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("key"), str) and "default" in node:
+                defaults[node["key"]] = node["default"]
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for _, data in loaded:
+        walk(data)
+    for key, values in facts["former_defaults"].items():
+        if key in defaults and any(json.dumps(v) == json.dumps(defaults[key]) for v in values):
+            fail(FACTS_SOURCE, "former_defaults.%s lists %s, the row's current default; drop it"
+                 % (key, json.dumps(defaults[key])))
+
+
 def main(argv=None):
     check, swift_out = parse_args(sys.argv[1:] if argv is None else argv)
     if swift_out is None and not check:
@@ -1640,6 +1664,7 @@ def main(argv=None):
     outputs[PAGE_SWIFT] = page_layout_swift(page, sections)
     outputs[PAGE_CATEGORIES_SWIFT] = page_categories_swift(page)
     outputs.update(row_fact_outputs())
+    check_former_defaults(load_row_facts(), loaded)
     drifted = []
     for path, text in outputs.items() if swift_out is not None else ():
         full = target(path)

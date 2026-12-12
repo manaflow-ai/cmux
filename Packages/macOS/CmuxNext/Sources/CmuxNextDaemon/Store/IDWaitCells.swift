@@ -31,6 +31,14 @@ import Observation
         guard let cell = cells.removeValue(forKey: id) else { return }
         cell.revision &+= 1
     }
+
+    /// Whether a lookup read `id` since its last touch: only such an id has a reader to wake.
+    func holds(_ id: ID) -> Bool { cells[id] != nil }
+
+    /// The ids read and not touched since.
+    var ids: Dictionary<ID, IDWaitCell>.Keys { cells.keys }
+
+    var count: Int { cells.count }
 }
 
 /// The observable counter of one id (``IDWaitCells``).

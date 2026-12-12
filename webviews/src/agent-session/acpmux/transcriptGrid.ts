@@ -20,7 +20,7 @@ export const TRANSCRIPT_FOOTER_GAP = gridLength("gap-footer");
 export const TRANSCRIPT_FOOTER_CONTROL = gridLength("transcript-footer-control");
 /// Air a one-line row gets over its 22 line of words, split evenly above and below: one token for every
 /// activity, tool, notice and message row (conversation.css `--cv-row-air`). Leo, 2026-11-22 10:55Z: "it's just too much
-/// fucking text crammed together. let's just follow the newer chatgpt that his this sort of spacing ... just add some
+/// text crammed together. let's just follow the newer chatgpt that his this sort of spacing ... just add some
 /// more. our is too much of a dense eyesore right now." Gallery `agent-pane.row-air` (`<html data-row-air>`); `shipped` is the default.
 export const ROW_AIR_LOOKS = {
   /// Before: the 22 pitch (#29965), rows flush.
@@ -225,6 +225,8 @@ type MarkedRow = {
   githubConnect?: unknown;
   /// What the live line says the turn does (model.ts `liveState`).
   liveState?: string;
+  /// A footer the turn that just ended keeps at the live line's slot (conversation/turnEndKeep.ts).
+  turnEndKept?: true;
 };
 export function rowMark(row: MarkedRow): number {
   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
@@ -242,11 +244,12 @@ export function rowMark(row: MarkedRow): number {
   if (row.kind === "working" || row.kind === "thinking" || (row.kind === "worked" && row.turnPhase === "running"))
     return MARK_INDICATOR;
   if (row.kind === "turnSummary")
-    // Inverse of turns.ts isEmptyFooter, inline to stay import-free.
+    // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
+    // is never empty).
     return row.status !== "failed" &&
       row.status !== "error" &&
       !row.githubConnect &&
-      ((row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
+      (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
       ? MARK_FOOTER_ROW
       : MARK_FOOTER;
   return MARK_OTHER;
@@ -315,6 +318,14 @@ export function ownMessagesJoin(): boolean {
   return set === "group";
 }
 
+/// The rows an edited-files card stands the run gap from (`transcriptGap`). Module-level, as is
+/// `isLine`: a closure made inside `transcriptGap` was garbage on every call, and a streamed token
+/// asks for a leaf's gaps again (placedHeightIndex.ts `placesOf`).
+const nearCard = (mark: number) =>
+  mark === MARK_STEP || mark === MARK_STATUS || mark === MARK_MESSAGE || mark === MARK_CARD;
+/// A one-line row: a step or a status line (`transcriptGap`).
+const isLine = (mark: number) => mark === MARK_STEP || mark === MARK_STATUS;
+
 /// One gap per adjacent pair, most specific rule first: waiting, turn, block. (Composer gap is tailGap's.) Gaps never add.
 export function transcriptGap(previous: number, next: number): number {
   previous = baseMark(previous);
@@ -347,9 +358,8 @@ export function transcriptGap(previous: number, next: number): number {
   if (previous === MARK_FOOTER_ROW && (next === MARK_WORKED || next === MARK_INDICATOR || next === MARK_STEP))
     return FOOTER_WORKING_GAP_LOOKS[footerWorkingGapLook()];
   if (next === MARK_WORKED) next = MARK_STEP;
-  const near = (mark: number) =>
-    mark === MARK_STEP || mark === MARK_STATUS || mark === MARK_MESSAGE || mark === MARK_CARD;
-  if ((previous === MARK_CARD && near(next)) || (next === MARK_CARD && near(previous))) return TRANSCRIPT_RUN_GAP;
+  if ((previous === MARK_CARD && nearCard(next)) || (next === MARK_CARD && nearCard(previous)))
+    return TRANSCRIPT_RUN_GAP;
   if (previous === MARK_CARD) previous = MARK_STEP;
   if (next === MARK_CARD) next = MARK_STEP;
   // A reply's footer sits 8 under its last line (Claude's placement, ChatGPT's 5); later rules give 24 or a prompt's turn gap.
@@ -373,14 +383,14 @@ export function transcriptGap(previous: number, next: number): number {
   // conversation…", a background task's end), sit flush on the 22 pitch: one row height and no gap
   // (design/transcript-spacing.md rule 3; Leo, 2026-11-02, on a Claude chat where they stood a
   // block apart: "these are all so stupid looking").
-  const line = (mark: number) => mark === MARK_STEP || mark === MARK_STATUS;
-  if (line(previous) && line(next)) return 0;
+  if (isLine(previous) && isLine(next)) return 0;
   // Live state is separate from completed activity (Leo, 2026-11-04: "the gap between tool calls and thinking needs to be bigger"): same run gap as activity to prose.
-  if (line(previous) && (next === MARK_INDICATOR || next === MARK_FOOTER_SLOT)) return TRANSCRIPT_RUN_GAP;
+  if (isLine(previous) && (next === MARK_INDICATOR || next === MARK_FOOTER_SLOT)) return TRANSCRIPT_RUN_GAP;
   if (next === MARK_LIVE_STEP) return liveStepGap();
   if (next === MARK_LIVE_THOUGHT) return TRANSCRIPT_RUN_GAP;
   // A run or status line and the reply's prose around it sit 16 apart, either way.
-  if ((line(previous) && next === MARK_MESSAGE) || (previous === MARK_MESSAGE && line(next))) return TRANSCRIPT_RUN_GAP;
+  if ((isLine(previous) && next === MARK_MESSAGE) || (previous === MARK_MESSAGE && isLine(next)))
+    return TRANSCRIPT_RUN_GAP;
   return TRANSCRIPT_BLOCK_GAP;
 }
 

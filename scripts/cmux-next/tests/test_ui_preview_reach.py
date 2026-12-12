@@ -57,8 +57,8 @@ class SwiftReach(unittest.TestCase):
             answer = {"sha": SHA, "shots": {"shell.sidebar": base64.b64encode(PNG).decode()}}
             w = self.worker(tmp, standby_script(tmp, answer))
             shots = w.peer_shoot(SHA, ["shell.sidebar"], tmp / "out", branch="lane/x")
-            self.assertEqual(shots, {"shell.sidebar": "shell.sidebar.png"})
-            self.assertEqual((tmp / "out/shell.sidebar.png").read_bytes(), PNG)
+            self.assertEqual(shots, {"shell.sidebar": {"system": "shell.sidebar-system.png"}})
+            self.assertEqual((tmp / "out/shell.sidebar-system.png").read_bytes(), PNG)
             self.assertEqual(json.loads((tmp / "job.json").read_text()),
                              {"sha": SHA, "scenes": ["shell.sidebar"], "branch": "lane/x"})
 

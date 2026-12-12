@@ -1,6 +1,6 @@
 //! `acpmux machine cells`: the fleet's lane hosts as one cell, read-only (RFD 0181 B2).
 //!
-//! Leo, 2026-11-25: "treating a bundle of computers as one defacto big-ass scaling up and down
+//! Leo, 2026-11-25: "treating a bundle of computers as one defacto big scaling up and down
 //! \"computer\" aka... cmux v2". Borg runs a cell from one view of what runs where against each
 //! machine's quota. Ours had none. On 2026-11-25, 12 lane hosts ran past their
 //! `lanes.max_lanes`, the worst with 25 live sessions on a cap of 6. And 42 live sessions ran on
@@ -89,15 +89,16 @@ fn row_live(row: &Value, now_ms: u64) -> bool {
     last_active_ms(row).is_none_or(|at| now_ms.saturating_sub(at) < RECENT_MS)
 }
 
-/// Why the registry keeps new work off the machine named `names[0]`: what `lane_hosts_at`
-/// carries in `lanes._held` (its retirement, stopped `status`, hold, drain or reservation, each
-/// already worded: "idle-stopped (...)", "held for ...", "draining: ..."), else a stopped `status`.
+/// Why the registry keeps new work off the machine named `names[0]`: a stopped `status`, read as
+/// that status, else its hold or reservation (carried in `lanes._held` by `lane_hosts_at`).
+/// `held_at` folds a stopped `status` into `_held` too, so the status is read first, or every
+/// stopped host would read "held: idle-stopped ...".
 fn kept_off(registry: &Value, names: &[String], lanes: &Value) -> Option<String> {
-    if let Some(why) = lanes.get("_held").and_then(Value::as_str) {
-        return Some(why.to_owned());
+    let machine = names.first().and_then(|n| crate::placement::machine(Some(registry), n));
+    if let Some(why) = machine.and_then(crate::placement::stopped) {
+        return Some(why);
     }
-    let machine = crate::placement::machine(Some(registry), names.first()?)?;
-    crate::placement::stopped(machine)
+    lanes.get("_held").and_then(Value::as_str).map(|why| format!("held: {why}"))
 }
 
 /// The cell report for `sessions` (fleet listing rows) against `registry` at `now_ms`, read

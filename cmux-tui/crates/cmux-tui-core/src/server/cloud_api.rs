@@ -17,7 +17,9 @@
 //! never a classic call (an incognito send's create is refused: `run_incognito_unavailable`). A refusal
 //! is `operation.failed` with `reason` the failure's kind (`timed_out`, `transport`, `no_backend`,
 //! `http`, `plan_required`, `decoding`) and `extra.failure` the library's failure object; neither
-//! credential is ever in it. Each call runs on a worker thread (32 at most).
+//! credential is ever in it. Calls run as async tasks on a shared multi-thread Tokio runtime
+//! (synchronous `cloud.runs.*` calls run on its blocking pool), so long-polling waits never
+//! starve short RPCs or spawn an OS thread per call.
 
 use super::{MessageWriter, Mux, ResourceOperation, send_resource_response};
 use crate::resource_router::ParsedResourceRequest;
@@ -71,6 +73,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerGithubCloneToken
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
+            | Op::CloudOwnerAccount
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
@@ -81,6 +84,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
             | Op::CloudMachineShareChat
+            | Op::CloudMachineChatSecrets
             | Op::CloudMachineChiefStart
             | Op::CloudMachineChiefResize
             | Op::CloudMachineSetupDesktop
@@ -98,6 +102,14 @@ pub(super) fn handle(
     if let Err(error) = super::resource_trust::trusted_local_resource_client(mux, client, operation)
     {
         return send_resource_response(writer, id, operation, Err(error));
+    }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
     }
     #[cfg(unix)]
     {
@@ -159,24 +171,10 @@ pub(super) fn team_policy_due(clock: &std::sync::atomic::AtomicU64, now: u64) ->
         .is_ok()
 }
 
-/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
-/// payload has an `inst` claim). `team.device.policy` answers for the install principal only.
+/// Whether `token` is an install token (cmux-cloud-api's, which `owner.account` refuses too).
+/// `team.device.policy` answers for the install principal only.
 #[cfg(unix)]
-pub(super) fn is_install_token(token: &str) -> bool {
-    use base64::Engine as _;
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
-        .is_some_and(|len| len > 0)
-}
+pub(super) use cmux_cloud_api::is_install_token;
 
 /// The arguments of the daemon's own `owner.op` read of `team.device.policy`.
 #[cfg(unix)]
@@ -201,18 +199,33 @@ mod calls {
     use base64::Engine as _;
     use cmux_cloud_api::{Auth, Failure, Request};
     use serde_json::{Map, Value, json};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
     use zeroize::Zeroizing;
 
-    static WORKERS: AtomicUsize = AtomicUsize::new(0);
-    /// Calls in flight at once (a sandboxed Run holds one for its whole task).
-    const MAX_WORKERS: usize = 32;
+    /// Worker threads for the shared async Cloud API runtime. All async HTTP calls (`owner.op`,
+    /// `handoff_wait`, `machine.io`, ...) multiplex onto these threads without an OS thread or
+    /// concurrency cap per call; synchronous `runs.*` calls run via `spawn_blocking`.
+    const RUNTIME_THREADS: usize = 4;
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     /// The largest answer a call sends: what a `cmux.protocol/2` client reads (16 MiB), less
     /// room for the envelope.
     const MAX_REPLY_BYTES: usize = 16_711_680;
 
-    /// Parses `request` and runs it on a worker thread, which sends the response.
+    fn runtime() -> Result<&'static tokio::runtime::Runtime, &'static str> {
+        RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(RUNTIME_THREADS)
+                    .thread_name("cloud-api")
+                    .enable_all()
+                    .build()
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    /// Parses `request` and runs it as an async task on the shared Cloud API runtime.
     pub(super) fn start(
         mux: &Arc<Mux>,
         request: ParsedResourceRequest,
@@ -225,31 +238,22 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
-        if WORKERS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < MAX_WORKERS).then(|| n.saturating_add(1))
-            })
-            .is_err()
-        {
-            let error = ResourceError::operation_failed(
-                operation.wire_name(),
-                "busy",
-                json!({"limit": MAX_WORKERS}),
-            );
-            return send_resource_response(writer, id, operation, Err(error));
-        }
+        let rt = match runtime() {
+            Ok(rt) => rt,
+            Err(message) => {
+                let error = ResourceError::operation_failed(
+                    operation.wire_name(),
+                    "transport",
+                    json!({"message": message}),
+                );
+                return send_resource_response(writer, id, operation, Err(error));
+            }
+        };
         let worker_mux = Arc::clone(mux);
         let worker_writer = writer.clone();
-        let worker_id = id.clone();
-        let spawned = std::thread::Builder::new().name("cloud-api".into()).spawn(move || {
-            struct Done;
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    WORKERS.fetch_sub(1, Ordering::AcqRel);
-                }
-            }
-            let _done = Done;
-            let result = answer(&worker_mux, operation, &call, key);
+        let worker_id = id;
+        rt.spawn(async move {
+            let result = answer(&worker_mux, operation, &call, key).await;
             let learned = app && call.call == "owner.op" && {
                 // The reply as the call answered it (a mutation's wraps it in `value`).
                 let body = result.as_ref().ok().map(|reply| {
@@ -259,28 +263,17 @@ mod calls {
             };
             send_resource_response(&worker_writer, worker_id, operation, result);
             if app && !learned {
-                read_team_policy(&worker_mux, &call);
+                read_team_policy(&worker_mux, &call).await;
             }
         });
-        match spawned {
-            Ok(_) => true,
-            Err(_) => {
-                WORKERS.fetch_sub(1, Ordering::AcqRel);
-                let error = ResourceError::operation_failed(
-                    operation.wire_name(),
-                    "busy",
-                    json!({"limit": MAX_WORKERS}),
-                );
-                send_resource_response(writer, id, operation, Err(error))
-            }
-        }
+        true
     }
 
     /// RFD 0211: the app signs in and its feed calls `owner.op` with this Mac's install token; at
     /// most every `TEAM_POLICY_EVERY_SECS`, the daemon reads `team.device.policy` with that same
     /// request's credential (kept for no longer than this read) and applies the answer, so a
     /// policy the team changes reaches the settings owner without the app asking.
-    fn read_team_policy(mux: &Arc<Mux>, call: &Request) {
+    async fn read_team_policy(mux: &Arc<Mux>, call: &Request) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
@@ -292,7 +285,7 @@ mod calls {
         }
         let mut read = call.clone();
         read.args = super::team_policy_read_args(call.args.get("client_version"));
-        if let Ok(answer) = block_on(cmux_cloud_api::perform(&read, Zeroizing::new(Vec::new()))) {
+        if let Ok(answer) = cmux_cloud_api::perform(&read, Zeroizing::new(Vec::new())).await {
             super::learn_team_policy(mux, &read.args, &answer);
         }
     }
@@ -350,19 +343,17 @@ mod calls {
         Ok((request, key))
     }
 
-    /// Runs one call on this thread: its result, or its refusal scrubbed of both credentials.
-    fn answer(
-        mux: &Mux,
+    /// Runs one call asynchronously: its result, or its refusal scrubbed of both credentials.
+    async fn answer(
+        mux: &Arc<Mux>,
         operation: ResourceOperation,
         request: &Request,
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
         let result = if request.call.starts_with("runs.") {
-            // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-            // signed-in account, never from this call; its credential is not used.
-            super::super::cloud_runs::engine(mux).perform(&request.call, &request.args)
+            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
         } else {
-            block_on(cmux_cloud_api::perform(request, key))
+            cmux_cloud_api::perform(request, key).await
         };
         let result = result.and_then(|body| {
             let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
@@ -382,15 +373,6 @@ mod calls {
             }
             Ok(body) => Ok(body),
             Err(failure) => Err(refusal(operation, request, &failure)),
-        }
-    }
-
-    /// `operation.failed` for `failure`, with neither credential in it.
-    /// One library call on a runtime of its own (this is a worker thread).
-    fn block_on(future: impl Future<Output = Result<Value, Failure>>) -> Result<Value, Failure> {
-        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime.block_on(future),
-            Err(e) => Err(Failure::Transport(e.to_string())),
         }
     }
 

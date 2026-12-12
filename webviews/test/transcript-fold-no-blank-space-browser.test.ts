@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts, replies, commands and tool titles, not shipped UI.
 // A fold never leaves blank space, and a row that draws nothing takes no room (Leo, 2026-10-21: "the
-// thinking not collapsing too hard but also collapsing more bullshit"). A long agent turn, with
+// thinking not collapsing too hard but also collapsing more nonsense"). A long agent turn, with
 // thoughts, tool calls with output, an edit, render calls, a background task's notification,
 // bookkeeping the person never typed and another agent's message, is drawn collapsed, opened and
 // collapsed again. In each state every drawn row starts one grid gap under the row above it (the

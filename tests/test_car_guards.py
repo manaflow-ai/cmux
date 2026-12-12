@@ -40,6 +40,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def write(root: Path, files: dict[str, str]) -> None:
     for name, text in files.items():
         path = root / name
@@ -513,8 +522,16 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(workflow_jobs.secret_names(text), set())
-        for name, job in self.workflow()["jobs"].items():
+        # RFD 0284's overlay caller (cmux#78543) is a bare call of ci-infra-overlay.yml, which runs on its own runner and
+        # holds only the read-only CI_INFRA_DEPLOY_KEY; its shape is tests/test_ci_infra_overlay_steps.py's. Every job
+        # that runs here, on vendor runners, still holds no secret at all.
+        overlay = self.workflow()["jobs"][workflow_jobs.CI_INFRA_OVERLAY_JOB]
+        self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        self.assertEqual(set(overlay.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
+        self.assertEqual(set(overlay) - {"if", "uses", "with", "secrets"}, set(), "the overlay caller runs nothing here")
+        here = workflow_jobs.without_ci_infra_overlay(self.workflow())
+        self.assertEqual(workflow_jobs.secret_names(here), set())
+        for name, job in here["jobs"].items():
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 cells = workflow_jobs.runs_on_cells(job)
@@ -664,12 +681,7 @@ class EntryTimeouts(unittest.TestCase):
         result = car_guards.run_one(Path(self.tmp.name), entry)
         self.assertEqual(result["status"], "retry")
         pid = int(pid_file.read_text())
-        try:
-            os.kill(pid, 0)
-            state = Path(f"/proc/{pid}/stat").read_text().split()[2] if Path(f"/proc/{pid}/stat").exists() else "?"
-            alive = state != "Z"
-        except ProcessLookupError:
-            alive = False
+        alive = not process_gone.died(pid)
         if alive:
             os.kill(pid, 9)  # the sleeper this test started
         self.assertFalse(alive, "the timed-out guard's child is still running")

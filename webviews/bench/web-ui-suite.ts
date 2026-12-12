@@ -9,6 +9,8 @@
 // A busy runner can't make a timing row regress by accident: the suite probes the host's CPU contention right
 // before and after each bench (bench/hostLoad.ts) and divides that bench's ms rows by it (1 on a host with a free
 // core, so most runs keep their rows as measured). Each bench's factor is in the report's `benches`.
+// A slow runner can't either: the suite times a fixed canary around each bench and stamps the bench's time rows with
+// it (`speed`); the cron judges a row only against values from a runner about as fast.
 //   bun bench/web-ui-suite.ts [--only chat-open,chat-switch] [--out report.json]
 // The browser benches need Playwright's webkit (playwright install --with-deps webkit) and Chrome
 // (scripts/ci/ensure-system-chrome.sh; bench/browsers.ts launches it) and build the pane themselves.
@@ -16,7 +18,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { contentionFactor, normalizeRows, probe } from "./hostLoad";
+import { contentionFactor, hostSpeed, normalizeRows, probe, speedProbe, stampSpeed } from "./hostLoad";
 import { PERF_ROW_MARK, type PerfRow } from "./perfRow";
 import { SHARED_BUILD_ENV, sharedBuildDir, sharedPageKey } from "./support/sharedBuilds";
 
@@ -262,13 +264,15 @@ export const BENCHES: readonly Bench[] = [
   // The ladder at the scale of goal sim-fidelity-flat-ladder-500-tabs: browser tabs at 50, 200 and 500 beside the
   // focused chat, frozen once hidden as the NIGHTLY freezes a hidden tab after 30 s (HiddenChatPages.swift), so the
   // cost per tab from 200 to 500 over 50 to 200 (sim_ladder_500.ratio_max). perf-cron.py's web-ui-ladder-500 part runs
-  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site).
+  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site). Its workspaces axis adds 10, 50
+  // and 200 workspaces of 1 chat and 2 tabs each, the oldest closing past the 32 the app keeps live
+  // (ParkedWorkspaceBudget.standard), so the cost per workspace from 50 to 200 over 10 to 50.
   {
     name: "sim-ladder-500",
     file: "sim-ladder.bench.ts",
     args: [
       "--axes",
-      "tabs",
+      "tabs,workspaces",
       "--tabs-rungs",
       "50,200,500",
       "--freeze-tabs",
@@ -599,22 +603,25 @@ async function main() {
   }
   const rows: PerfRow[] = [];
   const failed: Failure[] = [];
-  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number }> = {};
+  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number; speed: number }> =
+    {};
   const selected = BENCHES.filter((each) => (only ? only.includes(each.name) : !each.ownPart));
   const shared = await sharedBuilds(selected);
   for (const bench of selected) {
     console.log(`web-ui-suite: ${bench.name} ${bench.args.join(" ")}`);
     const before = probe();
+    const canary = speedProbe();
     const timeoutMs = timeoutS === undefined ? bench.timeoutMs : timeoutS * 1000;
     const result = await run(bench, timeoutMs, sharedEnv(bench, shared));
+    const speed = hostSpeed([...canary, ...speedProbe()]);
     const load = contentionFactor([...before, ...probe()]);
     const { rows: measured, bad } = parseRows(result.stdout);
-    const got = normalizeRows(measured, load);
+    const got = stampSpeed(normalizeRows(measured, load), speed);
     if (load > 1) console.log(`web-ui-suite: ${bench.name} ran on a busy host: its ms rows are divided by ${load}`);
     // The bench's own human output stays readable in the log.
     for (const line of result.stdout.split("\n"))
       if (line && !line.startsWith(PERF_ROW_MARK)) console.log(`  ${bench.name}| ${line}`);
-    benches[bench.name] = { exit: result.exit, seconds: result.seconds, rows: got.length, load };
+    benches[bench.name] = { exit: result.exit, seconds: result.seconds, rows: got.length, load, speed };
     const why = result.timedOut
       ? `timed out after ${timeoutMs / 1000} s`
       : result.exit !== 0

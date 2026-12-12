@@ -38,5 +38,10 @@ body="$(printf '%s\n\n%s\n\n%s\n' \
   "Opened by cmux-next.yml release-compile-revert.")"
 url="$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f head="$branch" -f base=feat-cmux-next \
   -f title="Revert \"$title\" (broke the feat-cmux-next Release compile)" -f body="$body" --jq .html_url)"
+# The revert unblocks the NIGHTLY (its precheck refuses a red base): the nightly-blocker label has an App approve it
+# (leo-workspace tools/review_approve.py) as soon as its compile is green, with no hold. Leo, 2026-12-04: "we cant have
+# approval holds for these. we need to remove these in thsi case". A refused label is a warning; the revert stays open.
+gh api -X POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/labels" -f 'labels[]=nightly-blocker' >/dev/null \
+  || echo "::warning title=Release compile revert::could not label $url nightly-blocker"
 echo "::notice title=Release compile revert::$url reverts #$PR"
 echo "Revert pull request: $url" >> "$GITHUB_STEP_SUMMARY"

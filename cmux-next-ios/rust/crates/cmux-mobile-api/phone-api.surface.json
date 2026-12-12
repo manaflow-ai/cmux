@@ -365,6 +365,9 @@
         "ty": "string",
         "required": true
       },
+      "/session/ephemeral": {
+        "ty": "boolean"
+      },
       "/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -6029,6 +6032,10 @@
       "/screen": {
         "ty": "uint64",
         "required": true
+      },
+      "/transaction": {
+        "ty": "string",
+        "nullable": true
       },
       "/workspace": {
         "ty": "uint64",
@@ -15886,6 +15893,10 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/inOrder": {
         "ty": "boolean",
         "nullable": true
@@ -15919,6 +15930,10 @@
       },
       "/subagent": {
         "ty": "string",
+        "nullable": true
+      },
+      "/turns": {
+        "ty": "uint64",
         "nullable": true
       }
     },
@@ -22532,6 +22547,10 @@
       "/since/seq": {
         "ty": "uint64",
         "required": true
+      },
+      "/snapshot": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:daemon/machine-listening-tcp": {},
@@ -24457,12 +24476,6 @@
         "nullable": true
       }
     },
-    "request:link/try-pr": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:link/upload": {
       "/*untyped*": {
         "ty": "json",
@@ -24825,6 +24838,9 @@
       "/data/session/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/session/ephemeral": {
+        "ty": "boolean"
       },
       "/data/session/eventCount": {
         "ty": "uint64",
@@ -25922,6 +25938,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/events": {
         "ty": "array",
         "required": true
@@ -25966,6 +25986,10 @@
         "required": true
       },
       "/data/seenSeq": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/data/turns": {
         "ty": "uint64",
         "nullable": true
       }
@@ -26522,6 +26546,9 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
@@ -27843,6 +27870,9 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
@@ -31158,6 +31188,9 @@
       "/data/order/*": {
         "ty": "uint64"
       },
+      "/data/page_tree_revision": {
+        "ty": "string"
+      },
       "/data/pane_revision": {
         "ty": "uint64"
       },
@@ -31173,8 +31206,20 @@
       "/data/seq": {
         "ty": "uint64"
       },
+      "/data/since_stale": {
+        "ty": "boolean"
+      },
+      "/data/snapshot": {
+        "ty": "string"
+      },
+      "/data/snapshot_expired": {
+        "ty": "boolean"
+      },
       "/data/terminal_revision": {
         "ty": "uint64"
+      },
+      "/data/too_large": {
+        "ty": "boolean"
       },
       "/data/total": {
         "ty": "uint64"

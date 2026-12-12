@@ -323,8 +323,7 @@ impl KeyReport {
                     "details": {"idempotency_key": key},
                     "retryable": true,
                 });
-                let _ = serde_json::to_writer(io::stderr().lock(), &error);
-                eprintln!();
+                write_stderr_json_line(&error);
             }
             OutputMode::Quiet | OutputMode::Human => eprintln!("{note}"),
         }
@@ -1197,9 +1196,7 @@ pub(super) fn print_local_error(error: &Value, output: OutputMode, exit_code: i3
     };
     match output {
         OutputMode::Json | OutputMode::JsonLines => {
-            let error = json_error_envelope(error);
-            let _ = serde_json::to_writer(io::stderr().lock(), &error);
-            eprintln!();
+            write_stderr_json_line(&json_error_envelope(error));
         }
         OutputMode::Quiet | OutputMode::Human => {
             eprint!("{}", human_error_lines(error));
@@ -1279,10 +1276,40 @@ fn print_stream_item(value: &Value, output: OutputMode) -> io::Result<()> {
 }
 
 fn write_json_line(value: &Value) -> io::Result<()> {
+    let line = encode_json_line(value)?;
     let mut stdout = io::stdout().lock();
-    serde_json::to_writer(&mut stdout, value).map_err(io::Error::other)?;
-    stdout.write_all(b"\n")?;
+    stdout.write_all(&line)?;
     stdout.flush()
+}
+
+/// One JSON line to stderr (an error envelope). An encoding that fails its
+/// check still prints, through serde_json alone, so a script never gets an
+/// empty stderr with a failing exit.
+fn write_stderr_json_line(value: &Value) {
+    let mut stderr = io::stderr().lock();
+    match encode_json_line(value) {
+        Ok(line) => {
+            let _ = stderr.write_all(&line);
+        }
+        Err(_) => {
+            let _ = serde_json::to_writer(&mut stderr, value);
+            let _ = stderr.write_all(b"\n");
+        }
+    }
+}
+
+/// The one encoder of every `--json` and `--jsonl` line the request path
+/// prints (results, stream items, errors): strict JSON, so a string's
+/// U+0000-U+001F (terminal text carries ESC, BEL, CR) are escapes, never raw
+/// bytes, and `jq` reads any line (FEEDBACK 8). The line ends in one `\n`,
+/// the only raw control byte it holds.
+pub(super) fn encode_json_line(value: &Value) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if let Some(raw) = line.iter().position(|byte| *byte < 0x20) {
+        return Err(io::Error::other(format!("JSON output held a raw control byte at {raw}")));
+    }
+    line.push(b'\n');
+    Ok(line)
 }
 
 fn write_json_lines(value: &Value) -> io::Result<()> {
@@ -1324,7 +1351,7 @@ pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
 #[cfg(unix)]
-pub(super) use created_by_stamp::agent_session;
+pub(super) use created_by_stamp::{agent_name, agent_session};
 pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };
@@ -1355,5 +1382,7 @@ pub(super) use socket::routes_to_caller_session;
 pub(super) use socket::routes_to_caller_session_with;
 pub(super) use socket::{RESOLVE_FAILURE_EXIT, resolve_failure, resolve_socket_or_report};
 
+#[cfg(test)]
+mod json_line_tests;
 #[cfg(test)]
 mod tests;

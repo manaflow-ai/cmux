@@ -2,7 +2,7 @@
 // At rest every tick on the prompt rail shares one column, one x and one width, other sessions'
 // messages included; the sender shows only in the hover preview (leo-workspace
 // design/session-rail.md). #31681 set another session's tick in 6 px and shorter, so the rail read
-// jagged; Leo 2026-11-02, on that rail: "WTF ARE THESE". In a real engine, since the column is CSS.
+// jagged; Leo 2026-11-02, on that rail: "What are these". In a real engine, since the column is CSS.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";

@@ -1,6 +1,6 @@
 // Nothing in a reply's footer may shift its Copy, Fork, Read aloud and More buttons (Leo,
-// 2026-10-31, on PR chips drawn into that row: "DON'T F***ING SHIFT THE F***ING COPY/FORK/WHATEVER
-// F***ING BUTTONS"). The action row holds the buttons and the age only, whatever the turn did: a
+// 2026-10-31, on PR chips drawn into that row: "Don't shift the copy/FORK/WHATEVER
+// BUTTONS"). The action row holds the buttons and the age only, whatever the turn did: a
 // reply that opened pull requests draws the same row as one that did not, and no PR link joins it.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";

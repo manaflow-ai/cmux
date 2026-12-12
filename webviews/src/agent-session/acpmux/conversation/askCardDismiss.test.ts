@@ -34,10 +34,10 @@ const inbound = (id: string, text: string) =>
 
 const APPROVE = "Approve the dedicated route and client grant · d-7ba2b722d3";
 const KEEP = "Keep dispatch disabled · d-7ba2b722d3";
-const FIRST_Q =
-  "Next one is d-7ba2b722d3. Should lane-b get its own grant to start the cloud click canary workflow?";
+const FIRST_Q = "Next one is d-7ba2b722d3. Should lane-b get its own grant to start the cloud click canary workflow?";
 const AGAIN_Q = "Still waiting on you: should lane-b get its own grant to start the cloud click canary?";
-const asking = (question: string) => `Status.\n\n**[irreversible]** ${question} Only that workflow.\n- ${APPROVE}\n- ${KEEP}`;
+const asking = (question: string) =>
+  `Status.\n\n**[irreversible]** ${question} Only that workflow.\n- ${APPROVE}\n- ${KEEP}`;
 const cards = (rows: readonly AcpmuxRow[]) => rows.filter((shown) => shown.kind === NEXT_STEP);
 const live = (card: AcpmuxRow | undefined) =>
   card?.nextStep?.answer === undefined && card?.nextStep?.superseded === undefined;
@@ -128,5 +128,46 @@ describe("an ask card a newer turn asked again", () => {
     const [first, second] = cards(turnView(rows, new Set()));
     expect(live(first)).toBe(true);
     expect(live(second)).toBe(true);
+  });
+});
+
+// Leo, 2026-11-29 02:03Z: he clicked "Approve ... · d-7ba2b722d3", and the turn that click started
+// asked d-7ba2b722d3 again ("Still waiting on you: ..."), which stayed a waiting "Needs your input"
+// card: "why is this showing up still".
+describe("an ask card asking a decision the person already answered", () => {
+  function answeredThenAskedAgain(): AcpmuxRow[] {
+    at = 0;
+    return [
+      prompt("p1", "Next card"),
+      reply("a1", asking(FIRST_Q)),
+      done("s1"),
+      prompt("p2", APPROVE),
+      reply("a2", asking(AGAIN_Q)),
+      done("s2"),
+    ];
+  }
+
+  test("is answered with the earlier answer, and nothing waits", () => {
+    const rows = answeredThenAskedAgain();
+    const [first, again] = cards(turnView(rows, new Set()));
+    expect(first?.nextStep?.answer).toBe(APPROVE);
+    expect(again?.nextStep?.answer).toBe(APPROVE);
+    expect(waitingAsks(turnViewFrom(rows, new Set()))).toEqual([]);
+  });
+
+  test("settles the same when the asking again arrives after the view was drawn", () => {
+    const rows = answeredThenAskedAgain();
+    const view = turnViewFrom(rows.slice(0, 4), new Set());
+    const after = turnViewFrom(rows, new Set(), {}, view);
+    const [, again] = cards(after.rows);
+    expect(again?.nextStep?.answer).toBe(APPROVE);
+    expect(waitingAsks(after)).toEqual([]);
+  });
+
+  test("an earlier prompt that only names the decision leaves the asking waiting", () => {
+    at = 0;
+    const rows = [prompt("p1", "What is d-7ba2b722d3 about?"), reply("a1", asking(AGAIN_Q)), done("s1")];
+    const [card] = cards(turnView(rows, new Set()));
+    expect(live(card)).toBe(true);
   });
 });

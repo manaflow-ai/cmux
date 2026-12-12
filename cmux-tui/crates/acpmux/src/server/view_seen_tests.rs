@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 fn hub(home: &Path) -> Arc<crate::hub::Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
@@ -183,5 +183,47 @@ async fn only_the_person_looking_reads_a_finished_chat() {
     pane.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
     assert!(!s.meta().unread, "the person looking reads it");
     drop((agent, cli, sender, pane));
+    hub.shutdown_all().await;
+}
+
+/// A read on another of the person's clients reaches this one's next look (review of cmux#75845):
+/// their desktop, hidden while they read the new replies on their phone, draws no "New since you
+/// looked" over them when it shows the chat again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_view_that_shows_the_chat_answers_the_persons_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = hub(home.path());
+    let req = crate::hub::NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() };
+    let s = hub.new_session(req).await.unwrap();
+    for _ in 0..4 {
+        hub.append(&s, "mux", "note", json!({"row": true}));
+    }
+    let id = s.id.clone();
+    let mut desk = Client::connect(&hub).await;
+    let attached = desk.ok(method::MUX_ATTACH, json!({"sessionId": id, "eventStream": true})).await;
+    let last = attached["lastSeq"].as_u64().unwrap();
+    desk.ok(method::MUX_SEEN, json!({"sessionId": id, "seq": 2})).await;
+    let hidden = desk.ok(method::MUX_VIEW, json!({"sessionId": id, "visible": false})).await;
+    assert_eq!(hidden.get("readThrough"), None, "a hidden client draws nothing");
+
+    let mut phone = Client::connect(&hub).await;
+    phone.ok(method::MUX_ATTACH, json!({"sessionId": id, "eventStream": true})).await;
+    phone.ok(method::MUX_SEEN, json!({"sessionId": id, "seq": last})).await;
+
+    let idle = json!({"sessionId": id, "visible": true, "attending": false});
+    assert_eq!(desk.ok(method::MUX_VIEW, idle).await.get("readThrough"), None, "nobody looks");
+    let back = json!({"sessionId": id, "visible": true, "attending": true});
+    assert_eq!(
+        desk.ok(method::MUX_VIEW, back).await["readThrough"],
+        json!(last),
+        "the phone's read"
+    );
+    // An agent's client reads the chat for itself: the person's place is not its to draw.
+    let mut agent =
+        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("agent"))).await;
+    agent.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
+    let shown = json!({"sessionId": id, "visible": true, "attending": true});
+    assert_eq!(agent.ok(method::MUX_VIEW, shown).await.get("readThrough"), None, "no person");
+    drop((desk, phone, agent, s));
     hub.shutdown_all().await;
 }

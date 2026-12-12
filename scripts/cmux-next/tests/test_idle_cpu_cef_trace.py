@@ -170,5 +170,32 @@ class CefTraceTasks(unittest.TestCase):
         self.assertFalse(os.path.exists(folder))
 
 
+class CefTraceRenderers(unittest.TestCase):
+    """A renderer that animates at idle (a GPU-process burst of about 100 wakes a second in 4 of 12 cmux20-bench runs,
+    2026-12-05) is named by its pid, its page (Chromium's process label) and the URLs the whole trace saw for it: the
+    shared "Renderer" rows merge every renderer and the idle window holds no navigation."""
+
+    def test_each_renderer_with_its_label_urls_and_task_rate_busiest_first(self):
+        meta = META + [{"ph": "M", "name": "process_name", "pid": 20, "args": {"name": "Renderer"}},
+                       {"ph": "M", "name": "process_labels", "pid": 20, "args": {"labels": "cmux home"}},
+                       {"ph": "M", "name": "thread_name", "pid": 20, "tid": 5, "args": {"name": "Compositor"}},
+                       {"ph": "M", "name": "process_name", "pid": 21, "args": {"name": "Renderer"}},
+                       {"ph": "M", "name": "thread_name", "pid": 21, "tid": 6, "args": {"name": "CrRendererMain"}}]
+        # Startup: each renderer's page loads (before the measured window).
+        loads = [{"ph": "X", "name": "ResourceLoad", "ts": 1 * S, "pid": 20, "tid": 5, "args": {"url": "https://a.test/x?q=1"}},
+                 {"ph": "X", "name": "ResourceLoad", "ts": 1 * S, "pid": 21, "tid": 6, "args": {"url": "https://b.test/"}}]
+        busy = [task(40 + i * 0.1, "TaskSetFinished", "cc/tiles/tile_manager.cc", tid=5, pid=20) for i in range(40)]
+        calm = [task(41, "DOMTimer", "dom_timer.cc", tid=6, pid=21), task(50, "Idle", tid=1, pid=10)]
+        got = idle_cpu.cef_trace_tasks(meta + loads + busy + calm, window=(40, 50))
+        renderers = got["renderers"]
+        self.assertEqual([r["pid"] for r in renderers], [20, 21])
+        self.assertEqual(renderers[0]["labels"], ["cmux home"])
+        self.assertEqual(renderers[0]["urls"], ["https://a.test/x"])
+        self.assertEqual(renderers[1]["urls"], ["https://b.test/"])
+        self.assertEqual(renderers[0]["per_s"], 4.0)
+        self.assertEqual(renderers[0]["top"][0]["posted_from"], "TaskSetFinished (cc/tiles/tile_manager.cc)")
+        self.assertEqual(renderers[0]["top"][0]["thread"], "Compositor")
+
+
 if __name__ == "__main__":
     unittest.main()

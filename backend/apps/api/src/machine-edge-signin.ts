@@ -62,7 +62,8 @@ export class MachineEdgeSignin extends WorkerEntrypoint<RawEnv> {
   /**
    * A repository token for an edge machine's git or GitHub API call, from cmux-platform's egress when it holds no
    * install token signer (github-token-route.ts edgeGithubToken: every gate of the edge path, and the edge must carry
-   * the machine). Reachable only over this account-local binding.
+   * the machine). Supports edge-only `as_user` attribution (falling back to installation token) and `force_refresh`.
+   * Reachable only over this account-local binding.
    */
   async githubToken(input: EdgeGithubTokenRequest): Promise<EdgeGithubTokenReply> {
     return edgeGithubToken(spacedEnv(this.env, BASE_SPACE), input)

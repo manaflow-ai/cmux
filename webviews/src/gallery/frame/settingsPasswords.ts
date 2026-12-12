@@ -108,7 +108,8 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
     };
   }
   if (state.accounts) mock.provider.accounts = structuredClone(state.accounts);
-  if (state.environments) mock.provider.environments = structuredClone(state.environments);
+  if (state.environments) mock.provider.cloudEnvironments.environments = structuredClone(state.environments);
+  if (state.legacyEnvironments) mock.provider.environments = structuredClone(state.legacyEnvironments);
   if (state.environmentsLate) mock.provider.environmentsLate = structuredClone(state.environmentsLate);
   if (state.sharedLinks) mock.provider.shares = structuredClone(state.sharedLinks);
   if (state.library) mock.provider.library = structuredClone(state.library);

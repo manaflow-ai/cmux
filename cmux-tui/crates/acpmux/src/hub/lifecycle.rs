@@ -101,6 +101,7 @@ impl Hub {
             model,
             effort,
             adopt,
+            adopt_shown,
             remote,
             vm_boundary,
             env: session_env,
@@ -116,12 +117,14 @@ impl Hub {
             additional_directories,
             stop_condition,
             restricted,
+            opened_for_person,
             person,
             wait_start,
             throwaway,
             require_asking,
             credential,
             create_key,
+            start_mode_ask,
             placed_by,
             priority,
         } = req;
@@ -326,10 +329,11 @@ impl Hub {
         // the model: set after `initialize` it cost one `apply_flag_settings` round trip
         // (213-271 ms on a Linux lane VM) before the chat could take its first prompt. Anything
         // else (another harness, "default", Ultracode) is still set live below.
-        meta.effort_request = effort
-            .clone()
-            .filter(|_| profile.kind == crate::config::HarnessKind::ClaudeStdio)
-            .filter(|e| crate::claude_stdio::takes_effort_at_spawn(e));
+        meta.effort_request = effort.clone().filter(|e| {
+            (profile.kind == crate::config::HarnessKind::ClaudeStdio
+                && crate::claude_stdio::takes_effort_at_spawn(e))
+                || super::muse_effort::start(&profile.argv, model.as_deref(), e)
+        });
         meta.credential_connection =
             credential.as_ref().and_then(|c| c.connection().map(str::to_owned));
         if meta.credential_connection.is_some() {
@@ -349,7 +353,7 @@ impl Hub {
         if restricted && !super::restricted::kept_by(&profile) {
             return Err(super::restricted::unsupported(&meta.harness));
         }
-        meta.restricted = restricted;
+        (meta.restricted, meta.opened_for_person) = (restricted, opened_for_person);
         meta.vm_boundary = remote && vm_boundary;
         meta.subsession = subsession;
         meta.lineage = lineage;
@@ -361,18 +365,20 @@ impl Hub {
         // A pooled session of exactly this shape (`pool/`) gives the session its id; `ensure_child`
         // then takes it instead of starting cold. Never with this session's own env, route or
         // disallowed tools, nor in a folder a sub-session start checked: a pooled harness started
-        // wherever the path led. Never for an agent's create (`starter`): the warm agent is kept
-        // for the person's next chat, which never waits behind a lane's start. Claude Code
-        // and the Codex app-server bridge pick the person's prompt suggestion setting when
-        // the pooled process starts, so only a person's chat can take those processes.
-        // Every rule a create fails names why it is unshaped (`startPoolWhy`), so a Cloud
-        // start's row says what kept it off the pool (goal `cloud-instant-start`).
+        // wherever the path led. Only the person's chat, or one an agent opened for them
+        // (`host_level.rs`): Claude Code and the Codex bridge take the person's suggestion setting
+        // at start. Each unmet rule is named (`startPoolWhy`: what kept a Cloud start off it).
         let failed: Vec<&str> = [
             (fixed_id.is_some(), "fixed_id"),
+            (
+                meta.effort_request.is_some() && super::muse_effort::native(&profile.argv),
+                "muse_effort",
+            ),
             (adopt.is_some(), "adopt"),
-            (starter.is_some(), "agent_starter"),
+            (starter.is_some() && !opened_for_person, "agent_starter"),
             (
                 super::pool::uses_prompt_suggestions(&profile)
+                    && !opened_for_person
                     && !super::host_level::pool_serves_person(
                         meta.created_by.as_ref(),
                         person,
@@ -381,7 +387,7 @@ impl Hub {
                 "not_person",
             ),
             // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
-            (!crate::claude_cloud_auth::only_auth_choice(&meta.session_env), "session_env"),
+            (!crate::session_env::pool_shape_ok(&meta.session_env), "session_env"),
             (route.is_some(), "route"),
             (!meta.tools.off.is_empty(), "tools_off"),
             (!meta.additional_directories.is_empty(), "additional_directories"),
@@ -413,7 +419,8 @@ impl Hub {
         };
         // Only a shape with no credential of its own is remembered for a spare or the last-used
         // role: those start with no credential, so they never hold one.
-        let claimable = shaped && credential.is_none() && meta.session_env.is_empty();
+        let claimable =
+            shaped && credential.is_none() && crate::session_env::bare(&meta.session_env);
         // Every way out of here (an error, or this future dropped) before
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
@@ -597,19 +604,28 @@ impl Hub {
             creation_guard.disarm();
             return Ok(self.begin_watch(&session, &store_family, file.clone()));
         }
+        // Claude Code's past shows before its harness starts (`adoption.rs` `show_adopted_early`).
+        let early = adopt.as_ref().filter(|_| fork_from.is_none()).zip(adopted_file.as_ref());
+        let shown = (adopt_shown.as_ref(), profile.kind);
+        let early = self.show_adopted_early(&session, &store_family, early, shown).await;
         // A fresh Claude Code chat the person started spawns in its start mode (`--permission-mode`,
         // `claude_spawn_start_mode`), so `start_mode_for` below finds it there and sends no
         // `set_mode`, which Claude Code would answer only once booted. The chat's modes are the
         // agent's own once it started (`cold_start`); a process that cannot take the mode (bypass
         // not allowed) runs Claude Code's own, and the `set_mode` below moves it as before.
-        let spawn_start_mode = if !warm
-            && mode_eligible
+        // A start that names its mode (`_meta.acpmux.mode`, every Cloud chat's) spawns in it too
+        // when it passes the checks `start_in_mode` runs after the start
+        // (`claude_spawn_asked_mode`): that `set_mode` then sends Claude Code nothing.
+        let claude_cold = !warm
             && limits_from.is_none()
-            && profile.kind == crate::config::HarnessKind::ClaudeStdio
-        {
-            self.claude_spawn_start_mode(&session).await
-        } else {
-            None
+            && profile.kind == crate::config::HarnessKind::ClaudeStdio;
+        let asked = start_mode_ask.as_ref().filter(|_| {
+            adopt.is_none() && !remote && !super::start_mode::profile_sets_mode(&profile)
+        });
+        let spawn_start_mode = match (claude_cold, mode_eligible, asked) {
+            (true, true, _) => self.claude_spawn_start_mode(&session).await,
+            (true, false, Some(ask)) => self.claude_spawn_asked_mode(&session, ask).await,
+            _ => None,
         };
         if let Some(mode) = &spawn_start_mode {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).modes =
@@ -641,14 +657,8 @@ impl Hub {
         // An agent that started fresh instead of resuming fails creation.
         if let Some(a) = adopt.as_ref().filter(|_| fork_from.is_none()) {
             self.check_resumed(&session, a, agent).await?;
-            // The adopted chat shows its past at once: Claude Code's resume replays nothing, and a
-            // Codex session/load's history is logged as `.replay` records no client shows, so both
-            // replay their own transcript (OpenCode's store is a database: not replayed).
-            if matches!(store_family.as_str(), "claude" | "codex")
-                && let Some(file) = adopted_file.clone()
-            {
-                self.replay_adopted(&session, &store_family, file).await;
-            }
+            // The adopted chat shows its past at once (`adoption.rs` `replay_adopted_own`).
+            self.replay_adopted_own(&session, &store_family, adopted_file.clone(), early).await;
         }
         // Defaults and explicit values, applied once the harness is up. A bad
         // value fails creation loudly rather than starting a session that
@@ -757,8 +767,8 @@ impl Hub {
             creation_guard.disarm();
             return Err(e);
         }
-        // An agent's create warms nothing: the pool is the person's (`pool/`).
-        if adopt.is_none() && starter.is_none() {
+        // An agent's create warms nothing but one opened for the person: the pool is theirs.
+        if adopt.is_none() && (starter.is_none() || opened_for_person) {
             self.pool_note_used(&session, claimable);
         }
         creation_guard.disarm();

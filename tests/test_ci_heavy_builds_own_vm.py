@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Detector: the heavy credentialed cargo builds run on a VM of their own (cmux-gcp-build-jit-x64).
+"""Detector: the heavy credentialed cargo builds run on a VM of their own (cmux-need-build-l).
 
 cmux-fleet-linux-x64 and the RUNNER_POOLS Linux pools are also served by low-priority container runners on busy
 shared VMs. There the Cloud journey's seed and journey, the Migrate journey and the vault proof (each a ~14 GiB
 cmux-tui build) ran 3-4x slower and were cancelled at timeout-minutes: 11-28/29, 18 of ~160 such jobs in 24 h,
 ~11.5 runner-hours. cmuxterm-hq runner_pool.py's BUILD_JIT_LABEL row is one job on one 31 GiB VM.
 
-Rule: each job in HEAVY names cmux-gcp-build-jit-x64 in runs-on and no shared Linux label (SHARED).
+Rule: each job in HEAVY names cmux-need-build-l in runs-on and no shared Linux label (SHARED).
 Run: python3 tests/test_ci_heavy_builds_own_vm.py
 """
 
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD_LABEL = "cmux-gcp-build-jit-x64"
+BUILD_LABEL = "cmux-need-build-l"
 SHARED = re.compile(r"cmux-fleet-linux-x64|'cmux-linux'|RUNNER_POOLS|LINUX_RUNNER")
 HEAVY = {
     ".github/workflows/vault-e2e.yml": ("proof",),

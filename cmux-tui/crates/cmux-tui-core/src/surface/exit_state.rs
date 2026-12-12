@@ -13,6 +13,14 @@ impl Surface {
         self.as_pty().and_then(|pty| pty.exit.lock().unwrap().clone())
     }
 
+    /// Record how a never-started placeholder terminal ended (e.g. PTY exhaustion on create),
+    /// so clients see its structured `end` immediately on the initial tab placement.
+    pub(crate) fn set_terminal_end(&self, end: TerminalEnd) {
+        if let Some(pty) = self.as_pty() {
+            *pty.exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(end);
+        }
+    }
+
     /// Record a process end on a test runtime, as a host's Exit frame does.
     #[cfg(test)]
     pub(crate) fn record_process_end_for_test(&self, exit: TerminalExit) {
@@ -145,8 +153,50 @@ pub(super) fn publish_local_exit_if_ready(surface: &Arc<Surface>) {
     pty.dead.store(true, Ordering::Release);
     // A dead stream is never resumed: its ring goes with the shell, not the tab.
     pty.snapshot_position.ring.release();
+    release_ended_local_pty(pty);
     if let Some(mux) = pty.mux.upgrade() {
         mux.surface_exited(surface.id);
+    }
+}
+
+/// The process ended and its output drained: the local runtime lets its PTY go now, not when the
+/// last tab showing the final screen closes. A holder terminal's runtime held four descriptors of
+/// the master (the custody dup, the adopted master, its writer and the input writer's copy) and
+/// the holder let its own go with the shell, so every ended terminal with a kept tab, a parked
+/// shell, or a restored shell that exited held one of the machine's PTYs for as long as its tab
+/// stayed (2026-12-04: the Nightly daemon held 165 dead PTYs next to 317 live ones, the Mac's
+/// 511 ran out, and the PTY reclaim parked more idle shells, whose PTYs stayed held too). The tab
+/// keeps its final screen as a terminal an exited host leaves (`ExitedHosted`): keystrokes are
+/// dropped, receipted input fails, and close has nothing left to end.
+#[cfg(any(unix, windows))]
+fn release_ended_local_pty(pty: &PtyTerminalRuntime) -> bool {
+    let ended = {
+        let mut runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !matches!(&*runtime, PtyRuntime::Local { .. }) {
+            return false;
+        }
+        let ended = std::mem::replace(&mut *runtime, PtyRuntime::ExitedHosted);
+        pty.replace_runtime(&mut runtime, PtyRuntime::ExitedHosted);
+        pty.supports_clear_history_key_fallback.store(false, Ordering::Release);
+        ended
+    };
+    // Closed outside the runtime lock: dropping a holder terminal's last handle closes fds only.
+    drop(ended);
+    true
+}
+
+#[cfg(not(any(unix, windows)))]
+fn release_ended_local_pty(_pty: &PtyTerminalRuntime) -> bool {
+    false
+}
+
+impl Surface {
+    /// The guard of the PTY reclaim: an ended terminal (its exit published) whose local runtime
+    /// still holds its PTY lets it go. `true` when it held one; every end releases it already
+    /// ([`release_ended_local_pty`]), so a `true` names a path that ended a terminal without it.
+    pub(crate) fn release_ended_pty(&self) -> bool {
+        let Some(pty) = self.as_pty() else { return false };
+        pty.dead.load(Ordering::Acquire) && release_ended_local_pty(pty)
     }
 }
 

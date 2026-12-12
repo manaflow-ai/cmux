@@ -191,16 +191,35 @@ def write_png(path: Path, data: bytes, w: int, h: int) -> None:
                     "-i", "-", str(path)], input=data, check=True)
 
 
+def before_end(times: list[float], trigger: float) -> tuple[int, int, list[int]]:
+    """(before frame, end frame, frames from the trigger on) of a film, by index (pure).
+
+    The before picture: the last frame in [trigger - 0.6, trigger - 0.1], else the last at or before trigger - 0.1
+    (a still screen gives no frame in the window), else the first. The end picture: a few frames before the last on
+    dense CFR films (an encoder's final frame can differ), but never before the frames after the trigger: a VFR
+    ScreenCaptureKit film of a clean swap holds only 1-4 frames after it, and `len - 4` then fell before the save,
+    so every region read frames_after_trigger 0 and the window film read unchanged (hot_swap rows empty from
+    2026-11-24; step 180c6e4d: 89 frames, 2 after the save)."""
+    before_idx = ([i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1]
+                  or [i for i, t in enumerate(times) if t <= trigger - 0.1] or [0])
+    post_idx = [i for i, t in enumerate(times) if t >= trigger]
+    if len(post_idx) > 4:
+        end = max(post_idx[0], len(times) - 4)
+    elif post_idx:
+        end = post_idx[-1]
+    else:
+        end = max(0, len(times) - 1)
+    return before_idx[-1], end, post_idx
+
+
 def analyze_region(movie: Path, name: str, rect, trigger: float, frames_dir: Path | None) -> dict:
     samples, times, w, h = frames(movie, rect)
     if not samples:
         return {"error": "no frames"}
-    before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
-    before = samples[before_idx[-1]]
-    # The end picture: a few frames before the last (an encoder's final frame can differ).
-    end = max(0, len(samples) - 4)
+    before_i, end, post_idx = before_end(times, trigger)
+    before = samples[before_i]
     after = samples[end]
-    after_idx = [i for i, t in enumerate(times) if t >= trigger and i <= end]
+    after_idx = [i for i in post_idx if i <= end]
     base_spread = spread(before)
     transient, blank, changed = [], [], []
     for i in after_idx:

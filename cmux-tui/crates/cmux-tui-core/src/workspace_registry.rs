@@ -101,6 +101,7 @@ pub(crate) mod personal_mutations;
 mod personal_session_icon;
 pub(crate) mod personal_store;
 pub(crate) mod premigrate;
+mod projection_schema;
 mod projection_size;
 use projection_size::{
     MAX_PROJECTION_BYTES, MAX_RESOURCE_API_PROJECTION_BYTES, note_projection_size,
@@ -147,6 +148,7 @@ mod terminal_keep_store;
 mod terminal_resource_close_store;
 pub(crate) mod terminal_state_end;
 pub use terminal_state_end::EndedTerminalState;
+pub(crate) mod program_resume_store;
 pub(crate) mod terminal_respawn_store;
 pub(crate) mod terminal_resume_store;
 mod terminal_unplaced_store;
@@ -1528,6 +1530,7 @@ impl WorkspaceRegistry {
             stored.projection = projection.clone();
             return Ok(ProjectionCommit { projection: stored, replayed: true, recorded: false });
         }
+        projection_schema::writable_revision(&tx, frontend, scope, subject_key, schema_version)?;
         let stored_now = tx
             .query_row(
                 "SELECT projection_revision, octet_length(payload),
@@ -2521,8 +2524,13 @@ mod receipt_env_tests;
 mod open_cost_tests;
 
 #[cfg(test)]
+mod notification_ack_cost_tests;
+
+#[cfg(test)]
 mod open_invariants_tests;
 
+#[cfg(test)]
+mod downgrade_read_tests;
 #[cfg(test)]
 mod temp_store_tests;
 

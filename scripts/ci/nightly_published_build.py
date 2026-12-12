@@ -51,13 +51,15 @@ RUN_FIELDS = ("source_run", "source_attempt", "source_sha", "publish_result", "p
 NAMES = RUN_FIELDS + tuple(prefix + name for prefix, names in FIELDS.values() for name in names)
 # one_pkg: nightly-next-one built and uploaded the .pkg itself, so the tail's nightly-next-pkg job does not run.
 # Optional: a record written before it existed is still valid and reads "" (the tail job builds the .pkg).
-OPTIONAL = ("one_pkg",)
+# publish_attempt: the attempt whose publishing job uploaded nightly-next-github-<run>-<attempt>; a rerun of only
+# the tail runs in a later attempt. Optional: an older record reads "" and the tail falls back to source_attempt.
+OPTIONAL = ("one_pkg", "publish_attempt")
 # A record written before the sign stage was deleted may still carry sign_stage; nothing reads it.
 LEGACY = {"sign_stage"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
-# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB) builds and publishes in one job, with the outputs both name.
+# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB, default on) builds and publishes in one job, with the outputs both name.
 ONE_JOB = "nightly-next-one"
 
 
@@ -74,6 +76,8 @@ def record(needs: dict, run_id: str, attempt: str, sha: str) -> dict[str, str]:
         for name in names:
             out[prefix + name] = str(outputs.get(name) or "")
     out["one_pkg"] = str(((needs.get(ONE_JOB) or {}).get("outputs") or {}).get("pkg") or "")
+    publish_attempt = str(((needs.get("publish-nightly") or {}).get("outputs") or {}).get("attempt") or "")
+    out["publish_attempt"] = publish_attempt if publish_attempt.isdigit() else ""
     # nightly-next-one's notes start from the live feed's published commit (publish-prepare-release-notes.sh):
     # the next run's decide can read the release body before the previous run's tail rewrote it.
     from_feed = str(((needs.get("publish-nightly") or {}).get("outputs") or {}).get("published_sha") or "")

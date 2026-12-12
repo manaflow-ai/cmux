@@ -47,7 +47,7 @@ extension DaemonStore {
     func awaitsNow(_ envelope: DaemonEventEnvelope) -> Bool {
         if let highest = sequenceWaits.keys.max(), envelope.sequence <= highest { return true }
         let echo = envelope.event.clientTransactionID
-        return appliedWaiters.contains { waiter in
+        return appliedWaits.waiters.contains { waiter in
             (echo != nil && waiter.transaction == echo) || waiter.sequence.map { envelope.sequence <= $0 } == true
         }
     }
@@ -107,7 +107,7 @@ extension DaemonStore {
              .setDividerVisible(let screen, _, _):
             return self.screen(screen).flatMap { index.workspace(holding: $0) }.map { [$0.handle] }
         case .setWorkspaceGroupCollapsed, .setTabGroupCollapsed, .setRowHeights, .createTab, .bindAgentSession, .splitPane,
-             .createWorkspace, .closeTabs, .dockTab, .closeStandInPane:
+             .createWorkspace, .closeTabs, .dockTab, .splitTab, .closeStandInPane:
             return nil
         }
     }

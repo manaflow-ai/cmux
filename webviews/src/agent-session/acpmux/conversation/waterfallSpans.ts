@@ -210,8 +210,8 @@ export function waterfall(
 export const WATERFALL_VISIBLE_BAR = 0.02;
 
 /// Whether a turn's Timeline is worth a chart (Leo, 2026-11-22, on "1 call · 1m 40s" drawn as a
-/// 551ms tick, one 24.5s bar and 1m 15s of stripes: "IF THIS IS THE CASE, THEN DON'T FUCKING DISPLAY
-/// THIS BULLSHIT LIKE THIS"). A chart compares bars on one axis, so it needs two or more tool calls
+/// 551ms tick, one 24.5s bar and 1m 15s of stripes: "If this is the case, then don't display
+/// this nonsense like this"). A chart compares bars on one axis, so it needs two or more tool calls
 /// whose bars are visible (each at least 2% of the axis), and the model's time outside every call
 /// and thought under half the turn. Anything else (a lone call, a turn that only thought, a turn
 /// that was mostly the model) reads as plain lines instead (`waterfallLines`).

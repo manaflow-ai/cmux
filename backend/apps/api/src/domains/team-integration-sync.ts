@@ -64,6 +64,7 @@ export const keysFromConnectionPolicy = (fields: IntegrationFields): Partial<Rec
   // [] in ConnectionDO denies every repository: copy it as "none", never drop it.
   if (fields.github.repo_allowlist) set("github.repoAllowList", fields.github.repo_allowlist.length === 0 ? "none" : fields.github.repo_allowlist)
   if (fields.github.allow_workflows) set("github.allowWorkflows", true)
+  if (fields.github.allow_personal_login_proxy === false) set("github.allowPersonalLoginProxy", false)
   return out
 }
 

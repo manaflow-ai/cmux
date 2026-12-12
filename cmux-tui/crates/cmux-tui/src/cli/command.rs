@@ -823,6 +823,10 @@ fn parse_workspace(
             selectors.insert("workspace", "ws", selector)?;
             state::workspace_update(selectors, flags)
         }
+        [selector, action @ ("pin" | "unpin")] => {
+            selectors.insert("workspace", "ws", selector)?;
+            state::workspace_pin(*action == "pin", selectors, flags)
+        }
         [selector, "move"] => {
             selectors.insert("workspace", "ws", selector)?;
             let mut params = Map::new();

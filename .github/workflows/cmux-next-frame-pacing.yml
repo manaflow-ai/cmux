@@ -8,12 +8,12 @@ name: cmux-next frame pacing
 # thresholds in scripts/ci/frame-pacing/summarize.py, go to the run summary.
 #
 # It gates nothing: no required check reads it, and a slow night only adds a
-# warning annotation. It runs on an owned mini or not at all: `gate` asks the
-# E2E pool picker whether an owned Mac is free now (as iroh-release-gate's
-# `runner` does) and skips the run otherwise, and the build and the bench take
-# the runner selected by that gate. All suites retain the exclusive GUI token:
+# warning annotation. It runs on an owned mini or not at all: `gate` runs it on a
+# first attempt of a trusted ref with owned Macs on, and the CI controller places
+# the build on `cmux-mac` and the bench on `cmux-mac` plus `cmux-gui-ready` (CI v2
+# step 9, hq#49042): a console carrier with a granted CuaDriver, one display job per
+# GUI user session, never a whole Mac. All suites retain the exclusive GUI token:
 # even fling-only runs create a virtual display in the shared console session.
-# A configured session lane is not selected without the pool's availability check.
 #
 # The same bench job then runs the golden interactions (scripts/ci/frame-pacing/golden.sh
 # and golden.py, cx-codh2): New Tab cold and warm, sidebar collapse and expand, transcript
@@ -64,6 +64,13 @@ env:
   SUITES: ${{ inputs.suites || 'fling,golden' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-frame-pacing
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   resolve-ref:
     if: github.repository == 'manaflow-ai/cmux'
     uses: ./.github/workflows/resolve-dispatch-ref.yml
@@ -71,9 +78,9 @@ jobs:
       ref: ${{ inputs.ref || 'feat-cmux-next' }}
 
   desktop-input-key:
-    needs: resolve-ref
+    needs: [ci-infra-overlay, resolve-ref]
     if: needs.resolve-ref.outputs.sha != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -103,6 +110,12 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build cmux-shotdiff and compute the frame-pacing input key
         id: key
         working-directory: cmux-tui
@@ -121,13 +134,12 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: resolve-ref
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    needs: [ci-infra-overlay, resolve-ref]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
       tag: ${{ steps.tag.outputs.tag }}
-      runner: ${{ steps.decide.outputs.runner }}
     steps:
       # The tagged app's baked tag (its debug socket is /tmp/cmux-debug-<tag>.sock). A
       # golden-only run's is per ref: reload-build.yml cancels an older build of the same tag.
@@ -147,89 +159,27 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       # Only this repository's own branch heads may run on an owned Mac
-      # (resolve-dispatch-ref.yml's trusted_ref), as for the side lanes.
-      - name: Checkout pool helper
-        if: github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER != '' && needs.resolve-ref.outputs.trusted_ref == 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/ci/e2e_runner_pool.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/github_spend.py
-            scripts/ci/deadline_http.py
-            scripts/ci/simple_pool_picker.py
-            scripts/ci/warm_distance.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Mint the owned-pool routing token
-        id: route-token
-        # As in iroh-release-gate.yml: idle owned runners read live. Any
-        # failure leaves the token empty and the janitor snapshot decides.
-        if: github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER != '' && needs.resolve-ref.outputs.trusted_ref == 'true' && vars.GLAEDA_ROUTE_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-
-      - name: Mint the routing token without the org permission
-        id: route-token-repo
-        if: steps.route-token.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-
-      - name: Run only while an owned Mac is free
+      # (resolve-dispatch-ref.yml's trusted_ref), as for the side lanes. The CI
+      # controller decides which Mac and GUI session (hq#49042), so no runner is
+      # picked here: an unplaced bench waits for a free session.
+      - name: Run on an owned Mac only
         id: decide
         env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          # Even fling creates a virtual display and needs a drawing console.
-          CMUX_CI_GUI_REQUIRED: 'true'
-          GH_TOKEN: ${{ github.token }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          POOL_ORDER: ${{ vars.CI_PR_POOL_ORDER }}
-          POOL_MAX_QUEUED: ${{ vars.CI_PR_POOL_MAX_QUEUED }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR }}
-          SIDE_LANE: ${{ vars.CI_SIDE_LANE_RUNNER }}
           TRUSTED_REF: ${{ needs.resolve-ref.outputs.trusted_ref }}
         run: |
           set -uo pipefail
-          label=""
-          if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$POOL_OWNED" = 1 ] && [ -n "$SIDE_LANE" ] && [ "$TRUSTED_REF" = true ]; then
-            label="$(python3 scripts/ci/e2e_runner_pool.py \
-              --requested auto \
-              --order "$POOL_ORDER" \
-              --max-queued "$POOL_MAX_QUEUED" \
-              --owned "$POOL_OWNED" \
-              --owned-slots "$OWNED_SLOTS" \
-              --pr-xcode-app "$PR_XCODE_APP")" || label=""
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$POOL_OWNED" = 1 ] && [ "$TRUSTED_REF" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "The build takes cmux-mac and the bench a GUI session (mac-gui, RFD 0185's GUI label)."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            reason="a re-run never takes an owned Mac"
+            [ "$TRUSTED_REF" = true ] || reason="the ref is not a branch head of this repository"
+            [ "$POOL_OWNED" = 1 ] || reason="owned pools are off (CI_PR_POOL_OWNED)"
+            echo "::notice title=Agent pane frame pacing::Skipped: $reason."
+            printf '## Agent pane frame pacing\n\nSkipped: %s. This bench runs only on an owned mini.\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
           fi
-          case "$label" in
-            glaeda-*)
-              echo "run=true" >> "$GITHUB_OUTPUT"
-              echo "runner=$label" >> "$GITHUB_OUTPUT"
-              echo "An owned Mac is free ($label); the build and bench take the picked runner." ;;
-            *)
-              echo "run=false" >> "$GITHUB_OUTPUT"
-              reason="no owned Mac free now (picker said '${label:-nothing}')"
-              [ "$GITHUB_RUN_ATTEMPT" = 1 ] || reason="a re-run never takes an owned Mac"
-              [ "$TRUSTED_REF" = true ] || reason="the ref is not a branch head of this repository"
-              [ "$POOL_OWNED" = 1 ] && [ -n "$SIDE_LANE" ] || reason="owned pools are off (CI_PR_POOL_OWNED, CI_SIDE_LANE_RUNNER)"
-              echo "::notice title=Agent pane frame pacing::Skipped: $reason."
-              printf '## Agent pane frame pacing\n\nSkipped: %s. This bench runs only on an owned mini.\n' "$reason" >> "$GITHUB_STEP_SUMMARY" ;;
-          esac
 
   # A retry past attempt 2 never takes an owned Mac (docs/ci-runners.md), and
   # this bench runs nowhere else, so attempt 3 skips the build and the bench.
@@ -243,13 +193,13 @@ jobs:
       tag: ${{ needs.gate.outputs.tag }}
       ref: ${{ needs.resolve-ref.outputs.sha }}
       platform: macos
-      runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+      runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
       backend_mode: local
 
   bench:
     needs: [resolve-ref, desktop-input-key, gate, build]
     if: needs.gate.outputs.run == 'true' && github.run_attempt <= 2
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || 'macos-26') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }} # ephemeral-required: bench_memory.py uses sudo, which fails on an owned mini
     # The GUI-token wait and bench step both fit in this job timeout.
     timeout-minutes: 45
     env:
@@ -293,6 +243,7 @@ jobs:
             scripts/ci/xcode-pins.txt
             scripts/ci/frame-pacing
             scripts/cmux-next/instant-new-surfaces-bench.py
+            scripts/cmux-next/bench_debug_rpc.py
             scripts/cmux-next/state_wait.py
             scripts/cmux-next/cmd-n-paint-e2e.py
             scripts/cmux-next/bench-startup.py
@@ -315,6 +266,7 @@ jobs:
             scripts/cmux-next/window_look.py
             scripts/lib/stop-cmux-tui-owners.sh
             .gitmodules
+            scripts/cmux-next/idle_cost_load.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -329,6 +281,13 @@ jobs:
         if: steps.gui.outputs.taken == 'true'
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.gui.outputs.taken == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Unpack the app and build the virtual display holder
         if: steps.gui.outputs.taken == 'true'
         run: |
@@ -497,7 +456,7 @@ jobs:
   skipped-receipt:
     needs: [resolve-ref, gate, bench]
     if: ${{ !cancelled() && needs.gate.outputs.run != 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       CMUX_PERF_SOURCE_SHA: ${{ needs.resolve-ref.outputs.sha || github.sha }}

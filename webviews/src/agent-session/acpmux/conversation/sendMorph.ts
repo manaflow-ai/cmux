@@ -133,7 +133,7 @@ function shownBlocks(source: Element, top: number, bottom: number): [number, num
 /// are copied, below a spacer that keeps them where they were drawn: the rest is clipped away anyway,
 /// and copying a draft of thousands of lines (a clone and a style read per element) held the send's
 /// task, and so the composer's collapse, for hundreds of ms (Leo, 2026-11-22: "THE FUCSKING
-/// COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG").
+/// collapsing of the composer / it takes too long").
 export function copyText(source: Element, width: number, shown?: { top: number; bottom: number }): HTMLElement {
   const box = source.ownerDocument.createElement("div");
   const look = getComputedStyle(source);

@@ -38,6 +38,10 @@ use ghostty_vt::{
     Callbacks, Cell, CellWidth, ColorSpec, CursorShape, Terminal as Vt, UnderlineStyle,
 };
 
+#[path = "parity/resize.rs"]
+mod resize;
+use resize::{ResizeCase, resize_cases};
+
 const SCROLLBACK_BYTES: usize = 256 << 20;
 const HISTORY_ROWS: usize = 100_000;
 
@@ -1026,199 +1030,6 @@ fn projection_matches_the_macs_grid_cell_by_cell() {
 // view; "Fit to Phone" is the real resize), so there it is compared with the
 // unresized Mac, and the primary screen it returns to is compared with (b).
 
-/// Sizes the phone's terminal takes at 12 pt (a 7.2 by 15.6 pt cell, 6 pt
-/// side padding): iPhone portrait 52x38, its keyboard up 52x20, landscape
-/// 112x17, its keyboard up 112x7, a small phone 43x33, the largest text
-/// 33x30, and a grid wider than the Mac's (an iPad) 140x50.
-const SEQUENCES: [(&str, &[(usize, usize)]); 3] = [
-    ("rotate+keyboard", &[(52, 38), (52, 20), (52, 38), (112, 17), (112, 7), (52, 38)]),
-    ("small+large text", &[(43, 33), (33, 30), (43, 33)]),
-    ("wider than the Mac", &[(140, 50), (52, 38)]),
-];
-
-type Redraw = Box<dyn Fn(usize, usize) -> Vec<u8>>;
-
-struct ResizeCase {
-    name: String,
-    host: (usize, usize),
-    before: Vec<u8>,
-    /// The program's own bytes after a resize to (cols, rows).
-    redraw: Redraw,
-    /// Width-independent bytes after the last resize.
-    after: Vec<u8>,
-    note: &'static str,
-}
-
-fn no_redraw() -> Redraw {
-    Box::new(|_, _| Vec::new())
-}
-
-/// A shell's redraw of its prompt line on SIGWINCH, the way a correct line
-/// editor does it: back to the start of the line at the new width, clear to
-/// the end of the screen, reprint prompt and buffer.
-fn prompt_redraw(line: &'static str) -> Redraw {
-    Box::new(move |cols, _| {
-        let width = unicode_width::UnicodeWidthStr::width(line);
-        let up = width.saturating_sub(1) / cols.max(1);
-        let mut out = String::from("\r");
-        if up > 0 {
-            out += &format!("\x1b[{up}A");
-        }
-        out += "\x1b[J";
-        out += line;
-        out.into_bytes()
-    })
-}
-
-/// A full-screen TUI that lays itself out for its grid.
-fn tui_frame(cols: usize, rows: usize) -> Vec<u8> {
-    let mut out = String::from("\x1b[H\x1b[2J");
-    let title = format!(" PID USER %CPU COMMAND {cols}x{rows} ");
-    out += &format!("\x1b[1;1H\x1b[7m{title:<cols$}\x1b[0m");
-    for i in 0..rows.saturating_sub(2) {
-        let cmd = format!("process-{i} ✔ 中文");
-        let line = format!("{:5} user {:4.1} ", 1000 + i, (i * 7 % 100) as f32);
-        out += &format!("\x1b[{};1H{line}\x1b[32m{cmd}\x1b[0m", i + 2);
-    }
-    out += &format!("\x1b[{rows};1H\x1b[44m status 👍 \x1b[K\x1b[0m\x1b[2;1H");
-    out.into_bytes()
-}
-
-fn resize_cases() -> Vec<ResizeCase> {
-    let mut out = Vec::new();
-
-    // Shell soft-wrap reflow: long soft-wrapped output, styled wraps, and a
-    // prompt line short enough to fit every width.
-    let mut sh = String::new();
-    sh += "$ cat notes.txt\r\n";
-    for i in 0..12 {
-        sh += &format!(
-            "{i:02} {}\r\n",
-            "the quick brown fox jumps over the lazy dog ".repeat(i % 5 + 1)
-        );
-    }
-    sh += "\x1b[1;31mred bold run that wraps across the phone's edge and on past the Mac's own edge as well, twice over\x1b[0m\r\n";
-    sh += "hard\r\nlines\r\n";
-    let line = "$ echo hi";
-    sh += line;
-    out.push(ResizeCase {
-        name: "shell_soft_wrap_reflow".into(),
-        host: (120, 40),
-        before: sh.into_bytes(),
-        redraw: prompt_redraw(line),
-        after: s("\r\nhi\r\n$ "),
-        note: "",
-    });
-
-    // A typed command longer than the phone: the shell's prompt line wraps
-    // at the phone's width and the shell redraws it there.
-    let typed = "$ git commit -m 'projection keeps the Mac grid and rewraps it here'";
-    out.push(ResizeCase {
-        name: "shell_prompt_longer_than_phone".into(),
-        host: (120, 40),
-        before: format!("$ ls\r\nREADME.md  src\r\n{typed}").into_bytes(),
-        redraw: prompt_redraw(typed),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // Wide chars, emoji, symbols, colors and attributes across the phone's
-    // edges.
-    let mut w = String::new();
-    for cut in [31, 42, 51, 53, 111] {
-        w += &"b".repeat(cut);
-        w += "日本語のテキストと한국어 텍스트 中文\r\n";
-    }
-    w += "emoji 👍 👍🏽 👨‍👩‍👧‍👦 🏳️‍🌈 ❤️ 1️⃣ ";
-    w += &"🙂".repeat(40);
-    w += "\r\n";
-    w += "symbols ✔ ✘ ⚠ → ← ⏺ ⎿ ● │ ─ ┌┐└┘ ╭╮╰╯  λ ∑ ≠ ≤ ∞ ";
-    w += &"═".repeat(100);
-    w += "\r\n";
-    for (i, sgr) in [
-        "1",
-        "2",
-        "3",
-        "4",
-        "4:3",
-        "5",
-        "7",
-        "9",
-        "38;5;208",
-        "48;5;24",
-        "38;2;255;128;0",
-        "48;2;10;20;30;1",
-    ]
-    .iter()
-    .enumerate()
-    {
-        w += &format!("\x1b[{sgr}m{} {}\x1b[0m\r\n", sgr, "styled ".repeat(4 + i * 2));
-    }
-    w += "$ ";
-    out.push(ResizeCase {
-        name: "wide_emoji_symbols_colors".into(),
-        host: (120, 40),
-        before: w.into_bytes(),
-        redraw: prompt_redraw("$ "),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // Scrollback: many screens of every line length, styled.
-    let mut sb = String::new();
-    for i in 0..1500 {
-        let len = (i * 37) % 300;
-        sb += &format!("\x1b[3{}m{i:05}\x1b[0m {}\r\n", i % 8, "·".repeat(len));
-    }
-    sb += "$ ";
-    out.push(ResizeCase {
-        name: "scrollback".into(),
-        host: (120, 40),
-        before: sb.into_bytes(),
-        redraw: prompt_redraw("$ "),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // A full-screen TUI on the alternate screen, resized while it runs, then
-    // quit back to the shell.
-    let mut t = s("$ for i in 1 2 3; do echo line $i of the output before the TUI opens; done\r\n");
-    for i in 1..=3 {
-        t.extend(s(&format!("line {i} of the output before the TUI opens\r\n")));
-    }
-    t.extend(s("$ top\r\n\x1b[?1049h"));
-    t.extend(tui_frame(120, 40));
-    out.push(ResizeCase {
-        name: "full_screen_tui".into(),
-        host: (120, 40),
-        before: t,
-        redraw: Box::new(tui_frame),
-        after: s("\x1b[?1049l$ echo back\r\nback\r\n$ "),
-        note: "alternate screen: the phone shows the Mac's grid (scaled view); the shell it returns to is compared with the resize",
-    });
-
-    // Every parity corpus and recording, as a byte stream a resize reflows
-    // with no redraw of its own (output already printed). The Claude Code
-    // recordings are here: its own SIGWINCH redraw of the live region is not
-    // recorded.
-    for corpus in synthetic().into_iter().chain(recorded()) {
-        let note = if corpus.name.contains("claude") {
-            "the CLI's own redraw on resize is not recorded: reflow of what it printed"
-        } else {
-            ""
-        };
-        out.push(ResizeCase {
-            name: corpus.name,
-            host: corpus.host,
-            before: corpus.bytes,
-            redraw: no_redraw(),
-            after: Vec::new(),
-            note,
-        });
-    }
-    out
-}
-
 /// The grid as a real terminal holds it: every row (scrollback, then the
 /// screen) aligned at the bottom, cell by cell, with wrap flags, and the
 /// cursor counted from the bottom.
@@ -1318,7 +1129,7 @@ struct ResizeRow {
 
 fn run_resize_case(case: &ResizeCase) -> ResizeRow {
     let mut row = ResizeRow::default();
-    for (label, sizes) in SEQUENCES {
+    for &(label, sizes) in case.sequences {
         for compact in [false, true] {
             // (a) the phone path, and the unresized Mac it projects.
             let mut run = Run::new(case.host, sizes[0], compact);
@@ -1461,7 +1272,7 @@ fn projection_matches_a_real_resize_cell_by_cell() {
 // ---------------------------------------------------------------------------
 // What one scroll step costs.
 //
-// Leo, 2026-11-22: "the scroll occurs or whatever on f***ing mac / then it
+// Leo, 2026-11-22: "the scroll occurs or whatever on mac / then it
 // delays on my actual iphone display. thats the asinine part."
 //
 // `claude_code_scroll.vt` is a real Claude Code session (2.1.330, fullscreen
@@ -2298,4 +2109,322 @@ fn duress_wall_clock_400kb_per_second_while_typing() {
     if std::env::var("PARITY_REPORT_ONLY").is_err() {
         assert_eq!(mismatched, 0, "the phone differs from Claude Code drawn at its width");
     }
+}
+
+// ---------------------------------------------------------------------------
+// One recorded Mac session, Fit to Phone against the projection.
+//
+// Leo, 2026-11-30: "it became less literal" (ask-c53af4b8cb), and
+// 2026-12-01: "Styling and sizing and symbols still broken on phone tho ...
+// the text symbols are literally what's on the mac" (ask-5cbc1a90f2).
+//
+// The same shell session is drawn twice, the way each path gets it:
+//
+// - Fit to Phone (the default since #69185): the Mac pane's PTY takes the
+//   phone's grid, so the programs draw at the phone's width, and the phone's
+//   surface gets the Mac's bytes as they are. The Mac pane and the phone hold
+//   the same grid, cell by cell (asserted: 0).
+// - Projection (the opt-in): the programs draw at the Mac pane's 120x40 and
+//   the phone re-lays that grid out at its own width (compact, the default).
+//   Its page is diffed against Fit to Phone's: every count here is a cell the
+//   phone shows that the Mac at the phone's size would not (measured, not
+//   asserted).
+//
+// Primary screen only: on the alternate screen the projection claims the
+// phone's grid by default (Zoom Full-Screen Apps off), so vim and htop draw
+// at the phone's width on both paths.
+
+/// The prompt: a powerline segment on the left, a clock right-aligned the way
+/// zsh draws RPROMPT (at the last columns of the row the program measured).
+fn prompt(cols: usize, command: &str) -> String {
+    let left = "\x1b[44;97m ~/cmux \x1b[0;34m\u{e0b0}\x1b[0m \x1b[32m(feat-cmux-next)\x1b[0m ";
+    let left_width = 9 + 1 + 1 + 16 + 1;
+    let right = "\x1b[2m✔ 04:31:07\x1b[0m";
+    let right_width = 10;
+    let mut out = String::new();
+    if cols > left_width + right_width + 1 {
+        out += &format!("\x1b[{}G{right}\r", cols - right_width + 1);
+    }
+    out += left;
+    out += command;
+    if !command.is_empty() {
+        out += "\r\n";
+    }
+    out
+}
+
+/// `ls`: names laid out in columns that fit the width, column-major.
+fn ls_columns(cols: usize) -> String {
+    let names: Vec<(String, bool)> = (0..34)
+        .map(|i| {
+            let dir = i % 5 == 0;
+            let base =
+                ["src", "tests", "Cargo.toml", "README.md", "build.rs", "parity_report.json"]
+                    [i % 6];
+            (format!("{base}_{i:02}"), dir)
+        })
+        .collect();
+    let width = names.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(1) + 2;
+    let per_row = (cols / width).max(1);
+    let rows = names.len().div_ceil(per_row);
+    let mut out = String::new();
+    for r in 0..rows {
+        let mut line = String::new();
+        for c in 0..per_row {
+            let Some((name, dir)) = names.get(c * rows + r) else { continue };
+            let pad = width - name.chars().count();
+            if *dir {
+                line += &format!("\x1b[1;34m{name}\x1b[0m");
+            } else {
+                line += name;
+            }
+            if c + 1 < per_row {
+                line += &" ".repeat(pad);
+            }
+        }
+        out += line.trim_end();
+        out += "\r\n";
+    }
+    out
+}
+
+/// `gh pr list`: a box table sized to the width, titles cut with `…`.
+fn pr_table(cols: usize) -> String {
+    let rows = [
+        ("#70879", "iOS terminal: reset the projection-era choices once", "OPEN"),
+        ("#70470", "iOS terminal: no extra row above the grid under the top bar", "MERGED"),
+        ("#70282", "iOS terminal: keyboard up keeps the last row whole", "MERGED"),
+        ("#69185", "iOS terminal: Fit to Phone on by default, the original terminal", "MERGED"),
+    ];
+    let (num_w, state_w) = (6, 6);
+    let title_w = cols.saturating_sub(num_w + state_w + 10).max(4);
+    let cut = |t: &str| -> String {
+        if t.chars().count() <= title_w {
+            format!("{t:<title_w$}")
+        } else {
+            let mut s: String = t.chars().take(title_w - 1).collect();
+            s.push('…');
+            s
+        }
+    };
+    let rule = |l: &str, m: &str, r: &str| {
+        format!(
+            "\x1b[2m{l}{}{m}{}{m}{}{r}\x1b[0m\r\n",
+            "─".repeat(num_w + 2),
+            "─".repeat(title_w + 2),
+            "─".repeat(state_w + 2)
+        )
+    };
+    let mut out = rule("┌", "┬", "┐");
+    for (num, title, state) in rows {
+        let color = if state == "OPEN" { "32" } else { "35" };
+        out += &format!(
+            "\x1b[2m│\x1b[0m \x1b[1m{num:<num_w$}\x1b[0m \x1b[2m│\x1b[0m {} \x1b[2m│\x1b[0m \x1b[{color}m{state:<state_w$}\x1b[0m \x1b[2m│\x1b[0m\r\n",
+            cut(title)
+        );
+    }
+    out + &rule("└", "┴", "┘")
+}
+
+/// `cargo build`: a progress bar drawn across the width, redrawn with `\r`.
+fn progress(cols: usize) -> String {
+    let mut out = String::new();
+    let bar = cols.saturating_sub(34).max(4);
+    for done in [40usize, 120, 250, 300] {
+        let filled = bar * done / 300;
+        out += &format!(
+            "\r\x1b[1;36m    Building\x1b[0m [{}>{}] {done}/300: cmux-terminal-proj…\x1b[K",
+            "=".repeat(filled.saturating_sub(1)),
+            " ".repeat(bar - filled.max(1))
+        );
+    }
+    out += "\r\x1b[K\x1b[1;32m    Finished\x1b[0m `dev` profile [unoptimized + debuginfo] target(s) in 41.07s\r\n";
+    out
+}
+
+/// `git log --graph`: colored graph and long subjects the terminal wraps.
+fn git_graph() -> String {
+    let mut out = String::new();
+    for i in 0..24 {
+        let graph = ["* ", "| * ", "|/  ", "*   "][i % 4];
+        out += &format!(
+            "\x1b[31m{graph}\x1b[33m{:07x}\x1b[0m iOS terminal: step {i} of putting the original terminal back, with the Mac's grid fed line by line to the phone\r\n",
+            0x6c9d245 + i * 7919
+        );
+    }
+    out
+}
+
+/// A build log long enough to scroll: styled, width-independent lines.
+fn scroll_log() -> String {
+    let mut out = String::new();
+    for i in 0..400 {
+        out += &format!(
+            "\x1b[3{}m[{i:04}]\x1b[0m \x1b[1mINFO\x1b[0m cmux-daemon: feed row {i} ─ {}✓\r\n",
+            i % 7 + 1,
+            "▏data ".repeat(i % 9)
+        );
+    }
+    out
+}
+
+/// The session as the Mac's shell writes it at a grid, one step per command.
+fn mac_session(cols: usize, rows: usize) -> Vec<Vec<u8>> {
+    let mut steps = vec![
+        s(&format!("{}{}", prompt(cols, "ls"), ls_columns(cols))),
+        s(&format!("{}{}", prompt(cols, "gh pr list"), pr_table(cols))),
+        s(&format!("{}{}", prompt(cols, "git log --graph --oneline"), git_graph())),
+        s(&format!("{}{}", prompt(cols, "cargo build"), progress(cols))),
+        s(&format!("{}{}", prompt(cols, "tail -n 400 daemon.log"), scroll_log())),
+    ];
+    steps.extend(claude_code_pane(cols, rows, &["fix", " the", " phone"], &[]));
+    steps.push(s(&format!("\x1b[?25h\r\n{}", prompt(cols, ""))));
+    steps
+}
+
+/// Glyph texts of a document (non-blank cells, spacers aside), and the same
+/// with their styles, as multisets.
+fn glyph_bags(snap: &Snapshot) -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    let (mut texts, mut styled) = (BTreeMap::new(), BTreeMap::new());
+    for (cells, _) in &snap.rows {
+        for cell in cells {
+            if matches!(cell.0.width, CellWidth::SpacerTail | CellWidth::SpacerHead) {
+                continue;
+            }
+            let key = Key::of(cell);
+            if key.text == " " {
+                continue;
+            }
+            *texts.entry(key.text.clone()).or_insert(0) += 1;
+            *styled.entry(key.label()).or_insert(0) += 1;
+        }
+    }
+    (texts, styled)
+}
+
+/// What `a` has that `b` lacks, counted.
+fn bag_minus(a: &BTreeMap<String, usize>, b: &BTreeMap<String, usize>) -> usize {
+    a.iter().map(|(k, n)| n.saturating_sub(*b.get(k).unwrap_or(&0))).sum()
+}
+
+#[derive(Default)]
+struct LiteralRow {
+    fit_mismatched: usize,
+    changed_cells: usize,
+    cells: usize,
+    cursor: usize,
+    fit_soft_rows: usize,
+    projection_soft_rows: usize,
+    glyphs_dropped: usize,
+    glyphs_added: usize,
+    style_mismatches: usize,
+    fit_rows: usize,
+    projection_rows: usize,
+    notes: Vec<String>,
+}
+
+fn run_literal(grid: (usize, usize)) -> LiteralRow {
+    const CHUNK: usize = 4096;
+    let mut row = LiteralRow::default();
+    let mac_steps = mac_session(MAC_GRID.0, MAC_GRID.1);
+    let phone_steps = mac_session(grid.0, grid.1);
+    assert_eq!(mac_steps.len(), phone_steps.len());
+    // Fit to Phone: the Mac pane at the phone's grid, and the phone's surface
+    // fed its bytes as they are, in network reads.
+    let mut fit_mac = vt(grid.0, grid.1);
+    let mut fit_phone = vt(grid.0, grid.1);
+    // Projection: the Mac pane at 120x40, the phone at its grid (compact).
+    let mut run = Run::new(MAC_GRID, grid, true);
+    for (i, (mac, phone)) in mac_steps.iter().zip(&phone_steps).enumerate() {
+        fit_mac.vt_write(phone);
+        for part in phone.chunks(CHUNK) {
+            fit_phone.vt_write(part);
+        }
+        for part in mac.chunks(CHUNK) {
+            run.feed(part);
+        }
+        run.load_all();
+        let fit = snapshot(&fit_mac);
+        let literal = compare_grid(&fit, &snapshot(&fit_phone));
+        row.fit_mismatched += literal.mismatched + literal.cursor_mismatches;
+        let projected = snapshot(&run.phone);
+        let score = compare_grid(&fit, &projected);
+        row.cells += score.cells;
+        row.changed_cells += score.mismatched;
+        row.cursor += score.cursor_mismatches;
+        if score.mismatched > 0 && row.notes.len() < 3 {
+            for what in score.first.iter().take(1) {
+                row.notes.push(format!("step {i}: {what}"));
+            }
+        }
+    }
+    let fit = snapshot(&fit_mac);
+    let projected = snapshot(&run.phone);
+    row.fit_soft_rows = fit.rows.iter().filter(|r| r.1).count();
+    row.projection_soft_rows = projected.rows.iter().filter(|r| r.1).count();
+    let (fit_text, fit_styled) = glyph_bags(&fit);
+    let (proj_text, proj_styled) = glyph_bags(&projected);
+    row.glyphs_dropped = bag_minus(&fit_text, &proj_text);
+    row.glyphs_added = bag_minus(&proj_text, &fit_text);
+    let styled_diff = bag_minus(&fit_styled, &proj_styled) + bag_minus(&proj_styled, &fit_styled);
+    row.style_mismatches = styled_diff.saturating_sub(row.glyphs_dropped + row.glyphs_added);
+    row.fit_rows = fit.rows.len();
+    row.projection_rows = projected.rows.len();
+    row
+}
+
+#[test]
+fn fit_to_phone_is_the_macs_grid_and_the_projection_diff_is_measured() {
+    let mut table = String::from(
+        "| phone | Fit to Phone vs Mac (must be 0) | projection: changed cells / compared | cursor | soft-wrapped rows (fit → projection) | glyphs dropped | glyphs added | style mismatches | rows reachable (fit → projection) |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
+    );
+    let mut details = String::new();
+    let mut fit_bad = 0;
+    let mut json = Vec::new();
+    for grid in [(33, 30), (43, 33), (52, 38), (54, 38), (112, 17)] {
+        let r = run_literal(grid);
+        fit_bad += r.fit_mismatched;
+        let _ = writeln!(
+            table,
+            "| {}x{} | {} | {} / {} | {} | {} → {} | {} | {} | {} | {} → {} |",
+            grid.0,
+            grid.1,
+            r.fit_mismatched,
+            r.changed_cells,
+            r.cells,
+            r.cursor,
+            r.fit_soft_rows,
+            r.projection_soft_rows,
+            r.glyphs_dropped,
+            r.glyphs_added,
+            r.style_mismatches,
+            r.fit_rows,
+            r.projection_rows
+        );
+        json.push(format!(
+            "{{\"phone\":\"{}x{}\",\"fit_mismatched\":{},\"changed_cells\":{},\"cells\":{},\"cursor\":{},\"fit_soft_rows\":{},\"projection_soft_rows\":{},\"glyphs_dropped\":{},\"glyphs_added\":{},\"style_mismatches\":{},\"fit_rows\":{},\"projection_rows\":{}}}",
+            grid.0, grid.1, r.fit_mismatched, r.changed_cells, r.cells, r.cursor, r.fit_soft_rows,
+            r.projection_soft_rows, r.glyphs_dropped, r.glyphs_added, r.style_mismatches, r.fit_rows, r.projection_rows
+        ));
+        if !r.notes.is_empty() {
+            let _ = writeln!(details, "\n{}x{}:", grid.0, grid.1);
+            for note in &r.notes {
+                let _ = writeln!(details, "  {note}");
+            }
+        }
+    }
+    println!(
+        "Literal replay (one Mac shell session; Fit to Phone draws it at the phone's grid, the projection re-lays the Mac's 120x40 out):\n{table}"
+    );
+    if !details.is_empty() {
+        println!("Where the projection first parts from Fit to Phone:{details}");
+    }
+    if let Ok(dir) = std::env::var("PARITY_OUT") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("literal_replay.md"), format!("{table}\n{details}")).unwrap();
+        std::fs::write(dir.join("literal_replay.json"), format!("[{}]\n", json.join(",\n")))
+            .unwrap();
+    }
+    assert_eq!(fit_bad, 0, "Fit to Phone shows the Mac's grid cell by cell; see the table above");
 }

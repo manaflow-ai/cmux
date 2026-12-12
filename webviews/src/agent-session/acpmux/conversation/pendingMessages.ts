@@ -1,7 +1,7 @@
 // Every message other sessions sent this chat that the agent has not read yet is in ONE collapsed
 // group at the transcript's end, "N messages from M sessions", never a loose list of rows (Leo,
-// 2026-10-29: "And these need to be fucking grouped up... How are there so fucking many
-// messages? ... why the fuck aren't they folded into the big, like 200-plus fucking messages?").
+// 2026-10-29: "And these need to be grouped up... How are there so many
+// messages? ... why aren't they folded into the big, like 200-plus messages?").
 // Two kinds of message wait, and both go in it:
 // - a steer into the running turn the agent has not read yet (`steer === "waiting"`), which the
 //   running turn gives up as it is drawn (turns.ts `pending`);

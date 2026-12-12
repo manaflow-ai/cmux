@@ -18,6 +18,7 @@ export const DOCS_URL_HOSTS = [
   "docs.anthropic.com",
   "docs.claude.com",
   "github.com",
+  "kiro.dev",
   "opencode.ai",
   "vercel.com",
 ] as const;
@@ -187,6 +188,25 @@ function checkHarnesses(input: unknown): void {
   if (new Set(harnesses.map((harness) => harness.id)).size !== harnesses.length) fail("catalog.harnesses", "has duplicate ids");
 }
 
+/** One spelling a person types: lowercase letters and digits, then also `.`, `+` or `-`, 32 at most
+ *  (acpmux schema.rs `spelling_ok`). */
+const SPELLING = /^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}.+-]{0,31}$/u;
+
+function checkSearchWords(input: unknown, path: string): void {
+  const words = record(input, path);
+  for (const [name, raw] of Object.entries(words)) {
+    if (!["efforts", "modes", "models"].includes(name)) fail(`${path}.${name}`, "is not a known field");
+    const table = record(raw, `${path}.${name}`);
+    if (Object.keys(table).length > MAX_MODELS) fail(`${path}.${name}`, "has too many entries");
+    for (const [id, list] of Object.entries(table)) {
+      matching(id, name === "models" ? ID : SLUG, `${path}.${name} key`);
+      if (!Array.isArray(list) || list.length > 32) fail(`${path}.${name}.${id}`, "must be an array of at most 32 words");
+      for (const word of list)
+        if (typeof word !== "string" || !SPELLING.test(word)) fail(`${path}.${name}.${id}`, "has a malformed word");
+    }
+  }
+}
+
 /** Validates a complete catalog and its serialized size. Throws CatalogSchemaError. */
 export function validateCatalog(input: unknown): ModelCatalog {
   const catalog = record(input, "catalog");
@@ -206,6 +226,7 @@ export function validateCatalog(input: unknown): ModelCatalog {
     matching(id, SLUG, "catalog.providers key");
     text(record(provider, `catalog.providers.${id}`).name, `catalog.providers.${id}.name`);
   }
+  optional(catalog, "searchWords", "catalog", checkSearchWords);
   const bytes = Buffer.byteLength(JSON.stringify(catalog));
   if (bytes > MAX_CATALOG_BYTES) fail("catalog", `is ${bytes} bytes, above the ${MAX_CATALOG_BYTES} byte limit`);
   return catalog as unknown as ModelCatalog;

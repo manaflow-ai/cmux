@@ -16,7 +16,9 @@
 // pane unminified so the names read, unless MINIFY=1). KEEP_TRACES=1 keeps the traces and profiles.
 // ARMS may add `load`: the chat's last turn is running and the stand-in acpmux streams LOAD_RATE records a
 // second into it (reply chunks, with a tool call and its update every tenth) for the whole sweep, as a busy
-// agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when shit's going terribly").
+// agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when stuff's going terribly").
+// TURN_MS, when set, also ends the running turn and starts the next prompt that often during the load, so
+// the rail gains a tick as it does under a live agent (rail hover cost that grows with turns, not chunks).
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -35,6 +37,7 @@ const STEP_MS = Number(process.env.STEP_MS ?? 8);
 const PROFILE = process.env.PROFILE === "1";
 const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE;
 const LOAD_RATE = Number(process.env.LOAD_RATE ?? 60);
+const TURN_MS = Number(process.env.TURN_MS ?? 0);
 const KEEP_TRACES = process.env.KEEP_TRACES === "1";
 const OUT = process.env.FAST_CHECKS_OUT;
 const ROW_PITCH = 10;
@@ -85,11 +88,12 @@ let loadTimer: ReturnType<typeof setInterval> | undefined;
 function startLoad() {
   if (loadTimer || LOAD_RATE <= 0) return;
   let n = 0;
-  const send = (kind: string, msg: Record<string, unknown>) => {
+  let turnAt = Date.now();
+  const send = (kind: string, msg: Record<string, unknown>, dir = "in") => {
     const line = JSON.stringify({
       jsonrpc: "2.0",
       method: "_acpmux/event",
-      params: { sessionId: PAPERCUT_CHAT, seq: ++loadSeq, at: Date.now(), dir: "in", kind, msg },
+      params: { sessionId: PAPERCUT_CHAT, seq: ++loadSeq, at: Date.now(), dir, kind, msg },
     });
     for (const ws of loadSockets) ws.send(line);
   };
@@ -97,6 +101,12 @@ function startLoad() {
     send("session_update", { method: "session/update", params: { sessionId: "agent-1", update: u } });
   const tick = () => {
     n++;
+    if (TURN_MS > 0 && Date.now() - turnAt > TURN_MS) {
+      turnAt = Date.now();
+      send("turn_result", { status: "completed" }, "mux");
+      send("user_message", { text: `Question ${TURNS}.${n}` }, "mux");
+      send("turn_started", {}, "mux");
+    }
     if (n % 10 === 0) {
       const id = `load-${n}`;
       update({ sessionUpdate: "tool_call", toolCallId: id, title: `rg pattern ${n}`, kind: "execute", status: "in_progress", rawInput: { command: `rg pattern ${n}` } }); // prettier-ignore
@@ -234,6 +244,8 @@ function analyze(file: string) {
     frameP95: pct(gaps, 95),
     frames: edges.length - 1,
     over16: busy.filter((b) => b > 16.7).length,
+    // A 120 Hz frame's budget (8.3 ms): the frames that would drop at 120 Hz even where the bench draws at 60.
+    over8: busy.filter((b) => b > 8.3).length,
     longTasks,
     forcedMs,
     forcedCount,
@@ -472,15 +484,15 @@ try {
 const median = (v: number[]) => pct(v, 50);
 const fmt = (n: number) => n.toFixed(2).padStart(7);
 console.log(
-  `load=${LOAD_RATE}/s turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
+  `load=${LOAD_RATE}/s turn_ms=${TURN_MS} turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
 );
 console.log(
-  "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
+  "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms >8.3ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
 );
 for (const [arm, runs] of Object.entries(results)) {
   const m = (pick: (r: ReturnType<typeof analyze>) => number) => median(runs.map((r) => pick(r.trace)));
   console.log(
-    `${arm.padEnd(11)} ${fmt(m((r) => r.p50))} ${fmt(m((r) => r.p95))} ${fmt(m((r) => r.max))} ${fmt(m((r) => r.scriptP95))} ${fmt(m((r) => r.renderP95))} ${fmt(m((r) => r.frameP95))} ${String(m((r) => r.frames)).padStart(6)} ${String(m((r) => r.over16)).padStart(5)} ${runs.map((r) => r.trace.longTasks).join(",")} | ${m((r) => r.forcedCount)}/${m((r) => r.forcedMs).toFixed(1)} ${fmt(m((r) => r.layoutMs))} ${fmt(m((r) => r.styleMs))} ${fmt(m((r) => r.paintMs))} ${m((r) => r.styleElementsP95)}/${m((r) => r.styleElementsMax)}`,
+    `${arm.padEnd(11)} ${fmt(m((r) => r.p50))} ${fmt(m((r) => r.p95))} ${fmt(m((r) => r.max))} ${fmt(m((r) => r.scriptP95))} ${fmt(m((r) => r.renderP95))} ${fmt(m((r) => r.frameP95))} ${String(m((r) => r.frames)).padStart(6)} ${String(m((r) => r.over16)).padStart(5)} ${String(m((r) => r.over8)).padStart(6)} ${runs.map((r) => r.trace.longTasks).join(",")} | ${m((r) => r.forcedCount)}/${m((r) => r.forcedMs).toFixed(1)} ${fmt(m((r) => r.layoutMs))} ${fmt(m((r) => r.styleMs))} ${fmt(m((r) => r.paintMs))} ${m((r) => r.styleElementsP95)}/${m((r) => r.styleElementsMax)}`,
   );
 }
 console.log("row latency (pointermove into a row -> first frame showing it active with its card), ms:");

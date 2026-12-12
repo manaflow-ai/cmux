@@ -170,7 +170,51 @@ def decide(pairs: list[dict], contains: Callable[[str], Optional[bool]], sha: st
     return False, f"{sha} holds no listed bad commit without its fix", warnings
 
 
+def _repo_matches(git_dir: str, repo: str) -> bool:
+    try:
+        out = subprocess.run(["git", "-C", git_dir, "config", "--get", "remote.origin.url"],
+                             capture_output=True, text=True, timeout=10, start_new_session=True)
+    except (subprocess.SubprocessError, OSError):
+        return False
+    if out.returncode != 0:
+        return False
+    url = out.stdout.strip().rstrip("/")
+    if url.endswith(".git"):
+        url = url[:-4]
+    return url.endswith(f"/{repo}") or url.endswith(f":{repo}")
+
+
+def local_list(repo: str, ref: str, path: str) -> Optional[str]:
+    """Read path at ref from a local non-shallow git mirror (NIGHTLY_KNOWN_BAD_GIT_DIRS) before calling gh.
+
+    When NIGHTLY_KNOWN_BAD_GIT_DIRS is unset, default directories are read only when their origin URL
+    matches repo, so tests with a synthetic --repo continue exercising the gh fallback.
+    """
+    explicit = "NIGHTLY_KNOWN_BAD_GIT_DIRS" in os.environ
+    for git_dir in _known_bad_git_dirs():
+        if not git_dir or not os.path.isdir(git_dir):
+            continue
+        if not explicit and not _repo_matches(git_dir, repo):
+            continue
+        try:
+            shallow = subprocess.run(["git", "-C", git_dir, "rev-parse", "--is-shallow-repository"],
+                                     capture_output=True, text=True, timeout=30, start_new_session=True)
+            if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+                continue
+            for spec in (f"refs/heads/{ref}:{path}", f"refs/remotes/origin/{ref}:{path}", f"{ref}:{path}"):
+                shown = subprocess.run(["git", "-C", git_dir, "show", spec],
+                                       capture_output=True, text=True, timeout=30, start_new_session=True)
+                if shown.returncode == 0:
+                    return shown.stdout
+        except (subprocess.SubprocessError, OSError):
+            continue
+    return None
+
+
 def read_list(repo: str, ref: str, path: str) -> str:
+    local = local_list(repo, ref, path)
+    if local is not None:
+        return local
     out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
                           f"repos/{repo}/contents/{path}?ref={ref}"], capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
@@ -198,12 +242,16 @@ def build_commit(repo: str, build: str) -> str:
     raise RuntimeError(f"build {build}'s commit is unreadable")
 
 
+def _known_bad_git_dirs() -> list[str]:
+    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
+    return os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":")
+
+
 def local_history(commits: list[str]) -> Optional[str]:
     """The first local repository (NIGHTLY_KNOWN_BAD_GIT_DIRS, colon-separated; default the host's mirror, then
     the job's checkout) that is not shallow and holds every commit, else None. A shallow one could call a
     listed commit absent, so it is never used."""
-    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
-    for path in os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":"):
+    for path in _known_bad_git_dirs():
         if not path or not os.path.isdir(path):
             continue
         try:

@@ -66,7 +66,8 @@ describe("webviews benches serve the build", () => {
 
   it("every bench that takes its page from the helper checks which React it loaded", () => {
     const helped = files.filter(
-      (file) => /serveBenchPage\(/.test(file.text) && file.name !== "bench/support/benchPage.ts",
+      // A call, not a mention in a comment (renderCounts.ts names `serveBenchPage(..., { unminified: true })` in its header).
+      (file) => /^(?!\s*\/\/).*\bserveBenchPage\(/m.test(file.text) && file.name !== "bench/support/benchPage.ts",
     );
     expect(helped.length).toBeGreaterThan(0);
     const unchecked = helped.filter((file) => !checksTheBundle(file.text)).map((file) => file.name);

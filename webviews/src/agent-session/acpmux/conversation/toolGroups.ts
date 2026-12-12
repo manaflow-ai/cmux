@@ -247,8 +247,8 @@ export function toolGroups(
         endedAt !== undefined &&
         tool.startedAt <= endedAt;
       // A file tool (Claude Code's Write) that wrote a whole message file: a later
-      // `acpmux send ... < path` renders its words (Leo 2026-10-26: "EITHER SHOW IT DIRECT
-      // WITHOUT OR YOU JUST FUCKING RENDER IT").
+      // `acpmux send ... < path` renders its words (Leo 2026-10-26: "Either show it direct
+      // without or you just render it").
       const written = writtenFile(tool);
       if (written && endedAt !== undefined && Number.isFinite(endedAt)) {
         const ordered = orderedWriter();

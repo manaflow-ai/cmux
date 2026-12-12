@@ -22,6 +22,7 @@ mod agent_status;
 #[cfg(unix)]
 mod agent_transfer_state;
 pub mod agent_view;
+pub mod agy_model;
 mod apps;
 pub mod packed_catalogs;
 pub mod route_table;
@@ -34,6 +35,8 @@ mod browser_host_history;
 mod browser_provider;
 /// The Linux and Windows Computer Use worker the daemon supervises.
 pub mod computer_use_host;
+/// Computer Use sessions whose owner is gone: not listed, ended on the worker.
+mod computer_use_reaper;
 /// Where the daemon finds the first-party app packages (cx-0uo1, cx-e0cs).
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
@@ -52,6 +55,7 @@ pub(crate) mod workspace_delta;
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 mod chat_mark_error;
 pub mod chief_brains;
+pub mod chief_policy;
 mod chief_registry;
 mod client_public_id;
 mod clients_port;
@@ -104,7 +108,7 @@ mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
 mod launch_snapshot_flush;
-use cmux_tui_util::machine_name;
+pub use cmux_tui_util::machine_name;
 mod model;
 mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
@@ -113,6 +117,7 @@ mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 mod panic_free;
 mod paste_pacing;
+mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
@@ -120,6 +125,7 @@ mod pty_input_room;
 #[cfg(unix)]
 mod pty_write;
 mod pty_write_marks;
+pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
 use cmux_tui_util::published;
 mod terminal_title;
@@ -239,6 +245,7 @@ pub use model::{
 pub(crate) use mux::BatchCloseTarget;
 #[cfg(any(unix, windows))]
 pub use mux::process_census;
+pub use mux::program_resume::AgentResumeMatcher;
 pub use mux::{
     AgentActivity, AgentPresence, AgentRecord, AgentSource, AgentState, AppliedLayout, AppliedPane,
     CellPixelUpdate, CellPixelUpdateFailure, ColumnDockError, ColumnDockOutcome, ConfigReloadError,
@@ -270,6 +277,10 @@ pub use resource_api::{ResourceMachineRequest, ResourceMachineService};
 pub use resource_selector::{ResolvedResourcePath, ResourceSelectors, ResourceTarget};
 pub use shell_integration::AGENT_SHIMS_ENV;
 pub use short_id::assign_short_ids;
+pub use state::layout_sizing::{
+    CLOSE_SIZING_POLICY_CAPABILITY, CloseSizingPolicy, LAYOUT_REVISION_FENCE_CAPABILITY,
+    SPLIT_SIZING_POLICY_CAPABILITY, STALE_LAYOUT_REVISION_CODE, SplitSizingPolicy,
+};
 pub use surface::{
     AttachFrame, AttachFrameReceiver, AttachStream, BrowserAttachState, BrowserFrame,
     BrowserFrameStream, BrowserFrameUpdate, BrowserSource, BrowserStatus,

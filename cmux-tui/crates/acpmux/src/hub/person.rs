@@ -282,8 +282,8 @@ use super::*;
 
 pub use super::start_gate::{
     CALLER_ENV_KEYS, CALLER_FIELD, CALLER_SOCKET_ENV, CALLER_TOKEN_ENV, START_MODE_FIELD,
-    StartMode, caller_env, caller_proves, caller_token, host_label, mode_person_required,
-    take_caller,
+    StartMode, StartModeAsk, caller_env, caller_proves, caller_token, host_label,
+    mode_person_required, take_caller,
 };
 use cmux_json::JsonSet as _;
 
@@ -457,6 +457,8 @@ pub struct PersonGate {
 
 /// At most this many folders in the new-chat picks (the app keeps 50).
 pub const MAX_PICK_FOLDERS: usize = 64;
+/// At most this many per-harness picks in the new-chat picks (the app keeps 50).
+pub const MAX_PICK_HARNESSES: usize = 64;
 
 /// At most this many workspace roots.
 pub const MAX_WORKSPACE_ROOTS: usize = 256;
@@ -490,7 +492,9 @@ impl PersonGate {
     }
 
     /// `_acpmux/new_chat_picks_set {lastAgent?, global?: {harness, model},
-    /// folders?: [{folder, harness, model}]}` (the person only): replaces the
+    /// folders?: [{folder, harness, model}], harnesses?: [{harness, model}]}`
+    /// (the person only; `harnesses`: the model last picked on each harness,
+    /// oldest first, so a phone's chat on a harness starts on it, cmux#74125): replaces the
     /// app's last picks. Short identifiers and absolute folders only; a
     /// malformed entry refuses the whole set.
     pub fn set_new_chat_picks(&self, params: &Value) -> Result<Value, RpcError> {
@@ -531,6 +535,18 @@ impl PersonGate {
             kept.push(row);
         }
         out.insert("folders".into(), Value::Array(kept));
+        let harnesses =
+            params.get("harnesses").and_then(Value::as_array).cloned().unwrap_or_default();
+        if harnesses.len() > MAX_PICK_HARNESSES {
+            return Err(bad(&format!("at most {MAX_PICK_HARNESSES} harnesses")));
+        }
+        let harnesses = harnesses
+            .iter()
+            .map(|h| pick(h).ok_or_else(|| bad("each harness pick names a harness and a model")))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !harnesses.is_empty() {
+            out.insert("harnesses".into(), Value::Array(harnesses));
+        }
         let count = out.get("folders").and_then(Value::as_array).map_or(0, Vec::len);
         *self.new_chat_picks.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(Value::Object(out));
@@ -1356,3 +1372,7 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "person/provision_tests.rs"]
 mod provision_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "person/new_chat_picks_tests.rs"]
+mod new_chat_picks_tests;

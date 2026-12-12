@@ -12,6 +12,8 @@ inline constexpr char kArtifactCSP[] =
     "img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; "
     "frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; "
     "frame-ancestors cmux-page://cmux.agent cmux-page://cmux.artifacts";
+inline constexpr char kArtifactPermissionsPolicy[] =
+    "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()";
 
 inline bool IsArtifactFrameURL(const std::string& url) {
   return url.substr(0, url.find_first_of("?#")) == kArtifactFrameURL;
@@ -59,33 +61,199 @@ inline bool ArtifactResourceAllowed(const std::string& url, bool image_media_or_
   return image_media_or_font && (url.rfind("data:", 0) == 0 || url.rfind("blob:", 0) == 0);
 }
 
-// Same one-shot protocol as AgentPaneRenderFrame. The response's sandbox
-// makes the origin opaque even if an embedder omits its iframe sandbox. A
-// passive preview remains srcdoc with sandbox=""; only Run grants scripts.
+// Parity with WebKit `AgentPaneNavigation.decision` + `URL.isAgentPanePreview`: inside an agent
+// pane (`cmux-page://cmux.agent`), any non-artifact subframe navigation may only target an initial
+// artifact/blank/srcdoc URL or a loopback preview (`http(s)://localhost[:port]` or
+// `http(s)://127.0.0.1[:port]` with no userinfo and not on local control ports 17320, 17321,
+// 17322, 31415). Everything else (app schemes, file://, remote origins, control ports) is refused.
+inline bool AgentSubframeNavigationRefused(const std::string& main_url, const std::string& target_url) {
+  if (!IsAgentPageURL(main_url)) return false;
+  if (target_url == kArtifactFrameURL || target_url == "about:blank" || target_url == "about:srcdoc") {
+    return false;
+  }
+  std::string lower;
+  lower.reserve(target_url.size());
+  for (unsigned char c : target_url) {
+    lower.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c));
+  }
+  size_t host_start = 0;
+  if (lower.rfind("http://", 0) == 0) {
+    host_start = 7;
+  } else if (lower.rfind("https://", 0) == 0) {
+    host_start = 8;
+  } else {
+    return true;
+  }
+  size_t auth_end = lower.find_first_of("/?#", host_start);
+  std::string authority = auth_end == std::string::npos
+                              ? lower.substr(host_start)
+                              : lower.substr(host_start, auth_end - host_start);
+  if (authority.empty() || authority.find('@') != std::string::npos || authority.find('\\') != std::string::npos) {
+    return true;
+  }
+  std::string host = authority;
+  std::string port_str;
+  size_t colon = authority.find(':');
+  if (colon != std::string::npos) {
+    host = authority.substr(0, colon);
+    port_str = authority.substr(colon + 1);
+  }
+  if (host != "localhost" && host != "127.0.0.1") return true;
+  if (!port_str.empty()) {
+    int port = 0;
+    for (char c : port_str) {
+      if (c < '0' || c > '9') return true;
+      port = port * 10 + (c - '0');
+      if (port > 65535) return true;
+    }
+    if (port == 17320 || port == 17321 || port == 17322 || port == 31415) return true;
+  }
+  return false;
+}
+
+// Same one-shot protocol as AgentPaneRenderFrame / PageArtifactFrame. The response's sandbox
+// makes the origin opaque even if an embedder omits its iframe sandbox. When the parent explicitly
+// passes `actionsEnabled: true`, installs a frozen `window.cmux` helper and declarative
+// `data-cmux-run` / `data-cmux-open` click handler using primordials captured before
+// `document.open()`; all authorization and native confirmation happens in the host.
 inline char kArtifactDocument[] = R"HTML(<!doctype html>
-<html><head><meta charset="utf-8"><script>
+<html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><script>
 "use strict";
 (function () {
   var host = parent;
+  var post = host.postMessage.bind(host);
+  var createNull = Object.create;
+  var defineProp = Object.defineProperty;
+  var getOwnDesc = Object.getOwnPropertyDescriptor;
+  var hasOwn = Object.prototype.hasOwnProperty;
+  var freezeObj = Object.freeze;
+  var callFn = Function.prototype.call.bind(Function.prototype.call);
+  var isTrustedEv = typeof Event !== "undefined" ? new Event("x") : null;
+  var isTrustedDesc = isTrustedEv ? getOwnDesc(isTrustedEv, "isTrusted") : null;
+  var getIsTrusted = isTrustedDesc && isTrustedDesc.get;
+  var targetDesc = typeof Event !== "undefined" ? getOwnDesc(Event.prototype, "target") : null;
+  var getTarget = targetDesc && targetDesc.get;
+  var nodeTypeDesc = typeof Node !== "undefined" ? getOwnDesc(Node.prototype, "nodeType") : null;
+  var getNodeType = nodeTypeDesc && nodeTypeDesc.get;
+  var preventDef = typeof Event !== "undefined" ? Event.prototype.preventDefault : null;
+  var uaDesc = typeof Navigator !== "undefined" ? getOwnDesc(Navigator.prototype, "userActivation") : null;
+  var getUA = uaDesc && uaDesc.get;
+  var activeDesc = typeof UserActivation !== "undefined" ? getOwnDesc(UserActivation.prototype, "isActive") : null;
+  var getIsActive = activeDesc && activeDesc.get;
+  var closestEl = Element.prototype.closest;
+  var getAttr = Element.prototype.getAttribute;
+  var addListener = EventTarget.prototype.addEventListener;
+  function dataDesc(v) {
+    var d = createNull(null);
+    d.value = v;
+    d.enumerable = true;
+    return d;
+  }
+  function hasActivation() {
+    if (!getUA || !getIsActive) return false;
+    try {
+      var ua = callFn(getUA, navigator);
+      return !!(ua && callFn(getIsActive, ua));
+    } catch (e) { return false; }
+  }
+  function isEventTrusted(ev) {
+    try {
+      var own = getOwnDesc(ev, "isTrusted");
+      if (own && callFn(hasOwn, own, "get") && own.get) return callFn(own.get, ev) === true;
+      if (getIsTrusted) return callFn(getIsTrusted, ev) === true;
+    } catch (e) {}
+    return false;
+  }
+  function buildActionMsg(token, action, command, cwd, url) {
+    var msg = createNull(null);
+    defineProp(msg, "type", dataDesc("cmux-render-action"));
+    defineProp(msg, "token", dataDesc(token));
+    defineProp(msg, "action", dataDesc(action));
+    if (command !== undefined) defineProp(msg, "command", dataDesc(command));
+    if (cwd !== undefined) defineProp(msg, "cwd", dataDesc(cwd));
+    if (url !== undefined) defineProp(msg, "url", dataDesc(url));
+    return msg;
+  }
+  function installActions(token) {
+    var api = createNull(null);
+    defineProp(api, "runCommand", dataDesc(function (command, options) {
+      if (typeof command !== "string" || !hasActivation()) return;
+      var cwd = options && typeof options.cwd === "string" ? options.cwd : undefined;
+      post(buildActionMsg(token, "run-command", command, cwd, undefined), "*");
+    }));
+    defineProp(api, "openUrl", dataDesc(function (url) {
+      if (typeof url !== "string" || !hasActivation()) return;
+      post(buildActionMsg(token, "open-url", undefined, undefined, url), "*");
+    }));
+    freezeObj(api);
+    var winDesc = dataDesc(api);
+    winDesc.writable = false;
+    winDesc.configurable = false;
+    defineProp(window, "cmux", winDesc);
+    callFn(addListener, window, "click", function (ev) {
+      if (!isEventTrusted(ev) || !hasActivation()) return;
+      var target = getTarget ? callFn(getTarget, ev) : null;
+      if (!target || !getNodeType || callFn(getNodeType, target) !== 1) return;
+      var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open]");
+      if (!el) return;
+      var runCmd = callFn(getAttr, el, "data-cmux-run");
+      if (typeof runCmd === "string" && runCmd.length > 0) {
+        if (preventDef) callFn(preventDef, ev);
+        var cwd = callFn(getAttr, el, "data-cmux-cwd");
+        post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined), "*");
+        return;
+      }
+      var openUrl = callFn(getAttr, el, "data-cmux-open");
+      if (typeof openUrl === "string" && openUrl.length > 0) {
+        if (preventDef) callFn(preventDef, ev);
+        post(buildActionMsg(token, "open-url", undefined, undefined, openUrl), "*");
+      }
+    }, true);
+  }
   function size() {
-    var body = document.body;
-    host.postMessage({type:"cmux-render-size",height:Math.ceil(Math.max(
-      document.documentElement.scrollHeight,body ? body.scrollHeight : 0))},"*");
+    try {
+      var docEl = document.documentElement;
+      if (!docEl) return;
+      var body = document.body;
+      var height = docEl.scrollHeight;
+      if (body) {
+        var cs = getComputedStyle(body);
+        var mb = parseFloat(cs.marginBottom) || 0;
+        var pb = parseFloat(cs.paddingBottom) || 0;
+        var sy = window.scrollY || 0;
+        var bottom = 0;
+        for (var i = 0; i < body.children.length; i++) {
+          var r = body.children[i].getBoundingClientRect();
+          if (r.height > 0 && r.bottom + sy > bottom) bottom = r.bottom + sy;
+        }
+        if (bottom > 0) {
+          height = Math.max(bottom + pb + mb, body.scrollHeight > docEl.clientHeight ? Math.max(docEl.scrollHeight, body.scrollHeight) : 0);
+        }
+      }
+      post({type:"cmux-render-size",height:Math.ceil(height)},"*");
+    } catch (e) {}
   }
   function show(event) {
     var data = event.data;
     if (event.source !== host || !data || data.type !== "cmux-render" || typeof data.html !== "string") return;
     removeEventListener("message",show);
-    document.open(); document.write(data.html); document.close();
+    document.open();
+    if (data.actionsEnabled === true && typeof data.actionToken === "string" && data.actionToken.length > 0) {
+      installActions(data.actionToken);
+    }
+    document.write(data.html);
+    document.close();
     var theme = document.createElement("style");
     theme.textContent = typeof data.css === "string" ? data.css : "";
     var head = document.head || document.documentElement;
     head.insertBefore(theme,head.firstChild);
-    new ResizeObserver(size).observe(document.documentElement);
+    var ro = new ResizeObserver(size);
+    ro.observe(document.documentElement);
+    if (document.body) ro.observe(document.body);
     addEventListener("load",size); size();
   }
   addEventListener("message",show);
-  host.postMessage({type:"cmux-render-ready"},"*");
+  post({type:"cmux-render-ready"},"*");
 })();
 </script></head></html>)HTML";
 }  // namespace cmux_shim

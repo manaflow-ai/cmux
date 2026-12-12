@@ -321,3 +321,35 @@ fn a_full_relay_is_asked_a_handful_of_times_a_minute_not_dozens() {
     assert!(after < before, "before {before}, after {after}");
     assert!(after <= 50, "{after}");
 }
+
+/// Told its VM pauses: no heartbeat while the VM waits to be frozen (a Pong after the freeze
+/// resumes it), and one ping at once when it runs again.
+#[test]
+fn a_held_registration_sends_nothing_until_its_vm_runs_again() {
+    let (mono, wall) = start();
+    let mut live = Liveness::with_young(HEARTBEAT, Duration::ZERO, mono, wall);
+    live.hold(mono, Duration::from_secs(120));
+    let at = |s: u64| (mono + Duration::from_secs(s), wall + Duration::from_secs(s));
+    for s in 1..60 {
+        let (m, w) = at(s);
+        assert_eq!(live.check(m, w), Check::Idle, "{s}");
+    }
+    // Frozen 30 s (inside the relay's 45 s): the next check pings at once.
+    let (m, w) = at(60);
+    assert_eq!(live.check(m + CHECK_INTERVAL, w + Duration::from_secs(31)), Check::Ping);
+}
+
+/// A hold that no pause followed (the platform refused it) ends at its bound.
+#[test]
+fn a_hold_with_no_pause_ends_at_its_bound() {
+    let (mono, wall) = start();
+    let mut live = Liveness::with_young(HEARTBEAT, Duration::ZERO, mono, wall);
+    live.hold(mono, Duration::from_secs(120));
+    let at = |s: u64| (mono + Duration::from_secs(s), wall + Duration::from_secs(s));
+    for s in 1..120 {
+        let (m, w) = at(s);
+        assert_eq!(live.check(m, w), Check::Idle, "{s}");
+    }
+    let (m, w) = at(120);
+    assert_eq!(live.check(m, w), Check::Ping);
+}

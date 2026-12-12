@@ -52,6 +52,7 @@ final class PhoneProcess: PhoneRunningCommand, Sendable {
         var outReader: FileHandle?
         if let stdoutFile {
             FileManager.default.createFile(atPath: stdoutFile.path, contents: nil)
+            // temp-file-allow: the caller's own named output file (a recording, a log), not a scratch file per call
             process.standardOutput = try FileHandle(forWritingTo: stdoutFile)
         } else if captureStdout {
             let outPipe = Pipe()
@@ -80,7 +81,7 @@ final class PhoneProcess: PhoneRunningCommand, Sendable {
             if let outReader { self.finishOutput(outReader, stderr: false) }
             self.settle { $0.status = finished.terminationStatus }
         }
-        OpenDescriptors.noteBudgetSoon()  // every child launch: a leak shows in the log as it passes the bound
+        OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
         try process.run()
         if let inPipe, let stdin {
             // The bytes (a pasteboard of any size) go on the feed's own queue, never this caller's

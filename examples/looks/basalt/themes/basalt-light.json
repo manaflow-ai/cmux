@@ -46,7 +46,7 @@
   "browser.omnibar.glass": "off",
   "appearance.fontSmoothing": "antialiased",
 
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

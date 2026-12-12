@@ -10,11 +10,17 @@ use crate::mesh_http::MeshControlFrom;
 use futures::future::BoxFuture;
 use std::sync::Mutex;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn machine_b() -> Arc<Hub> {
+    machine_b_with_env(json!({}))
+}
+
+fn machine_b_with_env(env: Value) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()], "env": env}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))
@@ -292,6 +298,7 @@ async fn single_flight_concurrent_hub_reads_share_one_send() {
         let mut caller = Box::pin(read_shared(
             &b,
             loopback.clone(),
+            false,
             "machine-b",
             "shared-read",
             method::MUX_INFO,
@@ -404,7 +411,7 @@ async fn a_chat_detail_of_any_size_reads_through_the_hub_in_one_round_trip() {
         info["omitted"]["fields"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(omitted.contains(&"availableCommands"), "{omitted:?}");
     // `acpmux last`'s id: what it reads from the detail is whole.
-    assert_eq!(crate::cli::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
+    assert_eq!(crate::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
 }
 
 /// The queue an `_acpmux/info` through the hub carries is its next [`HUB_QUEUE_KEEP`] prompts
@@ -640,7 +647,7 @@ async fn history_reads_through_the_hub_and_other_session_reads_never_answer_no_s
     assert_eq!(found["hits"][0]["snippet"], "turn on b");
     assert_eq!(found["peer"], "machine-b");
 
-    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT, method::MUX_WAIT] {
+    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT] {
         let refused = call_error(&a, m, json!({"sessionId": "machine-b/own-e2e"})).await;
         assert_eq!(
             refused.pointer("/data/reason"),
@@ -750,6 +757,14 @@ async fn rename_reaches_a_session_only_the_hub_reaches_and_no_verb_answers_no_se
         read(&read_only, "machine-b", &session, method::MUX_RETRY, &json!({})).await.unwrap_err();
     assert!(refused.message.contains("mesh.control_not_allowed"), "{refused:?}");
 
+    // A cancel goes through too: B runs it on its own session and answers, never that the hub
+    // does not carry session/cancel. A sender B trusts only to read cancels nothing.
+    call(&a, method::SESSION_CANCEL, json!({"sessionId": "machine-b/renamed-e2e"})).await;
+    let refused = read(&read_only, "machine-b", &session, method::SESSION_CANCEL, &json!({}))
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("mesh.control_not_allowed"), "{refused:?}");
+
     // Every other session verb the hub does not carry says so, by name or by id.
     for (m, key) in [
         (method::MUX_PAUSE, "machine-b/renamed-e2e"),
@@ -772,6 +787,74 @@ async fn rename_reaches_a_session_only_the_hub_reaches_and_no_verb_answers_no_se
     // A host the hub does not list is still no session.
     let typo = call_error(&a, method::MUX_PAUSE, json!({"sessionId": "machine-z/own-e2e"})).await;
     assert_ne!(typo.pointer("/data/reason"), Some(&json!("mesh.read_unsupported")), "{typo}");
+}
+
+/// `session/set_model` and `session/set_config_option` reach a session only the hub reaches,
+/// with the same control authorization as the other idempotent session changes.
+#[tokio::test]
+async fn model_and_config_option_reach_a_session_only_the_hub_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let b = machine_b_with_env(json!({
+        "FAKE_PICKER": "1",
+        "FAKE_CALLS": calls.to_str().unwrap(),
+    }));
+    let made = call(
+        &b,
+        "session/new",
+        json!({
+            "cwd": std::env::temp_dir(),
+            "mcpServers": [],
+            "_meta": {"acpmux": {"harness": "fake", "name": "picker-e2e"}}
+        }),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let a = machine_b();
+    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
+    let _ = a.mesh.set(mesh);
+    a.set_mesh_book(
+        std::collections::BTreeMap::from([(String::from("machine-b"), 1)]),
+        vec![crate::mesh::BookSession {
+            name: "picker-e2e".into(),
+            session_id: session.clone(),
+            host: "machine-b".into(),
+            daemon_id: "inst_b".into(),
+            harness: "fake".into(),
+            state: "idle".into(),
+            last_seen_at: 1,
+            ..Default::default()
+        }],
+    );
+    let by_id = format!("machine-b/{session}");
+
+    let model = call(
+        &a,
+        method::SESSION_SET_MODEL,
+        json!({"sessionId": by_id, "modelId": "claude-opus-5-5"}),
+    )
+    .await;
+    assert_eq!(model["via"], "hub", "{model}");
+    let effort = call(
+        &a,
+        method::SESSION_SET_CONFIG_OPTION,
+        json!({"sessionId": format!("machine-b/{session}"), "configId": "effort", "value": "medium"}),
+    )
+    .await;
+    assert_eq!(effort["via"], "hub", "{effort}");
+
+    let records: Vec<Value> = std::fs::read_to_string(calls)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        records.iter().map(|record| record["method"].as_str().unwrap()).collect::<Vec<_>>(),
+        [method::SESSION_SET_MODEL, method::SESSION_SET_CONFIG_OPTION]
+    );
+    assert_eq!(records[0]["params"]["modelId"], "claude-opus-5-5");
+    assert_eq!(records[1]["params"]["configId"], "effort");
+    assert_eq!(records[1]["params"]["value"], "medium");
 }
 
 /// `acpmux session hold|release HOST/ID` and `acpmux session tag HOST/ID` for a session only the
@@ -1123,7 +1206,7 @@ pub(super) const DEVICE: &str = "cmm_web_device_credential_for_tests";
 /// address book its own heartbeat read.
 pub(super) fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
         "meshRelay": {"url": url, "tokenCommand": ["/nonexistent/must-not-run"]}
@@ -2170,7 +2253,7 @@ async fn last_reads_a_long_turns_reply_through_the_hub_in_one_round_trip() {
     let key = format!("machine-b/{session}");
 
     // Before: the pages `acpmux last` read from a daemon without `_acpmux/last`.
-    let mut pages = crate::cli::last_reply::Pages::new(1);
+    let mut pages = crate::last_reply::Pages::new(1);
     while let Some(query) = pages.next_query(&key) {
         pages.take(&call(&a, method::MUX_EVENTS, query).await);
     }
@@ -2266,4 +2349,242 @@ async fn last_and_info_stay_two_asks_with_fifty_thousand_records() {
     let asks = hub.asks.load(std::sync::atomic::Ordering::SeqCst);
     eprintln!("last/info duress: 50000 transcript records, 400 KB detail, {asks} hub asks");
     assert_eq!(asks, 2);
+}
+
+/// A wait on a chat only the hub reaches is held on the far machine and answers once the chat
+/// matches, not from the hub's listed row. Before this the hub carried no `_acpmux/wait`, so a
+/// caller polled `last`/`info`, a hub round trip each. Leo: "offloading anything instantly to
+/// our cloud and back". The far side holds one slice at most
+/// (`hub_wait::SLICE`), and an `afterSeq` keyed by the caller's name for the chat is the chat's.
+#[tokio::test]
+async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "own-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let a = machine_b();
+    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
+    let _ = a.mesh.set(mesh);
+    let key = "machine-b/own-e2e";
+
+    // Idle: ready at once, read there (the far chat's own row and id).
+    let ready = call(&a, method::MUX_WAIT, json!({"sessions": [key], "until": ["ready"]})).await;
+    assert_eq!(ready["timedOut"], json!(false), "{ready}");
+    assert_eq!(ready["resolved"][0]["sessionId"].as_str(), Some(session.as_str()), "{ready}");
+    assert_eq!((ready["peer"].as_str(), ready["via"].as_str()), (Some("machine-b"), Some("hub")));
+    let seq = ready["resolved"][0]["stateSeq"].as_u64().expect("the row carries its stateSeq");
+
+    // Past that seq nothing changes: the wait holds to the caller's timeout and says so.
+    let started = std::time::Instant::now();
+    let held = call(
+        &a,
+        method::MUX_WAIT,
+        json!({"sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 300}),
+    )
+    .await;
+    assert_eq!(held["timedOut"], json!(true), "{held}");
+    assert!(started.elapsed() >= Duration::from_millis(300), "{:?}", started.elapsed());
+
+    // A turn there ends it: the wait answers with the turn ended, well before its timeout.
+    let waiting = {
+        let a = a.clone();
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let params = json!({
+                "sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 15000
+            });
+            (call(&a, method::MUX_WAIT, params).await, started.elapsed())
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    call(
+        &b,
+        method::SESSION_PROMPT,
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "turn on b"}]}),
+    )
+    .await;
+    let (ended, took) = waiting.await.unwrap();
+    assert_eq!(ended["timedOut"], json!(false), "{ended}");
+    assert!(ended["resolved"][0]["stateSeq"].as_u64() > Some(seq), "{ended}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
+
+    // The far side never holds a slice past its bound, whatever the asker named.
+    let mut params = json!({"timeoutMs": 3_600_000, "afterSeq": {"anything": 4}});
+    hub_wait::receive(&mut params, &session);
+    assert_eq!(params["timeoutMs"], json!(hub_wait::SLICE.as_millis()));
+    assert_eq!(params["sessions"], json!([session]));
+    assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
+}
+
+/// The app's pane reads a hub chat's open permission asks beside its page: the read runs there,
+/// never `no session` or "does not carry" here. Leo, 2026-12-08: a Codex lane on another machine drew "Still
+/// trying to read this chat's permission requests" under its question and never filled in.
+#[tokio::test]
+async fn a_hub_chats_permission_asks_read_through_the_hub() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "asks-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Loopback::new(&b, dir.path(), "person-1");
+    let groups =
+        read(&hub, "machine-b", &session, method::MUX_PERMISSION_GROUPS, &json!({})).await.unwrap();
+    assert_eq!(groups["peer"], "machine-b", "{groups}");
+    assert_eq!(groups["via"], "hub", "{groups}");
+    assert!(groups.get("groups").is_some_and(Value::is_array), "{groups}");
+    b.shutdown_all().await;
+}
+
+/// B's machine-call service answering carrier reads from machine `from`, as
+/// `machine_call_service.rs` does for a circuit whose Noise key proved `from`: the near end of an
+/// in-process stream stands for the carrier's.
+#[cfg(feature = "hub-carrier")]
+fn carrier_to(b: &Arc<Hub>, from: &'static str) -> tokio::io::DuplexStream {
+    let (near, far) = tokio::io::duplex(1 << 20);
+    let hub = b.clone();
+    tokio::spawn(crate::machine_call_service::serve(far, move |method, params| {
+        let hub = hub.clone();
+        async move {
+            assert_eq!(method, MESH_READ);
+            run_from(&hub, from, &params).await
+        }
+    }));
+    near
+}
+
+/// A read of a chat on a machine only the hub listed goes on the person's own carrier circuit:
+/// one request, one answer, the page whole however large, the same answer and refusals as the
+/// hub message. Leo, 2026-12-08, on a Codex lane on another machine: "it's very hard to read
+/// the remote subagents' stuf bc it loads really slow or maybe not at all" (each hub read took
+/// about 4 s, and a 256 KiB first page 9 to 24 s in 45 KiB parts).
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_read_on_the_carrier_comes_whole_in_one_round_trip_and_is_granted_as_a_hub_read() {
+    let b = machine_b();
+    b.config.write().await.mesh_relay = Some(
+        serde_json::from_value(json!({
+            "url": "https://hub.invalid",
+            "controlFrom": [{"daemonId": "daemon-a", "ops": ["read"]}],
+        }))
+        .unwrap(),
+    );
+    b.set_mesh_book_machines(
+        [("daemon-a".to_owned(), "machine-a".to_owned()), ("daemon-z".to_owned(), "z".to_owned())]
+            .into_iter()
+            .collect(),
+    );
+    let meta = json!({"acpmux": {"harness": "fake", "name": "carrier-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    // A turn whose page is past a hub message's 64 KiB.
+    let long = "x".repeat(120 * 1024);
+    call(
+        &b,
+        method::SESSION_PROMPT,
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": long}]}),
+    )
+    .await;
+
+    // The pane's first page: 256 KiB asked, one answer, no parts.
+    let page = json!({"limit": 400, "maxBytes": 256 * 1024, "beforeSeq": u64::MAX});
+    let started = std::time::Instant::now();
+    let read = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        &session,
+        &body(method::MUX_EVENTS, &page),
+    )
+    .await
+    .expect("the carrier answered")
+    .expect("the read ran");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "one round trip took {took:?}");
+    assert_eq!((read["peer"].as_str(), read["via"].as_str()), (Some("machine-b"), Some("hub")));
+    assert!(
+        read.to_string().len() > MAX_READ_RESULT_BYTES,
+        "the page came cut: {}",
+        read.to_string().len()
+    );
+    assert!(read.to_string().contains("echo: xxxx"), "the turn's reply is on the page");
+
+    // The chat's detail and its permission asks read the same way.
+    let info = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        "carrier-e2e",
+        &body(method::MUX_INFO, &json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(info["sessionId"].as_str(), Some(session.as_str()));
+
+    // A session B does not have is `no session`, as through the hub.
+    let missing = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        "nobody",
+        &body(method::MUX_INFO, &json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(missing.code, RpcError::not_found("").code, "{missing:?}");
+
+    // Never a change: a rename is refused there, even to a machine granted reads.
+    let renamed = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        &session,
+        &body(method::MUX_RENAME, &json!({"newName": "taken"})),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(renamed.message.contains("mesh.control_not_allowed"), "{renamed:?}");
+
+    // A machine B's book lists but its controlFrom grants no read, and one its book does not
+    // list, are refused by B: no answer to use, so the hub message takes the read (and B's hub
+    // gate refuses it there too).
+    for from in ["daemon-z", "daemon-unlisted"] {
+        let refused = ask_direct(
+            carrier_to(&b, from),
+            "machine-b",
+            &session,
+            &body(method::MUX_INFO, &json!({})),
+        )
+        .await;
+        assert!(refused.is_none(), "{from}: {refused:?}");
+    }
+    b.shutdown_all().await;
+}
+
+/// A machine whose carrier read failed is read through the hub alone for a while, then tried on
+/// its carrier again.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_failed_carrier_read_waits_before_its_machine_is_tried_directly_again() {
+    let reads = Reads::default();
+    assert!(reads.direct_may("daemon-a"));
+    reads.direct_failed("daemon-a");
+    assert!(!reads.direct_may("daemon-a"));
+    assert!(reads.direct_may("daemon-b"));
+    tokio::time::advance(DIRECT_RETRY_AFTER + Duration::from_millis(1)).await;
+    assert!(reads.direct_may("daemon-a"));
 }

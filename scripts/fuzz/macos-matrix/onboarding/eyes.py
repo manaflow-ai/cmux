@@ -17,6 +17,20 @@ from rfb import RFB
 
 SHIFTED = set('~!@#$%^&*()_+{}|:"<>?')
 
+# Vision OCR on macOS 14 reads Latin words in a big serif face as Cyrillic or Greek lookalikes: run
+# 47451759537 read the page heading "cmux-matrix-page" as "стиx-matrix-page", failed the browser check on
+# both macOS 14 legs and held a NIGHTLY that worked. Every match folds them back to Latin, one
+# character for one, so a line's indices still point at the same places on screen.
+LOOKALIKES = str.maketrans(
+    "аАвВсСеЕһНіІјЈкКмМоОрРѕЅтТиуУхХьαΑβΒεΕηΗιΙκΚμΜνΝοΟρΡτΤυΥχΧ",
+    "aABBcCeEhHiIjJkKmMoOpPsSmTuyYxXbaABBeEnHiIkKuMvNoOpPtTuYxX",  # a serif or italic т is drawn as m,
+)
+
+
+def latin(text: str) -> str:
+    """text with OCR's Cyrillic and Greek lookalikes read as the Latin letters they show."""
+    return text.translate(LOOKALIKES)
+
 
 class NotSeen(Exception):
     pass
@@ -52,7 +66,7 @@ class Eyes:
     def find(self, pattern: str, lines: list[dict] | None = None) -> dict | None:
         """The first text line matching pattern (a regex, case-insensitive), top to bottom."""
         rx = re.compile(pattern, re.I)
-        hits = [l for l in (self.lines if lines is None else lines) if rx.search(l["text"])]
+        hits = [l for l in (self.lines if lines is None else lines) if rx.search(latin(l["text"]))]
         return min(hits, key=lambda l: (l["y"], l["x"])) if hits else None
 
     def wait(self, pattern: str, seconds: float = 30, gone: bool = False) -> dict | None:
@@ -79,7 +93,7 @@ class Eyes:
     def center(line: dict, word: str | None = None) -> tuple[int, int]:
         x, w = line["x"], line["w"]
         if word:  # a word inside the line: aim at it, not at the line's middle
-            i = line["text"].lower().find(word.lower())
+            i = latin(line["text"]).lower().find(word.lower())
             if i >= 0 and line["text"]:
                 per = w / len(line["text"])
                 x, w = int(x + i * per), int(len(word) * per)

@@ -59,6 +59,13 @@ const KEPT: &[&str] = &[
     "NETCOND_LIST_NS",
     "NETCOND_LIST_CHANGED",
     "NETCOND_LIST_ROWS",
+    "NETCOND_FLEET_BUSY",
+    "NETCOND_FLEET_SECS",
+    "NETCOND_FLEET_TURNS",
+    "NETCOND_FLEET_PHONES",
+    "NETCOND_FLEET_PROFILE",
+    "NETCOND_FLEET_PACE_MS",
+    "NETCOND_FLEET_CAPTURE",
 ];
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(KEPT);
 
@@ -1280,6 +1287,28 @@ struct TapInner {
     /// When the first text chunk came (`agent_message_chunk` as `_acpmux/event`, or
     /// `_acpmux/chunk`), since the last `take`.
     first_chunk: Option<Instant>,
+    /// Keep every inbound notification apart in `notices` (the fleet bench, `fleet.rs`).
+    detail: bool,
+    /// Keep each notification's text too (`NETCOND_FLEET_CAPTURE`).
+    capture: bool,
+    notices: Vec<Notice>,
+}
+
+/// One inbound notification, for a bench that asks which chat and which change it was.
+#[derive(Clone)]
+struct Notice {
+    at: Instant,
+    /// The tap's key (`_acpmux/event:<kind>/<update>`, or the method).
+    key: String,
+    session: String,
+    /// A row's `recordKind` (else its `kind`).
+    kind: String,
+    /// The JSON text's bytes (the link's own are counted per message type, `TapInner`).
+    text: u64,
+    /// The bytes of the row's `timeBreakdown`, 0 without one.
+    breakdown: u64,
+    /// The JSON text itself, kept only for a capture (`TapInner::capture`).
+    body: Option<String>,
 }
 
 /// cmux-mobile-link `frame.rs`: `u32 length | u32 channel | u8 type`, payloads split at 256 KiB.
@@ -1373,6 +1402,29 @@ impl Tap {
                 } else {
                     link_frames(text.len() as u64)
                 };
+                if t.detail && v.get("method").is_some() {
+                    let p = &v["params"];
+                    let session = p["sessionId"]
+                        .as_str()
+                        .or_else(|| p.pointer("/session/sessionId").and_then(Value::as_str))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let kind =
+                        p["recordKind"].as_str().or_else(|| p["kind"].as_str()).unwrap_or_default();
+                    let breakdown = p
+                        .pointer("/session/timeBreakdown")
+                        .map_or(0, |b| b.to_string().len() as u64);
+                    let body = t.capture.then(|| text.to_owned());
+                    t.notices.push(Notice {
+                        at: Instant::now(),
+                        key: key.clone(),
+                        session,
+                        kind: kind.to_owned(),
+                        text: text.len() as u64,
+                        breakdown,
+                        body,
+                    });
+                }
                 (key, len as u64, link)
             }
             (Message::Binary(b), None) => {
@@ -1400,6 +1452,7 @@ impl Tap {
         t.link_down = 0;
         t.link_up = 0;
         t.first_chunk = None;
+        t.notices.clear();
         out
     }
 }
@@ -3586,3 +3639,6 @@ async fn chat_list_reconnect_and_refresh_whole_vs_follow() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[path = "mobile_link_conditions/fleet.rs"]
+mod fleet;

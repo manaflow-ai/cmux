@@ -16,7 +16,7 @@ import CmuxNextSettings
 /// same center path a click takes.
 /// - `{}` lists the open dialogs (id, title, lines, origin, scope, visible,
 ///   buttons, field values, frame in window coordinates).
-/// - `{open: "classicImport" | "classicImportManual" | "classicImportCautions" | "classicImportBefore" | "classicImportCountTitle" | "classicImportList"}` (`CmuxDialogSpec.classicImportGallery`).
+/// - `{open: "classicImport" | "classicImportCautions" | "classicImportBefore" | "classicImportCountTitle" | "classicImportList"}` (`CmuxDialogSpec.classicImportGallery`).
 /// - `{open: "confirm" | "text" | "credentials" | "save" | "choice" | "sessionMove" | "sessionMoveEnd" | "cloudCreateBefore" | "cloudWorkspaceEmpty" | "cloudWorkspaceRepository" | "cloudWorkspaceSized" | "cloudWorkspaceCompact" | "cloudWorkspaceActions" | "cloudSetupGitHub" (app: ready | not_connected | not_configured | unknown | device),
 ///   scope: "window" | "app", origin?}`
 ///   shows a fixture (screenshots, latency) and returns its id.
@@ -30,9 +30,9 @@ enum DebugDialog {
     /// (it admits a client to the whole daemon, cx-hnmbt.2), an iPhone pairing, an ssh:// link from another app (it connects to a host
     /// a web page chose), a cmux://session link's new tab (any page or app can open the link), a guest link an agent or script asked
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
-    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier, CloudChangeRequest.identifier,
+    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
-                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers)
+                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
 
     /// `debug.key`, `debug.view_key`, `debug.mouse` while a ``userOnly`` dialog shows (`CmuxDialogKeys.syntheticInputRefusal`).
     static func syntheticInputRefusal(onlyCancels: Bool) -> JSONValue? {
@@ -53,19 +53,6 @@ enum DebugDialog {
                                        button: CloudStrings.createConfirmButton,
                                        identifier: CloudPresenter.createConfirmIdentifier,
                                        in: services.windows.active?.window) { _ in }
-                if let id = center.records.last(where: \.visible)?.id {
-                    result["opened"] = .number(Double(id))
-                }
-            } else if fixture == "cloudSetupGitHub" {
-                // Set Up GitHub on This Machine's confirm for a fixture identity, as the App check
-                // `app` answered (ready, not_connected, not_configured, unknown); `device` is the
-                // confirm before the App was the default. An inert completion: nothing runs.
-                let identity = CloudGitHubSetup.GitIdentity(name: "Ann Lee", email: "ann@example.com")
-                let app = params["app"]?.stringValue ?? "ready"
-                let body = app == "device" ? CloudStrings.gitHubConfirmBody(name: "Ann Lee", email: "ann@example.com")
-                    : CloudGitHubHandlers.confirmBody(identity, app: CloudGitHubApp(rawValue: app) ?? .unknown)
-                CloudPresenter.confirm(CloudStrings.gitHubConfirmTitle("demo-cloud"), body, button: CloudStrings.gitHubSetUp,
-                                       identifier: "cmux.dialog.cloud.setupGitHub", in: services.windows.active?.window) { _ in }
                 if let id = center.records.last(where: \.visible)?.id {
                     result["opened"] = .number(Double(id))
                 }
@@ -151,7 +138,7 @@ enum DebugDialog {
     private static func fixtures(origin: String?) -> [String: CmuxDialogSpec] {
         [
             "confirm": CmuxDialogSpec(title: "Close Workspace “api”?", lines: ["vim and npm are still running."],
-                                      buttons: [.cancel(), CmuxDialogButton(id: "close", title: "Close", role: .destructive)],
+                                      buttons: [.cancel(), CmuxDialogButton(id: "close", title: "Close", role: .default)],
                                       identifier: "cmux.dialog.fixture.confirm"),
             "text": CmuxDialogSpec(title: "Rename Tab", fields: [.text("name", initial: "zsh")],
                                    buttons: [.cancel(), CmuxDialogButton(id: "rename", title: "Rename", role: .default)],
@@ -180,13 +167,6 @@ enum DebugDialog {
                 .check(id: "remember", title: "Don't ask again", on: false),
             ], buttons: [.cancel(), CmuxDialogButton(id: "select", title: "Select", role: .default)],
             identifier: "cmux.dialog.fixture.choice"),
-            // Gallery variants keep the setup surface reviewable without provisioning a VM.
-            "cloudWorkspaceEmpty": CloudWorkspaceSetupWizard.setupDialogSpec(source: .empty),
-            "cloudWorkspaceRepository": CloudWorkspaceSetupWizard.setupDialogSpec(source: .repository, repository: "octo/paint"),
-            // The plan's sizes; only the 8 GB size has a listed machine, so only it shows a rate.
-            "cloudWorkspaceSized": CloudWorkspaceSetupWizard.setupDialogSpec(source: .empty, sizes: [
-                .init(memoryMb: 4096, vcpus: 2), .init(memoryMb: 8192, vcpus: 4, hourlyRateUsd: 0.26), .init(memoryMb: 16384, vcpus: 8),
-            ]),
             // Gallery-only alternatives: compare the selected labeled form with a compact choice
             // and with explicit source actions. These fixtures never ship or change production flow.
             "cloudWorkspaceCompact": CmuxDialogSpec(

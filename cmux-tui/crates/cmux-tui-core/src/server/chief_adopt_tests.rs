@@ -87,6 +87,7 @@ fn chief_ids(mux: &Arc<Mux>, owner: &Conn) -> Vec<String> {
 
 #[test]
 fn only_the_owners_own_unix_connection_adopts_an_agent() {
+    let _multi = crate::chief_policy::TestMultipleChiefsGuard::enable();
     let mux = Mux::new_for_test("chief-adopt-callers".to_owned(), crate::SurfaceOptions::default());
     let owner = connect(&mux, ClientTransport::Unix);
     let created = command(

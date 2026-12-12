@@ -31,8 +31,8 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
-mod account_sign_in;
-mod accounts;
+pub(crate) mod account_sign_in;
+pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
@@ -46,8 +46,6 @@ mod app_assets;
 mod app_reply;
 #[cfg(test)]
 mod attach_latency_bench;
-mod auto_gate;
-mod autocloud_enroll;
 pub(crate) mod bg_rearm;
 mod bg_tasks;
 pub(crate) mod browser_workspaces;
@@ -61,10 +59,12 @@ pub mod carrier;
 mod change_kind;
 /// Agent byte channels (design A1, RFD 0164 B9).
 pub(crate) mod channels;
-mod chat_place;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
+#[cfg(test)]
+#[path = "chat_window_supersede_tests.rs"]
+mod chat_window_supersede_tests;
 mod chat_windows;
 #[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
@@ -78,6 +78,7 @@ mod client_request;
 mod compressed_link_tests;
 pub(crate) mod computer_use_relay;
 pub mod conn_auth;
+pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
 mod connection_loop;
 #[cfg(test)]
@@ -97,7 +98,12 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod prompt_carry;
+mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
+#[cfg(test)]
+#[path = "ephemeral_restart_tests.rs"]
+mod ephemeral_restart_tests;
 #[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
@@ -105,6 +111,7 @@ mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
@@ -116,6 +123,7 @@ mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
+mod hidden_list;
 mod history;
 pub(crate) mod host_power;
 mod http_refusal;
@@ -137,6 +145,9 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
 #[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
@@ -188,7 +199,7 @@ mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
-pub mod peer_auth;
+pub use crate::peer_auth;
 mod peer_demand_wait;
 mod peer_forward;
 mod peer_presence;
@@ -206,7 +217,6 @@ mod plan_build;
 mod processes;
 mod project_new;
 mod prompt_cancel;
-mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
@@ -220,10 +230,12 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;
@@ -275,6 +287,7 @@ pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
 mod team_settings;
+mod transport;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
@@ -282,6 +295,8 @@ mod wake_move;
 // What one change costs the watchers at 100, 1,000 and 3,000 sessions (manual).
 #[cfg(unix)]
 mod unix_bind;
+#[cfg(unix)]
+mod unix_serve;
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -305,7 +320,13 @@ mod workflow_runs;
 mod worktrees;
 mod ws_peek;
 pub use ws_peek::Replayed as WsReplayed;
+mod ws_listener_health;
 mod ws_read_ahead;
+#[cfg(unix)]
+pub(crate) use ws_listener_health::local_addr as ws_listener_local_addr;
+#[cfg(test)]
+#[path = "ws_listener_health_tests.rs"]
+mod ws_listener_health_tests;
 mod ws_shutdown;
 pub(crate) use ws_shutdown::DRAIN_BUDGET as WS_DRAIN_BUDGET;
 pub use ws_shutdown::WsShutdown;
@@ -459,15 +480,6 @@ impl MessageNoticeBook {
     }
 }
 
-/// Only the local byte stream can switch from JSON-RPC to a pipe on its first line.
-enum Transport {
-    Messages,
-    LocalStream {
-        /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
-        provisioner: bool,
-    },
-}
-
 pub struct Conn {
     /// The owner of this connection's own tasks (each request it sent, a reply waiting for room),
     /// a child of the hub's scope. A request a client sent before it hung up still runs to its
@@ -547,6 +559,8 @@ pub struct Conn {
     /// Changed under `subs`' lock, so the show that ends it (`view.rs`) sends one `_acpmux/lagged`
     /// with `watch: true` that covers every row left out, and the page reads the list again.
     rows_left_out: AtomicU64,
+    /// Whether the page is hidden, and what it is owed when it shows (`hidden_list.rs`).
+    hidden: hidden_list::Hidden,
     watch_inventory: StdMutex<bool>,
     /// The unix socket peer's audit token, read at accept (macOS); what
     /// `_acpmux/person_enroll` checks. None for WebSocket connections.
@@ -1290,36 +1304,6 @@ impl Conn {
             _ => false,
         }
     }
-    /// Whether another chat's `session_changed` row is left out here: every chat this connection
-    /// attached is hidden from a client that draws nothing then (`SubOpts::quiet_hidden`, the
-    /// app's pane). The app already holds every list notice from a page out of sight
-    /// (`AcpmuxPaneShedding.listNotices`, `setAsleep`), so these rows crossed the socket for
-    /// nothing: 205 kB/s with 8 chats streaming and 6 panes hidden (app-stream-bytes, stream
-    /// duress). Counted under the lock `_acpmux/view` shows a chat under (`rows_left_out`).
-    // perf-hot: 1us acpmux-row-fanout (every row change, per watching connection)
-    fn leaves_out_row(&self) -> bool {
-        let subs = self.subs.lock_or_recover();
-        let mut local = subs.values().filter(|sub| !sub.remote).peekable();
-        if local.peek().is_none() || !local.all(|sub| sub.quiet_hidden && sub.hidden) {
-            // Out of hiding by a detach or a new attach, not a show (`view.rs` covers a show):
-            // the rows left out are owed before this one.
-            let rows = self.rows_left_out.swap(0, Ordering::SeqCst);
-            if rows > 0 {
-                let notice =
-                    json!({"dropped": rows, "reason": "hidden", "watch": true, "sessionIds": []});
-                self.send(&Message::notification("_acpmux/lagged", notice));
-            }
-            return false;
-        }
-        self.rows_left_out.fetch_add(1, Ordering::SeqCst);
-        true
-    }
-    /// This daemon's own chats this connection is attached to.
-    #[allow(dead_code)]
-    fn local_attached_ids(&self) -> Vec<String> {
-        let subs = self.subs.lock_or_recover();
-        subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
-    }
     pub(super) fn bind_mailbox_receipt(&self, receipt: SessionReceipt) {
         self.mailbox_bindings.lock_or_recover().insert(receipt.mux_session_id.clone(), receipt);
     }
@@ -1345,17 +1329,6 @@ impl Conn {
         true
     }
 
-    /// Turns its watch on or off (`_acpmux/watch {enabled}`): off, the other chats' changes no
-    /// longer wake its fan-out (`interest.rs`); on, it hears from the next change.
-    pub(super) fn set_watching(&self, on: bool) {
-        if on {
-            self.interest.set_watching(true);
-            self.watch_all.store(true, Ordering::SeqCst);
-        } else {
-            self.watch_all.store(false, Ordering::SeqCst);
-            self.interest.set_watching(false);
-        }
-    }
     fn label(&self) -> String {
         let n = self.name.lock_or_recover().clone();
         if n.is_empty() {
@@ -1392,73 +1365,9 @@ pub async fn serve_unix(hub: Arc<Hub>, listener: UnixListener) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub async fn serve_unix_with_v2(
-    hub: Arc<Hub>,
-    listener: UnixListener,
-    v2: Option<Arc<acpmux_core::life::V2>>,
-) -> Result<()> {
-    // The daemon's beat (`daemon/hung_holder.rs`), written as this loop accepts: no timer on an
-    // idle daemon; a loop not polled, or failing every accept (EMFILE), writes none.
-    let mut beat = crate::daemon::hung_holder::AcceptBeat::start();
-    loop {
-        let (stream, _) = match listener.accept().await {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("accept failed: {e}");
-                tokio::time::sleep(accept_retry_delay(&e)).await;
-                continue;
-            }
-        };
-        beat.accepted();
-        serve_accepted(hub.clone(), stream, v2.clone());
-    }
-}
-
-/// Serve one connection of the daemon socket: one the listener accepted, or one the previous
-/// daemon accepted and handed over at a take-over (`conn_handover.rs`). Its peer is read from
-/// the socket either way, so it is the client's, and either way it must be this user.
+pub(crate) use unix_serve::serve_accepted_restored;
 #[cfg(unix)]
-pub(crate) fn serve_accepted(
-    hub: Arc<Hub>,
-    stream: tokio::net::UnixStream,
-    v2: Option<Arc<acpmux_core::life::V2>>,
-) {
-    // The socket's mode admits this user only; the peer's uid says so again (one
-    // getsockopt, its pid read from the same answer below).
-    let cred = stream.peer_cred();
-    // On macOS tokio reads the pid (LOCAL_PEERPID) in the same call, so a pid it cannot read lost
-    // the uid too and refused a peer that is this user (a Nightly's customize chat never started:
-    // "refused a socket peer that is not this user uid=None"). The uid alone decides.
-    let uid = match &cred {
-        Ok(c) => Some(c.uid()),
-        Err(_) => {
-            use std::os::fd::AsRawFd;
-            unix_bind::peer_uid(stream.as_raw_fd())
-        }
-    };
-    let cred_err = cred.as_ref().err().map(|e| e.to_string());
-    let cred = cred.ok();
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let own = unsafe { libc::geteuid() };
-    if !peer_uid_allowed(uid, own) {
-        tracing::warn!(uid = ?uid, cred_err = ?cred_err, "refused a socket peer that is not this user");
-        return;
-    }
-    tokio::spawn(async move {
-        // Named by its audit token, read once here, never by pid.
-        let peer = {
-            use std::os::fd::AsRawFd;
-            cmux_link::app_caller::peer_token(stream.as_raw_fd())
-        };
-        // A root peer of a Cloud machine's daemon may carry the person key (`daemon/provision.rs`).
-        let provisioner = crate::daemon::provision::accept_provisioner(&stream);
-        let socket_peer = cred
-            .and_then(|c| c.pid())
-            .and_then(|p| u32::try_from(p).ok())
-            .map_or(SocketPeer::Unknown, SocketPeer::Pid);
-        stream::serve_stream(hub, stream, peer, provisioner, socket_peer, v2).await;
-    });
-}
+pub use unix_serve::serve_unix_with_v2;
 
 static INDEX_HTML: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../web/index.html"));
@@ -1722,7 +1631,26 @@ pub async fn serve_ws_gated(
     hub.web_token.set_if_unset(token);
     let handshake_slots = Arc::new(Semaphore::new(WS_HANDSHAKE_CONCURRENCY));
     let mut connections = tokio::task::JoinSet::new();
+    // A listener whose receive side was shut answers every connection with EOF, and every daemon
+    // it is handed to after this one would serve it so too: it is checked as the loop starts and
+    // after each accept, and bound again when dead (`ws_listener_health.rs`). `None` once the
+    // daemon stopped while its address was not bound yet.
+    let mut serving = Some(listener);
+    let mut dead = serving.as_ref().and_then(ws_listener_health::listener_receive_shut);
     loop {
+        if let Some(why) = dead.take() {
+            // The tailnet listener is bound by its own loop, which checks the address is still
+            // this node's (`tailnet_carrier::serve_peers`): it binds that one again.
+            if gate.is_some() {
+                anyhow::bail!("the tailnet listener {bound} can no longer receive: {why}");
+            }
+            let Some(old) = serving.take() else { break };
+            match ws_listener_health::replace(old, bound, why, &shutdown).await {
+                Some(fresh) => serving = Some(fresh),
+                None => break,
+            }
+        }
+        let Some(listener) = serving.as_ref() else { break };
         let accepted = tokio::select! {
             biased;
             () = shutdown.requested() => break,
@@ -1733,6 +1661,12 @@ pub async fn serve_ws_gated(
             _ = connections.join_next(), if !connections.is_empty() => continue,
             accepted = listener.accept() => accepted,
         };
+        dead = ws_listener_health::listener_receive_shut(listener);
+        if dead.is_some() {
+            // An accepted connection inherited the dead state: it can read nothing. Its client
+            // retries against the listener bound in this one's place.
+            continue;
+        }
         let (stream, peer) = match accepted {
             Ok(s) => s,
             Err(e) => {
@@ -1941,7 +1875,7 @@ pub async fn serve_ws_gated(
             if browser_app.load(std::sync::atomic::Ordering::Relaxed) {
                 proof = ConnAuth::BrowserApp;
             } else if let Some(device) = &device {
-                (origin, proof) = pairing::origin_of(device);
+                (origin, proof) = pairing::origin_of(&hub.pairing, device);
             } else if peer_auth.as_ref().is_some_and(|a| a.is_peer(peer, &presented)) {
                 origin = Origin::Peer;
                 proof = ConnAuth::PeerToken;
@@ -1970,11 +1904,29 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
+                    auth.pane_proved();
                 } else if auth.from_page(&hello) {
-                    // The pane read no token or another launch's: every Claude chat of this
-                    // machine refuses it (D13). Said here, so the log explains the refusal.
+                    // The pane read no token or another launch's. Served so, it was remote-origin
+                    // for its whole life and every Claude chat of this machine refused the
+                    // person's own prompt (D13; Leo, 2026-12-06, on the Mac the chat started on).
+                    // The token goes back in its file if it is not there, and the app's own pane
+                    // is closed instead: it connects again, reads the file anew, and its prompt
+                    // journal sends what was on the way. Only an app that cannot read the token at
+                    // all (`closes_unproved_pane`) is served as remote-origin, as a dev page is.
+                    let fault = auth.pane_fault(&hello);
+                    let file = auth.restore_file();
+                    let restored = file == local_app::TokenFile::Restored;
+                    if auth.from_bundled_pane(&hello) && auth.closes_unproved_pane(restored) {
+                        tracing::warn!(
+                            "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): closed, so the app connects again with it"
+                        );
+                        drop(out_tx);
+                        let _ = stop.send(());
+                        let _ = writer.await;
+                        return;
+                    }
                     tracing::warn!(
-                        "a pane connection from {peer} without this launch's LocalApp token: served as remote-origin"
+                        "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): served as remote-origin"
                     );
                 }
                 first = frame.map(|f| local_app::strip_token(&f));
@@ -2022,19 +1974,19 @@ pub async fn serve_ws_gated(
                 }
             });
             children.track(&reader);
-            // A rotation ends a Web or Peer connection, which presented the
-            // dashboard token; a revocation ends a paired machine's, which
-            // presented its own. Ending its read half closes `in_rx`, so
-            // `serve_connection_with` returns through its own cleanup
-            // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays.
+            // A rotation ends a Web or Peer connection, which presented the dashboard token; a
+            // revocation ends a paired machine's, which presented its own, and so does a change of
+            // a phone's Full access, which `origin` was read from (`pairing::origin_of`). Ending
+            // its read half closes `in_rx`, so `serve_connection_with` returns through its own
+            // cleanup before the writer sends Close. The app's own pane (LocalApp, no device)
+            // proved this launch's LocalApp token, so it stays.
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {
-                    Some(d) => Box::pin(hub.pairing.revoked(&d.id)),
+                    Some(d) => Box::pin(hub.pairing.ended(&d.id, origin == Origin::LocalApp)),
                     None => Box::pin(rotated),
                 };
-            let watcher = matches!(origin, Origin::Web | Origin::Peer).then(|| {
+            let watcher = (device.is_some() || origin.web_class()).then(|| {
                 let read_half = reader.abort_handle();
                 tokio::spawn(async move {
                     ends.await;
@@ -2056,13 +2008,8 @@ pub async fn serve_ws_gated(
             } else {
                 None
             };
-            let (origin, proof, device) = match device {
-                Some(device) => {
-                    let (origin, proof) = pairing::origin_of(&device);
-                    (origin, proof, Some(device.id))
-                }
-                None => (origin, proof, None),
-            };
+            // Served as `origin_of` read it once above, which the watcher's `ended` holds to.
+            let device = device.map(|d| d.id);
             serve_connection_from(
                 hub,
                 in_rx,
@@ -2091,7 +2038,9 @@ pub async fn serve_ws_gated(
     }
     // Close admission before clients see 1012, so their immediate retry cannot reconnect to
     // this dying listener. Already accepted upgrades also see the latched shutdown signal.
-    ws_shutdown::close_admission(listener);
+    if let Some(listener) = serving {
+        ws_shutdown::close_admission(listener);
+    }
     shutdown.close_clients();
     if tokio::time::timeout(ws_shutdown::DRAIN_BUDGET, async {
         while connections.join_next().await.is_some() {}
@@ -2227,7 +2176,7 @@ pub(crate) async fn serve_device_link(
     slot: Arc<crate::link_v2::Slot>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = pairing::origin_of(&device);
+    let (origin, auth) = pairing::origin_of(&hub.pairing, &device);
     serve_connection_from(
         hub,
         inbound,
@@ -2258,11 +2207,17 @@ fn origin_usage_key(origin: Origin) -> &'static str {
 }
 
 use connection_loop::serve_connection_from;
+use transport::Transport;
 
 use delivery::deliver;
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
+}
+
+/// Starts the watch that pushes sign-ins made outside cmux (`account_sign_in/watch.rs`).
+pub(crate) fn start_account_watch(hub: &Arc<Hub>) {
+    account_sign_in::watch::start(hub);
 }
 
 pub(crate) fn session_key(params: &Value) -> Result<&str, RpcError> {
@@ -2279,7 +2234,7 @@ fn mux_meta(params: &Value) -> Option<&Value> {
 pub(crate) use crate::clock_text::{civil_from_days, iso};
 use crate::hub::is_permission_ask;
 pub use crate::ws_auth;
-pub(crate) use agent_login::claude_machine_login_env;
+pub(crate) use agent_login::{claude_machine_login_env, login_store};
 pub(crate) use change_kind::session_change_kind;
 pub use chat_windows::live_tasks as live_chat_window_tasks;
 pub(crate) use chats::usage_upload_loop;

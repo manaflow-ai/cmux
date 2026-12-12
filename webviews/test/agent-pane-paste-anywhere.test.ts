@@ -56,7 +56,7 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
   const PROMPT = ".acpmux-composer-prompt .ProseMirror";
 
   /// The pane with one sent prompt in its transcript, the keyboard on that message.
-  async function chat(browser: Browser, attachmentView?: "inline"): Promise<Page> {
+  async function chat(browser: Browser, attachmentView?: "inline" | "strip"): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 900, height: 640 } });
     await page.addInitScript(() => {
       const w = window as unknown as Record<string, unknown>;
@@ -161,21 +161,19 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
             plain: '![Screenshot · 778×696]([image] "Screenshot · 778×696")',
           }),
         ).toBe(true);
-        // The image is one chip in the tray (the default strip view, #55723: "an attachment shows
-        // once, in the tray"), never the copied `<img>` or its markdown in the text.
-        const chips = page.locator(".acpmux-attachments .acpmux-attachment-image img");
+        // The image is one chip at the caret (the default inline view), never the copied `<img>` or
+        // its markdown in the text, and never duplicated in the tray above.
+        const chips = page.locator(`${PROMPT} [data-inline-attachment] img`);
         await chips.first().waitFor();
         expect(await chips.count()).toBe(1);
-        expect(await page.locator(`${PROMPT} img:visible`).count()).toBe(0);
+        expect(await page.locator(".acpmux-attachments .acpmux-attachment-image").count()).toBe(0);
         expect(await promptText(page)).toBe("");
         expect(await inPrompt(page)).toBe(true);
         await page.close();
       });
 
-      test("in the inline view an image copied from a browser is one chip at the caret and stays", async () => {
-        // The paste's text and then its chip land in one task; the text's render arriving after the chip
-        // is that edit's echo, and MarkdownField must not write it back over the chip.
-        const page = await chat(browsers.get(name)!, "inline");
+      test("in the strip view an image copied from a browser is one chip in the tray and no text", async () => {
+        const page = await chat(browsers.get(name)!, "strip");
         expect(
           await paste(page, {
             image: true,
@@ -183,10 +181,10 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
             plain: '![Screenshot · 778×696]([image] "Screenshot · 778×696")',
           }),
         ).toBe(true);
-        const chips = page.locator(`${PROMPT} [data-inline-attachment] img`);
+        const chips = page.locator(".acpmux-attachments .acpmux-attachment-image img");
         await chips.first().waitFor();
         expect(await chips.count()).toBe(1);
-        expect(await page.locator(".acpmux-attachments .acpmux-attachment-image").count()).toBe(0);
+        expect(await page.locator(`${PROMPT} img:visible`).count()).toBe(0);
         expect(await promptText(page)).toBe("");
         expect(await inPrompt(page)).toBe(true);
         await page.close();
@@ -200,13 +198,39 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
           html: '<img src="https://example.com/shot.png" alt="Screenshot · 778×696">',
           plain: 'see ![Screenshot · 778×696]([image] "Screenshot · 778×696")',
         });
-        const chips = page.locator(".acpmux-attachments .acpmux-attachment-image img");
+        const chips = page.locator(`${PROMPT} [data-inline-attachment] img`);
         await chips.first().waitFor();
         expect(await chips.count()).toBe(1);
-        expect(await page.locator(`${PROMPT} img:visible`).count()).toBe(0);
+        expect(await page.locator(".acpmux-attachments .acpmux-attachment-image").count()).toBe(0);
         expect((await promptText(page)).trim()).toBe("see");
         await page.close();
       });
+
+      // Paste and Match Style (Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be
+      // paste as normal text"): either key with the keyboard on the transcript puts the copy's words in
+      // the prompt and nothing else, even where the engine hands the paste its HTML and picture too
+      // (WebKit does). Before, the key reached no field, so the paste went in as a list and a chip.
+      for (const chord of ["Meta+Shift+v", "Meta+Alt+Shift+v"])
+        test(`${chord} outside a field pastes the copy's words only: no list, no picture chip`, async () => {
+          const page = await chat(browsers.get(name)!);
+          await page.keyboard.press(chord);
+          expect(await inPrompt(page)).toBe(true);
+          expect(
+            await paste(page, { image: true, html: "<ul><li>one</li><li>two</li></ul>", plain: "- one\n- two" }),
+          ).toBe(true);
+          await page.waitForFunction((prompt) => document.querySelector(prompt)?.textContent?.includes("two"), PROMPT);
+          expect(await page.locator(`${PROMPT} li`).count()).toBe(0);
+          expect((await page.locator(PROMPT).innerText()).split("\n").filter(Boolean)).toEqual(["- one", "- two"]);
+          expect(await page.locator(".acpmux-attachments .acpmux-attachment").count()).toBe(0);
+          expect(await page.locator(`${PROMPT} [data-inline-attachment]`).count()).toBe(0);
+          // The next ordinary paste is the copy as it was again: a list.
+          await page.keyboard.press("Meta+a");
+          await page.keyboard.press("Backspace");
+          await paste(page, { html: "<ul><li>three</li><li>four</li></ul>", plain: "- three\n- four" });
+          await page.waitForFunction((prompt) => document.querySelector(prompt)?.textContent?.includes("four"), PROMPT);
+          expect(await page.locator(`${PROMPT} li`).count()).toBe(2);
+          await page.close();
+        });
 
       test("a paste into another text field stays in that field", async () => {
         const page = await chat(browsers.get(name)!);

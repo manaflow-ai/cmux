@@ -157,3 +157,55 @@ fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
     assert_eq!(track.apply(&mv("a", 5.0, 6.0)), Draw::Glide(p(5.0, 6.0)));
     assert_eq!(track.apply(&hide("a")), Draw::Hide);
 }
+
+// #74466: a task's first look, typing or keys put the cursor at the window's center (the middle
+// of the screen) before the agent pointed anywhere.
+#[test]
+fn a_look_typing_keys_or_pause_never_shows_or_moves_the_cursor() {
+    let mut track = Track::default();
+    let center = Some(p(756.0, 507.0));
+    let look = CursorEvent::Look {
+        session: "a".into(),
+        label: "agent".into(),
+        at: center,
+        rect: Some(Rect { x: 0.0, y: 33.0, width: 1512.0, height: 949.0 }),
+    };
+    let typing = CursorEvent::Typing {
+        session: "a".into(),
+        label: "agent".into(),
+        at: center,
+        text: "hi".into(),
+    };
+    let keys = CursorEvent::Keys {
+        session: "a".into(),
+        label: "agent".into(),
+        at: center,
+        keys: "cmd+s".into(),
+    };
+    let paused = CursorEvent::Paused { session: "a".into(), label: "agent".into(), at: center };
+    for event in [&look, &typing, &keys, &paused] {
+        assert_eq!(track.apply(event), Draw::Nothing, "{event:?}");
+        assert!(!track.shown(), "{event:?}");
+    }
+    // The first real action shows it at that action's point.
+    assert_eq!(track.apply(&mv("a", 10.0, 20.0)), Draw::Glide(p(10.0, 20.0)));
+    // Up now, it stays where the agent last pointed.
+    for event in [&look, &typing, &keys, &paused] {
+        assert_eq!(track.apply(event), Draw::Nothing, "{event:?}");
+    }
+    assert!(track.shown());
+    // The session still counts as active: its end hides the cursor.
+    assert_eq!(track.apply(&hide("a")), Draw::Hide);
+    // A look still names its window's center for Show Cursor and the preview.
+    assert_eq!(target(&look), center);
+    assert_eq!(pointer_point(&look), None);
+}
+
+#[test]
+fn a_new_cursor_starts_at_the_persons_pointer_and_glides_to_the_action() {
+    let at = p(400.0, 300.0);
+    assert_eq!(first_show(at, Some(p(10.0, 900.0))), (p(10.0, 900.0), Some(at)));
+    // No pointer to read, or already there: it appears at the point.
+    assert_eq!(first_show(at, None), (at, None));
+    assert_eq!(first_show(at, Some(at)), (at, None));
+}

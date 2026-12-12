@@ -31,8 +31,8 @@ fn unsupported_pause(client: &Client) -> Result<()> {
     if client.daemon_lists(crate::hub::pause::FEATURE) {
         return Ok(());
     }
-    Err(crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Runtime,
+    Err(crate::errors::AppError::new(
+        crate::errors::Code::Runtime,
         "session_pause_unsupported",
         "the running daemon predates `session pause` and `session wake`: restart it on the \
          installed acpmux, then retry",
@@ -130,7 +130,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         Command::Cancel { session } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
             // As a request, the reply says the daemon handled the cancel.
             client.request(method::SESSION_CANCEL, json!({"sessionId": id})).await?;
             if json_out {
@@ -140,19 +140,22 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Kill { session, purge, now, condition, close } => {
+        Command::Kill { session, purge, now, all_hosts, condition, close } => {
             let client = connect(true).await?;
             // An older daemon would ignore the condition and stop a busy session.
             if condition.if_idle && !client.daemon_lists(crate::hub::stop_if_idle::FEATURE) {
-                return Err(crate::cli::errors::AppError::new(
-                    crate::cli::errors::Code::Runtime,
+                return Err(crate::errors::AppError::new(
+                    crate::errors::Code::Runtime,
                     "stop_if_idle_unsupported",
                     "the running daemon predates `session stop --if-idle`: nothing was stopped; \
                      `acpmux daemon restart` runs the installed one",
                 )
                 .into());
             }
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
+            if purge && !all_hosts {
+                crate::resolve::refuse_shared_purge(&client, &session, &id).await?;
+            }
             let mut params = json!({"sessionId": id, "purge": purge});
             // A delete keeps the chat 7 days, restorable, unless `--now` (`hub/soft_delete.rs`).
             // An older daemon ignores `grace` and deletes at once; the line below says which.
@@ -240,8 +243,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         } => {
             let client = connect(true).await?;
             if !client.daemon_lists(crate::hub::session_hold::FEATURE) {
-                return Err(crate::cli::errors::AppError::new(
-                    crate::cli::errors::Code::Runtime,
+                return Err(crate::errors::AppError::new(
+                    crate::errors::Code::Runtime,
                     "session_hold_unsupported",
                     "the running daemon predates `session hold`: restart it on the installed \
                      acpmux, then retry",
@@ -375,12 +378,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RouteDeath { session, facts, show_facts } => {
             super::route_death::run(session, facts, show_facts).await
         }
-        Command::RestartAgent { session } => {
+        Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_SESSIONS_RESTART_HARNESS, json!({"sessions": [id]}))
-                .await?;
+            let mut params = json!({"sessions": [id]});
+            if let Some(cwd) = cwd {
+                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+                crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
+            }
+            let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
             } else if let Some(error) = v.pointer("/errors/0/error").and_then(Value::as_str) {
@@ -440,7 +446,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         Command::ResumeQueue { session, open } => {
             let client = connect(true).await?;
-            let mut id = crate::cli::resolve::control_id(&client, &session).await?;
+            let mut id = crate::resolve::control_id(&client, &session).await?;
             let mut info = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
             // Released as a person's open: its restored queue starts by itself (`start_restored`).
             let mut opened = false;
@@ -490,7 +496,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         Command::InboxDigest { session, dry_run } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
             let v = client
                 .request(method::MUX_INBOX_DIGEST, json!({"sessionId": id, "dryRun": dry_run}))
                 .await?;
@@ -516,57 +522,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             Ok(())
         }
         Command::Retry(args) => crate::cli::retry::run(args, json_out).await,
-        Command::Register { auto: true, name: Some(name), .. } => {
-            // cmux's hook's step: bounded, and never a failure the session sees.
-            let v = crate::cli::reply_address::auto(name).await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { renew: true, .. } => {
-            // A hook's step: bounded, silent, and never a failure the session sees.
-            let v = crate::cli::reply_address::renew().await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { name, code, renew: false, .. } => {
-            let name = name.unwrap_or_default();
-            let client = connect(true).await?;
-            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-            // Claude Code exports both to its Bash commands and hooks (its documented inbox).
-            let socket = env("CLAUDE_CODE_MESSAGING_SOCKET");
-            let token = socket.as_ref().and(env("CLAUDE_CODE_MESSAGING_TOKEN"));
-            let params = json!({"name": name, "socket": socket, "token": token, "code": code});
-            let v = client.request(method::MUX_REGISTER, params).await?;
-            if json_out {
-                print_json(&v)
-            } else if v.get("pending").and_then(Value::as_bool) == Some(true) {
-                println!(
-                    "sent a one-time code into this session's inbox: it arrives as a message from acpmux; run the `{} register {name} --code ...` it gives to finish",
-                    crate::cli::entry::program()
-                );
-            } else {
-                let field =
-                    |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-                let how = match field("token").as_str() {
-                    "registered" => "delivered with its own messaging token",
-                    _ => "reached over ACP",
-                };
-                println!(
-                    "registered {} ({} session {}): {how}",
-                    field("name"),
-                    field("family"),
-                    field("agentSessionId")
-                );
-            }
-            Ok(())
-        }
+        Command::Register(args) => crate::cli::register::dispatch(args, json_out).await,
         Command::Succeed { session, names } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
             let v = client
                 .request(method::MUX_SUCCEED, json!({"sessionId": id, "names": names}))
                 .await?;
@@ -584,11 +543,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let (op, params) = match cmd {
                 RoleCmd::Ls => ("ls", json!({"op": "ls"})),
                 RoleCmd::Claim { address, session } => {
-                    let id = crate::cli::resolve::control_id(&client, &session).await?;
+                    let id = crate::resolve::control_id(&client, &session).await?;
                     ("claim", json!({"op": "claim", "sessionId": id, "address": address}))
                 }
                 RoleCmd::Release { address, session } => {
-                    let id = crate::cli::resolve::control_id(&client, &session).await?;
+                    let id = crate::resolve::control_id(&client, &session).await?;
                     ("release", json!({"op": "release", "sessionId": id, "address": address}))
                 }
             };
@@ -640,7 +599,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let id = if outside && tree.is_some() {
                 String::new()
             } else {
-                crate::cli::resolve::control_id(&client, &session).await?
+                crate::resolve::control_id(&client, &session).await?
             };
             let tree = tree.map(|t| std::path::absolute(&t).unwrap_or(t));
             let mut params = json!({"sessionId": id, "built": built});
@@ -661,7 +620,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         Command::Icon { session, icon } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
             let Some(icon) = icon else {
                 let v = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
                 if json_out {
@@ -695,7 +654,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Rename { session, new_name, handle, icon } => {
             let client = connect(true).await?;
             let id = if handle {
-                crate::cli::resolve::control_id(&client, &session).await?
+                crate::resolve::control_id(&client, &session).await?
             } else {
                 resolve_id(&client, &session).await?
             };
@@ -746,8 +705,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 p["cwd"] = json!(c);
             }
             let v = match client.request(method::SESSION_FORK, p.clone()).await {
-                Err(e) if crate::cli::output::daemon_closed_error(&e) => {
-                    let client = crate::cli::output::reconnect_after_update().await?;
+                Err(e) if crate::output::daemon_closed_error(&e) => {
+                    let client = crate::output::reconnect_after_update().await?;
                     client.request(method::SESSION_FORK, p).await?
                 }
                 answer => answer?,
@@ -836,28 +795,23 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason } => {
+        Command::Place { session, on, reason: _, wait: _ } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut p = json!({"sessionId": id, "on": on});
-            if let Some(r) = reason {
-                p["reason"] = json!(r);
-            }
-            let v = client.request(method::MUX_CHAT_MOVE, p).await?;
+            let Some(place) = crate::chat_place::Place::parse(&on) else {
+                anyhow::bail!("--on takes local or cloud, not {on}");
+            };
+            // The move answers once the chat has landed, so `--wait` is what it always does.
+            let v = crate::chat_place::move_now(&id, place).await;
             if json_out {
                 print_json(&v);
-            } else {
-                let to = v["to"].as_str().unwrap_or("?");
-                match v["status"].as_str() {
-                    Some("moved") => println!("moved {id} to {to}"),
-                    Some("moving") => println!("moving {id} to {to}"),
-                    Some("already") => println!("{id} already runs {to}"),
-                    _ => println!(
-                        "not moved: {}\nthe person runs: {}",
-                        v["why"].as_str().unwrap_or_default(),
-                        v["command"].as_str().unwrap_or_default()
-                    ),
-                }
+            }
+            let to = v["to"].as_str().unwrap_or("?");
+            if v["status"] != "moved" {
+                anyhow::bail!("not moved to {to}: {}", v["error"].as_str().unwrap_or_default());
+            }
+            if !json_out {
+                println!("moved {id} to {to}");
             }
             Ok(())
         }
@@ -902,11 +856,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         }
                     };
                     crate::home_fs::create_dirs(local.parent().unwrap())?;
-                    let argv = crate::cli::hosts::scp_fetch_argv(
-                        &url,
-                        &remote_path,
-                        &local.to_string_lossy(),
-                    )?;
+                    let argv =
+                        crate::hosts::scp_fetch_argv(&url, &remote_path, &local.to_string_lossy())?;
                     let status = std::process::Command::new("scp").args(argv).status()?;
                     if status.success() {
                         out["remotePath"] = json!(remote_path);
@@ -1156,7 +1107,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         _ => None,
                     };
                     let own = v.get("ownHome").and_then(Value::as_bool).unwrap_or(true);
-                    if let Some(line) =
+                    if let Some(line) = v
+                        .get("loginSessionEnded")
+                        .and_then(crate::daemon::login_placement::ended_login_line)
+                    {
+                        println!("{line}");
+                    } else if let Some(line) =
                         login.and_then(|l| crate::daemon::login_placement::keychain_line(l, own))
                     {
                         println!("{line}");
@@ -1228,7 +1184,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
         #[cfg(not(unix))]
         Command::DaemonPrune { .. } => Err(anyhow!("daemon prune runs on macOS and Linux only")),
-        Command::DaemonService { action } => crate::cli::daemon_service::run(action, json_out),
+        Command::DaemonService { action } => crate::daemon_service::run(action, json_out),
         Command::Config { show_token, set } => {
             let path = Config::path();
             if let Some(assignment) = set {
@@ -1356,8 +1312,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             commit,
         }) => {
             let fast_patch = fast_patch.then_some(commit);
-            crate::cli::hosts::self_update(&channel, now, allow_downgrade, fast_patch, json_out)
-                .await
+            crate::hosts::self_update(&channel, now, allow_downgrade, fast_patch, json_out).await
         }
         // A file of this machine's; the daemon, when it runs, only reloads it.
         Command::Host(PeerCmd::Approvals { cmd }) => {
@@ -1368,7 +1323,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
         Command::Host(PeerCmd::BrokerForward { owners, socket }) => {
-            crate::cli::host_broker_forward::run(owners, socket).await
+            crate::host_broker_forward::run(owners, socket).await
         }
         // Its own socket to the daemon, one per pipe (`host_pipe.rs`).
         #[cfg(all(unix, feature = "hub-carrier"))]
@@ -1391,22 +1346,26 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             status,
             peer_name,
             advertise,
+            apply,
         }) => {
-            crate::cli::join_input::validate_arguments(
+            if apply {
+                return crate::cloud_join::apply_live(json_out).await;
+            }
+            crate::join_input::validate_arguments(
                 ticket.as_deref(),
                 hub.is_some(),
                 replace,
                 status,
             )?;
             if status {
-                return crate::cli::cloud_join::status(hub, json_out).await;
+                return crate::cloud_join::status(hub, json_out).await;
             }
             // A symlinked home is refused by name; then a process-wide file lock protects the check, redeem
             // and commit as one transaction. A second installer never redeems behind the first one.
-            crate::cli::join_input::refuse_symlinked_home()?;
-            let _lock = crate::cli::cloud_join::join_lock().map_err(|e| {
-                crate::cli::errors::AppError::new(
-                    crate::cli::errors::Code::Runtime,
+            crate::join_input::refuse_symlinked_home()?;
+            let _lock = crate::cloud_join::join_lock().map_err(|e| {
+                crate::errors::AppError::new(
+                    crate::errors::Code::Runtime,
                     "join.store",
                     format!("local machine store is busy or unavailable: {e:#}"),
                 )
@@ -1418,12 +1377,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     zeroize::Zeroizing::new(value)
                 }
                 None => {
-                    let joined = crate::cli::cloud_join::join_incomplete()?
-                        || (!replace && crate::cli::cloud_join::credential_present()?);
-                    match crate::cli::join_input::read_stdin_line(joined)? {
+                    let joined = crate::cloud_join::join_incomplete()?
+                        || (!replace && crate::cloud_join::credential_present()?);
+                    match crate::join_input::read_stdin_line(joined)? {
                         Some(value) => value,
                         None => {
-                            return crate::cli::cloud_join::join_with_token(
+                            return crate::cloud_join::join_with_token(
                                 hub, name, replace, json_out, None,
                             )
                             .await;
@@ -1432,23 +1391,21 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 }
             };
             if value.starts_with("cmj_") {
-                let token = crate::cli::cloud_join::parse_token_text(&value).map_err(|_| {
-                    crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Usage,
+                let token = crate::cloud_join::parse_token_text(&value).map_err(|_| {
+                    crate::errors::AppError::new(
+                        crate::errors::Code::Usage,
                         "join.malformed",
                         "join token is malformed",
                     )
                     .with_exit(2)
                 })?;
-                crate::cli::cloud_join::join_with_token(hub, name, replace, json_out, Some(token))
+                crate::cloud_join::join_with_token(hub, name, replace, json_out, Some(token))
                     .await?;
                 // A pair code's join runs only this (the join line also installs the service):
                 // the update timer `host setup` installs, when acpmux's own service runs here.
                 // Its stdout is the join's answer, so a note goes to stderr.
                 let timer = tokio::task::spawn_blocking(|| {
-                    crate::cli::daemon_service::ensure_update_timer(
-                        &crate::cli::daemon_service::Here,
-                    )
+                    crate::daemon_service::ensure_update_timer(&crate::daemon_service::Here)
                 })
                 .await;
                 // `cmux pair` reads this line's prefix from the join's stderr
@@ -1463,8 +1420,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 let args = crate::cli::pairing::JoinArgs { ticket, name, peer_name, advertise };
                 crate::cli::pairing::join(client, args, json_out).await
             } else {
-                Err(crate::cli::errors::AppError::new(
-                    crate::cli::errors::Code::Usage,
+                Err(crate::errors::AppError::new(
+                    crate::errors::Code::Usage,
                     "join.malformed",
                     "join value has an unknown prefix",
                 )
@@ -1473,8 +1430,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
         }
         Command::Host(PeerCmd::LeaveIntent { user_id, signed_out_at }) => {
-            let recorded =
-                crate::cli::cloud_join::record_leave_intent(&user_id, signed_out_at).await?;
+            let recorded = crate::cloud_join::record_leave_intent(&user_id, signed_out_at).await?;
             if json_out {
                 print_json(&json!({ "recorded": recorded }));
             } else if recorded {
@@ -1485,14 +1441,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             Ok(())
         }
         Command::Host(PeerCmd::Leave { local_only }) => {
-            crate::cli::cloud_join::leave(local_only, json_out).await
+            crate::cloud_join::leave(local_only, json_out).await
         }
         // The enroll runs here; a running daemon starts its relay at its next start.
         Command::Host(PeerCmd::EnrollSelf { access_token_stdin: _, hub, build_tag, user_id }) => {
-            let access = crate::cli::join_input::read_stdin_line(false)?
+            let access = crate::join_input::read_stdin_line(false)?
                 .ok_or_else(|| anyhow!("the access token must be on stdin"))?;
-            let request = crate::cli::cloud_join::EnrollRequest { hub, user_id, build_tag };
-            let outcome = crate::cli::cloud_join::enroll_self(request, access).await;
+            let request = crate::cloud_join::EnrollRequest { hub, user_id, build_tag };
+            let outcome = crate::cloud_join::enroll_self(request, access).await;
             if json_out {
                 print_json(&json!({ "outcome": outcome }));
             } else {
@@ -1501,29 +1457,25 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             Ok(())
         }
         Command::Host(PeerCmd::Vault { cmd }) => match cmd {
-            crate::cli::command_host::VaultCmd::Pull => {
-                crate::cli::host_vault::pull_cmd(json_out).await
-            }
+            crate::cli::command_host::VaultCmd::Pull => crate::host_vault::pull_cmd(json_out).await,
             crate::cli::command_host::VaultCmd::Status => {
-                crate::cli::host_vault::status_cmd(json_out).await
+                crate::host_vault::status_cmd(json_out).await
             }
             crate::cli::command_host::VaultCmd::Forget => {
-                crate::cli::host_vault::forget_cmd(json_out).await
+                crate::host_vault::forget_cmd(json_out).await
             }
             crate::cli::command_host::VaultCmd::Keep { name, hosts, env } => {
-                crate::cli::host_vault::keep_cmd(name, hosts, env, json_out).await
+                crate::host_vault::keep_cmd(name, hosts, env, json_out).await
             }
             crate::cli::command_host::VaultCmd::Drop { name } => {
-                crate::cli::host_vault::drop_cmd(name, json_out).await
+                crate::host_vault::drop_cmd(name, json_out).await
             }
-            crate::cli::command_host::VaultCmd::Audit => {
-                crate::cli::host_vault::audit_cmd(json_out)
-            }
+            crate::cli::command_host::VaultCmd::Audit => crate::host_vault::audit_cmd(json_out),
         },
         Command::Host(PeerCmd::Deps { cmd }) => crate::cli::machine_deps::run(cmd, json_out).await,
         // The account's consent authority, read and narrowed here; no daemon.
         Command::Host(PeerCmd::Grantors { cmd }) => {
-            crate::cli::consent_grant::run_grantors(cmd, json_out)
+            crate::consent_grant::run_grantors(cmd, json_out)
         }
         Command::Host(PeerCmd::Hypervisor { cmd }) => {
             crate::cli::machine_hypervisor::run(cmd, json_out).await
@@ -1544,7 +1496,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let surface = match (screen, control, signed_in_machines) {
                 (true, false, false) => "screen",
                 (false, true, false) => "control",
-                (false, false, true) => crate::cli::cloud_join::SIGNED_IN_MACHINES,
+                (false, false, true) => crate::cloud_join::SIGNED_IN_MACHINES,
                 _ => {
                     return Err(anyhow!(
                         "use exactly one of --screen, --control or --signed-in-machines"
@@ -1554,9 +1506,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             // Under sudo: this Mac's admin sets it here, with no app (`consent_admin.rs`).
             if let Some(consent) = crate::cli::consent_admin::set_if_admin(surface, granted)? {
                 if json_out {
-                    print_json(&crate::cli::cloud_join::for_this_account(
-                        json!({"consent":consent}),
-                    ));
+                    print_json(&crate::cloud_join::for_this_account(json!({"consent":consent})));
                 } else {
                     println!("consent updated as this Mac's admin: {surface}");
                 }
@@ -1580,7 +1530,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         eprintln!(
                             "as this Mac's admin, run it with sudo instead: sudo acpmux machine consent {} --{}",
                             if granted { "grant" } else { "revoke" },
-                            if surface == crate::cli::cloud_join::SIGNED_IN_MACHINES {
+                            if surface == crate::cloud_join::SIGNED_IN_MACHINES {
                                 "signed-in-machines"
                             } else {
                                 surface
@@ -1602,7 +1552,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 TunnelCmd::Detach { network } => (method::MUX_MACHINE_TUNNEL_DETACH, network),
                 TunnelCmd::Rekey => (method::MUX_MACHINE_TUNNEL_REKEY, None),
             };
-            let token = crate::cli::join_input::read_stdin_line(false)?
+            let token = crate::join_input::read_stdin_line(false)?
                 .ok_or_else(|| anyhow!("pass the cmux access token on stdin"))?;
             let mut params = json!({"token": token.as_str()});
             if let Some(network) = network {
@@ -1655,26 +1605,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(PeerCmd::Cells) => super::ls::cells(json_out).await,
         // Writes one file in acpmux's home; no daemon (`placement/reach.rs`).
         Command::Host(PeerCmd::Unreachable { name, why, clear }) => {
-            use crate::placement::reach::{COOLDOWN_MS, Failures};
-            let line = Failures::update(&crate::config::home(), |failures| {
-                if clear {
-                    if failures.clear(&name) {
-                        format!("{name}: failure forgotten; machine pick weighs it again")
-                    } else {
-                        format!("{name}: no failure recorded")
-                    }
-                } else {
-                    let why = why.as_deref().unwrap_or("a transfer failed");
-                    failures.record(&name, why, crate::store::now_ms());
-                    format!("{name}: machine pick passes it over for {} min", COOLDOWN_MS / 60_000)
-                }
-            })?;
-            if json_out {
-                print_json(&json!({"name": name, "unreachable": !clear, "message": line}));
-            } else {
-                println!("{line}");
-            }
-            Ok(())
+            super::machine_unreachable::run(name, why, clear, json_out)
         }
         // Pure: judges the readings on stdin, no daemon (`cli/host_budget.rs`).
         Command::Host(PeerCmd::Verdict) => crate::cli::host_budget::verdict_stdin(),
@@ -1684,21 +1615,24 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             print_json(&client.request("_acpmux/host_notice", json!({"text": text})).await?);
             Ok(())
         }
+        Command::Host(pc @ (PeerCmd::Drain { .. } | PeerCmd::Undrain { .. })) => {
+            super::host_drain::run(pc, json_out).await
+        }
         // A file of this person's: no daemon needed.
         Command::Host(PeerCmd::Hold { name, reason, until, release }) => {
-            crate::cli::hosts::hold(name, reason, until, release, json_out)
+            crate::hosts::hold(name, reason, until, release, json_out)
         }
         // This machine's join: no daemon connection (a daemon that is down is a step).
         Command::Host(PeerCmd::Doctor { here: true, fix, .. }) => {
             let print = if json_out {
-                crate::cli::host_join_doctor::Print::Lines
+                crate::host_join_doctor::Print::Lines
             } else {
-                crate::cli::host_join_doctor::Print::Human
+                crate::host_join_doctor::Print::Human
             };
-            let code = crate::cli::host_join_doctor::run_here(fix, print, &mut std::io::stdout());
+            let code = crate::host_join_doctor::run_here(fix, print, &mut std::io::stdout());
             if code != 0 {
-                return Err(crate::cli::errors::AppError::new(
-                    crate::cli::errors::Code::Runtime,
+                return Err(crate::errors::AppError::new(
+                    crate::errors::Code::Runtime,
                     "unhealthy",
                     "this machine's join needs attention",
                 )
@@ -1834,6 +1768,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     return Ok(());
                 }
                 PeerCmd::Load { .. }
+                | PeerCmd::Drain { .. }
+                | PeerCmd::Undrain { .. }
                 | PeerCmd::Cells
                 | PeerCmd::Unreachable { .. }
                 | PeerCmd::DiskWalk
@@ -1848,18 +1784,18 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     client.request("_acpmux/peer_remove", json!({"name": name})).await?
                 }
                 PeerCmd::Setup { host, name, port, no_auto_update, allow_downgrade, now } => {
-                    let opts = crate::cli::hosts::SetupOptions {
+                    let opts = crate::hosts::SetupOptions {
                         port,
                         auto_update: !no_auto_update,
                         allow_downgrade,
                         now,
                     };
-                    return crate::cli::hosts::setup(client, &host, name, opts, json_out).await;
+                    return crate::hosts::setup(client, &host, name, opts, json_out).await;
                 }
                 // Dispatched before the connect (above); kept here so the
                 // match stays total without a panic.
                 PeerCmd::SelfUpdate { channel, now, allow_downgrade, fast_patch, commit } => {
-                    return crate::cli::hosts::self_update(
+                    return crate::hosts::self_update(
                         &channel,
                         now,
                         allow_downgrade,
@@ -1869,7 +1805,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     .await;
                 }
                 PeerCmd::Hold { name, reason, until, release } => {
-                    return crate::cli::hosts::hold(name, reason, until, release, json_out);
+                    return crate::hosts::hold(name, reason, until, release, json_out);
                 }
                 PeerCmd::Approvals { cmd } => {
                     return crate::cli::host_approvals::run(cmd, json_out).await;
@@ -1887,13 +1823,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let caller = match std::env::var("ACPMUX_SESSION_ID") {
                         Ok(session) if if_idle && !session.is_empty() => {
                             let status = client.request(method::MUX_STATUS, json!({})).await?;
-                            status.get("personInstance").and_then(Value::as_str).map(|d| {
-                                crate::cli::hosts::Caller { session, daemon: d.to_owned() }
-                            })
+                            status
+                                .get("personInstance")
+                                .and_then(Value::as_str)
+                                .map(|d| crate::hosts::Caller { session, daemon: d.to_owned() })
                         }
                         _ => None,
                     };
-                    let opts = crate::cli::hosts::UpdateOptions {
+                    let opts = crate::hosts::UpdateOptions {
                         binary_dir,
                         if_idle,
                         keep_newer,
@@ -1902,7 +1839,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         now,
                         same_build_installed: false,
                     };
-                    return crate::cli::hosts::update(client, name, all, opts, json_out).await;
+                    return crate::hosts::update(client, name, all, opts, json_out).await;
                 }
                 PeerCmd::Enroll {
                     host,
@@ -1912,7 +1849,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     reverse,
                     accept_new_host_key,
                 } => {
-                    let plan = crate::cli::host_enroll::Plan::enroll(
+                    let plan = crate::host_enroll::Plan::enroll(
                         host,
                         name,
                         harnesses,
@@ -1920,20 +1857,20 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         reverse,
                         accept_new_host_key,
                     );
-                    return crate::cli::host_enroll::run(client, plan, true, json_out).await;
+                    return crate::host_enroll::run(client, plan, true, json_out).await;
                 }
                 PeerCmd::Doctor { target, fix, harnesses, remote_binary, reverse, .. } => {
                     let target = target.unwrap_or_default();
                     let peers = client.request("_acpmux/peers", json!({})).await?;
                     let list =
                         peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let (name, host, port) = crate::cli::host_enroll::pick_target(&list, &target);
+                    let (name, host, port) = crate::host_enroll::pick_target(&list, &target);
                     if !json_out
-                        && let Some(note) = crate::cli::host_enroll::hub_route_note(&list, &name)
+                        && let Some(note) = crate::host_enroll::hub_route_note(&list, &name)
                     {
                         println!("{note}");
                     }
-                    let plan = crate::cli::host_enroll::Plan {
+                    let plan = crate::host_enroll::Plan {
                         name,
                         host,
                         port,
@@ -1943,16 +1880,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         lends_github: false,
                         accept_new_host_key: false,
                     };
-                    return crate::cli::host_enroll::run(client, plan, fix, json_out).await;
+                    return crate::host_enroll::run(client, plan, fix, json_out).await;
                 }
                 PeerCmd::Candidates { probe } => {
-                    return crate::cli::host_candidates::run(&client, probe, json_out).await;
+                    return crate::host_candidates::run(&client, probe, json_out).await;
                 }
                 PeerCmd::Agents { target, install, login } => {
                     let peers = client.request("_acpmux/peers", json!({})).await?;
                     let list =
                         peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let (name, host, _) = crate::cli::host_enroll::pick_target(&list, &target);
+                    let (name, host, _) = crate::host_enroll::pick_target(&list, &target);
                     return crate::cli::host_agents::run(&name, &host, install, login, json_out);
                 }
                 PeerCmd::Ticket(cmd) => {

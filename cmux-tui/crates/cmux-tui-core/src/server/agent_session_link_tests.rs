@@ -379,7 +379,11 @@ fn more_calls_than_the_old_cap_wait_on_one_link_and_each_is_answered() {
             std::thread::spawn(move || link.call("session/list", json!({}), WAIT))
         })
         .collect();
-    let answered = callers.into_iter().map(|caller| caller.join().unwrap().unwrap()).count();
+    let mut answered = 0;
+    for caller in callers {
+        caller.join().unwrap().unwrap();
+        answered += 1;
+    }
     assert_eq!(answered, CALLS);
     link.close();
 }
@@ -410,4 +414,21 @@ fn a_begun_request_overlaps_the_next_call() {
     assert_eq!(read["method"], "_acpmux/web_modes");
     assert_eq!(pending.wait(WAIT).unwrap()["method"], "session/set_mode");
     assert!(link.pending.lock().unwrap().is_empty(), "both slots forgotten");
+}
+
+/// Only acpmux's own refusal of a phone's lane is a lane refusal ([`LaneRefused`] inside the
+/// error): a connect error of the same kind (a socket the daemon may not open answers
+/// `PermissionDenied`) is not, so it is never told to the phone as a refusal of its lane. A
+/// removed phone's refusal reads in the phone's words, with no reason code.
+#[test]
+fn a_permission_denied_connect_error_is_not_a_lane_refusal() {
+    use std::io::{Error, ErrorKind};
+    for plain in [Error::from(ErrorKind::PermissionDenied), Error::from(ErrorKind::Unsupported)] {
+        assert!(!lane_refused(&plain), "{plain}");
+        assert!(lane_refusal(&plain).is_none(), "{plain}");
+    }
+    let refused = Error::new(ErrorKind::PermissionDenied, LaneRefused::Removed);
+    assert!(lane_refused(&refused));
+    assert_eq!(lane_refusal(&refused), Some(super::super::Refusal::PhoneRemoved));
+    assert_eq!(refused.to_string(), "this phone was removed from this Mac");
 }

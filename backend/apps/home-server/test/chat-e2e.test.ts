@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { client, PEERS, startServer, type TestServer } from "./support.ts"
 
 /**
@@ -7,6 +7,11 @@ import { client, PEERS, startServer, type TestServer } from "./support.ts"
  * (home-dm-group-e2e.test.ts): DM, group, send and receive, idempotent resend, reply, tapback,
  * read cursor and unread, typing, resume after a drop, restart with data kept, refusals.
  */
+// Each scenario starts a real server (and the restart one starts two). On a loaded shared runner that
+// takes well past bun's 5 s default; a cut-off test leaves its server stopping under the next one,
+// which then reads ECONNREFUSED. A minute bounds a hang without failing on load.
+setDefaultTimeout(60_000)
+
 let server: TestServer | undefined
 afterEach(() => {
   server?.stop()

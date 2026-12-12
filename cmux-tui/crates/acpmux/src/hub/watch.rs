@@ -186,6 +186,10 @@ fn interrupted(family: &str, record: &Value) -> bool {
 /// mid-turn is not shown at once but when it runs (its attachment or its line), so the cap never
 /// forgets a prompt that showed and never shows one twice.
 const MAX_QUEUED: usize = 64;
+/// Take Over on a chat that watches nothing (`data.reason`): it runs its conversation already, as
+/// when its terminal's agent ended by itself first. A caller that only wants the chat to have its
+/// conversation reads it as done.
+pub(crate) const NOT_WATCHING: &str = "watch.not_watching";
 
 /// What a Claude Code transcript line says of the prompts its terminal queued while a turn ran.
 /// Claude Code 2.1 writes a `queue-operation` `enqueue` line with the text the moment a prompt is
@@ -269,6 +273,13 @@ impl Hub {
         // A restored chat whose app the registry names reads disconnected once it exits, or at
         // once when it exited while the daemon was down (`app_exit.rs`).
         self.follow_app(session, None);
+        // A conversation whose store is no transcript (Antigravity's database) has nothing to
+        // read: the chat keeps what it shows and takes the conversation back once the terminal
+        // process that owns it exits (`terminal_owner.rs`).
+        if Self::held_by_terminal(session) {
+            self.follow_owner(session);
+            return;
+        }
         let (hub, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             // Woken by the hub's one check of all watched transcripts (`watch_tick.rs`) when
@@ -352,6 +363,9 @@ impl Hub {
                     crate::adopt_replay::PAGE_TURNS,
                 )
                 .unwrap_or(0);
+                // A forked transcript: what it copied shows from its parent (`fork_lineage.rs`), so the
+                // watch starts no earlier than its own work, and pages back into its lineage.
+                let start = start.max(super::fork_lineage::own_floor(&file));
                 Ok((start, super::native_history::mark(&mut input, start)))
             })
             .await;
@@ -791,7 +805,8 @@ impl Hub {
         let end = json!({"stopReason": stop_reason, "turnId": turn_id, "turnSeq": turn_seq});
         self.append_at(session, "mux", "turn_end", end, None, at);
         let status = if stop_reason == "cancelled" { "cancelled" } else { "completed" };
-        let result = json!({"status": status, "stopReason": stop_reason, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        let mut result = json!({"status": status, "stopReason": stop_reason, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        Self::stamp_turn_harness(session, &mut result);
         self.append_at(session, "mux", "turn_result", result, None, at);
         super::bridge::answered(&session.id, prompt_id, turn_id);
         // A turn that completed ends a rate-limit hold's doubling (`bridge_hold.rs`).
@@ -809,7 +824,8 @@ impl Hub {
         let WatchedTurn { turn_id, prompt_id, turn_seq, .. } = turn;
         let end = json!({"stopReason": "end_turn", "turnId": turn_id, "turnSeq": turn_seq});
         self.append_at(session, "mux", "turn_end", end, None, at);
-        let result = json!({"status": "failed", "error": error, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        let mut result = json!({"status": "failed", "error": error, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        Self::stamp_turn_harness(session, &mut result);
         self.append_at(session, "mux", "turn_result", result, None, at);
         // Delivered all the same: the app has the message, so it is never sent again.
         super::bridge::answered(&session.id, prompt_id, turn_id);
@@ -817,54 +833,127 @@ impl Hub {
         super::terminal_input::turn_ended();
     }
 
+    /// The process outside acpmux that runs `session`'s conversation `id` now, if one does: the
+    /// holder the harness records in the store that holds the chat, as an adopt checks it
+    /// (`hub/adoption.rs`); one that has exited does not count. The harness's env (profile,
+    /// preset, the chat's own store), as fork and aside read it: a store a profile sets is where
+    /// the original app records its holder.
+    async fn live_elsewhere(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        family: &str,
+        id: &str,
+    ) -> Result<Option<crate::adopt_live::LiveUse>, RpcError> {
+        let meta = session.meta();
+        let (_, env) = self.harness_env(&meta).await;
+        let homes = self.harness_homes().with_env(&[&env]);
+        let root = meta.chat_store.clone().unwrap_or_else(|| homes.of(family));
+        let (fam, sid) = (family.to_owned(), id.to_owned());
+        tokio::task::spawn_blocking(move || crate::adopt_live::live_use(&fam, &sid, &root))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))
+    }
+
+    /// `_acpmux/watch_take_over {waitWhileLive: true}`: [`Self::watch_take_over`] refusing a live
+    /// conversation, tried again while another app runs it (`take_over_wait.rs`): a reply to a
+    /// chat another app runs waits for that app instead of making the person choose.
+    pub async fn watch_take_over_when_free(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        ends_terminal: Option<crate::adopt::EndsTerminal>,
+    ) -> Result<Value, RpcError> {
+        take_over_wait::while_live(take_over_wait::WAIT_LIVE_MAX, || {
+            self.watch_take_over(session, IfLive::Refuse, ends_terminal)
+        })
+        .await
+    }
+
     /// `_acpmux/watch_take_over`: ends the watch so the chat runs the conversation itself.
     /// Refused with `adopt.live` while the original app still runs it, unless `if_live` forks it
     /// (Claude Code) or opens it anyway.
+    /// `ends_terminal`: the terminal process that runs the conversation now
+    /// (`terminal_owner.rs`): it ends first, so the chat is the only process on the conversation.
+    /// A chat that cannot follow the terminal always names it. One that follows it (Claude Code,
+    /// Codex) names it when its tab takes the terminal's place (Switch to Chat on the terminal
+    /// its own hand-off opened: the conversation has one tab); without it such a chat is refused
+    /// while the terminal runs the conversation (`adopt.live`), as before.
     pub async fn watch_take_over(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         if_live: IfLive,
+        ends_terminal: Option<crate::adopt::EndsTerminal>,
     ) -> Result<Value, RpcError> {
         let Some(watching) = session.read_meta(|m| m.watching.clone()) else {
-            return Err(RpcError::invalid_params("this chat is not watching a conversation"));
+            // A chat that already runs its conversation has nothing to take. A terminal that
+            // runs the same one-process conversation still ends, so only the chat is left on it.
+            if let Some(ends) = ends_terminal {
+                let stores = super::adoption::store_families(&*self.config.read().await);
+                let family = super::adoption::session_store(&stores, &session.meta());
+                if let Some(family) = family.filter(|f| !crate::adopt::reads_transcript(f)) {
+                    super::terminal_owner::end_terminal_agent(&family, ends).await?;
+                    self.reload_after_terminal(session).await;
+                    return Ok(self.session_summary(session));
+                }
+            }
+            return Err(RpcError::invalid_params("this chat is not watching a conversation")
+                .with_data(json!({"reason": NOT_WATCHING})));
         };
         let family = watching.family.clone();
         let Some(id) = session.read_meta(|m| m.agent_session_id.clone()) else {
             return Err(RpcError::internal("a watched chat has no conversation id"));
         };
+        let mut ended = false;
+        if let Some(ends) = ends_terminal {
+            // Another process that runs the conversation refuses the take over below. It is read
+            // first, so a take over that is refused ends nothing: with the old order the
+            // terminal's agent ended, the chat stayed held, and no process ran the conversation.
+            if if_live == IfLive::Refuse
+                && let Some(live) = self.live_elsewhere(session, &family, &id).await?
+            {
+                let pid = ends.pid;
+                let other = tokio::task::spawn_blocking({
+                    let live = live.clone();
+                    move || live.is_other_than(pid, &crate::adopt_live::processes())
+                })
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+                if other {
+                    return Err(RpcError::invalid_params(live.refusal(&family, &id)).with_data(
+                        json!({"reason": "adopt.live", "details": live.details(&family)}),
+                    ));
+                }
+            }
+            super::terminal_owner::end_terminal_agent(&family, ends).await?;
+            // The owner's exit may have taken the conversation back already (`owner_ended`).
+            if session.read_meta(|m| m.watching.is_none()) {
+                return Ok(self.session_summary(session));
+            }
+            ended = true;
+        }
         if if_live == IfLive::Fork && family != "claude" {
             return Err(RpcError::invalid_params(format!(
                 "only Claude Code chats fork; open this {family} chat anyway or close it where it runs"
             )));
         }
-        if if_live == IfLive::Refuse {
-            // The holder the harness records in the store that holds the chat, as an adopt
-            // checks it (`hub/adoption.rs`); one that has exited does not count.
-            // The harness's env (profile, preset, the chat's own store), as fork and aside read it:
-            // a store a profile sets is where the original app records its holder.
-            let meta = session.meta();
-            let (_, env) = self.harness_env(&meta).await;
-            let homes = self.harness_homes().with_env(&[&env]);
-            let root = meta.chat_store.clone().unwrap_or_else(|| match family.as_str() {
-                "codex" => homes.codex.clone(),
-                _ => homes.claude.clone(),
-            });
-            let (fam, sid) = (family.clone(), id.clone());
-            let live =
-                tokio::task::spawn_blocking(move || crate::adopt_live::holder(&fam, &sid, &root))
-                    .await
-                    .map_err(|e| RpcError::internal(e.to_string()))?;
-            if let Some(live) = live {
-                return Err(RpcError::invalid_params(live.refusal(&family, &id))
-                    .with_data(json!({"reason": "adopt.live", "details": live.details(&family)})));
-            }
+        if if_live == IfLive::Refuse
+            && let Some(live) = self.live_elsewhere(session, &family, &id).await?
+        {
+            return Err(RpcError::invalid_params(live.refusal(&family, &id))
+                .with_data(json!({"reason": "adopt.live", "details": live.details(&family)})));
         }
         // A file read can finish at the same time as Take Over. Wait for its
         // complete journal append and checkpoint before removing watch ownership;
         // hold the gate through watch_taken_over so later tails see no watch.
         let _turn = session.turn_lock.lock().await;
         if session.read_meta(|m| m.watching.clone()).is_none() {
-            return Err(RpcError::invalid_params("this chat is no longer watching a conversation"));
+            // The exit of the terminal agent this call ended took the conversation back while
+            // this waited for the gate (`owner_ended`, which holds it through its load): the
+            // chat runs its conversation, as asked.
+            if ended {
+                return Ok(self.session_summary(session));
+            }
+            return Err(RpcError::invalid_params("this chat is no longer watching a conversation")
+                .with_data(json!({"reason": NOT_WATCHING})));
         }
         let fork = if_live == IfLive::Fork;
         let open = {
@@ -885,8 +974,9 @@ impl Hub {
             session.keep_fork_start(true);
         }
         self.save_meta(session);
-        // No terminal drives a chat that runs its conversation itself.
+        // No terminal drives or holds a chat that runs its conversation itself.
         self.unmark_terminal_driven(session);
+        self.unmark_held(session);
         // Watchers hear it as `_acpmux/session_changed`, with the summary that has no `watching`.
         self.append(
             session,
@@ -894,9 +984,25 @@ impl Hub {
             "watch_taken_over",
             json!({"agentSessionId": id, "fork": fork}),
         );
+        // A chat that could not follow its terminal (`release_to_watch.rs`) loads its
+        // conversation now, so the turns the terminal ran show before the person sends anything
+        // (`load_history.rs` `show_loaded`). A start that fails changes nothing here: the chat's
+        // next prompt starts its agent and shows why, as for any idle chat. The turn gate is
+        // held through the load: a reply sent with the take over is admitted after the
+        // terminal's turns are logged, so they show before it.
+        if !crate::adopt::reads_transcript(&family) {
+            session.terminal_ran.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Err(error) = self.child_for(session).await {
+                tracing::debug!(session = %session.id, %error, "take over: the agent did not start");
+            }
+        }
         Ok(self.session_summary(session))
     }
 }
+
+/// A reply's take over held while another app runs the conversation (`waitWhileLive`).
+#[path = "take_over_wait.rs"]
+mod take_over_wait;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_tests.rs"]

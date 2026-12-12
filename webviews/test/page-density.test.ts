@@ -64,17 +64,16 @@ for (const scale of [0.8, 1.2]) {
   for (const open of [false, true]) {
     test(`settings disclosure content shares its fill center at ${scale}, open=${open}`, async () => {
       const { win, style } = fixture(
-        `<div class="settings"><div class="rows"><button class="more-options" ${open ? "data-open" : ""}><span class="more-options-label">More Options</span><span class="more-options-count">3</span><svg class="more-options-chevron"></svg></button></div></div>`,
+        `<div class="settings"><div class="rows"><button class="disclosure-row" ${open ? "data-open" : ""}><span class="disclosure-row-label">All 3 Settings</span></button></div></div>`,
         scale,
       );
       try {
-        const row = style(".more-options");
-        const top = pixels(row.getPropertyValue("--more-options-inset-top"));
-        const bottom = pixels(row.getPropertyValue("--more-options-inset-bottom"));
+        const row = style(".disclosure-row");
+        const top = pixels(row.getPropertyValue("--disclosure-row-inset-top"));
+        const bottom = pixels(row.getPropertyValue("--disclosure-row-inset-bottom"));
         const paddingTop = pixels(row.paddingTop);
         const paddingBottom = pixels(row.paddingBottom);
-        const contentHeight = pixels(style(".more-options-chevron").height);
-        const height = Math.max(pixels(row.minHeight), contentHeight + paddingTop + paddingBottom);
+        const height = Math.max(pixels(row.minHeight), paddingTop + paddingBottom);
         const contentCenter = paddingTop + (height - paddingTop - paddingBottom) / 2;
         const fillCenter = top + (height - top - bottom) / 2;
         expect(row.display).toBe("flex");
@@ -95,7 +94,7 @@ for (const scale of [0.8, 28 / 30, 1, 32 / 30, 1.2]) {
     );
     try {
       expect(pixels(style(".row").paddingTop)).toBeCloseTo(12 * scale);
-      expect(pixels(style(".rows").borderRadius)).toBeCloseTo(16 * scale);
+      expect(pixels(style(".rows").borderRadius)).toBeCloseTo(12 * scale);
       expect(pixels(style(".ui-btn").height)).toBeCloseTo(28 * scale);
       expect(pixels(style(".ui-btn").width)).toBeCloseTo(28 * scale);
       expect(pixels(style(".ui-btn").borderRadius)).toBeCloseTo(8 * scale);

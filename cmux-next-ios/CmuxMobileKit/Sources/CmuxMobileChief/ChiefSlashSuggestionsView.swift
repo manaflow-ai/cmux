@@ -145,7 +145,7 @@ final class ChiefSlashSuggestionsView: UIView {
         label.numberOfLines = 2
         var items: [UIView] = []
         if loading {
-            let spinner = CmuxSpinnerView()
+            let spinner = CmuxSpinnerView(side: 20, role: .inline)
             spinner.startAnimating()
             items.append(spinner)
         }

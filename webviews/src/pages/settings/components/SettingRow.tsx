@@ -1,19 +1,26 @@
-import { memo, useId, type ReactNode, type Ref, useState } from "react";
+import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
+import { labsGateOf, releaseGateOf } from "../labsGates";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { Editor } from "../editors/Editor";
+import { editorFace } from "../editors/editorFaceKind";
+import { MenuFace, SwitchFace } from "../editors/EditorFace";
+import { useFaceWake, type WakeHandlers } from "../editors/useFaceWake";
 import { Switch } from "../editors/ToggleEditor";
 import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
 import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
-import { t, text } from "../strings";
+import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
+import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
+import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLoginRowBody, useLocalGitHubAccountName } from "./CloudGitHubRows";
+import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
-import { Highlight } from "./Highlight";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
 
@@ -48,18 +55,20 @@ const TEXT_FIELDS =
 
 /** One setting: title and its one short summary line on the left, its editor on the right. It
  * renders when its props or its own key's state change, never for another key's change. */
-export const SettingRow = memo(function SettingRow({
+const SettingRowBody = memo(function SettingRowBody({
   row,
-  query = "",
   focused = false,
   filtered = false,
   inactive = false,
   searching = false,
+  lazyEditor = false,
 }: {
   row: SchemaRow;
-  /** Marked in the title, summary and key. */
-  query?: string;
-  /** A search result: its key shows, even when `query` marks nothing in it. */
+  /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
+   * row or the row takes the focus; then its real editor. */
+  lazyEditor?: boolean;
+  /** A search result: its key shows; the search's terms are marked in the title, summary and key
+   * (Highlight, from the results' SearchMarks). */
   searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
@@ -68,43 +77,60 @@ export const SettingRow = memo(function SettingRow({
   filtered?: boolean;
 }) {
   const state = useRowState(row.key);
+  const condition = PHASE1_CONDITIONAL[row.key];
+  const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
+  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
+  const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
+  const isEnglish = locale() === "en";
+  const localGitHubAccount = useLocalGitHubAccountName();
+  const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
+  const baseSummaryText =
+    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const summaryText =
+    row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && isEnglish && localGitHubAccount
+      ? `Use @${localGitHubAccount} via this Mac while cmux is open.`
+      : baseSummaryText;
+  const frame = useRef<HTMLDivElement | null>(null);
+  const lazy = useFaceWake(lazyEditor, frame);
+  const face = lazy.live || consent ? null : editorFace(row);
   return (
     <RowFrame
+      wakeOn={face ? lazy.on : undefined}
       settingKey={row.key}
       kind={row.kind}
       state={state}
       filtered={filtered}
+      data-inactive={isInactive ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
     >
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={text(row.title)} query={query} />
+            <Highlight text={titleText} />
             {beta && <BetaChip />}
           </div>
-          {row.summary && (
+          {summaryText && (
             <div className="row-help">
-              <Highlight text={text(row.summary)} query={query} />
+              <Highlight text={summaryText} />
             </div>
           )}
-          {(searching || query) && (
+          {searching && (
             <div className="row-key">
-              <Highlight text={row.key} query={query} />
+              <Highlight text={row.key} />
             </div>
           )}
           <RowStatus settingKey={row.key} state={state} />
         </ContextMenu>
         {/* The control has the row's menu too (cx-2lm4); a text field keeps its own Cut, Copy and Paste. */}
         <ContextMenu className="row-control-menu" items={menu} ignore={TEXT_FIELDS}>
-          <div className="row-control">
+          <div className="row-control" ref={frame}>
             {consent ? (
               // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
               <Switch
@@ -116,8 +142,12 @@ export const SettingRow = memo(function SettingRow({
                   if (!next) void store.set(row.key, false);
                 }}
               />
+            ) : face === "switch" ? (
+              <SwitchFace row={row} checked={state.value === true} disabled={disabled} labelId={labelId} />
+            ) : face === "menu" ? (
+              <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
             )}
           </div>
         </ContextMenu>
@@ -133,9 +163,24 @@ export const SettingRow = memo(function SettingRow({
           onCancel={() => setAsking(false)}
         />
       )}
+      {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLoginRowBody />}
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
+});
+
+/**
+ * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
+ */
+export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+  const gate = labsGateOf(props.row.key);
+  const flag = useRowState(gate ?? props.row.key);
+  // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
+  const release = releaseGateOf(props.row.key);
+  const released = useReleaseFlag(release ?? "cloudRelease");
+  if (gate && flag.value !== true) return null;
+  if (release && !released) return null;
+  return <SettingRowBody {...props} />;
 });
 
 /**
@@ -149,6 +194,7 @@ export function RowFrame({
   state,
   filtered = false,
   rowRef,
+  wakeOn,
   children,
   ...attributes
 }: {
@@ -159,6 +205,8 @@ export function RowFrame({
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
   rowRef?: Ref<HTMLDivElement>;
+  /** A lazy editor's wake (editors/useFaceWake.ts): the row's events that draw its editor. */
+  wakeOn?: WakeHandlers;
   children: ReactNode;
   [data: `data-${string}`]: string | undefined;
 }) {
@@ -174,6 +222,7 @@ export function RowFrame({
       aria-hidden={filtered ? true : undefined}
       tabIndex={-1}
       ref={rowRef}
+      {...wakeOn}
       {...attributes}
     >
       {state?.diagnostics && <RowNotice settingKey={settingKey} messages={state.diagnostics} disabled={disabled} />}

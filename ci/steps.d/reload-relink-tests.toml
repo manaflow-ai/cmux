@@ -1,0 +1,25 @@
+# #78535 removed the relink's stream handoff after #78258 added its detector, but no lane ran that detector.
+# Run both relink handoff regressions on changes that can lose the caller's output or reacquire its own lock.
+[step.reload-relink-tests]
+job = "linux"
+land_gate = true
+timeout = 120
+title = "Reload relink preserves caller output and tag lock"
+about = "Existing relink regressions exercise the caller stream handoff and the real tag lock without a native build"
+inputs = [
+  "ci/steps.d/reload-relink-tests.toml",
+  "scripts/reload.sh",
+  "scripts/lib/tagged-reload-lock.py",
+  "scripts/ci/new_red_only.sh",
+  "tests/test-execution.d/reload.toml",
+  "tests/test_reload_relink_keeps_output.py",
+  "tests/test_reload_relink_keeps_tag_lock.py",
+]
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py). Both run; either red fails the step
+# (before, the first file's red was dropped: no set -e).
+run = '''
+status=0
+scripts/ci/new_red_only.sh "reload relink keeps output" -- python3 tests/test_reload_relink_keeps_output.py || status=1
+scripts/ci/new_red_only.sh "reload relink keeps tag lock" -- python3 tests/test_reload_relink_keeps_tag_lock.py || status=1
+exit "$status"
+'''

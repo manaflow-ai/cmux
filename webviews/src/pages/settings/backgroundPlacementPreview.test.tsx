@@ -7,32 +7,30 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { Backdrops } = await import("./components/HostCards");
 
-const writes = (page: Awaited<ReturnType<typeof renderPage>>, op: string) =>
+const writes = (page: Awaited<ReturnType<typeof renderCard>>, op: string) =>
   page.provider.log
     .filter((entry) => entry.op === op)
     .map((entry) => entry.params as { key?: string; value?: unknown })
     .filter((params) => params.key === "appearance.backgroundPlacement");
 
-const preview = (page: Awaited<ReturnType<typeof renderPage>>) =>
+const preview = (page: Awaited<ReturnType<typeof renderCard>>) =>
   page.container.querySelector<HTMLElement>('[data-card="backdrop"] .placement-preview');
 
 test("a picture shows the preview; a shuffle or No wallpaper does not", async () => {
-  const shuffle = await renderPage({
-    path: "/settings/appearance",
+  const shuffle = await renderCard(<Backdrops />, {
     mock: { values: { "appearance.background": "daily" } },
   });
   expect(preview(shuffle)).toBeNull();
   shuffle.unmount?.();
-  const none = await renderPage({
-    path: "/settings/appearance",
+  const none = await renderCard(<Backdrops />, {
     mock: { values: { "appearance.background": "none" } },
   });
   expect(preview(none)).toBeNull();
   none.unmount?.();
-  const page = await renderPage({
-    path: "/settings/appearance",
+  const page = await renderCard(<Backdrops />, {
     mock: { values: { "appearance.background": "starryNight" } },
   });
   const shown = preview(page)!;
@@ -45,8 +43,7 @@ test("a picture shows the preview; a shuffle or No wallpaper does not", async ()
 });
 
 test("Fit writes the picture's entry; Reset removes the key", async () => {
-  const page = await renderPage({
-    path: "/settings/appearance",
+  const page = await renderCard(<Backdrops />, {
     mock: { values: { "appearance.background": "starryNight" } },
   });
   await act(async () => preview(page)!.querySelector<HTMLInputElement>('input[value="fit"]')!.click());
@@ -61,8 +58,7 @@ test("Fit writes the picture's entry; Reset removes the key", async () => {
 });
 
 test("a drag writes once, on pointer up, keeping other pictures' entries", async () => {
-  const page = await renderPage({
-    path: "/settings/appearance",
+  const page = await renderCard(<Backdrops />, {
     mock: {
       values: {
         "appearance.background": "starryNight",
@@ -99,8 +95,7 @@ test("a drag writes once, on pointer up, keeping other pictures' entries", async
 
 test("Light & Dark previews and places the side the window shows now, as the app keys it", async () => {
   // The test page's window is light (no prefers-color-scheme: dark), so the light side is drawn.
-  const page = await renderPage({
-    path: "/settings/appearance",
+  const page = await renderCard(<Backdrops />, {
     mock: {
       values: {
         "appearance.background": "appearance",

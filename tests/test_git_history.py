@@ -283,8 +283,10 @@ SUBSTRING_LOCK_MATCH = (
     re.compile(r"^\s*[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=\s*[(\[{]"
                r"(?!(?=" + _NAMES + r"\s*,?\s*[)\]}]\s*(?:#.*)?$)(?=(?:" + _NAME + r"\s*,)*\s*[\"'](?![^\"']*lock)))"
                r".*[\"'](?:\.lock|Unable to create|another git process)[\"']"),
-    # grep -q 'index.lock' / grep -qi "unable to create" on a captured error
-    re.compile(r"\bgrep\s+(?:-\w+\s+)*[\"']?[^\s\"']*(?:\\?\.lock\b|[Uu]nable to create|another git process)"),
+    # grep -q 'index.lock' / grep -qi "unable to create" on a captured error; not a file-name filter anchored
+    # at the line's end (grep -qE '(^|/)Cargo\.lock$' on a list of changed paths): git's lock error never ends
+    # in ".lock" (scripts/cmux-next/base-autofix-push.sh; base run 46770744508)
+    re.compile(r"\bgrep\s+(?:-\w+\s+)*[\"']?[^\s\"']*(?:\\?\.lock\b(?!\$)|[Uu]nable to create|another git process)"),
 )
 SCANNED = ("scripts", "tests")
 SKIPPED_DIRS = {"node_modules", "_vendor", ".git", "__pycache__"}
@@ -322,6 +324,8 @@ class NoSubstringLockRetry(unittest.TestCase):
             'touch "$tmp/mac/.git/index.lock"',
             '    FOLDER_DATA = (".json", ".toml", ".txt", ".md", ".zon", "Package.swift", ".plist", ".lock", ".csv")',
             '    check("refuses with no gui.lock hold", rc == 2 and "no gui.lock hold" in err, err)',
+            "    if grep -qE '(^|/)Cargo\\.lock$' <<<\"$held\"; then",
+            "        held=\"$(grep -vE '(^|/)Cargo\\.lock$' <<<\"$held\" | sed '/^$/d' || true)\"",
         )
         for line in good:
             with self.subTest(line=line):

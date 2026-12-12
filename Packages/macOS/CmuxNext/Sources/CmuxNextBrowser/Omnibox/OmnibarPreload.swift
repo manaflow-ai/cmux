@@ -58,13 +58,18 @@ public nonisolated struct OmnibarPreloadRequest: Equatable, Sendable {
     public static func ending(
         _ effects: [OmnibarEffect], input: OmnibarInput, popupWasOpen: Bool
     ) -> (opened: URL?, learn: Bool)? {
+        let pasted: Bool = if case .pasteAndGo = input { true } else { false }
         for effect in effects {
-            guard case .ended(let reason) = effect else { continue }
-            let pasted: Bool = if case .pasteAndGo = input { true } else { false }
-            switch reason {
-            case .commit(let url), .open(let url, _): return (url, popupWasOpen && !pasted)
-            case .cancel: return (nil, true)
-            case .blur, .keyword, .switchToTab: return (nil, false)
+            switch effect {
+            case .openedInBackground(let url):
+                return (url, popupWasOpen && !pasted)
+            case .ended(let reason):
+                switch reason {
+                case .commit(let url), .open(let url, _): return (url, popupWasOpen && !pasted)
+                case .cancel: return (nil, true)
+                case .blur, .keyword, .switchToTab: return (nil, false)
+                }
+            default: continue
             }
         }
         return nil

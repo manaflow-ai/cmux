@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../ui/Tabs";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { Switch } from "../editors/ToggleEditor";
 import type { HubCall, HubConnection, HubRule, HubRuleFields, HubRun, HubState } from "../ops";
@@ -56,7 +56,6 @@ function ConnectionRow({ row, busy, onRun }: { row: HubConnection; busy: boolean
             data-tone={row.healthy ? "success" : "attention"}
             data-hub-status=""
           >
-            <span className="accounts-dot" aria-hidden="true" />
             {row.statusLabel}
           </span>
           {row.reconnect && !confirming && !reconnecting && (
@@ -367,7 +366,7 @@ function AddRule({ busy, onRun, onDone }: { busy: boolean; onRun: Run; onDone: (
 export function IntegrationsHubCard() {
   const store = useStore();
   const pauseId = useId();
-  const [state, setState] = useState<HubState | null>(null);
+  const [state, setState] = useCardMemory<HubState>("integrationsHub");
   const [busy, setBusy] = useState(false);
   const [addingRule, setAddingRule] = useState(false);
   const [picked, setPicked] = useState<HubTab | null>(null);
@@ -607,7 +606,6 @@ export function IntegrationsHubCard() {
                           </div>
                           <span className="row-control">
                             <span className="accounts-status devices-status" data-tone={AUDIT_TONE[row.tone]}>
-                              <span className="accounts-dot" aria-hidden="true" />
                               {row.eventLabel}
                             </span>
                           </span>

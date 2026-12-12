@@ -36,6 +36,47 @@ struct TerminalRemoteFilePasteTests {
         #expect(bytes == Data([13]))
     }
 
+    /// A TIFF screenshot is encoded to PNG on the writer task, not the main thread (hang-watch 3cbda935f7), and keeps
+    /// its place: a Return typed right after the paste still reaches the shell after the upload.
+    @Test func tiffScreenshotIsEncodedOffMainInItsPlace() async throws {
+        _ = NSApplication.shared
+        _ = GhosttyRuntime.shared
+        let io = FilePasteIO()
+        let session = TerminalSession(io: io)
+        defer { io.release(); session.close() }
+        var events = io.received.makeAsyncIterator()
+        let tiff = try #require(Self.tiff())
+        let contents = TerminalPasteboardContents(tiff: tiff)
+        #expect(TerminalPasteboard.copiedImageData(from: contents) == nil)
+        #expect(session.handOffFilePaste(contents))
+        session.surfaceView.bridge.takeUnretainedValue().input.send(Data([13]))
+        guard case .upload(let payload) = await events.next() else {
+            Issue.record("The TIFF screenshot was not handed to the remote uploader")
+            return
+        }
+        #expect(payload.image?.mime == "image/png")
+        #expect(payload.image?.data.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
+        io.release()
+        guard case .committed = await events.next() else {
+            Issue.record("Typing overtook the encoding paste")
+            return
+        }
+        guard case .input(let bytes) = await events.next() else {
+            Issue.record("Following input was lost")
+            return
+        }
+        #expect(bytes == Data([13]))
+    }
+
+    private static func tiff() -> Data? {
+        let image = NSImage(size: NSSize(width: 8, height: 8))
+        image.lockFocus()
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 8, height: 8).fill()
+        image.unlockFocus()
+        return image.tiffRepresentation
+    }
+
     @Test func filesAreHandedOverWithoutBecomingLocalPathText() async {
         _ = NSApplication.shared
         _ = GhosttyRuntime.shared

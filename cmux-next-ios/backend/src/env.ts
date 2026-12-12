@@ -13,6 +13,16 @@ export interface Env {
    */
   readonly STACK_PROJECTS: string
   readonly TEAM_HUB: DurableObjectNamespace<TeamHub>
+  /**
+   * How long past the 60 s a "member" answer is trusted anyway it may stand in for one Stack cannot give, ms
+   * (src/membership.ts has the rule). Unset or 0: never, as before. At most 30 min.
+   */
+  readonly MEMBERSHIP_STALE_OK_MS?: string
+  /**
+   * How long a Mac whose signaling socket closed without a word is still listed online, ms (src/team-hub.ts
+   * `OFFLINE_GRACE_MS`, default 8000; 0 announces at once, as before 2026-12-10).
+   */
+  readonly OFFLINE_GRACE_MS?: string
   /** The link's WebSocket relay (src/link-relay.ts): one object per link session. */
   readonly LINK_RELAY: DurableObjectNamespace<LinkRelay>
   /** Per-pair sealed chunk cache (PROTOCOL.md "Sealed chunk cache"). */
@@ -82,10 +92,17 @@ export interface Env {
   readonly NOTIFY_LIMIT?: RateLimit
   /** Mailbox replies per user (PROTOCOL.md "Reply mailbox"). */
   readonly MAILBOX_LIMIT?: RateLimit
+  /**
+   * Store-and-forward limits per plan (src/mailbox-limits.ts, PROTOCOL.md "Limits per plan"): JSON keyed by plan.
+   * Absent or unreadable: every account gets the free limits.
+   */
+  readonly MAILBOX_PLAN_LIMITS?: string
   /** Team creations per user (they make Stack teams with the server key). */
   readonly TEAM_LIMIT?: RateLimit
   /** Milliseconds before an isolate retries a failed team hub retire (default 10 s; tests set 0). */
   readonly TEAM_HUB_RETIRE_RETRY_MS?: string
+  /** How long a wake waits for the Mac helper's answer, ms (PROTOCOL.md "Starting cmux from a phone"; default 8000). */
+  readonly STANDBY_WAKE_WAIT_MS?: string
   /** Connectivity alerts (src/connectivity-alerts.ts): the one desk that posts them. */
   readonly CONNECTIVITY_ALERT_DESK: DurableObjectNamespace<import("./connectivity-alerts.ts").ConnectivityAlertDesk>
   /** Slack bot token (chat:write) of the app that posts connectivity alerts; unset: alerts are kept, not sent. */
@@ -98,14 +115,38 @@ export interface Env {
   readonly CONNECTIVITY_ALERT_EXCLUDED_EMAILS?: string
   /** Connectivity reports per user per minute. */
   readonly INCIDENT_LIMIT?: RateLimit
+  /** Telemetry (src/telemetry.ts, PROTOCOL.md "Telemetry"): remembers each install's record ids so a retried batch is never exported twice. */
+  readonly TELEMETRY_DEDUPE: DurableObjectNamespace<import("./telemetry-dedupe.ts").TelemetryDedupe>
+  /** Axiom ingest-only token (`wrangler secret put AXIOM_TOKEN`); unset: telemetry is validated and answered with `note: "export_disabled"`. */
+  readonly AXIOM_TOKEN?: string
+  /** Axiom dataset; unset: `cmux-ios-telemetry-prod` for ENVIRONMENT=prod, else `cmux-ios-telemetry-preview`. */
+  readonly AXIOM_DATASET?: string
+  /** `false` (or 0, off, no) is the remote kill switch: the route drops every batch and `/v1/health` says so. Default true. */
+  readonly TELEMETRY_ENABLED?: string
+  /** The verbose session timeline's own switch (telemetry.ts `timelineEnabled`): unset is on everywhere but production, where only `true` turns it on. */
+  readonly TIMELINE_ENABLED?: string
+  /** The sample dial `/v1/health` advertises for the phone's own sampling of successes (default 1: every one). */
+  readonly TELEMETRY_SAMPLE_EVERY?: string
+  /** Telemetry batches per install id (and per signed-in user) per minute. */
+  readonly TELEMETRY_LIMIT?: RateLimit
+  /** Anonymous telemetry batches per IP per minute. */
+  readonly TELEMETRY_IP_LIMIT?: RateLimit
   // Test only (ENVIRONMENT=test).
   /** JSON {userId: {email, verified}} (primary project), {"<projectId>:<userId>": ...} for the others. */
   readonly STACK_TEST_EMAILS?: string
   readonly STACK_TEST_JWKS?: string
   /** JSON {userId: [teamId]} for primary-project users, {"<projectId>:<userId>": [teamId]} for the others; replaces Stack membership calls. */
   readonly STACK_TEST_TEAMS?: string
+  /** Test only: `userTeams` sends its real request to this base URL instead of the fixture above (scripts/fault-proof). */
+  readonly STACK_TEST_API?: string
   /** A fake MySQL connection: the store is the MySQL store on it instead of the memory store (test/schema-probe.test.ts). */
   readonly TEST_MYSQL_CONN?: import("./store-mysql.ts").MysqlConn
+  /** test/telemetry.test.ts: the contract/telemetry/*.json files by name, the Swift histogram bounds and the Swift record kinds (vitest.config.ts). */
+  readonly TEST_TELEMETRY_CATALOGS?: string
+  /** JSON {dev, prod}: each deployed environment's ratelimits, Durable Object binding names, migration tags and vars (vitest.config.ts). */
+  readonly TEST_DEPLOYED_BINDINGS?: string
+  readonly TEST_SWIFT_HISTOGRAM_BOUNDS?: string
+  readonly TEST_SWIFT_TELEMETRY_KINDS?: string
   /** JSON {dev, prod}: each deployed environment's APNS_TOPICS from wrangler.jsonc (vitest.config.ts). */
   readonly TEST_DEPLOYED_APNS_TOPICS?: string
 }

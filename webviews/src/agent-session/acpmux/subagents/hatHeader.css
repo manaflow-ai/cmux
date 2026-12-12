@@ -257,7 +257,7 @@
 .acpmux-running-tray[data-line] .acpmux-hat-deck[data-look="strip"] > .acpmux-hat-command::before {
   content: "";
   position: absolute;
-  z-index: -1;
+  z-index: var(--layer-backdrop);
   /* .acpmux-running-tray sets --acpmux-tray-control, so no fallback; a quarter step (1px) is its optical nudge down. */
   inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control)) / 2 + var(--ds-space-1) / 4);
   inset-inline: 0;
@@ -301,14 +301,14 @@
   opacity: 0;
   /* Hidden, it takes no click: a quick click at the chip's end opens its output, never stops it. */
   pointer-events: none;
-  transition: var(--cmux-hover-reveal-out-transition);
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
 }
 .acpmux-hat-command:hover > .acpmux-hat-command__stop,
 .acpmux-hat-command:has([data-popup-open]) > .acpmux-hat-command__stop,
 .acpmux-hat-command__stop[data-state="failed"] {
   opacity: 1;
   pointer-events: auto;
-  transition: var(--cmux-hover-reveal-in-transition);
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
 }
 .acpmux-hat-command__stop:hover {
   color: var(--agent-status-failure);

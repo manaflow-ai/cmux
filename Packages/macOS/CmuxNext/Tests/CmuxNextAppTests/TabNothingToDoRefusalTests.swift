@@ -76,6 +76,18 @@ struct TabNothingToDoRefusalTests {
         }
     }
 
+    @Test func duplicateTabOnASettingsTabOpensAnotherSettingsTab() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let pane = try await Self.pane(with: 1, services, connection)
+            let key = services.pages.open(.settings, in: pane.paneKey, of: services.daemon.store)
+            try await PinnedPageTests.until({ pane.stripModel.tab(StripTabID(key)) != nil }, report: { "\(pane.orderedIDs)" })
+            let (menu, _) = Self.outcome("duplicateTab", on: StripTabID(key), services)
+            #expect(menu == nil, "a Settings tab's Duplicate Tab row is enabled")
+            try await PinnedPageTests.until({ services.pages.keys(of: .settings).count >= 2 },
+                                            report: { "settings tabs: \(services.pages.keys(of: .settings)), strip: \(pane.orderedIDs)" })
+        }
+    }
+
     @Test func duplicateTabOnAPageTabSaysAPageOpensOnce() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let pane = try await Self.pane(with: 1, services, connection)

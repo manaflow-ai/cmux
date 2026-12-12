@@ -109,6 +109,14 @@ fn is_ntfs_dotgit(name: &str) -> bool {
     stem == ".git" || stem == "git~1"
 }
 
+/// A path at the top of a folder that stays on the side it is on: no push sends it and no pull
+/// lists it. `.DS_Store` (Finder's), and [`PARTIAL_FILE`](cmux_cloud_start_core::moves::promote::PARTIAL_FILE),
+/// the note a folder brought back from a partial Cloud copy carries (RFD 0206, option 3), so it
+/// never reaches the machine and a later push never reads it as the person's file.
+pub(super) fn local_only(relative: &str) -> bool {
+    relative == ".DS_Store" || relative == cmux_cloud_start_core::moves::promote::PARTIAL_FILE
+}
+
 #[cfg(test)]
 #[path = "names_tests.rs"]
 mod tests;

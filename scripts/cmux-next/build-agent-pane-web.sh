@@ -57,7 +57,10 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
 # rewrite tables the builders beside it read.
 [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
-LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file)"
+# githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+# never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+bun scripts/gen-github-refs-wasm.mjs
+LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file --defer)"
 
 # `shiki` resolves to a trimmed copy (acpmux/shiki): the JavaScript regex engine and
 # common languages, not every grammar and the WebAssembly engine. The React Compiler
@@ -112,6 +115,16 @@ PIDS="$PIDS $!"
   fi
 ) &
 PIDS="$PIDS $!"
+# Synchronous instant-typing boot script for prerendered minimal New Tab pages (acpmux/newtab/boot.ts):
+# runs right after #nt-boot before deferred pane.js, keeping zero inline <script> for CSP script-src 'self'.
+(
+  if [ -n "$REPORT_DIR" ]; then
+    bun build "$SRC/acpmux/newtab/boot.ts" --format=iife --target=browser --minify --outfile "$WORK/nt-boot.js" --metafile="$REPORT_DIR/agent-pane-nt-boot.json" >/dev/null
+  else
+    bun build "$SRC/acpmux/newtab/boot.ts" --format=iife --target=browser --minify --outfile "$WORK/nt-boot.js" >/dev/null
+  fi
+) &
+PIDS="$PIDS $!"
 
 # The page's sheets, derived, never a hand-kept list here (a sheet missing from one shipped its
 # component unstyled in the app only, and five times this month failed every app build at the check
@@ -159,7 +172,7 @@ bun scripts/agent-pane/paneCssComments.mjs "$WORK/styles.css"
 # pages (URL+AgentPanePreview.swift keeps the same hosts) and the render frame
 # (a render card; AgentPaneRenderFrame.swift). The page host sends the same
 # script-src (PageDescriptor.agent, test/fixtures/agent-page-csp.txt).
-CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
+CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render cmux-page://cmux.agent/__artifact http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
 
 perl -pe 's/[ \t]+$//' "$WORK/styles.css" > "$WORK/pane.css"
 # The chat's drawn copy draws in a shadow root under pane.css too, plus its `html`, `body` and `:root`
@@ -174,6 +187,9 @@ COPY_CSS="pane-copy.css?h=$(content_hash "$WORK/pane-copy.css")"
 # the pane.js it had cached under the same name, under the new index.html, and imported chunks the new web does
 # not have: New Tab drew blank ("Importing a module script failed", cmux#64758). A new pane.js is a new URL.
 PANE_JS="pane.js?h=$(content_hash "$WORK/pane/pane.js")"
+NT_BOOT_JS="nt-boot.js?h=$(content_hash "$WORK/nt-boot.js")"
+NT_CRITICAL_CSS="$(bun scripts/agent-pane/prerenderNewTab.mjs --css)"
+NT_BOOT_HTML="$(bun scripts/agent-pane/prerenderNewTab.mjs --html)"
 
 {
   printf '<!doctype html>\n<html lang="en">\n<head>\n'
@@ -182,9 +198,9 @@ PANE_JS="pane.js?h=$(content_hash "$WORK/pane/pane.js")"
   printf '<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
   printf '<title>cmux Agent</title>\n'
   # pane.js is one classic script (bundle.mjs --classic): V8 serves a classic script from its code cache on a
-  # warm load and never an ES module (docs: scripts/measure/pane-compile-ab.mjs). Fetch it while the locale
-  # scripts and inline styles load; the script below still runs after the selected language is installed.
-  # Nothing else is preloaded: the chunks it loads on use are ES modules `import()` fetches then.
+  # warm load and never an ES module (docs: scripts/measure/pane-compile-ab.mjs). Preload it while the
+  # prerendered New Tab boot markup and styles paint; defer executes locales/en.js -> locales/loader.js -> pane.js
+  # in order without blocking first paint or #nt-boot-input focus.
   printf '<link rel="preload" as="script" href="%s" />\n' "$PANE_JS"
   printf '%s\n' "$LOADER"
   # The styles are a file, not a <style>: every chat page of the renderer shares one parsed sheet
@@ -192,10 +208,11 @@ PANE_JS="pane.js?h=$(content_hash "$WORK/pane/pane.js")"
   # copy of the whole <style> and kept its text (bench/chat-pages-memory.bench.ts CSS=inline). The id
   # names it for the chat's drawn copy (chatSnapshot/paint.ts), which links data-copy beside it.
   printf '<link rel="stylesheet" id="cmux-pane-styles" href="%s" data-copy="%s" />\n' "$PANE_CSS" "$COPY_CSS"
-  # After the root, before the module: the host's snapshot of this page's chat (a dynamic path the
-  # page host answers per page, AgentPageResources.swift; async, as a busy main thread answers it
-  # late and the page must not wait), then the script that draws it.
-  printf '</head>\n<body>\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script src="%s"></script>\n</body>\n</html>\n' "$PANE_JS"
+  printf '<style id="cmux-nt-critical">%s</style>\n' "$NT_CRITICAL_CSS"
+  # Prerendered minimal New Tab overlay (#nt-boot, hidden on chat tabs) + external boot script run before
+  # deferred pane.js so cold New Tab opens focus and accept typing at HTML parse time. Chat tabs keep
+  # __snapshot/chat.js + chat-snapshot.js unchanged.
+  printf '</head>\n<body>\n%s\n<script src="%s"></script>\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script defer src="%s"></script>\n</body>\n</html>\n' "$NT_BOOT_HTML" "$NT_BOOT_JS" "$PANE_JS"
 } | perl -pe 's/[ \t]+$//' > "$WORK/index.html"
 
 # KaTeX's rules and fonts load with KaTeX, only when a reply draws math (conversation/Math.tsx,
@@ -224,6 +241,7 @@ cp -R "$WORK/pane/chunks" "$OUT/chunks"
 cp "$WORK/highlight-worker.js" "$OUT/highlight-worker.js"
 cp "$WORK/image-worker.js" "$OUT/image-worker.js"
 cp "$WORK/chat-snapshot.js" "$OUT/chat-snapshot.js"
+cp "$WORK/nt-boot.js" "$OUT/nt-boot.js"
 rm -rf "$OUT/locales"
 cp -R "$WORK/locales" "$OUT/locales"
 echo "wrote $OUT/index.html ($(wc -c < "$OUT/index.html" | tr -d ' ') bytes) pane.js ($(wc -c < "$OUT/pane.js" | tr -d ' ') bytes) and $(ls "$OUT/chunks" | wc -l | tr -d ' ') chunks"

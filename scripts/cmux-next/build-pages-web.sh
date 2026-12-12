@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 PAGES="
+add-device
 apps
 artifacts
 bookmarks
@@ -34,7 +35,7 @@ chief-inspector
 chief-usage
 chief-views
 cloud
-cloud-progress
+cloud-pricing
 debug-settings
 feed
 files
@@ -59,8 +60,6 @@ terminal-history
 "
 # The browser chrome's pages (CmuxNextPages BrowserChromeWebHost).
 PAGES="$PAGES site-settings site-data certificate"
-# The Import Cookies card (BrowserCookieImportCard, through BrowserChromeWebHost).
-PAGES="$PAGES cookie-import"
 # The sidebar's chat history blocks (CmuxNextSidebar SidebarChatHistoryHost: one page per block shown).
 PAGES="$PAGES sidebar-chats"
 # Pages whose string table ships as one script per locale (locales/<locale>.js), loaded before the
@@ -84,6 +83,9 @@ cd "$ROOT/webviews"
 # translation fails, unless CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs only).
 # build-web-bundles.sh ran it already (CMUX_WEB_BUNDLES_PREPARED), before starting this builder beside the others.
 [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs
+# githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+# never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+bun scripts/gen-github-refs-wasm.mjs
 
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.

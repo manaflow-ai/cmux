@@ -171,6 +171,16 @@ pub enum RelayControl {
         /// that predates this ignores it. Absent on the wire when false.
         #[serde(default, skip_serializing_if = "is_false")]
         inline: bool,
+        /// The client asks the relay to resume the slot's machine if it is
+        /// paused (hq docs/design/autocloud-hub.md, "Freestyle wake"). A dialer
+        /// sets it only while a message waits for the peer (acpmux
+        /// `peer_wanted.rs` `waking`), never on a keepalive or a kept
+        /// circuit's reopen, so a machine that said it is pausing
+        /// (`PAUSING_NOTE`) is not resumed by background traffic. A relay with
+        /// no wake configured, or one that predates this, ignores it. Absent on
+        /// the wire when false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        wake: bool,
     },
     /// The relay holds this Connect until the slot's daemon registers, then
     /// answers it with `Allocated`. Sent only to a client that set
@@ -207,6 +217,13 @@ pub enum RelayControl {
     },
     Ping {
         nonce: u64,
+        /// The daemon's VM pauses right after this Ping's Pong (`_acpmux/watchdog_hold`): the
+        /// daemon sends nothing more on this registration until it resumes, so the relay keeps
+        /// it open, without the 45 s idle close, until the ticket's expiry or the daemon's next
+        /// message. Either packet would resume the paused VM. A relay that predates this
+        /// ignores it. Absent on the wire when false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pausing: bool,
     },
     Pong {
         nonce: u64,
@@ -248,6 +265,7 @@ impl fmt::Debug for RelayControl {
                 accepts_parked,
                 grant,
                 inline,
+                wake,
                 ..
             } => formatter
                 .debug_struct("Connect")
@@ -259,6 +277,7 @@ impl fmt::Debug for RelayControl {
                 .field("accepts_parked", accepts_parked)
                 .field("grant", &grant.as_ref().map(|_| "[REDACTED]"))
                 .field("inline", inline)
+                .field("wake", wake)
                 .finish(),
             Self::Parked { lane, generation } => formatter
                 .debug_struct("Parked")
@@ -295,7 +314,11 @@ impl fmt::Debug for RelayControl {
                 .field("lane", lane)
                 .field("generation", generation)
                 .finish(),
-            Self::Ping { nonce } => formatter.debug_struct("Ping").field("nonce", nonce).finish(),
+            Self::Ping { nonce, pausing } => formatter
+                .debug_struct("Ping")
+                .field("nonce", nonce)
+                .field("pausing", pausing)
+                .finish(),
             Self::Pong { nonce } => formatter.debug_struct("Pong").field("nonce", nonce).finish(),
             Self::Error { code, message, retryable } => formatter
                 .debug_struct("Error")
@@ -375,6 +398,7 @@ mod grant_tests {
             lane: LaneToken("lane".into()),
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: grant.map(str::to_owned),
             inline: false,
         };

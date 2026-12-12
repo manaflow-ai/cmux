@@ -1,5 +1,4 @@
 #if DEBUG && os(iOS)
-import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
@@ -22,47 +21,23 @@ import SwiftUI
 /// - `cloud`: a Cloud machine's connect wait (A, the screen's, with the two
 ///   variants it was picked from), its failure with the cause, and Cloud chats
 ///   with no Mac to reach them through;
-/// - `chiefoff`: Home's "Chief Is Off" card (the Cloud Chief's brain is off, as every new
-///   account's is): A, the one Home shows, in its four states (off, turning on, failed,
-///   unavailable on this account), then the variants it was picked from, B and C;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
-/// - `stills`: what a tab card's picture draws for math, a running tool's spinner and a menu, A (the
-///   app's), B and C, each through `ImageRenderer` (`StillPictureGallery`).
-/// - `favicons`: browser tab cards with no picture: today's globe, then the site monogram (A, Settings
-///   → Advanced → Site Monograms on Tab Cards) and the variants it was picked from, B and C.
 /// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
 ///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
 ///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
-/// - `agentmark`: a terminal agent's avatar beside a GUI agent chat's (Leo 2026-11-24: "both of them rn
-///   are just claude icon"), every variant side by side; `agentmark-a` ... `agentmark-d`, one variant on
-///   Feed-like rows (`AgentAvatarHostGallery`).
 public struct RecoveryGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-recovery-gallery")
-            || ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"]?.isEmpty == false
     }
 
     let scene: String
-    /// `stills-mocha`, `agentmark-b`: one variant of a variants scene, so each gets its own shot.
-    let variant: String?
     /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
     let scheme: ColorScheme?
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-recovery-gallery")
-        // The always-on simulator launches with an environment, not arguments (`ios-live`'s launch.env).
-        let named = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
-            ?? ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? "states"
-        let parts = named.split(separator: "-", maxSplits: 1).map(String.init)
-        if ["stills", "agentmark", "terminal"].contains(parts[0]), parts.count == 2 {
-            scene = parts[0]
-            variant = parts[1]
-        } else {
-            scene = named
-            variant = nil
-        }
+        scene = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "states"
         let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
         scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
@@ -71,15 +46,14 @@ public struct RecoveryGalleryRoot: View {
         Group {
             switch scene {
             case "terminal":
-                terminalCover
+                TerminalConnectingView(topInset: 60)
+                    .background(Color.black)
             case "card":
                 cards
             case "cloud":
                 cloud
             case "home":
                 home
-            case "chiefoff":
-                chiefOff
             case "signedout":
                 signedOut
             case "cloudmachines":
@@ -88,18 +62,6 @@ public struct RecoveryGalleryRoot: View {
                 reconnect
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
                 MacThemeGallery(variant: scene)
-            case "stills":
-                // `stills-mocha`, `stills-solarized`: the same under a Mac's dark or light theme.
-                StillPictureGallery()
-                    .onAppear {
-                        guard let fixture = variant == "mocha" ? MacThemeGallery.mocha : variant == "solarized" ? MacThemeGallery.solarized : nil else { return }
-                        CmuxMobileMacTheme.shared.matchesMac = true
-                        CmuxMobileMacTheme.shared.apply(fixture, chatWallpaper: nil)
-                    }
-            case "favicons":
-                SiteMonogramGallery()
-            case "agentmark":
-                AgentAvatarHostGallery(variant: variant)
             default:
                 states
             }
@@ -109,39 +71,10 @@ public struct RecoveryGalleryRoot: View {
         .preferredColorScheme(scheme)
     }
 
-    /// A terminal page with no rows of its own yet (Leo, 2026-11-25: "the placeholder's also bad"):
-    /// `terminal` (or `terminal-loading`), the skeleton inside ``TerminalLoadWatch/bound``;
-    /// `terminal-saved`, the Mac's screen as last kept, drawn as it is; `terminal-stalled`, no
-    /// saved copy past the bound: Retry; `terminal-offline`, the Mac offline, with the link's
-    /// own line as the reason.
-    @ViewBuilder private var terminalCover: some View {
-        let saved = """
-        ~/Projects $ git status
-        On branch main
-        Your branch is up to date with 'origin/main'.
-
-        nothing to commit, working tree clean
-        ~/Projects $ claude
-        ✻ Waiting for 5 background agents to finish
-        ❯
-        """
-        switch variant {
-        case "saved":
-            TerminalConnectingView(topInset: 60, screenText: saved).background(Color.black)
-        case "stalled":
-            TerminalLoadStalledPanel(state: .reattaching(mac: "Mac Studio"), retry: {}).background(Color.black)
-        case "offline":
-            TerminalLoadStalledPanel(state: .offline(mac: "Mac Studio"), linkStatus: "This network blocks the connection",
-                                     retry: {}).background(Color.black)
-        default:
-            TerminalConnectingView(topInset: 60).background(Color.black)
-        }
-    }
-
     private var states: some View {
         VStack(spacing: 0) {
             EmptyState(symbol: "wifi.exclamationmark", title: "Couldn't load this Mac's Home.",
-                       message: "Check that the Mac is awake and online.")
+                       message: "Check that the Mac is awake and online.", retry: {})
             Divider()
             ContentUnavailableView {
                 Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
@@ -163,7 +96,7 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
-    /// The Home list's problem row as ConversationsHome draws it.
+    /// The problem row the Home list drew (the Chief tab replaced the list, 2026-12-06).
     private func homeNote(id: String, read: @escaping @MainActor () async -> Void) -> some View {
         VStack(spacing: 6) {
             Text(RecoveryMessage.home.text)
@@ -177,10 +110,11 @@ public struct RecoveryGalleryRoot: View {
     /// B: an empty state with the bound and no motion (reads as stopped).
     /// C: an inline row with a determinate bar (implies progress the link does not report).
     private var cloud: some View {
-        ScrollView {
+        let since = Date.now.addingTimeInterval(-12)
+        return ScrollView {
             VStack(spacing: 28) {
                 galleryLabel("A · picked")
-                CloudChatsConnecting()
+                CloudChatsConnecting(machine: "atlas-dev", mac: "Aziz's Mac Studio", since: since)
                 galleryLabel("B")
                 VStack(spacing: 6) {
                     Image(systemName: "cloud").font(.title2).foregroundStyle(.secondary)
@@ -189,7 +123,7 @@ public struct RecoveryGalleryRoot: View {
                 }
                 galleryLabel("C")
                 HStack(spacing: 10) {
-                    CmuxSpinner().controlSize(.small)
+                    CmuxSpinner(role: .connecting).controlSize(.small)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("atlas-dev via Aziz's Mac Studio").font(.subheadline)
                         ProgressView(value: 12, total: 40)
@@ -197,37 +131,11 @@ public struct RecoveryGalleryRoot: View {
                 }
                 .padding(.horizontal, 20)
                 galleryLabel("Timed out")
-                CloudChatsConnectFailed(cause: "No answer from atlas-dev through Aziz's Mac Studio in 40 s.", autoRetry: AutoRetry())
+                CloudChatsConnectFailed(cause: "No answer from atlas-dev through Aziz's Mac Studio in 40 s.") {}
                     .frame(height: 300)
                 galleryLabel("No Mac")
                 CloudChatsConnectMac {}
                     .frame(height: 300)
-            }
-            .padding(.vertical, 60)
-        }
-        .background(CmuxMobileTheme.standard.colors.bg.color)
-    }
-
-    /// A (picked): SPEC 7.3's inline failure card, the shape every failure card in the
-    /// app has, so the state reads as something to act on, with its one button.
-    /// B: a centered note as Home's other notes (reads as fine print; easy to miss).
-    /// C: the Chief's row with the button trailing (reads as a chat, and a tap on the row
-    /// would open a Chief that does not answer).
-    private var chiefOff: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                galleryLabel("A · picked · off")
-                ChiefOffCardView(.off) {}.padding(.horizontal, 16)
-                galleryLabel("A · turning on")
-                ChiefOffCardView(.turningOn) {}.padding(.horizontal, 16)
-                galleryLabel("A · failed")
-                ChiefOffCardView(.failed) {}.padding(.horizontal, 16)
-                galleryLabel("A · unavailable on this account")
-                ChiefOffCardView(.unavailable) {}.padding(.horizontal, 16)
-                galleryLabel("B · note")
-                ChiefOffCardView(.off, style: .note) {}.padding(.horizontal, 16)
-                galleryLabel("C · row")
-                ChiefOffCardView(.off, style: .row) {}.padding(.horizontal, 16)
             }
             .padding(.vertical, 60)
         }
@@ -244,9 +152,12 @@ public struct RecoveryGalleryRoot: View {
         let rows = ["Fix the login redirect", "Bump the parser to 2.4", "Why is CI slow on arm64?"]
         func list(_ status: ListStatusRow.State?, dimmed: Bool = false) -> some View {
             List {
-                if let status { ListStatusRow(status) }
-                // visible-only: a fixed gallery of three rows.
-                ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                Section {
+                    // visible-only: a fixed gallery of three rows.
+                    ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                } header: {
+                    if let status { ListStatusRow(status) }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollDisabled(true)
@@ -259,12 +170,12 @@ public struct RecoveryGalleryRoot: View {
                 galleryLabel("A · past the bound, rows kept")
                 list(.stale)
                 galleryLabel("A · empty list, connecting")
-                CmuxSpinner(label: Text("Connecting to your Mac…")).frame(height: 120)
+                CmuxSpinner(label: Text("Connecting to your Mac…"), role: .connecting).frame(height: 120)
                 galleryLabel("B · floating pill")
                 list(nil)
                     .overlay(alignment: .bottom) {
                         HStack(spacing: 8) {
-                            CmuxSpinner().controlSize(.small)
+                            CmuxSpinner(role: .connecting).controlSize(.small)
                             Text("Reconnecting…").font(.footnote.weight(.medium))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -300,8 +211,7 @@ public struct RecoveryGalleryRoot: View {
         VStack(spacing: 24) {
             ConnectionBanner(.offline, retry: {})
             ConnectionBanner(.signedOut, retry: {})
-            // retry-prompt-ok: signing in again is the person's step
-            FailureCard(title: "This device was signed out", message: "Sign in again to load your teams.", actionTitle: "Sign In") {}
+            FailureCard(title: "Couldn't load your teams", message: "Check your connection, then retry.") {}
                 .padding(.horizontal, 20)
             VStack(spacing: 10) {
                 Text("The simulator closed on your Mac.").font(.footnote).foregroundStyle(.secondary)

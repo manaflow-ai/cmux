@@ -82,7 +82,6 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
         guard !text.isEmpty else { return VoiceCallToolResult(object: ["error": "empty message"]) }
         let connected = chief.acceptsSendsNow && chief.isConnected
         guard chief.send(ConversationComposeMessage(text: text), asksForAlerts: false) else {
-            // retry-prompt-ok: a message the person dictated, not sent; sending it again is theirs (Chief refused to queue it)
             return VoiceCallToolResult(
                 object: ["status": "not_sent", "note": "Chief isn't connected, so nothing was sent. Tell the user and offer to try again later."],
                 activity: String(localized: "Not sent to Chief: “\(text)”"))
@@ -138,7 +137,8 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
             if let mac = macs[workspace.macID] { parts.append("on \(mac)") }
             if !workspace.directory.isEmpty { parts.append("folder \(workspace.directory)") }
             if let branch = workspace.branch, !branch.isEmpty { parts.append("branch \(branch)") }
-            let agents = workspace.tabs.filter { $0.agentStatus != nil }.map { tab -> String in
+            let working = workspace.tabStubs.contains { $0.agentStatus != nil }
+            let agents = (working ? workspace.tabs : []).filter { $0.agentStatus != nil }.map { tab -> String in
                 let who = tab.harness.map { "\(tab.title) (\($0))" } ?? tab.title
                 switch (tab.agentStatus, tab.waitingFor) {
                 case (.waiting, .permission?): return "\(who) waiting for permission"

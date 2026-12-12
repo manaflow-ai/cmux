@@ -25,14 +25,14 @@ start, so `*sidebar*` names `sidebar-owner` and never `rex-sidebar-look`). A nam
 when no commits could be read (no agent-link key): the push goes on down the chain: on 2026-11-28 seven sidebar
 pushes told sidebar-bench-chiefs-61230-2, a lane that had never committed there, "you hold it now". Then the session the cell names, that session's successor (`succeeds=`,
 `failover=`), the Performance Lead (`owns=PL-lead`), then the coordinator. The owner line names that
-session and the hook sends it the push (a stand-in lead or coordinator hears once a day per area and
-is asked to give it a holder). Before 2026-11-22 a push into the acpmux crate named "PL-acpmux
+session and the hook sends it the push; with none of them live the line says so and nobody is told (the
+pushing lane owns its push; a stand-in lead or coordinator no longer hears, 2026-12-03). Before 2026-11-22 a push into the acpmux crate named "PL-acpmux
 (session cmux-4f)" for a month after cmux-4f had ended, and reached no one (cmux#50549). A role outlives the lanes that fill it, so prefer `lanes ...` to a session id: on
 2026-11-23 seven rows still named ended sessions (a590, cmux-4f, cmux-1c, cmux-b6).
 
 | Area | Paths | Owner | Read first |
 |---|---|---|---|
-| Sidebar (rows, groups, rail, hover card, drag, density) | `Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/` | the session tagged owns=sidebar (coord-successor 2026-11-29), else sidebar lanes: lanes *sidebar* (coordinator rule 2026-11-23: the live lane working in it; a590 ended) | [sidebar-owner.md](sidebar-owner.md) |
+| Sidebar (rows, groups, rail, hover card, drag, density) | `Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/` | lanes *sidebar* (coordinator rule 2026-11-23: the live lane working in it; a590 and the coord-successor ended; no live holder: the pushing lane owns its push, nobody is told) | [sidebar-owner.md](sidebar-owner.md) |
 | acpmux agent-session daemon (end to end: audit and fixes) | `cmux-tui/crates/acpmux/`, `scripts/cmux-next/build-acpmux.sh`, `scripts/cmux-next/bundle-acpmux.sh` | PL-acpmux, else session acpmux-owner (acpmux-owner, 2026-11-24: the glob over acpmux-* helper names sent every acpmux push to whichever helper was newest, about 60 notices a day; cmux-4f ended; lead decision 2026-10-23) | [acpmux-audit.md](acpmux-audit.md) |
 | Chromium hosting (page layer, host view, clip, shim) | `Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFHostView*.swift`, `Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFClipShape.swift`, `Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/` | PL-cef-layer (clip memo: Leo, c22a10712b6) | [browser.md](browser.md) |
 | Favicon store leaf and browser icon state seam | `Packages/macOS/CmuxNext/Sources/CmuxNextFavicons/`, `Packages/macOS/CmuxNext/Sources/CmuxNextApp/Favicons/` | PL-arch (module split, 2026-10-24) | [architecture-refactor-DESIGN.md](architecture-refactor-DESIGN.md) |

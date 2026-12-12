@@ -139,7 +139,7 @@ pub(super) async fn one(
     }
     .await;
     if let Err(e) = result {
-        row.daemon_gone = crate::cli::output::daemon_closed_error(&e);
+        row.daemon_gone = crate::output::daemon_closed_error(&e);
         row.error = Some(format!("{e:#}"));
     }
     row
@@ -180,9 +180,17 @@ where
     }
 }
 
+/// `sender`: the machine that asked, as the hub stamped it (`{daemonId, host}`), when it asked for
+/// the chat to move to itself (`to: "local"`, [`ask_holder`]). That target is taken as stamped, not
+/// looked up in this daemon's copy of the hub's machine list: the list is read on its own schedule,
+/// and a cold or stale one refused the asker that was talking to it ("this daemon has not read the
+/// team hub's machine list since it started", waiting up to 30 s first, or "... is not one of your
+/// machines the team hub lists"). On 2026-11-30 a move-ring benchmark's hub moves into one lane
+/// host were refused that way for hours, by that host's own key.
 pub(crate) async fn move_out(
     hub: &std::sync::Arc<crate::hub::Hub>,
     request: crate::mesh_control::MoveOutParams,
+    sender: Option<Value>,
 ) -> Result<Value> {
     let args = MoveArgs {
         sessions: vec![],
@@ -209,7 +217,10 @@ pub(crate) async fn move_out(
         let session = hub.resolve(&request.session_id)?;
         let src = Client::in_process(hub.clone()).await?;
         let home = dirs::home_dir().context("this machine has no home folder")?;
-        let machine = resolve(&src, &args.host).await?;
+        let machine = match sender {
+            Some(machine) => machine,
+            None => resolve(&src, &args.host).await?,
+        };
         Ok(one(&src, &session.id, &args, &home, &machine).await)
     }
     .await;
@@ -233,6 +244,24 @@ pub(super) async fn ask_holder(
     }
     .await;
     result.unwrap_or_else(|e| Row::failed(session, to, e))
+}
+
+/// A plain folder moves as the path the chat named under the home folder, not its canonical path.
+/// When `~/Projects/x` is a symlink into a versioned folder, the canonical path would put the
+/// chat in a folder only this machine has; the path it was named with exists on the target too.
+/// `canon` (already under `home`) is kept when the named path is not under the home or is gone.
+pub(crate) fn keep_named_folder(
+    named: &Path,
+    raw_home: &Path,
+    home: &Path,
+    canon: String,
+) -> String {
+    match named.strip_prefix(raw_home) {
+        Ok(rel) if named.exists() && !rel.as_os_str().is_empty() => {
+            home.join(rel).to_string_lossy().into_owned()
+        }
+        _ => canon,
+    }
 }
 
 /// The folder op `move` names: `{cwd}` for `--cwd`, `{home}` for a plain folder under the home
@@ -293,6 +322,8 @@ async fn steps(
         bail!("{why}");
     }
     let cwd = PathBuf::from(info.get("cwd").and_then(Value::as_str).unwrap_or_default());
+    let named_cwd = cwd.clone();
+    let raw_home = home.to_path_buf();
     let cwd = if args.cwd.is_some() {
         cwd
     } else {
@@ -309,8 +340,12 @@ async fn steps(
         let checkout = checkout_unless_named(&cwd, args, &Source::Here).await;
         (checkout, prep.ms())
     };
-    let ((checkout, checkout_ms), staged) =
-        read_while_staging(read, precopy(src, &id, daemon), args.dry_run).await;
+    let stage = async {
+        let (staged, steps) = precopy(src, &id, daemon).await;
+        staged.map(|s| (s, steps))
+    };
+    let ((checkout, checkout_ms), staged) = read_while_staging(read, stage, args.dry_run).await;
+    let (staged, precopy_steps) = staged.map_or((None, None), |(s, steps)| (Some(s), steps));
     let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
@@ -323,6 +358,12 @@ async fn steps(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
+    let planned = match planned {
+        Folder::Plain { cwd: canon } if args.cwd.is_none() => {
+            Folder::Plain { cwd: keep_named_folder(&named_cwd, &raw_home, &home, canon) }
+        }
+        other => other,
+    };
     // Refused before anything is frozen, and in a dry run too.
     if let Folder::Bundle { top, .. } = &planned {
         bail!("{}", no_origin_over_the_hub(top));
@@ -399,6 +440,9 @@ async fn steps(
         }
     }
     prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
+    if let (Some(out), Some(steps)) = (timings.as_object_mut(), precopy_steps) {
+        out.insert("precopySteps".into(), steps);
+    }
     o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
@@ -542,18 +586,26 @@ impl Timing {
 }
 
 /// The chat's history staged on the hub target `daemon` before the freeze, when it can be; None
-/// (a whole move) on any failure, an old target included (it refuses the stage).
-async fn precopy(src: &Client, id: &str, daemon: &str) -> Option<Staged> {
-    let status = src.request(method::MUX_STATUS, json!({})).await.ok()?;
-    if !super::super::transfer::lists_precopy(&status, "/capabilities") {
-        return None;
-    }
+/// (a whole move) on any failure: an old target refuses the stage, and an old source daemon
+/// refuses the ask (no `stage` there: a move with no `transferId`, which it refuses). It asks
+/// no `_acpmux/status` first: that read (host pressure over every live chat, the update
+/// inventory, each in a 1 s budget) took up to seconds of a move on a busy lane VM, only to
+/// read a capability the refusal says as well. With the stage, the source daemon's `steps`
+/// (its prepare, the control round trip and the target's own `pullSteps`).
+async fn precopy(src: &Client, id: &str, daemon: &str) -> (Option<Staged>, Option<Value>) {
     let ask = json!({"sessionId": id, "stage": {"daemon": daemon}});
-    let staged = src.request("_acpmux/transfer_hub", ask).await.ok()?;
+    let Ok(staged) = src.request("_acpmux/transfer_hub", ask).await else {
+        return (None, None);
+    };
+    (staged_of(&staged), staged.get("steps").filter(|s| s.is_object()).cloned())
+}
+
+/// The stage a source daemon's `transfer_hub` answer names, when it names one whole.
+fn staged_of(staged: &Value) -> Option<Staged> {
     Some(Staged {
-        prepare_id: field(&staged, "prepareId").as_str()?.to_owned(),
-        after_seq: field(&staged, "afterSeq").as_u64()?,
-        stage_id: field(&staged, "stageId").as_str()?.to_owned(),
+        prepare_id: field(staged, "prepareId").as_str()?.to_owned(),
+        after_seq: field(staged, "afterSeq").as_u64()?,
+        stage_id: field(staged, "stageId").as_str()?.to_owned(),
         history_later: false,
     })
 }
@@ -742,3 +794,22 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_hub_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
+mod keep_named_tests {
+    use super::*;
+
+    #[test]
+    fn a_symlinked_folder_moves_by_the_path_it_was_named_with() {
+        let base = tempfile::tempdir().unwrap();
+        let rel = base.path().join("versions/abc");
+        std::fs::create_dir_all(&rel).unwrap();
+        let named = base.path().join("Projects/ws");
+        std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&rel, &named).unwrap();
+        let home = base.path().to_path_buf();
+        let canon = rel.canonicalize().unwrap().to_string_lossy().into_owned();
+        let got = keep_named_folder(&named, &home, &home, canon);
+        assert!(got.ends_with("/Projects/ws"), "{got}");
+    }
+}

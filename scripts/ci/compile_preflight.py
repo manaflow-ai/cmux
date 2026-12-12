@@ -20,7 +20,8 @@ we can analyze them".
                                NIGHTLY and safe-push.sh run) and, when it fails, names each bundler error as a
                                GitHub annotation, then exits with the build's code.
 
-A file that reaches no web bundle (a gallery is an input too: webviews/ is a whole-directory input) builds nothing.
+A file that reaches no web bundle builds nothing: a webviews test or bench file no built file imports (TEST_ONLY)
+is not one; a gallery file is (webviews/ is a whole-directory input, and built sources import galleries).
 """
 from __future__ import annotations
 
@@ -65,10 +66,58 @@ def web_touched(files: list[str], routed: list[str], matcher_of) -> list[str]:
     return [f for f in files if matches(f)]
 
 
+# Tests and benches under webviews/: bun's test files and the test/ and bench/ trees. webviews/ is a whole-directory
+# input, so before this a change to one only built the bundles: 14 of 114 heads that ran the web bundle build in 5 h
+# (2026-12-02 02-07Z) changed no other bundle input. The preflight's build (build-web-bundles.sh: `vp build`, with
+# --skip-checks, so no type check) follows imports from its entries and never reaches them. A test-only change still
+# runs the tests and the type check that do read them (routed_inputs, ci-web's React apps job and web-tests-affected,
+# unchanged). Gallery files and dev-server/ stay inputs: built sources and the vite configs import them.
+TEST_ONLY = re.compile(r"^webviews/(?:(?:test|bench)/.+|.+\.(?:test|spec|bench)\.[a-z]+)$")
+
+
+def imported_by_build(root: Path, module, path: str) -> bool:
+    """Whether a webviews file that is not TEST_ONLY imports PATH (a relative specifier, or a glob, that resolves to it):
+    only those files can bring PATH into a bundle. git grep narrows the scan to files naming PATH's stem or a glob."""
+    stem = Path(path).name.split(".")[0]
+    try:
+        listed = _git(root, "grep", "-l", "-z", "-F", "-e", stem, "-e", "import.meta.glob", "--", "webviews")
+    except subprocess.CalledProcessError as e:
+        if e.returncode == 1:  # no file matched
+            return False
+        raise
+    for rel in listed.split("\0"):
+        if not rel or TEST_ONLY.match(rel) or not rel.endswith(module.SCANNED_SUFFIXES):
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for spec in module.specifiers(text):
+            if spec.startswith("!"):
+                continue
+            spec = module.VITE_QUERY.sub("", spec.split("#", 1)[0])
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec))
+            if any(c in target for c in "*?[{"):
+                if any(module._glob_regex(g).match(path) for g in module.expand_braces(target)):
+                    return True
+            elif path == target or path in {target + s for s in module.FILE_SUFFIXES + module.INDEX_FILES}:
+                return True
+    return False
+
+
+def unshipped(root: Path, module, files: list[str]) -> set[str]:
+    """The FILES that are TEST_ONLY and that no built webviews file imports: no web bundle reads them."""
+    return {f for f in files if TEST_ONLY.match(f) and not imported_by_build(root, module, f)}
+
+
 def cmd_web_touched(root: Path, base: str, head: str) -> int:
     module = key_module(root)
     files = changed_files(root, base, head)
-    hit = web_touched(files, module.routed_inputs(str(root)), module.pathspec_matcher)
+    skip = unshipped(root, module, files)
+    if skip:
+        print(f"{len(skip)} changed webviews test or bench file(s) no web bundle reads, e.g. {sorted(skip)[0]}",
+              file=sys.stderr)
+    hit = web_touched([f for f in files if f not in skip], module.routed_inputs(str(root)), module.pathspec_matcher)
     if hit:
         more = f" and {len(hit) - 1} more" if len(hit) > 1 else ""
         print(f"web bundle sources changed: {hit[0]}{more}", file=sys.stderr)
@@ -135,7 +184,7 @@ def router_web(root: Path, files: list[str], add=sparse_add) -> tuple[bool | Non
     paths out of a sparse checkout (tests pass a fake)."""
     module = key_module(root)
     static = module.pathspec_matcher([p for p in module.INPUTS if p != module.CATALOG_GLOB])
-    hit = [f for f in files if static(f)]
+    hit = [f for f in files if static(f) and not TEST_ONLY.match(f)]
     if hit:
         return True, f"{hit[0]} is a web bundle input (web-bundle-key.py INPUTS)"
     if partial_clone(root):
@@ -152,10 +201,12 @@ def router_web(root: Path, files: list[str], add=sparse_add) -> tuple[bool | Non
         add(root, absent)
     else:
         return None, f"imports still name files the sparse checkout lacks after {ROUTER_ROUNDS} rounds"
-    hit = web_touched(files, module.routed_inputs(str(root)), module.pathspec_matcher)
+    skip = unshipped(root, module, files)
+    hit = web_touched([f for f in files if f not in skip], module.routed_inputs(str(root)), module.pathspec_matcher)
     if hit:
         return True, f"{hit[0]} is a web bundle input (web-bundle-key.py --routed)"
-    return False, f"none of the {len(files)} changed files is a web bundle input (web-bundle-key.py --routed)"
+    tests = f"; {len(skip)} webviews test or bench file(s) no bundle reads" if skip else ""
+    return False, f"none of the {len(files)} changed files is a web bundle input (web-bundle-key.py --routed{tests})"
 
 
 ROUTER_MANIFEST = "scripts/ci/pr_router.json"
@@ -240,11 +291,15 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     # A fetch that stalls (under 1 KB/s for 60 s) aborts, and none runs past FETCH_DEADLINE_S, so a stuck link fails
     # this step with its cause instead of holding the job until its timeout cancels it with no reason given.
     cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
-    try:
-        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=FETCH_DEADLINE_S)
-    except subprocess.TimeoutExpired:
-        print(f"::error::git fetch ran past its {FETCH_DEADLINE_S} s deadline: {' '.join(args)}", file=sys.stderr)
-        raise SystemExit(1)
+    # A busy runner gets one retry at twice the limit before the step fails (tests/test_ci_timeout_handlers.py).
+    for deadline in (FETCH_DEADLINE_S, 2 * FETCH_DEADLINE_S):
+        try:
+            return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=deadline)
+        except subprocess.TimeoutExpired:
+            print(f"::warning::git fetch ran past its {deadline} s deadline: {' '.join(args)}", file=sys.stderr)
+    print(f"::error::git fetch ran past {FETCH_DEADLINE_S} s and then {2 * FETCH_DEADLINE_S} s: {' '.join(args)}",
+          file=sys.stderr)
+    raise SystemExit(1)
 
 
 def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
@@ -261,20 +316,49 @@ def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
     if tip == old_base:
         print(f"merge-live-base: the merge commit's base {tip[:12]} is the live tip", file=sys.stderr)
         return 0
-    git_run(root, "checkout", "-q", "--detach", tip)
-    merged = None
-    for depth in DEPTHS:
-        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+refs/pull/{pr}/head:refs/remotes/pull/{pr}/head")
-        merged = git_run(root, "-c", "user.name=cmux-ci", "-c", "user.email=ci@cmux.invalid", "merge", "--no-ff",
-                         "--no-edit", "-m", f"Merge {head_sha} into {tip}", head_sha, check=False)
-        if merged.returncode == 0 or "unrelated histories" not in (merged.stderr + merged.stdout):
-            break
+    # The job laid ci-stable's scripts/ci over the checkout (RFD 0284) before this step, so a head that edits a file
+    # the overlay carries leaves it modified, and a plain checkout of the tip refused "local changes would be
+    # overwritten" on every run: cmux#79380 (scripts/ci/pr_router.json) went red at heads 2e65afc9 and 75406a28,
+    # web bundle build, 2026-12-10/11. The overlay is carried across the checkout and laid again after the merge.
+    overlay = laid_overlay(root)
+    git_run(root, "checkout", "-q", "-f", "--detach", tip)
+    git_run(root, "clean", "-q", "-f", "--", OVERLAY_DIR)  # an overlay-only file must not block a head that adds it
+    try:
+        merged = merge_head(root, tip, head_sha, pr, shallow)
+    finally:
+        for path, data in overlay.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(data)
     if merged is None or merged.returncode != 0:
         text = ((merged.stdout + merged.stderr) if merged else "").strip().splitlines()[-1:] or ["merge failed"]
         print(f"::error title=live base merge::this head does not merge onto {base_ref} {tip[:12]}: {text[0]}")
         return 1
     print(f"merge-live-base: built on {base_ref} {tip[:12]}, not the checkout's {old_base[:12]}")
     return 0
+
+
+OVERLAY_DIR = "scripts/ci"
+
+
+def laid_overlay(root: Path) -> dict[str, bytes]:
+    """The files under scripts/ci that differ from the checkout (the laid ci-stable copy), by path."""
+    out = git_run(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--",
+                  OVERLAY_DIR).stdout
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3]
+    return {path: (root / path).read_bytes() for path in paths if (root / path).is_file()}
+
+
+def merge_head(root: Path, tip: str, head_sha: str, pr: str, shallow: bool) -> subprocess.CompletedProcess | None:
+    merged = None
+    # The head is fetched by its commit (HEAD^2), not refs/pull/N/head: GitHub can leave an open PR with no
+    # refs/pull/N/head, and that fetch then fails "couldn't find remote ref" (cmux run 48388177307, 2026-12-09).
+    for depth in DEPTHS:
+        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+{head_sha}:refs/remotes/pull/{pr}/head")
+        merged = git_run(root, "-c", "user.name=cmux-ci", "-c", "user.email=ci@cmux.invalid", "merge", "--no-ff",
+                         "--no-edit", "-m", f"Merge {head_sha} into {tip}", head_sha, check=False)
+        if merged.returncode == 0 or "unrelated histories" not in (merged.stderr + merged.stdout):
+            break
+    return merged
 
 
 def cmd_web_build(root: Path, out: str) -> int:

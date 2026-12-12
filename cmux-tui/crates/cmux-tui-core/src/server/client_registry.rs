@@ -4,6 +4,7 @@
 //! view-lease methods are in `client_registry_views`.
 
 mod facts;
+mod info;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
 mod port;
@@ -11,37 +12,22 @@ mod record;
 pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;
 
-use super::CREATION_ATTEMPT_KEYS_CAPABILITY;
-use super::CREATION_RECEIPTS_CAPABILITY;
-use super::CREATION_SELECTOR_FALLBACKS_CAPABILITY;
 use super::ClientIdentityWire;
 use super::EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY;
 use super::EVENT_SUBSCRIPTIONS_SERVER_CAPACITY;
 use super::GUARDED_BROWSER_POINTER_CAPABILITY;
-use super::HOST_GRID_VIEW_CAPABILITY;
-use super::LOOPBACK_FORWARD_CAPABILITY;
 use super::MessageWriter;
 use super::OPEN_DEVICE_KINDS_CAPABILITY;
 use super::OutboundStream;
 use super::ResourceWorkerAdmission;
 use super::ResourceWorkerPermit;
 use super::SHARED_SIZING_CAPABILITY;
-use super::SIZING_VIEW_DETACH_CAPABILITY;
-use super::TERMINAL_COLOR_OVERRIDES_CAPABILITY;
-use super::TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY;
-use super::TERMINAL_PENDING_SEQUENCE_CAPABILITY;
-use super::VIEW_ATTACHMENT_DETACH_CAPABILITY;
-use super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::agent_session_attach;
 use super::sanitize_window_title;
 use super::size_state_event_json;
-use super::{
-    app_trust, clipboard_read, conversation_tabs_wire, loopback_forward, terminal_snapshot,
-    url_open,
-};
+use super::{app_trust, clipboard_read, loopback_forward, terminal_snapshot, url_open};
 use crate::browser::BrowserPointerOwner;
-use crate::mux::ClientSizingIdentity;
 use crate::mux::ResourceWaitWake;
 use crate::resource::RequestId as ResourceRequestId;
 use crate::resource::ResourceError;
@@ -363,17 +349,6 @@ pub(crate) struct ClientRegistry {
     pub(super) incognito_creators: super::incognito_orphans::IncognitoCreators,
 }
 
-/// `browser-runtime-v1` is negotiable only where the daemon has runtimes.
-#[cfg(unix)]
-fn browser_runtime_capability(capability: &str) -> bool {
-    capability == super::BROWSER_RUNTIME_CAPABILITY
-}
-
-#[cfg(not(unix))]
-fn browser_runtime_capability(_capability: &str) -> bool {
-    false
-}
-
 pub(super) fn clamp_client_label(value: String) -> String {
     sanitize_window_title(&value).chars().take(64).collect()
 }
@@ -475,6 +450,7 @@ impl ClientRegistry {
                 kind: None,
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
+                phone_lane: None,
                 capabilities: HashSet::new(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
@@ -688,151 +664,6 @@ impl ClientRegistry {
                 ResourceWaitCancel::Canceled(canceled)
             }
         }
-    }
-
-    pub(super) fn set_info(
-        &self,
-        client: u64,
-        name: Option<String>,
-        kind: Option<String>,
-        capabilities: Option<Vec<String>>,
-    ) -> anyhow::Result<(Option<String>, Option<String>)> {
-        let mut state = self.state.lock().recover_poison();
-        if kind.as_deref() == Some("native-browser") && state.daemon_handoff.is_some() {
-            anyhow::bail!("daemon handoff is already in progress");
-        }
-        let record = state
-            .clients
-            .get_mut(&client)
-            .ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        if let Some(name) = name {
-            record.name = Some(clamp_client_label(name));
-        }
-        if let Some(kind) = kind {
-            // Opt-in usage patterns: which kinds of client connect (`cmux-next`, `cli`, ...).
-            cmux_usage_patterns::count("client", &kind);
-            record.kind = Some(clamp_client_label(kind));
-        }
-        if let Some(capabilities) = capabilities {
-            // Binary frames only where every byte reaches the client as written: a local Unix
-            // socket. A WebSocket writes text messages and the remote entry's bridges cut lines.
-            let byte_clean = matches!(record.transport, ClientTransport::Unix);
-            record.capabilities.extend(capabilities.into_iter().filter(|capability| {
-                (byte_clean && capability == super::ATTACH_FRAMES_CAPABILITY)
-                    || capability == GUARDED_BROWSER_POINTER_CAPABILITY
-                    || capability == VIEW_ATTACHMENT_LEASE_CAPABILITY
-                    || capability == VIEW_ATTACHMENT_DETACH_CAPABILITY
-                    || capability == SHARED_SIZING_CAPABILITY
-                    || capability == SIZING_VIEW_DETACH_CAPABILITY
-                    || capability == super::SIZE_LEASE_CAPABILITY
-                    || capability == super::SIZE_LEASE_V2_CAPABILITY
-                    || capability == HOST_GRID_VIEW_CAPABILITY
-                    || capability == OPEN_DEVICE_KINDS_CAPABILITY
-                    || capability == TERMINAL_COLOR_OVERRIDES_CAPABILITY
-                    || capability == TERMINAL_PENDING_SEQUENCE_CAPABILITY
-                    || capability == super::TERMINAL_RESUME_CAPABILITY
-                    || capability == super::TERMINAL_RESUME_BOUNDED_CAPABILITY
-                    // `output` at most once per frame (server/attach_output_coalesce.rs).
-                    || capability == super::ATTACH_OUTPUT_COALESCE_CAPABILITY
-                    // Agent CLI terminals as cell deltas (server/agent_cli_hybrid.rs).
-                    || capability == super::AGENT_CLI_HYBRID_CAPABILITY
-                    || capability == super::AGENT_CLI_HYBRID_LEAN_CAPABILITY
-                    || capability == super::TERMINAL_SHELL_LINES_CAPABILITY
-                    || capability == super::TERMINAL_FULL_SCREEN_FRAMES_CAPABILITY
-                    || capability == super::ATTACH_REPLAY_HISTORY_WINDOW_CAPABILITY
-                    || capability == CREATION_RECEIPTS_CAPABILITY
-                    || capability == super::TERMINAL_PUBLIC_IDS_CAPABILITY
-                    || capability == CREATION_ATTEMPT_KEYS_CAPABILITY
-                    || capability == CREATION_SELECTOR_FALLBACKS_CAPABILITY
-                    || capability == LOOPBACK_FORWARD_CAPABILITY
-                    || browser_runtime_capability(capability)
-                    || capability == TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY
-                    || conversation_tabs_wire::negotiable(capability)
-                    || capability == super::conversations::CONVERSATION_DRAFT_EVENTS_CAPABILITY
-                    || capability == super::SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY
-                    // Replays first on `subscribe` (server/cmd_subscribe.rs). Unlisted, a
-                    // client's opt-in was dropped here and the replay never ran (hq#19373).
-                    || capability == super::SCREEN_DEVICE_IDENTITY_CAPABILITY
-                    || capability == super::AGENT_PRESENCE_REPLAY_CAPABILITY
-                    || capability == super::TREE_SELECTION_DELTAS_CAPABILITY
-                    || capability == super::FRONTEND_BROWSER_TABS_CAPABILITY
-                    || (capability == super::conversation_runs::CONVERSATION_RUNS_CAPABILITY || capability == super::conversation_runs::CONVERSATION_RUN_ANSWERS_CAPABILITY)
-                    || capability == super::conversation_live::CHIEF_LIVE_CAPABILITY
-                    || capability == super::cloud_conversations::CLOUD_TYPING_CAPABILITY
-                    || capability == super::cloud_conversations::CLOUD_PRESENCE_CAPABILITY
-                    || agent_session_presence(capability)
-                    // No placement restatement on `session.events`
-                    // (state/placement_shift.rs).
-                    || capability == crate::state::placement_shift::CAPABILITY
-                    // `live` in the `session.events` cursors
-                    // (server/session_event_stream.rs).
-                    || capability == super::SESSION_LIVE_CURSOR_CAPABILITY
-                    || capability == crate::state::sidebar_doc_store::CAPABILITY
-                    || capability == super::participant_avatars::PARTICIPANT_AVATARS_CAPABILITY
-                    || capability == super::chief_registry_resource::CHIEF_EVENTS_CAPABILITY
-                    // `restart` on the daemon-shutdown notice (disconnect.rs).
-                    || capability == super::DAEMON_SHUTDOWN_RESTART_CAPABILITY
-                    || capability == "cloud-mobile-chat-v1"
-                    // A phone opens a link a program asks for (server/phone_link.rs).
-                    || capability == super::phone_link::CAPABILITY
-            }));
-            record.writer.negotiate_conversation_tabs(record.capabilities.iter());
-        }
-        Ok((record.name.clone(), record.kind.clone()))
-    }
-
-    /// The client's declared API revision (server/api_revision_wire.rs).
-    pub(super) fn set_api_revision(&self, client: u64, revision: u32) -> anyhow::Result<()> {
-        let state = self.state.lock().recover_poison();
-        let record =
-            state.clients.get(&client).ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        record.writer.api_revision.declare(revision)
-    }
-
-    /// Merge identity fields: absent fields keep their previous value.
-    pub(super) fn set_sizing_identity(&self, client: u64, identity: ClientIdentityWire) {
-        let mut state = self.state.lock().recover_poison();
-        let Some(record) = state.clients.get_mut(&client) else { return };
-        let current = &mut record.identity;
-        if identity.user_id.is_some() {
-            current.user_id = identity.user_id;
-        }
-        if identity.display_name.is_some() {
-            current.display_name = identity.display_name;
-        }
-        if identity.device_kind.is_some() {
-            current.device_kind = identity.device_kind;
-        }
-        if identity.device_name.is_some() {
-            current.device_name = identity.device_name;
-        }
-        if identity.device_id.is_some() {
-            current.device_id = identity.device_id;
-        }
-    }
-
-    /// Marks the connection as a remote device's lane (`host-size-policy-v1`).
-    pub(super) fn mark_remote_device(&self, client: u64) {
-        let mut state = self.state.lock().recover_poison();
-        if let Some(record) = state.clients.get_mut(&client) {
-            record.remote_device = true;
-        }
-    }
-
-    /// The connection's identity for shared sizing. Without explicit
-    /// fields it falls back to `name` and a device kind parsed from `kind`.
-    pub(crate) fn sizing_identity(&self, client: u64) -> Option<ClientSizingIdentity> {
-        let state = self.state.lock().recover_poison();
-        let record = state.clients.get(&client)?;
-        let mut identity = record.identity.clone();
-        if identity.display_name.is_none() {
-            identity.display_name.clone_from(&record.name);
-        }
-        if identity.device_kind.is_none() {
-            identity.device_kind.clone_from(&record.kind);
-        }
-        let remote = record.remote_device;
-        Some(ClientSizingIdentity { remote, ..identity.into_identity() })
     }
 
     /// Deliver a `size-state` event on every attach stream of `surface`.
@@ -1132,8 +963,7 @@ impl ClientRegistry {
         }
     }
 
-    /// Releases `requesting_client`'s pending reservation. True when it
-    /// held one.
+    /// Releases `requesting_client`'s pending reservation. True when it held one.
     pub(crate) fn cancel_daemon_handoff(&self, requesting_client: u64) -> bool {
         let mut state = self.state.lock().recover_poison();
         if state.daemon_handoff == Some(DaemonHandoffReservation::Pending(requesting_client)) {
@@ -1218,21 +1048,5 @@ impl ClientRegistry {
                 })
                 .collect::<Vec<_>>()
         )
-    }
-}
-
-/// An attached agent session's presence (`agent-session-presence`) and its shares' changes
-/// (`agent-session-share-changed`), which only a unix host serves, as it alone attaches agent
-/// sessions.
-fn agent_session_presence(capability: &str) -> bool {
-    #[cfg(unix)]
-    {
-        capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
-            || capability == agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = capability;
-        false
     }
 }

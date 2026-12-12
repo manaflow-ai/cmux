@@ -1,3 +1,19 @@
+// Every hook this preload registers (beforeAll, afterEach, afterAll) is registered only under `bun test`
+// (which sets NODE_ENV=test). scripts/cloud-ergonomics.ts, cmuxterm-hq's cloud-ergonomics-linux probe,
+// runs this preload as a plain script, where a hook throws "Cannot use afterEach() outside of the test
+// runner" and the probe writes no report (cmux#61310, then again after the perf budget gate's afterEach).
+// test/preload-outside-bun-test.test.ts runs this file as a plain script and fails on any such hook.
+const underBunTest = process.env.NODE_ENV === "test";
+
+// githubRefsStore.ts imports its wasm from src/githubRefs.wasm.ts, build output ignored by git (RFD 0048):
+// built here when the crate changed (a hash of a few files when it did not).
+{
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("../scripts/gen-github-refs-wasm.mjs", import.meta.url).pathname;
+  const built = spawnSync(process.execPath, [script], { stdio: "inherit" });
+  if (built.status !== 0) throw new Error("gen-github-refs-wasm failed: the GitHub reference store has no wasm");
+}
+
 // A browser stamps each animation frame on the clock `performance.now()` reads. jsdom's
 // `requestAnimationFrame` (pretendToBeVisual) stamps it from the jsdom window's creation instead, so
 // a page that compares a frame's time with the global `performance.now()` (scrollMotion.ts's
@@ -162,6 +178,14 @@ if (!("Element" in scope)) {
   const { chromium, firefox, webkit } = await import("playwright");
   useSystemChrome(chromium as unknown as Parameters<typeof useSystemChrome>[0]);
   refusePlaywrightOnMacs([chromium, webkit, firefox]);
+  // The perf budgets that count (element children under one element, live intervals) in every page
+  // a browser test opens, failing the file above test/perf-budget-baseline.tsv
+  // (support/perfBudgetGate.ts). A file that opens no browser never sees it.
+  // Its checkpoints are afterEach/afterAll hooks, so only under `bun test` (underBunTest below).
+  if (underBunTest) {
+    const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
+    installPerfBudgetGate([chromium, webkit, firefox]);
+  }
 }
 
 // The chunks a page fetches once it is idle after its first frame (src/lazyChunk.ts: the facts hover
@@ -172,7 +196,7 @@ if (!("Element" in scope)) {
 // of them fetches nothing.
 // Outside `bun test` (scripts/cloud-ergonomics.ts, cmuxterm-hq's cloud-ergonomics-linux probe, runs this
 // preload as a plain script) there is no first test, beforeAll throws, and the script draws no lazy chunk.
-if (process.env.NODE_ENV === "test") {
+if (underBunTest) {
   const { beforeAll } = await import("bun:test");
   const { loadLazyChunks } = await import("../src/lazyChunk");
   beforeAll(() => loadLazyChunks());

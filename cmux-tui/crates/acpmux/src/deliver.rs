@@ -5,8 +5,8 @@
 //! also looked up in the session's log).
 
 use crate::attach::Say;
-use crate::cli::output::{PromptId, queue_prompt};
 use crate::client::Client;
+use crate::output::{PromptId, queue_prompt};
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -95,6 +95,7 @@ pub async fn deliver_attached(
         wake_or_fail: false,
         gather: false,
         within: None,
+        fanout_ok: false,
     };
     queue_prompt(client, session, text, steer, provenance, &prompt).await
 }

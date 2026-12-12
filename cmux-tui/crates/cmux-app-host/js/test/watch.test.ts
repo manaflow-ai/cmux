@@ -295,6 +295,67 @@ describe("cmux.watch: typed errors", () => {
   })
 })
 
+describe("cmux.watch: github.pulls says why in one short line", () => {
+  // Leo, 2026-12-05: "sidebar "my pull requests" odd, not good". His local My pull requests app ran
+  // sandboxed, so the gh gateway refused it, and the section told him to connect GitHub.
+  const sandboxed = { ok: false, body: { code: "scope.missing", message: "the app runs sandboxed: no network", retryable: false } }
+
+  test("a sandboxed install says Run sandboxed, not connect GitHub, and asks no public API", async () => {
+    const host = new FakeHost(section("github.pulls", `{ roles: ["author"] }`))
+    host.handlers["integration.request"] = () => sandboxed
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("[w().status, w().error.code, w().error.details.sandboxed]")).toEqual(["error", "scope.missing", true])
+    const message = String(host.eval("w().error.message"))
+    expect(message).toContain("Run sandboxed")
+    expect(message).not.toContain("Connect GitHub")
+    expect(reads(host, "net.fetch")).toBe(0)
+  })
+
+  test("a sandboxed install with a login set still says Run sandboxed", async () => {
+    const host = new FakeHost(section("github.pulls", `{ login: "octo", roles: ["author"] }`))
+    host.handlers["integration.request"] = () => sandboxed
+    host.handlers["net.fetch"] = () => sandboxed
+    host.mount("m", "render")
+    await host.settle()
+    expect(String(host.eval("w().error.message"))).toContain("Run sandboxed")
+  })
+
+  test("no gh sign-in and no login says to sign in, in one line", async () => {
+    const host = new FakeHost(section("github.pulls"))
+    host.handlers["integration.request"] = () => ({ ok: false, body: { code: "integration.unavailable", message: "GitHub is not signed in on this machine (gh auth login), or gh did not answer" } })
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("w().error.message")).toBe("Sign in to GitHub: run gh auth login.")
+  })
+
+  test("a busy gateway is retried on the gateway, not reported as signed out", async () => {
+    const host = new FakeHost(section("github.pulls", `{ login: "octo" }`))
+    host.handlers["integration.request"] = () => ({ ok: false, body: { code: "app.limit", message: "too many GitHub reads in flight", retryable: true } })
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("w().error.code")).toBe("app.limit")
+    expect(reads(host, "net.fetch")).toBe(0)
+  })
+
+  test("every refusal fits one sidebar line", async () => {
+    const answers = [
+      { code: "scope.missing", message: "the app runs sandboxed: no network" },
+      { code: "scope.missing", message: "a preview runs without grants" },
+      { code: "integration.unavailable", message: "no gh" }
+    ]
+    for (const body of answers) {
+      const host = new FakeHost(section("github.pulls"))
+      host.handlers["integration.request"] = () => ({ ok: false, body: { ...body, retryable: false } })
+      host.mount("m", "render")
+      await host.settle()
+      const message = String(host.eval("w().error.message"))
+      expect(message.includes("\n")).toBe(false)
+      expect(message.length).toBeLessThanOrEqual(80)
+    }
+  })
+})
+
 describe("cmux.watch: github.pulls reader", () => {
   test("merges roles by id, keeps why each PR is listed, newest first", async () => {
     const host = new FakeHost(section("github.pulls"))
@@ -316,6 +377,43 @@ describe("cmux.watch: github.pulls reader", () => {
     await host.settle()
     expect(host.eval("w().value.map((p) => p.url)")).toEqual(["https://github.com/o/r/pull/7"])
     expect(decodeURIComponent(host.calls.find((c) => c.name === "net.fetch")!.params.url)).toContain("author:octo")
+  })
+})
+
+describe("cmux.watch: usage.meter reader", () => {
+  const chat = (id: string, family: string | null, harness: string, extra: Record<string, unknown> = {}) => ({
+    id, title: id, harness, family, state: "idle", updated_ms: "1000", usage: null, limits: null, ...extra
+  })
+  test("folds chat.list per provider: sums known counts, keeps the newest limits, never polls", async () => {
+    const host = new FakeHost(app(`return { render: () => { const w = cmux.watch("usage.meter"); globalThis.w = w; return Text(() => "status=" + w.status()) } }`))
+    let rows: unknown[] = [
+      chat("a", "claude", "claude", { state: "working", usage: { tokens_24h: 1000, cost_usd_24h: 1.5, calls_24h: 4 },
+        limits: { plan: null, windows: [{ id: "session", used_percent: 40, resets_at: 1_790_000_000 }] } }),
+      chat("b", "claude", "claude", { updated_ms: "2000", usage: { tokens_24h: 500, cost_usd_24h: null, calls_24h: null },
+        limits: { plan: null, windows: [{ id: "session", used_percent: 90, resets_at: null }, { id: "weekly", used_percent: 12, resets_at: 1_790_500_000 }] } }),
+      chat("c", "codex", "codex", { usage: { tokens_24h: 3000, cost_usd_24h: 2, calls_24h: 9 } }),
+      chat("d", null, "gemini")
+    ]
+    host.handlers["chat.list"] = () => ok(rows)
+    host.mount("m", "render")
+    await host.settle()
+    const v = host.eval("w().value")
+    expect(v.providers.map((p: any) => [p.provider, p.chats, p.working, p.tokens24h, p.costUsd24h, p.calls24h])).toEqual([
+      ["codex", 1, 0, 3000, 2, 9],
+      ["claude", 2, 1, 1500, 1.5, 4],
+      ["gemini", 1, 0, null, null, null]
+    ])
+    expect(v.providers[1].limits).toEqual({
+      plan: null, chat: "b", reportedAtMs: 2000,
+      windows: [{ id: "session", usedPercent: 90, resetsAtMs: null }, { id: "weekly", usedPercent: 12, resetsAtMs: 1_790_500_000_000 }]
+    })
+    expect(v.totals).toEqual({ chats: 4, working: 1, tokens24h: 4500, costUsd24h: 3.5, calls24h: 13 })
+    expect(host.timers.size).toBe(0)
+    rows = [chat("c", "codex", "codex", { usage: { tokens_24h: 3500, cost_usd_24h: 2.25, calls_24h: 10 } })]
+    host.emit("chat.changed")
+    await host.settle()
+    expect(host.eval("w().value.totals.tokens24h")).toBe(3500)
+    expect(reads(host, "chat.list")).toBe(2)
   })
 })
 

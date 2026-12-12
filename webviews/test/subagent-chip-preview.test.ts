@@ -10,7 +10,7 @@
 // - Tab onto the third chip shows its card too;
 // - the finished line's chip shows its card, which says it is done;
 // - at the stage's top edge and its bottom edge (variants near-top-hover, near-bottom-hover), the open
-//   card covers none of its row's text (Leo, 2026-11-22: "and more bullshit somehow happened here").
+//   card covers none of its row's text (Leo, 2026-11-22: "and more nonsense somehow happened here").
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";

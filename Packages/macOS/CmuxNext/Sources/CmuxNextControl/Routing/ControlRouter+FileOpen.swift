@@ -18,6 +18,9 @@ import Foundation
 ///   else the workspace under a page the window shows.
 /// - `focus` (default false), `idempotency_key`, `origin`: as `action.run`;
 ///   each path's run gets the key with `.<index>`. `after`: the read barrier.
+///   The reply's `background` is true when the open could not change the view
+///   (no `focus`): the tabs exist, unselected. The CLI sends `focus` true for a
+///   person in a terminal, false for an agent or a script.
 ///
 /// The name is cmux's v1 method, which the CLI's `open` verb sends.
 struct FileOpenRun {
@@ -50,6 +53,9 @@ struct FileOpenRun {
             if request.asText { args["asText"] = true }
             var params: [String: JSONValue] = ["action": "file.open", "args": .object(args), "wait": true, "focus": .bool(request.focus)]
             if let paneID { params["target"] = .string("pane:" + paneID) }
+            // The agent that asked rides along: its chat becomes the file's opener, so a quote or an
+            // annotation from the file's viewer goes back to it (ChatQuoteOpeners).
+            if let caller = call.params["caller"], !caller.isNull { params["caller"] = caller }
             if let origin = request.origin { params["origin"] = .string(origin) }
             if let key = request.idempotencyKey { params["idempotency_key"] = .string("\(key).\(index)") }
             // The first run claims the call's progress; the rest run against the current snapshot.
@@ -61,6 +67,10 @@ struct FileOpenRun {
         }
         var reply: [String: JSONValue] = ["opened": .array(opened), "placement": .string(agent != nil ? "caller" : placement.kind.rawValue)]
         if let paneID { reply["pane_id"] = .string(paneID) }
+        // Without `focus` the run may not change the view (ActionRunScope): each tab opens unselected and
+        // the window keeps what it showed. The reply says so, so "opened" is never read as "on screen"
+        // (cmux-lawrence-2, 2026-12-02: an agent's `cmux open` made a tab nobody saw; `--focus true` shows it).
+        reply["background"] = .bool(!request.focus)
         return .object(reply)
     }
 

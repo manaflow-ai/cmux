@@ -78,6 +78,8 @@ const signedOutCatalog = CATALOG.map((entry) =>
   LOGINS[entry.id] ? { ...entry, auth: { login: LOGINS[entry.id]! } } : entry,
 );
 const notLoggedIn = "Not logged in · Please run /login";
+const LOGIN_ENDED =
+  "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon shutdown` in a terminal and send your message again: acpmux then starts in the login you are in now. Your chats are kept.";
 const signedOut = (fields: Parameters<typeof chat>[1] = {}) =>
   failed(notLoggedIn, undefined, { catalog: signedOutCatalog, ...fields });
 
@@ -164,6 +166,10 @@ export default agentPaneEntry({
         "agent process closed\nstderr: Error: ENOSPC: no space left on device, write '/Users/me/.claude/projects/x.jsonl'",
       ),
     },
+    "login-ended": {
+      note: "acpmux runs in a macOS login that ended (a log out or a display crash): the line says to reopen cmux, with no Sign in and no Retry, which would fail the same way.",
+      snapshot: failed(LOGIN_ENDED, "daemon.login_session_ended"),
+    },
     "codex-config": {
       note: 'Lucas\'s fresh Codex chat: "failed to load workspace requirements" names the settings to check, with the raw words under Details.',
       snapshot: failed("failed to load workspace requirements: invalid input parameter", undefined, {
@@ -186,6 +192,39 @@ export default agentPaneEntry({
     "rate-limited": {
       note: "Capacity after the turn did work (Lawrence 2026-10-29): Continue leads and resumes the turn with its context (Return on the focused card), Switch model beside it.",
       snapshot: failed("API Error: 529 overloaded_error"),
+    },
+    "forked-from-claude": {
+      note: "A Claude chat that hit capacity, forked onto Antigravity: historical error cards above the fork divider still name Claude Code, never Antigravity.",
+      height: 460,
+      snapshot: chat(
+        [
+          user("Reduce the gray background flash when switching loading workspaces", 12),
+          assistant(
+            "The right branch is `feat-cmux-next`. I'll recreate the worktree off `feat-cmux-next` instead.",
+            11.5,
+          ),
+          summary(11, {
+            status: "failed",
+            durationMs: 1_481_000,
+            error: "API Error: 529 overloaded_error",
+          }),
+          row("notice", 10, {
+            id: "forked-from-42",
+            text: "Forked from another chat. Everything above is from that chat.",
+            forkFromHarness: "claude",
+          }),
+          row("notice", 9.9, {
+            id: "fork-note-42",
+            text: "This fork starts from the chat's transcript.",
+          }),
+          user("continue", 1),
+        ],
+        {
+          harness: "antigravity",
+          model: "gemini-4-neon",
+          catalog: [...CATALOG, { id: "antigravity", name: "Antigravity", models: [] }],
+        },
+      ),
     },
     // Leo's coordinator looped on 429s for hours and every dead turn read "Worked for Ns", so the
     // chat looked busy while nothing ran (cmux#24312 gave the card; the time's own line still said

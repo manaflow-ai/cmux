@@ -51,6 +51,7 @@ class IdentityTests(unittest.TestCase):
         self.plist = self.tmp / "Info.plist"
         self.base = {
             "CFBundleName": "cmux", "CFBundleDisplayName": "cmux", "CFBundleIdentifier": "com.cmuxterm.app",
+            "CrProductDirName": "com.cmuxterm.app/Chromium",
             "CFBundleURLTypes": [{"CFBundleURLName": "com.cmuxterm.app", "CFBundleURLSchemes": ["cmux"]},
                                  {"CFBundleURLName": "com.cmuxterm.app.auth", "CFBundleURLSchemes": ["cmux"]}],
             "SUPublicEDKey": "old", "SUFeedURL": "https://old", "CFBundleShortVersionString": "1.0.0",
@@ -64,7 +65,7 @@ class IdentityTests(unittest.TestCase):
     def stamp(self, plist, fmt=plistlib.FMT_BINARY, flags=(), **env):
         self.plist.write_bytes(plistlib.dumps(plist, fmt=fmt))
         return subprocess.run(["python3", "-I", str(IDENTITY), *flags, str(self.plist)], env=dict(self.env, **env),
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_legacy_stamps_the_nightly_identity_without_the_callback_override(self):
         # nightly.yml legacy-signer-app: the values scripts/ci/nightly-next-legacy-identity.sh sets on a Mac.
@@ -77,6 +78,7 @@ class IdentityTests(unittest.TestCase):
         out = plistlib.loads(self.plist.read_bytes())
         self.assertEqual((out["CFBundleName"], out["CFBundleDisplayName"], out["CFBundleIdentifier"]),
                          ("cmux NIGHTLY", "cmux NIGHTLY", "com.cmuxterm.app.nightly"))
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly/Chromium")
         self.assertEqual(out["CFBundleURLTypes"][1]["CFBundleURLSchemes"], ["cmux-nightly"])
         self.assertEqual(out["LSEnvironment"], {"OTHER": "1"})
         self.assertEqual(out["SUFeedURL"], feed)
@@ -91,6 +93,7 @@ class IdentityTests(unittest.TestCase):
         out = plistlib.loads(self.plist.read_bytes())
         self.assertEqual((out["CFBundleName"], out["CFBundleDisplayName"], out["CFBundleIdentifier"]),
                          ("cmux NEXT", "cmux NEXT", "com.cmuxterm.app.nightly.cmux-next"))
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly.cmux-next/Chromium")
         self.assertEqual(out["CFBundleURLTypes"][1]["CFBundleURLSchemes"], ["cmux-next"])
         self.assertEqual(out["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["cmux"])
         self.assertEqual(out["LSEnvironment"], {"CMUX_AUTH_CALLBACK_SCHEME": "cmux-next"})
@@ -113,9 +116,12 @@ class IdentityTests(unittest.TestCase):
     def test_adds_the_policy_to_a_historical_plist_without_it(self):
         plist = dict(self.base)
         plist.pop("SUAllowsAutomaticUpdates", None)
+        plist.pop("CrProductDirName", None)
         result = self.stamp(plist)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(plistlib.loads(self.plist.read_bytes())["SUAllowsAutomaticUpdates"])
+        out = plistlib.loads(self.plist.read_bytes())
+        self.assertFalse(out["SUAllowsAutomaticUpdates"])
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly.cmux-next/Chromium")
 
     def test_refuses_a_second_url_type_that_is_not_auth(self):
         plist = dict(self.base)
@@ -161,7 +167,7 @@ class NotarizeAppTests(unittest.TestCase):
 
     def run_script(self, **env):
         return subprocess.run(["bash", str(NOTARIZE_APP), str(self.app), str(self.tmp / "notary.log")],
-                              env=dict(self.env, **env), capture_output=True, text=True)
+                              env=dict(self.env, **env), capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -196,7 +202,7 @@ class NotarizeAppTests(unittest.TestCase):
 
     def test_refuses_a_path_that_is_not_a_bundle(self):
         result = subprocess.run(["bash", str(NOTARIZE_APP), str(self.tmp / "missing.app"), str(self.tmp / "l")],
-                                env=self.env, capture_output=True, text=True)
+                                env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.log.exists())
 

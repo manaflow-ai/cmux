@@ -1,8 +1,9 @@
-// Drop-to-chip, Send-enabled and immediate Send dispatch, in ms. Linux, Bun and system Chrome.
+// Drop/paste-to-chip, Send-enabled and immediate Send dispatch, in ms. Linux, Bun and system Chrome.
 //   cmux-ci test --setup webviews -- bash scripts/measure/composer-attachment.sh
-// Drop disk-backed 64 KiB and 100 MiB files into the production pane with the mock daemon. A
-// loopback JSON host supplies native paths or actually decodes and stages the upload chunks.
-// Measure dispatch on separate drops: clicking as soon as Send enables can remove the chip.
+// Dispatch browser drop and paste events into the production pane with the mock daemon. Include
+// screenshot paste without a native path, so the host actually decodes and stages upload chunks.
+// This measures the browser intake; it excludes native clipboard acquisition and Cmd-V routing.
+// Measure dispatch separately: clicking as soon as Send enables can remove the chip.
 import { closeSync, mkdtempSync, openSync, rmSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +13,16 @@ import { chromium } from "./browsers";
 import type { Page } from "playwright";
 import type {} from "../src/agent-session/acpmux/pane/bridgeGlobals";
 
-const root = process.argv[2] ?? path.resolve(import.meta.dir, "..");
+const args = process.argv.slice(2);
+const root = args.find((arg) => !arg.startsWith("--")) ?? path.resolve(import.meta.dir, "..");
+const withDuress = args.includes("--duress") || process.env.CMUX_ATTACHMENT_DURESS === "1";
+type IntakeCase = { gesture: "drop" | "paste"; nativePath: boolean; ext: string };
+const cases: IntakeCase[] = [
+  { gesture: "paste", nativePath: false, ext: "png" },
+  { gesture: "drop", nativePath: true, ext: "zip" },
+  { gesture: "drop", nativePath: true, ext: "png" },
+  { gesture: "paste", nativePath: true, ext: "png" },
+];
 const dir = mkdtempSync(path.join(tmpdir(), "cmux-composer-attachment-"));
 const out = path.join(dir, "pane");
 const rounds = 5;
@@ -56,10 +66,14 @@ declare global {
   interface Window {
     attachmentSample: Sample;
     attachmentStart: number;
+    attachmentUploadSettled?: boolean;
   }
 }
 
-async function trial(page: Page, url: string, file: string, click: boolean) {
+async function trial(page: Page, url: string, file: string, click: boolean, { gesture, nativePath }: IntakeCase) {
+  const errors: string[] = [];
+  const onError = (error: Error) => errors.push(error.message);
+  page.on("pageerror", onError);
   await page.goto(url);
   await page.waitForFunction(() => typeof window.cmuxAcpmuxActions?.["chat.send"] === "function");
   await page.locator(".acpmux-composer-prompt").waitFor();
@@ -73,58 +87,119 @@ async function trial(page: Page, url: string, file: string, click: boolean) {
     document.body.append(input);
   });
   await page.locator("#bench-file").setInputFiles(file);
-  await page.evaluate((click) => {
-    const host = window;
-    const actions = window.cmuxAcpmuxActions!;
-    const send = actions["chat.send"]!;
-    actions["chat.send"] = (params) => {
-      if (!Array.isArray(params.attachments) || !params.attachments.length) throw new Error("sent without attachment");
-      host.attachmentSample.dispatchMs = performance.now() - host.attachmentStart;
-      return send(params);
-    };
-    const data = new DataTransfer();
-    data.items.add((document.querySelector("#bench-file") as HTMLInputElement).files![0]!);
-    const sample: Sample = (host.attachmentSample = {});
-    const observer = new MutationObserver(() => {
-      const ms = performance.now() - host.attachmentStart;
-      if (sample.chipMs === undefined && window.cmuxAcpmuxBridge?.composerState?.()?.attachments.length) {
-        // The editor's inline attachment atom may still be an empty slot. Only time the mounted
-        // ready chip itself: a pending placeholder can occupy real space while the upload runs.
-        const chip = document.querySelector<HTMLElement>(
-          '.acpmux-composer .acpmux-attachment:not(.acpmux-attachment-pending):not(.acpmux-attachment-failed):not([aria-busy="true"]), .acpmux-composer .acpmux-md-inline-chip[data-state="ready"]',
-        );
-        const rect = chip?.getBoundingClientRect();
-        if (rect && rect.width > 0 && rect.height > 0) {
-          sample.chipMs = performance.now() - host.attachmentStart;
-          sample.chipWidth = rect.width;
-          sample.chipHeight = rect.height;
+  await page.evaluate(
+    ({ click, gesture }) => {
+      const host = window;
+      const actions = window.cmuxAcpmuxActions!;
+      const send = actions["chat.send"]!;
+      actions["chat.send"] = (params) => {
+        if (!Array.isArray(params.attachments) || !params.attachments.length)
+          throw new Error("sent without attachment");
+        // Intake may send a stand-in before its image preview is ready (sendBehind.ts).
+        // Validate the image at the daemon boundary below, after Direct settles that stand-in.
+        host.attachmentSample.dispatchMs = performance.now() - host.attachmentStart;
+        return send(params);
+      };
+      const data = new DataTransfer();
+      data.items.add((document.querySelector("#bench-file") as HTMLInputElement).files![0]!);
+      const sample: Sample = (host.attachmentSample = {});
+      const observer = new MutationObserver(() => {
+        const ms = performance.now() - host.attachmentStart;
+        if (sample.chipMs === undefined && window.cmuxAcpmuxBridge?.composerState?.()?.attachments.length) {
+          // The editor's inline attachment atom may still be an empty slot. Only time the mounted
+          // ready chip itself: a pending placeholder can occupy real space while the upload runs.
+          const chip = document.querySelector<HTMLElement>(
+            '.acpmux-composer .acpmux-attachment:not(.acpmux-attachment-pending):not(.acpmux-attachment-failed):not([aria-busy="true"]), .acpmux-composer .acpmux-md-inline-chip[data-state="ready"]',
+          );
+          const rect = chip?.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) {
+            sample.chipMs = performance.now() - host.attachmentStart;
+            sample.chipWidth = rect.width;
+            sample.chipHeight = rect.height;
+          }
         }
+        const button = document.querySelector<HTMLButtonElement>("button.acpmux-send-ready:not(:disabled)");
+        if (sample.sendEnabledMs === undefined && button) {
+          sample.sendEnabledMs = ms;
+          if (click) button.click();
+        }
+        if (sample.sendEnabledMs !== undefined && (click || sample.chipMs !== undefined)) observer.disconnect();
+      });
+      observer.observe(document.body, { subtree: true, attributes: true, childList: true });
+      const prompt = document.querySelector<HTMLElement>(".acpmux-composer-prompt")!;
+      prompt.focus();
+      host.attachmentStart = performance.now();
+      if (gesture === "paste") {
+        prompt.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      } else {
+        document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
       }
-      const button = document.querySelector<HTMLButtonElement>("button.acpmux-send-ready:not(:disabled)");
-      if (sample.sendEnabledMs === undefined && button) {
-        sample.sendEnabledMs = ms;
-        if (click) button.click();
-      }
-      if (sample.sendEnabledMs !== undefined && (click || sample.chipMs !== undefined)) observer.disconnect();
-    });
-    observer.observe(document.body, { subtree: true, attributes: true, childList: true });
-    host.attachmentStart = performance.now();
-    document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
-  }, click);
-  await page.waitForFunction(
-    (click) => {
-      const sample = window.attachmentSample;
-      return click
-        ? sample.dispatchMs !== undefined
-        : sample.chipMs !== undefined && sample.sendEnabledMs !== undefined;
     },
-    click,
-    { timeout: 30_000 },
+    { click, gesture },
   );
+  await page
+    .waitForFunction(
+      (click) => {
+        const sample = window.attachmentSample;
+        return click
+          ? sample.dispatchMs !== undefined
+          : sample.chipMs !== undefined && sample.sendEnabledMs !== undefined;
+      },
+      click,
+      { timeout: 30_000 },
+    )
+    .catch(async (error: unknown) => {
+      const state = await page.evaluate(() => ({
+        sample: window.attachmentSample,
+        settled: window.attachmentUploadSettled,
+        attachments: window.cmuxAcpmuxBridge
+          ?.composerState?.()
+          ?.attachments.map(({ name, mimeType, bytes, source }) => ({ name, mimeType, bytes, source })),
+        chips: Array.from(
+          document.querySelectorAll(".acpmux-composer [data-state], .acpmux-composer .acpmux-attachment"),
+          (chip) => ({
+            class: chip.className,
+            state: chip.getAttribute("data-state"),
+            busy: chip.getAttribute("aria-busy"),
+          }),
+        ),
+      }));
+      throw new Error("attachment readiness failed: " + JSON.stringify({ gesture, nativePath, click, state, errors }), {
+        cause: error,
+      });
+    })
+    .finally(() => page.off("pageerror", onError));
+  // Sending a preview cancels its unfinished original. Wait for that cancellation or the original's
+  // completion before inspecting/resetting host counts, without adding it to the readiness timing.
+  if (!nativePath)
+    await page.waitForFunction(() => window.attachmentUploadSettled, undefined, {
+      timeout: 30_000,
+    });
+  if (click)
+    await page.waitForFunction(
+      (nativePath) => {
+        const calls = (
+          window as unknown as {
+            cmuxGalleryLog: { method: string; params?: { prompt?: { type: string; data?: string }[] } }[];
+          }
+        ).cmuxGalleryLog;
+        const sent = calls.find((call) => call.method === "acpmux session/prompt");
+        if (!sent) return false;
+        if (!nativePath && !sent.params?.prompt?.some((block) => block.type === "image" && Boolean(block.data?.length)))
+          throw new Error("daemon received prompt without pasted image");
+        return true;
+      },
+      nativePath,
+      { timeout: 30_000 },
+    );
   return page.evaluate(() => window.attachmentSample);
 }
 
 let fixture = "";
+let intakeCase: IntakeCase = cases[0]!;
+let nativeLookups = 0;
+let uploadFinished = false;
+let uploadCancelled = false;
 let staged: number | undefined;
 let size = 0;
 let chunks = 0;
@@ -150,6 +225,7 @@ async function simulate() {
       sim.exited,
     ]);
     console.error("chat-sim exit=" + status, output, errors);
+    if (status !== 0) throw new Error("chat-sim failed with exit " + status);
     if (!/long-300: \d+ steps/.test(output + errors)) throw new Error("chat-sim did not run 300 turns");
   }
 }
@@ -174,7 +250,11 @@ try {
         const { method, params } = await request.json();
         switch (method) {
           case "chat.attach.dropped":
-            return Response.json({ items: [{ path: fixture, folder: false }] });
+            if (params.kind !== intakeCase.gesture) throw new Error("wrong attachment gesture " + params.kind);
+            nativeLookups++;
+            return Response.json({
+              items: intakeCase.nativePath ? [{ path: fixture, folder: false }] : [],
+            });
           case "chat.upload.begin":
             staged = openSync(stagedPath, "w");
             return Response.json({ token: "attachment", size: params.size, chunkSize: 512 * 1024 });
@@ -190,7 +270,13 @@ try {
             if (staged === undefined) throw new Error("missing stage");
             closeSync(staged);
             staged = undefined;
+            uploadFinished = true;
             return Response.json({ path: stagedPath });
+          case "chat.upload.cancel":
+            if (staged !== undefined) closeSync(staged);
+            staged = undefined;
+            uploadCancelled = true;
+            return Response.json(null);
           default:
             throw new Error("unexpected host method " + method);
         }
@@ -202,15 +288,16 @@ try {
   releases.push(() => server.stop(true));
   const browser = await chromium.launch({ headless: true });
   releases.push(() => browser.close());
-  for (const duress of process.env.CMUX_ATTACHMENT_DURESS === "1" ? [false, true] : [false]) {
+  for (const duress of withDuress ? [false, true] : [false]) {
     if (duress) {
       loading = true;
       simulation = simulate().catch((error) => {
         simulationFailure = String(error);
       });
     }
-    for (const ext of ["zip", "png"])
+    for (intakeCase of cases)
       for (const bytes of [64 * 1024, 100 * 1024 * 1024]) {
+        const { gesture, nativePath, ext } = intakeCase;
         const page = await browser.newPage();
         fixture = await diskFixture(page, bytes, ext);
         const rows: (Sample & {
@@ -218,6 +305,7 @@ try {
           chunks: number;
           stagedBytes: number;
           base64Chars: number;
+          cancelled: boolean;
         })[] = [];
         await page.addInitScript(() => {
           localStorage.clear();
@@ -230,9 +318,13 @@ try {
               body: JSON.stringify({ method, params }),
             });
             if (!response.ok) throw new Error(method + " failed: " + response.status);
-            return { ok: true, value: await response.json() };
+            const value = await response.json();
+            if (method === "chat.upload.finish" || method === "chat.upload.cancel")
+              window.attachmentUploadSettled = true;
+            return { ok: true, value };
           }
           Object.assign(window, {
+            cmuxGalleryLog: [],
             cmuxAcpmuxActions: {
               ready: async () => ({
                 protocolVersion: 1,
@@ -245,11 +337,39 @@ try {
         });
         for (let round = 0; round <= rounds; round++)
           for (const click of [false, true]) {
-            size = chunks = base64Chars = 0;
+            size = chunks = base64Chars = nativeLookups = 0;
+            uploadFinished = uploadCancelled = false;
             const url = server.url.href + (ext === "zip" ? "?mock&noCwd" : "?mock");
-            const sample = await trial(page, url, fixture, click);
+            const sample = await trial(page, url, fixture, click, intakeCase);
             if (simulationFailure) throw new Error(simulationFailure);
-            if (round > 0) rows.push({ ...sample, click, chunks, base64Chars, stagedBytes: size });
+            if (nativeLookups !== 1) throw new Error("expected one native path lookup, got " + nativeLookups);
+            const wrongPath = nativePath
+              ? chunks !== 0 || uploadFinished || uploadCancelled
+              : uploadFinished
+                ? chunks === 0 || size !== bytes
+                : !click || !uploadCancelled || size > bytes;
+            if (wrongPath)
+              throw new Error(
+                "wrong attachment byte path: " +
+                  JSON.stringify({
+                    nativePath,
+                    click,
+                    chunks,
+                    size,
+                    bytes,
+                    uploadFinished,
+                    uploadCancelled,
+                  }),
+              );
+            if (round > 0)
+              rows.push({
+                ...sample,
+                click,
+                chunks,
+                base64Chars,
+                stagedBytes: size,
+                cancelled: uploadCancelled,
+              });
           }
         await page.close();
         const median = (metric: keyof Sample, click: boolean) => {
@@ -261,6 +381,9 @@ try {
         };
         console.log(
           JSON.stringify({
+            gesture,
+            nativePath,
+            nativeClipboard: false,
             ext,
             bytes,
             rounds,
@@ -273,6 +396,7 @@ try {
             maxChunks: Math.max(...rows.map((row) => row.chunks)),
             maxStagedBytes: Math.max(...rows.map((row) => row.stagedBytes)),
             maxBase64Chars: Math.max(...rows.map((row) => row.base64Chars)),
+            cancelledSends: rows.filter((row) => row.click && row.cancelled).length,
           }),
         );
       }
@@ -284,3 +408,5 @@ try {
   if (staged !== undefined) closeSync(staged);
   rmSync(dir, { recursive: true, force: true });
 }
+// The final simulator run can fail after the last sample's check, while cleanup awaits it.
+if (simulationFailure) throw new Error(simulationFailure);

@@ -65,9 +65,13 @@ extension SidebarLayoutDocument {
     /// earlier ones leave, so they apply in order as one change (Pin on a selection). Refs
     /// already in the asked state add no op.
     public func pinOps(_ refs: [(ref: LayoutItemRef, label: String?)], pinned: Bool) -> [SidebarLayoutOp] {
+        guard !refs.isEmpty else { return [] }
+        let pins = refs.map { SidebarLayoutReducer.PinRef(ref: $0.ref, label: $0.label, newItem: .mint()) }
+        // One Rust planner call (RFD 0226 row 2), where the Swift fold paid one whole-document reduce per ref.
+        if let ops = SidebarLayoutReducer.plan(.pinAll(self, pins, pinned: pinned)).ops { return ops }
         var document = self, ops: [SidebarLayoutOp] = []
-        for (ref, label) in refs {
-            guard let op = pinned ? document.pinOp(ref, label: label) : document.unpinOp(ref),
+        for pin in pins {
+            guard let op = pinned ? document.pinOp(pin.ref, label: pin.label, newItem: pin.newItem) : document.unpinOp(pin.ref),
                   case let .success(next) = SidebarLayoutReducer.reduce(document, op) else { continue }
             ops.append(op)
             document = next
@@ -131,10 +135,15 @@ extension SidebarLayoutDocument {
     /// (a tile or a top row). Lossless: nothing is removed. `labels` are the
     /// workspaces' names, stored with their tiles.
     public func legacyPinMigrationOps(_ refs: [LayoutItemRef], labels: [LayoutItemRef: String] = [:]) -> [SidebarLayoutOp] {
+        guard !refs.isEmpty else { return [] }
+        let pins = refs.map { SidebarLayoutReducer.PinRef(ref: $0, label: labels[$0], newItem: .mint()) }
+        // One Rust planner call (RFD 0226 row 2), where the Swift fold paid one whole-document reduce per ref.
+        if let ops = SidebarLayoutReducer.plan(.legacyPins(self, pins)).ops { return ops }
         var document = self
         var ops: [SidebarLayoutOp] = []
-        for ref in refs where !document.isOnTop(ref) {
-            guard let op = document.pinOp(ref, label: labels[ref]), case .success(let next) = SidebarLayoutReducer.reduce(document, op) else { continue }
+        for pin in pins where !document.isOnTop(pin.ref) {
+            guard let op = document.pinOp(pin.ref, label: pin.label, newItem: pin.newItem),
+                  case .success(let next) = SidebarLayoutReducer.reduce(document, op) else { continue }
             ops.append(op)
             document = next
         }

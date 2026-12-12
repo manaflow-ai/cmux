@@ -8,6 +8,11 @@ import Foundation
 /// is final, and a block whose following block starts before the last line can no longer
 /// change. An update keeps those blocks and parses from the first block that could still
 /// change: one or two blocks per streamed chunk instead of the whole message.
+///
+/// What an update costs follows the size of that last block, not of the message, and it reads
+/// the block's bytes, not its characters (`MarkdownStreamTail`, `MarkdownParser`'s line split
+/// and trims): the answer's last block can be a 5,000-line code block or a 100 KB paragraph,
+/// and the update runs on the main thread for every stretch of text shown.
 public struct MarkdownStreamParse: Sendable {
     public private(set) var source = ""
     /// The blocks of `source`.
@@ -66,7 +71,9 @@ public struct MarkdownStreamParse: Sendable {
         if streaming, !blocks.isEmpty {
             // `MarkdownStreamTail` edits the text after the message's last blank line, which
             // can start before the block parsed again: show from the block holding it.
-            let lastBlank = text.range(of: "\n\n", options: .backwards).map { text.utf8.distance(from: text.startIndex, to: $0.upperBound) } ?? 0
+            // A scan of the text's bytes from its end: Foundation's backwards search answered in
+            // UTF-16, and turning that into an index walked the whole answer on every update.
+            let lastBlank = MarkdownScan.afterLastBlankLine(text)
             var from = kept
             while from > 0, starts[from].offset > lastBlank { from -= 1 }
             let region = from == kept ? tail

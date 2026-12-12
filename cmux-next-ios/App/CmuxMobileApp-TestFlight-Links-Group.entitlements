@@ -37,19 +37,18 @@
 		<string>group.$(CMUX_MOBILE_APP_BUNDLE_ID)</string>
 	</array>
 	<!-- cmux's universal links (CmuxLink, OpenedURL, RootView's
-	     onContinueUserActivity): cmux.com/link/…, cmux.com/deeplink/agent,
-	     cmux.com/pair and a cloud group's /g/ page. The same list as
-	     CmuxMobileApp-Simulator.entitlements. Signed in only when the profile
-	     carries the Associated Domains capability: project.yml picks this file
-	     with CMUX_MOBILE_ASSOCIATED_DOMAINS=YES, which testflight-build.sh sets
+	     onContinueUserActivity): cmux.com/link/… and cmux.com/deeplink/agent.
+	     The same list as CmuxMobileApp-Simulator.entitlements. No
+	     cloud-api(-staging).cmux.dev: their only link, a cloud group's /g/
+	     page, opens nothing while Cloud is off (CloudGate), so the app claims
+	     no host it does not handle. Signed in only when the profile carries
+	     the Associated Domains capability: project.yml picks this file with
+	     CMUX_MOBILE_ASSOCIATED_DOMAINS=YES, which testflight-build.sh sets
 	     from the downloaded profile (verify/deep-links.md). -->
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:cmux.com</string>
 		<string>applinks:www.cmux.com</string>
-		<string>applinks:cloud-api.cmux.dev</string>
-		<string>applinks:cloud-api-staging.cmux.dev</string>
-		<string>applinks:share.cmux.dev</string>
 	</array>
 </dict>
 </plist>

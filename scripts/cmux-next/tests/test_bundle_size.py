@@ -150,22 +150,23 @@ def test_summary_under_budget_without_a_previous_nightly(tmp: Path) -> None:
     assert "Over budget" not in r.stdout, r.stdout
 
 
-def macho(text: int, unwind: int, symbols: int, strsize: int) -> bytes:
-    """A minimal arm64 Mach-O: __TEXT with __text and __eh_frame, and a symbol table."""
+def macho(text: int, unwind: int, symbols: int, strsize: int, exports: int = 0) -> bytes:
+    """A minimal arm64 Mach-O: __TEXT with __text and __eh_frame, a symbol table and an export trie."""
     import struct
     sect = lambda name, size: (name.ljust(16, b"\0") + b"__TEXT".ljust(16, b"\0")
                                + struct.pack("<QQIIIIIIII", 0, size, 0, 0, 0, 0, 0, 0, 0, 0))
     seg = struct.pack("<II", 0x19, 72 + 2 * 80) + b"__TEXT".ljust(16, b"\0") + struct.pack(
         "<QQQQiiII", 0, 0, 0, text + unwind, 5, 5, 2, 0) + sect(b"__text", text) + sect(b"__eh_frame", unwind)
     symtab = struct.pack("<IIIIII", 0x2, 24, 0, symbols, 0, strsize)
-    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 2, len(seg) + len(symtab), 0, 0)
-    body = header + seg + symtab
-    return body + b"\0" * (text + unwind + symbols * 16 + strsize)
+    trie = struct.pack("<IIII", 0x80000033, 16, 0, exports)  # LC_DYLD_EXPORTS_TRIE
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 3, len(seg) + len(symtab) + len(trie), 0, 0)
+    body = header + seg + symtab + trie
+    return body + b"\0" * (text + unwind + symbols * 16 + strsize + exports)
 
 
 def test_tree_splits_binaries_kinds_and_duplicates(tmp: Path) -> None:
     app = make_app(tmp)
-    (app / "Contents/Resources/bin/cmux").write_bytes(macho(text=4000, unwind=1000, symbols=10, strsize=40))
+    (app / "Contents/Resources/bin/cmux").write_bytes(macho(text=4000, unwind=1000, symbols=10, strsize=40, exports=300))
     for page in ("a", "b"):
         write(app, f"Contents/Resources/pages/{page}/vendor.js", 2048)
     write(app, "Contents/Resources/fr.lproj/Localizable.strings", 300)
@@ -177,6 +178,7 @@ def test_tree_splits_binaries_kinds_and_duplicates(tmp: Path) -> None:
     cmux = next(b for b in data["binaries"] if b["path"] == "Contents/Resources/bin/cmux")
     assert cmux["parts"]["code and data"] == 4000 and cmux["parts"]["unwind tables"] == 1000, cmux
     assert cmux["parts"]["symbols"] == 10 * 16 + 40, cmux
+    assert cmux["parts"]["export trie"] == 300, cmux
     assert sum(cmux["parts"].values()) == cmux["bytes"], cmux
     kinds = {k["kind"]: k["bytes"] for k in data["kinds"]}
     assert kinds["JS"] == 4096 and kinds["localizations"] == 300 and kinds["fonts"] == 50, kinds
@@ -187,6 +189,7 @@ def test_tree_splits_binaries_kinds_and_duplicates(tmp: Path) -> None:
     assert data["app_bytes"] == sum(c["bytes"] for c in data["components"])
     assert 0 < data["dmg_estimate_bytes"] < data["app_bytes"], data["dmg_estimate_bytes"]
     assert "| `Contents/Resources/bin/cmux` |" in r.stdout, r.stdout
+    assert "| Symbols | Exports | Signature |" in r.stdout, r.stdout
 
 
 def fat(slices: list[bytes], wide: bool) -> bytes:
@@ -359,6 +362,37 @@ def test_diff_ranks_growers_and_counts_added_and_removed_rows(tmp: Path) -> None
     assert "(removed)" in r.stdout and "(added)" in r.stdout, r.stdout
 
 
+def test_diff_ranks_code_by_swift_module_and_rust_crate(tmp: Path) -> None:
+    # One app code file row hides which module grew; the symbol map names it.
+    old, new = tmp / "old.app", tmp / "new.app"
+    for app, functions in ((old, [("$s7SidebarAAV4bodyyF", 100), ("$s6Daemon5startyyF", 300),
+                                  ("_ZN5serde2de4read17h0123456789abcdefE", 50), ("$sSa6appendyyxF", 20)]),
+                           (new, [("$s7SidebarAAV4bodyyF", 400), ("$s6Daemon5startyyF", 250),
+                                  ("_ZN5serde2de4read17h0123456789abcdefE", 50), ("$sSa6appendyyxF", 90),
+                                  ("_RNvCsfLfy6EI15iL_7___rustc12___rust_alloc", 30), ("cmux_app_new", 5)])):
+        write(app, "Contents/MacOS/cmux", 1000)
+        write(app, "Contents/Resources/cmux-symbols.bin", 0)
+        (app / "Contents/Resources/cmux-symbols.bin").write_bytes(symbol_map(functions))
+    assert run("files", str(new), "--json", str(tmp / "n.json")).returncode == 0
+    mods = json.loads((tmp / "n.json").read_text())["code_modules"]
+    assert mods == {"Rust __rustc": 30, "Rust (C ABI exports)": 5, "Rust serde": 50, "Swift Daemon": 250,
+                    "Swift Sidebar": 400, "Swift (generic and standard library)": 90}, mods
+    r = run("diff", str(old), str(tmp / "n.json"), "--json", str(tmp / "d.json"))
+    assert r.returncode == 0, r.stderr
+    d = json.loads((tmp / "d.json").read_text())
+    assert [(g["module"], g["delta"]) for g in d["module_growers"]] == [
+        ("Swift Sidebar", 300), ("Swift (generic and standard library)", 70), ("Rust __rustc", 30),
+        ("Rust (C ABI exports)", 5)], d["module_growers"]
+    assert [(g["module"], g["delta"]) for g in d["module_shrinkers"]] == [("Swift Daemon", -50)], d
+    assert "| `Swift Sidebar` | 0.00 | 0.00 | +0.00 MB |" in r.stdout, r.stdout
+    ann = json.loads(run("diff", str(old), str(new), "--annotation").stdout.replace("%25", "%"))
+    assert ann["module_growers"][0] == ["Swift Sidebar", 300] and ann["module_shrinkers"] == [["Swift Daemon", -50]], ann
+    # An app with no symbol map has no module rows, and the diff still works.
+    (old / "Contents/Resources/cmux-symbols.bin").unlink()
+    d = json.loads((tmp / "d.json").read_text()) if run("diff", str(old), str(new), "--json", str(tmp / "d.json")).returncode == 0 else {}
+    assert d["module_growers"] == [] and d["has_code_modules"] is False, d
+
+
 def test_diff_reads_files_json_plain_and_gzipped(tmp: Path) -> None:
     a, b = tmp / "a.app", tmp / "b.app"
     write(a, "Contents/MacOS/cmux", 100)
@@ -374,6 +408,35 @@ def test_diff_reads_files_json_plain_and_gzipped(tmp: Path) -> None:
     ann = json.loads(r.stdout.replace("%25", "%"))
     assert ann["delta"] == 100 and ann["growers"] == [["Contents/MacOS/cmux", 60], ["Contents/Resources/new.bin", 40]], ann
     assert ann["shrinkers"] == [], ann
+
+
+def test_diff_compares_terminal_code_only_with_both_terminal_maps(tmp: Path) -> None:
+    old, new = tmp / "old.app", tmp / "new.app"
+    for app, app_size, terminal_size in ((old, 100, 300), (new, 200, 500)):
+        symbol = "_ZN5serde2de4read17h0123456789abcdefE"
+        write(app, "Contents/Resources/cmux-symbols.bin", 0)
+        (app / "Contents/Resources/cmux-symbols.bin").write_bytes(symbol_map([(symbol, app_size)]))
+        (app / "Contents/Resources/cmux-tui-symbols.bin").write_bytes(symbol_map([
+            (symbol + ".llvm.123", terminal_size),
+            ("_ZN7_$LT$T$4read17h0123456789abcdefE.llvm.456", terminal_size),
+            ("_ZN7simdutf5arm643detectEv", 40),
+        ]))
+
+    result = run("files", str(new), "--json", str(tmp / "terminal.json"))
+    assert result.returncode == 0, result.stderr
+    modules = json.loads((tmp / "terminal.json").read_text())["terminal_code_modules"]
+    assert modules == {"C++": 40, "Rust (qualified symbols)": 500, "Rust serde": 500}, modules
+    result = run("diff", str(old), str(new), "--annotation")
+    assert result.returncode == 0, result.stderr
+    rows = json.loads(result.stdout)["module_growers"]
+    assert rows == [["Terminal CLI / Rust (qualified symbols)", 200], ["Terminal CLI / Rust serde", 200],
+                    ["Rust serde", 100]], rows
+
+    (old / "Contents/Resources/cmux-tui-symbols.bin").unlink()
+    result = run("diff", str(old), str(new), "--annotation")
+    assert result.returncode == 0, result.stderr
+    rows = json.loads(result.stdout)["module_growers"]
+    assert rows == [["Rust serde", 100]], rows
 
 
 def test_diff_of_identical_apps_and_of_a_non_manifest(tmp: Path) -> None:

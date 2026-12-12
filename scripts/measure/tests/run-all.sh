@@ -4,6 +4,7 @@
 # step: only 4 of 45 had one, and the rest went unrun (2026-11-18). A test that cannot pass on a CI runner, or fails
 # on base, is listed in SKIP with its reason; the runner names each one it skips. Prints PASS or FAIL per test with a
 # failing test's tail, and exits 1 if any failed.
+# bash32-parse: skip (tooling-tests runs it on Linux; declare -A, wait -n)
 set -uo pipefail
 
 tests="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +19,7 @@ declare -A SKIP=(
 bounded() {
   if command -v timeout >/dev/null 2>&1; then timeout 600 "$@"
   elif command -v gtimeout >/dev/null 2>&1; then gtimeout 600 "$@"
-  else perl -e 'alarm shift; exec @ARGV or exit 127' 600 "$@"
+  else perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 "$@"
   fi
 }
 

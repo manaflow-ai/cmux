@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 /**
  * The timing, in ms. AppKit's tooltip waits `NSInitialToolTipDelay` (about 1000 ms at the default
  * setting). cmux waits 250 ms (Leo, 2026-10-14 asked 400-500; 2026-11-22, on a keyed tooltip:
- * "such a bullshit long hover"): a pointer sweeping across a toolbar
+ * "such a nonsense long hover"): a pointer sweeping across a toolbar
  * button is on it for 30-100 ms, far under the delay, while a deliberate rest gets its answer in
  * a quarter second. Mirrors `HoverIntentTiming.standard`.
  */

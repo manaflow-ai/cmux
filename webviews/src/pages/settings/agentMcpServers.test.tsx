@@ -8,8 +8,11 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { McpServersCard } = await import("./components/McpServersCard");
 const { words } = await import("./components/AgentMcpServers");
+
+const open = (options: Parameters<typeof renderCard>[1] = {}) => renderCard(<McpServersCard />, options);
 
 const on = { setup: (provider: { agentMcp: { enabled: boolean } }) => void (provider.agentMcp.enabled = true) };
 const group = (container: HTMLElement, agent: string) =>
@@ -18,7 +21,7 @@ const rows = (element: HTMLElement) =>
   [...element.querySelectorAll<HTMLElement>("[data-agent-mcp]")].map((row) => row.dataset.agentMcp);
 
 test("off (the default), the page shows only cmux's own servers", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await open();
   await settle();
   expect(page.container.querySelector('[data-card="mcpServers"]')).not.toBeNull();
   expect(page.container.querySelector("[data-agent-mcp]")).toBeNull();
@@ -27,7 +30,7 @@ test("off (the default), the page shows only cmux's own servers", async () => {
 });
 
 test("on, Claude Code and Codex each list their servers under cmux's own", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers", ...on });
+  const page = await open(on);
   await settle();
   const claude = group(page.container, "claude")!;
   const codex = group(page.container, "codex")!;
@@ -49,7 +52,7 @@ test("on, Claude Code and Codex each list their servers under cmux's own", async
 });
 
 test("the switch turns one server off and on, and Remove needs a second click", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers", ...on });
+  const page = await open(on);
   await settle();
   const press = async (selector: string) => {
     await act(async () => page.container.querySelector<HTMLElement>(selector)!.click());
@@ -81,7 +84,7 @@ test("the switch turns one server off and on, and Remove needs a second click", 
 });
 
 test("Add Server… writes a command server with its env, or a URL server", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers", ...on });
+  const page = await open(on);
   await settle();
   const codex = group(page.container, "codex")!;
   await act(async () => codex.querySelector<HTMLElement>('[data-agent-mcp-action="add"]')!.click());

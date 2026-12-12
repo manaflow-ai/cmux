@@ -86,7 +86,7 @@ public nonisolated struct AppFeature: Sendable, Hashable, Identifiable {
     /// Search words beyond the name and summary.
     public var keywords: [String]
     /// The key whose rows Settings shows from the card's Settings… link (the feature's own
-    /// options, as the Chief Pet card opens Settings > Chief Pet); nil: the card has no link.
+    /// options); nil: the card has no link.
     public var settingsLink: String?
 
     public init(id: String, setting: String, on: Switch, category: Category, preview: Preview,
@@ -108,7 +108,7 @@ public nonisolated struct AppFeature: Sendable, Hashable, Identifiable {
         return nil
     }
 
-    /// The key as a path (`["home", "chiefPetEnabled"]`).
+    /// The key as a path (`["home", "channelsEnabled"]`).
     public var path: [String] { setting.split(separator: ".").map(String.init) }
 
     /// Matches a store search: name, summary, key, category and keywords.

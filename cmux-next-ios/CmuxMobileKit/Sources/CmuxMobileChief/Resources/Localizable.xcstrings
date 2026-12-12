@@ -1,18 +1,228 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "mobile.chief.live.copyDetail": {
+    "mobile.chief.aiConsent.agree": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Copy Detail"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Detail kopieren"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Copier le détail"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "نسخ التفاصيل"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Copiar detalle"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "複製詳細內容"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复制详细内容"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "세부 내용 복사"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "詳細をコピー"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Agree and Send"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zustimmen und senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Accepter et envoyer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "موافقة وإرسال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aceptar y enviar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "同意並傳送"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "同意并发送"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "동의하고 보내기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "同意して送信"}}
+      }
+    },
+    "mobile.chief.aiConsent.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief's replies come from third-party AI models: %@. With sharing off, Chief asks before your next message. %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chiefs Antworten stammen von KI-Modellen von Drittanbietern: %@. Ist das Teilen aus, fragt Chief vor deiner nächsten Nachricht. %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les réponses de Chief proviennent de modèles d’IA tiers : %@. Si le partage est désactivé, Chief demande avant votre prochain message. %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تأتي ردود Chief من نماذج ذكاء اصطناعي تابعة لجهات خارجية: %@. عند إيقاف المشاركة، يسأل Chief قبل رسالتك التالية. %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Las respuestas de Chief provienen de modelos de IA de terceros: %@. Con el uso compartido desactivado, Chief pregunta antes de tu próximo mensaje. %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 的回覆來自第三方 AI 模型：%@。關閉分享時，Chief 會在你傳送下一則訊息前詢問。%@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 的回复来自第三方 AI 模型：%@。关闭共享时，Chief 会在你发送下一条消息前询问。%@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief의 답장은 타사 AI 모델에서 생성됩니다: %@. 공유를 끄면 다음 메시지를 보내기 전에 Chief가 묻습니다. %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の返信はサードパーティの AI モデルによるものです：%@。共有がオフのときは、次のメッセージの前に Chief が確認します。%@"}}
+      }
+    },
+    "mobile.chief.aiConsent.footer.generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief's replies come from the AI service of the coding agent Chief uses on your Mac. With sharing off, Chief asks before your next message. %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chiefs Antworten stammen vom KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Ist das Teilen aus, fragt Chief vor deiner nächsten Nachricht. %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les réponses de Chief proviennent du service d’IA de l’agent de code que Chief utilise sur votre Mac. Si le partage est désactivé, Chief demande avant votre prochain message. %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تأتي ردود Chief من خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. عند إيقاف المشاركة، يسأل Chief قبل رسالتك التالية. %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Las respuestas de Chief provienen del servicio de IA del agente de programación que Chief usa en tu Mac. Con el uso compartido desactivado, Chief pregunta antes de tu próximo mensaje. %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 的回覆來自 Chief 在你的 Mac 上使用的程式設計代理程式的 AI 服務。關閉分享時，Chief 會在你傳送下一則訊息前詢問。%@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 的回复来自 Chief 在你的 Mac 上使用的编程代理的 AI 服务。关闭共享时，Chief 会在你发送下一条消息前询问。%@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief의 답장은 Chief가 Mac에서 사용하는 코딩 에이전트의 AI 서비스에서 생성됩니다. 공유를 끄면 다음 메시지를 보내기 전에 Chief가 묻습니다. %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の返信は、Chief が Mac で使うコーディングエージェントの AI サービスによるものです。共有がオフのときは、次のメッセージの前に Chief が確認します。%@"}}
+      }
+    },
+    "mobile.chief.aiConsent.message.generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the AI service of the coding agent Chief uses on your Mac. That service processes it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an den KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Dieser Dienst verarbeitet es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites au service d’IA de l’agent de code que Chief utilise sur votre Mac. Ce service le traite pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. وتعالجه هذه الخدمة لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para responder, Chief envía lo que escribes, adjuntas o dices al servicio de IA del agente de programación que Chief usa en tu Mac. Ese servicio lo procesa para escribir respuestas, como describe la Política de privacidad de cmux. Puedes desactivarlo en la información de Chief."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "為了回覆，Chief 會將你撰寫、附加或說出的內容傳送給 Chief 在你的 Mac 上使用的程式設計代理程式的 AI 服務。該服務會依 cmux 隱私權政策所述處理內容以撰寫回覆。你可以在 Chief 的資訊中關閉此功能。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为了回复，Chief 会将你撰写、附加或说出的内容发送给 Chief 在你的 Mac 上使用的编程代理的 AI 服务。该服务会按 cmux 隐私政策所述处理内容以撰写回复。你可以在 Chief 的信息中关闭此功能。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "답장을 위해 Chief는 사용자가 작성하거나 첨부하거나 말한 내용을 Chief가 Mac에서 사용하는 코딩 에이전트의 AI 서비스로 보냅니다. 이 서비스는 cmux 개인정보 처리방침에 설명된 대로 답장을 작성하기 위해 내용을 처리합니다. Chief 정보에서 끌 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "返信するために、Chief はあなたが書いた内容、添付したもの、話した内容を、Chief が Mac で使うコーディングエージェントの AI サービスに送信します。このサービスは cmux のプライバシーポリシーに記載のとおり、返信を書くために処理します。Chief の情報でオフにできます。"}}
+      }
+    },
+    "mobile.chief.aiConsent.message.named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the third-party AI models that run it on your Mac: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an die KI-Modelle von Drittanbietern, die Chief auf deinem Mac ausführen: %@. Sie verarbeiten es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites aux modèles d’IA tiers qui l’exécutent sur votre Mac : %@. Ils le traitent pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى نماذج الذكاء الاصطناعي التابعة لجهات خارجية التي تشغّله على Mac الخاص بك: %@. وتعالجه لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para responder, Chief envía lo que escribes, adjuntas o dices a los modelos de IA de terceros que lo ejecutan en tu Mac: %@. Lo procesan para escribir respuestas, como describe la Política de privacidad de cmux. Puedes desactivarlo en la información de Chief."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "為了回覆，Chief 會將你撰寫、附加或說出的內容傳送給在你的 Mac 上執行 Chief 的第三方 AI 模型：%@。它們會依 cmux 隱私權政策所述處理內容以撰寫回覆。你可以在 Chief 的資訊中關閉此功能。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为了回复，Chief 会将你撰写、附加或说出的内容发送给在你的 Mac 上运行 Chief 的第三方 AI 模型：%@。它们会按 cmux 隐私政策所述处理内容以撰写回复。你可以在 Chief 的信息中关闭此功能。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "답장을 위해 Chief는 사용자가 작성하거나 첨부하거나 말한 내용을 Mac에서 Chief를 실행하는 타사 AI 모델로 보냅니다: %@. 이 모델은 cmux 개인정보 처리방침에 설명된 대로 답장을 작성하기 위해 내용을 처리합니다. Chief 정보에서 끌 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "返信するために、Chief はあなたが書いた内容、添付したもの、話した内容を、Mac 上で Chief を動かすサードパーティの AI モデルに送信します：%@。これらは cmux のプライバシーポリシーに記載のとおり、返信を書くために処理します。Chief の情報でオフにできます。"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.anthropic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Anthropic(Claude)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.google": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Google(Gemini)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.openai": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "OpenAI(Codex)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}}
+      }
+    },
+    "mobile.chief.aiConsent.notNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not Now"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht jetzt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Plus tard"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ليس الآن"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ahora no"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "現在不要"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "以后再说"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "나중에"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今はしない"}}
+      }
+    },
+    "mobile.chief.aiConsent.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Privacy Policy"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Datenschutzerklärung"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Politique de confidentialité"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سياسة الخصوصية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Política de privacidad"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱私權政策"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
+      }
+    },
+    "mobile.chief.aiConsent.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief Uses AI"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief nutzt KI"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief utilise l’IA"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يستخدم Chief الذكاء الاصطناعي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief usa IA"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 使用 AI"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 使用 AI"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief는 AI를 사용합니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief は AI を使用します"}}
+      }
+    },
+    "mobile.chief.aiConsent.toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share Messages with AI"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nachrichten mit KI teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partager les messages avec l’IA"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مشاركة الرسائل مع الذكاء الاصطناعي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Compartir mensajes con IA"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "與 AI 分享訊息"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "与 AI 共享消息"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "AI와 메시지 공유"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メッセージを AI と共有"}}
+      }
+    },
+    "mobile.chief.report.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What was wrong with the response:\n\n"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was an der Antwort falsch war:\n\n"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce qui n’allait pas dans la réponse :\n\n"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ما المشكلة في الرد:\n\n"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Qué estaba mal en la respuesta:\n\n"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這則回覆的問題：\n\n"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这条回复的问题：\n\n"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "응답의 문제점:\n\n"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "応答の問題点：\n\n"}}
+      }
+    },
+    "mobile.chief.report.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Report a reply that is offensive, harmful or wrong. cmux reads every report."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Melde eine anstößige, schädliche oder falsche Antwort. cmux liest jede Meldung."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Signalez une réponse offensante, nuisible ou erronée. cmux lit chaque signalement."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أبلغ عن رد مسيء أو ضار أو خاطئ. يقرأ cmux كل بلاغ."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Denuncia una respuesta ofensiva, dañina o incorrecta. cmux lee cada denuncia."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回報冒犯、有害或錯誤的回覆。cmux 會閱讀每一則回報。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "报告冒犯、有害或错误的回复。cmux 会阅读每一份报告。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "불쾌하거나 해롭거나 잘못된 답장을 신고하세요. cmux는 모든 신고를 읽습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "不快、有害、または誤った返信を報告してください。cmux はすべての報告を確認します。"}}
+      }
+    },
+    "mobile.chief.report.subject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Report a Chief response"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief-Antwort melden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Signaler une réponse de Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإبلاغ عن رد من Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Denunciar una respuesta de Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回報 Chief 的回覆"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "报告 Chief 的回复"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 응답 신고"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の応答を報告"}}
+      }
+    },
+    "mobile.chief.report.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Report a Response…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Antwort melden …"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Signaler une réponse…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإبلاغ عن رد…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Denunciar una respuesta…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回報回覆⋯"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "报告回复…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "응답 신고…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "応答を報告…"}}
       }
     },
     "mobile.chief.preview.table": {
@@ -463,6 +673,48 @@
         "ja": {"stringUnit": {"state": "translated", "value": "Chief はこの返信を完了できませんでした。"}}
       }
     },
+    "mobile.chief.macRetrying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Mac unavailable · Retrying…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Mac nicht verfügbar · Wird erneut versucht…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mac indisponible · Nouvelle tentative…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جهاز Mac غير متاح · جارٍ إعادة المحاولة…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mac no disponible · Reintentando…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Mac 無法使用 · 正在重試…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Mac 不可用 · 正在重试…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 사용할 수 없음 · 다시 시도 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac を利用できません · 再試行中…"}}
+      }
+    },
+    "mobile.chief.busyRetrying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief busy · Retrying…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief ausgelastet · Wird erneut versucht…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief occupé · Nouvelle tentative…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief مشغول · جارٍ إعادة المحاولة…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief ocupado · Reintentando…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 忙碌中 · 正在重試…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 正忙 · 正在重试…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 사용 중 · 다시 시도 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief はビジー状態 · 再試行中…"}}
+      }
+    },
+    "mobile.chief.modelsRetrying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Models unavailable · Retrying…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Modelle nicht verfügbar · Wird erneut versucht…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Modèles indisponibles · Nouvelle tentative…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "النماذج غير متاحة · جارٍ إعادة المحاولة…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Modelos no disponibles · Reintentando…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "模型無法使用 · 正在重試…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "模型不可用 · 正在重试…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "모델을 사용할 수 없음 · 다시 시도 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "モデルを利用できません · 再試行中…"}}
+      }
+    },
     "mobile.chief.settingsFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -503,6 +755,48 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在重新连接…"}},
         "ko": {"stringUnit": {"state": "translated", "value": "다시 연결 중…"}},
         "ja": {"stringUnit": {"state": "translated", "value": "再接続中…"}}
+      }
+    },
+    "mobile.chief.waitingForMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for %@…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf %@…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente de %@…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار %@…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando a %@…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待 %@…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待 %@…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 연결을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ を待っています…"}}
+      }
+    },
+    "mobile.chief.waitingForYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for your Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf deinen Mac…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente de votre Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار جهاز Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando a tu Mac…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待你的 Mac…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待你的 Mac…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Macを待っています…"}}
+      }
+    },
+    "mobile.chief.waitingForConnection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for a connection…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf eine Verbindung…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente d’une connexion…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار الاتصال…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando una conexión…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待連線…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待连接…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続を待っています…"}}
       }
     },
     "mobile.chief.notificationsFooter": {
@@ -603,368 +897,718 @@
         "ja": {"stringUnit": {"state": "translated", "value": "GitHub エラー"}}
       }
     },
-    "mobile.auto.title": {
+    "mobile.chief.tab.otherChiefs": {
+      "comment": "Chief tab: the header menu's section listing the Mac's other Chiefs.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Auto"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Automatisch"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Automatique"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تلقائي"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Automático"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "自動"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "자동"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "自動"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other Chiefs"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere Chiefs"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autres Chiefs"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiefs آخرون"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otros Chiefs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Chief"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Chief"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 Chief"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他の Chief"
+          }
+        }
       }
     },
-    "mobile.auto.cloud": {
+    "mobile.chief.tab.conversations": {
+      "comment": "Chief tab: the header menu's submenu listing the Mac's other conversations.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Cloud"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Cloud"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Cloud"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "السحابة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Nube"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "雲端"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "云端"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "클라우드"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "クラウド"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unterhaltungen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المحادثات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversaciones"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話"
+          }
+        }
       }
     },
-    "mobile.auto.runningInCloud": {
+    "mobile.chief.tab.chiefOn": {
+      "comment": "Chief tab: the header menu's section that picks which Mac's Chief the tab shows; each item is a Mac's name.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Running in the Cloud"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Läuft in der Cloud"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "S’exécute dans le Cloud"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يعمل في السحابة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Se ejecuta en la nube"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在雲端執行"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在云端运行"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "클라우드에서 실행 중"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "クラウドで実行中"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief on"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief auf"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sur"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief على"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief en"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 所在的 Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 所在的 Mac"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief를 실행할 Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief を実行する Mac"
+          }
+        }
       }
     },
-    "mobile.auto.resuming": {
+    "mobile.chief.tab.noMac": {
+      "comment": "Chief tab: the top notice when the team has no Mac yet.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Resuming…"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Wird fortgesetzt…"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Reprise…"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الاستئناف…"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Reanudando…"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在繼續…"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在恢复…"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "재개 중…"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "再開中…"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect your Mac to talk to Chief."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde deinen Mac, um mit Chief zu sprechen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez votre Mac pour parler à Chief."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صِل جهاز Mac للتحدث إلى Chief."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta tu Mac para hablar con Chief."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接你的 Mac 以與 Chief 對話。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接你的 Mac 以与 Chief 对话。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief와 대화하려면 Mac을 연결하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief と話すには Mac を接続してください。"
+          }
+        }
       }
     },
-    "mobile.auto.comingBack": {
+    "mobile.chief.tab.setUp": {
+      "comment": "Chief tab: the no-Mac notice's button, which opens the steps to connect a Mac.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Comes back to your Mac when this turn ends."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Kommt auf deinen Mac zurück, wenn dieser Zug endet."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Revient sur votre Mac à la fin de ce tour."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يعود إلى الـ Mac الخاص بك عند انتهاء هذا الدور."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Vuelve a tu Mac cuando termine este turno."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "本輪結束後會回到你的 Mac。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "本轮结束后会回到你的 Mac。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 턴이 끝나면 내 Mac으로 돌아옵니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このターンが終わると、Mac に戻ります。"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Up"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einrichten"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعداد"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        }
       }
     },
-    "mobile.auto.onMac": {
+    "mobile.chief.tab.teams": {
+      "comment": "Accessibility label of the Chief tab root header leading button, which opens the team drawer.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "On a Mac"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Auf einem Mac"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Sur un Mac"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "على Mac"}},
-        "es": {"stringUnit": {"state": "translated", "value": "En un Mac"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 Mac 上"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Mac 上"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Mac에서"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac 上"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teams"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الفرق"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teams"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Equipos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Équipes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チーム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "团队"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "團隊"
+          }
+        }
       }
     },
-    "mobile.auto.needsMachine": {
+    "mobile.chief.failure.unreachableTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Auto needs a Cloud machine."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Automatisch benötigt eine Cloud-Maschine."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Automatique nécessite une machine Cloud."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يحتاج الوضع التلقائي إلى جهاز سحابي."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Automático necesita una máquina en la nube."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "自動需要一部雲端機器。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动需要一台云端机器。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "자동에는 클라우드 머신이 필요합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "自動にはクラウドマシンが必要です。"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief couldn't reach its model"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief konnte sein Modell nicht erreichen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n’a pas pu joindre son modèle"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على Chief الوصول إلى نموذجه"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no pudo conectar con su modelo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 無法連線到其模型"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 无法连接到其模型"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief가 모델에 연결하지 못했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief がモデルに接続できませんでした"
+          }
+        }
       }
     },
-    "mobile.auto.newMachine": {
+    "mobile.chief.failure.busyTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "New Cloud Machine…"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Neue Cloud-Maschine"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Nouvelle machine cloud"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "جهاز سحابي جديد"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Nueva máquina en la nube"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增雲端機器"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建云端机器"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "새 클라우드 머신"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "新しいクラウドマシン"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief's model was too busy"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiefs Modell war zu ausgelastet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le modèle de Chief était trop occupé"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كان نموذج Chief مشغولًا جدًا"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El modelo de Chief estaba demasiado ocupado"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型太忙碌"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型太忙"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief의 모델이 너무 바빴습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のモデルが混み合っていました"
+          }
+        }
       }
     },
-    "mobile.auto.keepInCloud": {
+    "mobile.chief.failure.signInTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Keep in Cloud"}},
-        "de": {"stringUnit": {"state": "translated", "value": "In der Cloud behalten"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Garder dans le Cloud"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "الإبقاء في السحابة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Mantener en la nube"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "保留在雲端"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "保留在云端"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "클라우드에 유지"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "クラウドに残す"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief's model sign-in failed"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldung bei Chiefs Modell fehlgeschlagen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La connexion au modèle de Chief a échoué"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل تسجيل الدخول إلى نموذج Chief"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falló el inicio de sesión del modelo de Chief"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型登入失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型登录失败"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 모델 로그인에 실패했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のモデルへのサインインに失敗しました"
+          }
+        }
       }
     },
-    "mobile.auto.keepFailed": {
+    "mobile.chief.failure.otherTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Auto could not be changed."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Automatisch konnte nicht geändert werden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de modifier Automatique."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تغيير الوضع التلقائي."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudo cambiar Automático."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法更改自動。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法更改自动。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "자동을 변경할 수 없습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "自動を変更できませんでした。"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief didn't finish"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief wurde nicht fertig"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n’a pas terminé"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُكمل Chief"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no terminó"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 未完成"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 未完成"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief가 완료하지 못했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief は完了できませんでした"
+          }
+        }
       }
     },
-    "mobile.auto.off": {
+    "mobile.chief.failure.detail": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Auto is off for this chat."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Automatisch ist für diesen Chat aus."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Automatique est désactivé pour cette discussion."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "الوضع التلقائي متوقف لهذه المحادثة."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Automático está desactivado para este chat."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此聊天已關閉自動。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此聊天已关闭自动。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 채팅은 자동이 꺼져 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このチャットでは自動がオフです。"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send your last message again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende deine letzte Nachricht erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renvoyez votre dernier message."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أرسل رسالتك الأخيرة مرة أخرى."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuelve a enviar tu último mensaje."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次傳送你的上一則訊息。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次发送你的上一条消息。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마지막 메시지를 다시 보내세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後のメッセージをもう一度送信してください。"
+          }
+        }
       }
     },
-    "mobile.auto.noChats": {
+    "mobile.chief.failure.tryAgain": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "No Auto chats yet."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Noch keine automatischen Chats."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Aucune discussion automatique pour l’instant."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد محادثات تلقائية بعد."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay chats automáticos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚無自動聊天。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "还没有自动聊天。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "아직 자동 채팅이 없습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "自動チャットはまだありません。"}}
-      }
-    },
-    "mobile.auto.loadFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn't load Auto chats."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Automatische Chats konnten nicht geladen werden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de charger les discussions automatiques."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تحميل المحادثات التلقائية."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudieron cargar los chats automáticos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法載入自動聊天。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载自动聊天。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "자동 채팅을 불러올 수 없습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "自動チャットを読み込めませんでした。"}}
-      }
-    },
-    "mobile.auto.retry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Retry"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Erneut versuchen"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Réessayer"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "إعادة المحاولة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Reintentar"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "重試"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "다시 시도"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "再試行"}}
-      }
-    },
-    "mobile.auto.newChat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "New Chat"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Neuer Chat"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Nouvelle discussion"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "محادثة جديدة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Nuevo chat"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新聊天"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新聊天"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "새 채팅"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "新規チャット"}}
-      }
-    },
-    "mobile.auto.repository": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Repository"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Repository"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Dépôt"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "المستودع"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Repositorio"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "儲存庫"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仓库"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "저장소"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "リポジトリ"}}
-      }
-    },
-    "mobile.auto.message": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Message"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Nachricht"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Message"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "رسالة"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Mensaje"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "訊息"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "消息"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "메시지"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "メッセージ"}}
-      }
-    },
-    "mobile.auto.start": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Start"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Starten"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Démarrer"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "بدء"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Iniciar"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "開始"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "开始"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "시작"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "開始"}}
-      }
-    },
-    "mobile.auto.noRecent": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "A new chat starts in a repository of one of your Auto chats. Turn on Auto for a chat on your Mac first."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Ein neuer Chat startet in einem Repository deiner automatischen Chats. Schalte zuerst auf deinem Mac Automatisch für einen Chat ein."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Une nouvelle discussion démarre dans un dépôt de l’une de vos discussions automatiques. Activez d’abord Automatique pour une discussion sur votre Mac."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تبدأ المحادثة الجديدة في مستودع إحدى محادثاتك التلقائية. شغّل الوضع التلقائي لمحادثة على الـ Mac أولاً."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Un chat nuevo empieza en un repositorio de uno de tus chats automáticos. Activa primero Automático para un chat en tu Mac."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新聊天會在你某個自動聊天的儲存庫中開始。請先在 Mac 上為聊天開啟自動。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新聊天会在你某个自动聊天的仓库中开始。请先在 Mac 上为聊天开启自动。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "새 채팅은 자동 채팅 중 하나의 저장소에서 시작됩니다. 먼저 Mac에서 채팅의 자동을 켜세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "新規チャットは、自動チャットのいずれかのリポジトリで開始されます。まず Mac でチャットの自動をオンにしてください。"}}
-      }
-    },
-    "mobile.auto.startFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the chat. Try again."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Der Chat konnte nicht gestartet werden. Versuche es erneut."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de démarrer la discussion. Réessayez."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المحادثة. حاول مرة أخرى."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar el chat. Inténtalo de nuevo."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法開始聊天。請再試一次。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法开始聊天。请重试。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "채팅을 시작할 수 없습니다. 다시 시도하세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "チャットを開始できませんでした。もう一度お試しください。"}}
-      }
-    },
-    "mobile.auto.notSent": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn't send. Try again."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Senden fehlgeschlagen. Versuche es erneut."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Échec de l’envoi. Réessayez."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الإرسال. حاول مرة أخرى."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudo enviar. Inténtalo de nuevo."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法傳送。請再試一次。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法发送。请重试。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "보낼 수 없습니다. 다시 시도하세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "送信できませんでした。もう一度お試しください。"}}
-      }
-    },
-    "mobile.auto.textOnly": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "From iPhone, an Auto chat takes text messages only."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Vom iPhone nimmt ein automatischer Chat nur Textnachrichten an."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Depuis l’iPhone, une discussion automatique n’accepte que des messages texte."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "من iPhone، تقبل المحادثة التلقائية الرسائل النصية فقط."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Desde el iPhone, un chat automático solo acepta mensajes de texto."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "自動聊天只接受來自 iPhone 的文字訊息。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动聊天只接受来自 iPhone 的文字消息。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "iPhone에서는 자동 채팅에 텍스트 메시지만 보낼 수 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "iPhone からは、自動チャットにテキストメッセージのみ送信できます。"}}
-      }
-    },
-    "mobile.auto.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "This chat can't be opened."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Dieser Chat kann nicht geöffnet werden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’ouvrir cette discussion."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر فتح هذه المحادثة."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se puede abrir este chat."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法開啟此聊天。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法打开此聊天。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 채팅을 열 수 없습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このチャットを開けません。"}}
-      }
-    },
-    "mobile.chief.macRetrying": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Mac unavailable · Retrying…"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Mac nicht verfügbar · Wird erneut versucht…"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Mac indisponible · Nouvelle tentative…"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "جهاز Mac غير متاح · جارٍ إعادة المحاولة…"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Mac no disponible · Reintentando…"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Mac 無法使用 · 正在重試…"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Mac 不可用 · 正在重试…"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 사용할 수 없음 · 다시 시도 중…"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac を利用できません · 再試行中…"}}
-      }
-    },
-    "mobile.chief.busyRetrying": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Chief busy · Retrying…"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Chief ausgelastet · Wird erneut versucht…"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Chief occupé · Nouvelle tentative…"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "Chief مشغول · جارٍ إعادة المحاولة…"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Chief ocupado · Reintentando…"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 忙碌中 · 正在重試…"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 正忙 · 正在重试…"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Chief 사용 중 · 다시 시도 중…"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Chief はビジー状態 · 再試行中…"}}
-      }
-    },
-    "mobile.chief.modelsRetrying": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Models unavailable · Retrying…"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Modelle nicht verfügbar · Wird erneut versucht…"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Modèles indisponibles · Nouvelle tentative…"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "النماذج غير متاحة · جارٍ إعادة المحاولة…"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Modelos no disponibles · Reintentando…"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "模型無法使用 · 正在重試…"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "模型不可用 · 正在重试…"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "모델을 사용할 수 없음 · 다시 시도 중…"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "モデルを利用できません · 再試行中…"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut versuchen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réessayer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة المحاولة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reintentar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試一次"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再试一次"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 시도"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度試す"
+          }
+        }
       }
     }
   },

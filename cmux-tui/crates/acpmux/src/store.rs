@@ -28,16 +28,21 @@ pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
 pub use superseded::{Superseded, starts_prompt};
+mod forward_scan;
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
+mod segment_kinds;
 mod segment_starts;
+mod turn_index;
 #[cfg(test)]
 pub(crate) use kind_heads::KEYED_KINDS;
 mod segment_table;
 pub use kind_heads::KindHead;
 pub use kind_index::{DIR as KIND_INDEX_DIR, INDEXED_KINDS, carry_copy as carry_kind_index};
 use segment_table::SegmentList;
+pub use turn_index::{DIR as TURN_INDEX_DIR, TurnOffset};
 mod fork_view;
 pub use fork_view::{
     ForkView, HISTORY_KINDS, HistoryFence, HistoryRef, HistoryWriter, fence_history,
@@ -58,7 +63,7 @@ mod session_records;
 pub(crate) use session_records::ClaudeTokenRecovery;
 pub use session_records::{
     ApprovedPlan, AwayRecap, CapacityFallback, EventRecord, ForkBefore, ForkRequest, ForkStart,
-    LastReturn, NewestWindow, SessionStatus, TerminalDriver, TerminalInput, WaitReason,
+    HeldMode, LastReturn, NewestWindow, SessionStatus, TerminalDriver, TerminalInput, WaitReason,
     WatchedTurn, Watching,
 };
 
@@ -357,6 +362,45 @@ pub trait Store: Send + Sync {
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
+    }
+    /// Up to `max_turns` newest turn-opening prompts with `seq < before`, oldest first (`store/turn_index.rs`).
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        turn_index::default_turn_offsets_before(self, id, before, max_turns)
+    }
+    /// [`Self::turn_offsets_before`] from turn indexes already built only: `None` when a segment
+    /// it would walk has more than a few KB of log no index covers yet (the newest segment after
+    /// a restart, whose `.tidx` only a full segment or a read writes). The caller then reads back
+    /// some other way instead of indexing the segment whole (`Hub::turn_opener_before`).
+    fn warm_turn_offsets_before(
+        &self,
+        _id: &str,
+        _before: u64,
+        _max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        Ok(None)
+    }
+    /// Newest turn-opening prompt with `turn.seq <= seq` (`store/turn_index.rs`).
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
+    }
+    /// Reads `after < seq < before` starting from a [`TurnOffset`] hint (`store/turn_index.rs`).
+    #[allow(clippy::too_many_arguments)]
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        _segment: u32,
+        _offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        turn_index::default_scan_from_offset(self, id, after, before, may_match, visit)
     }
     /// Visit records with `after < seq < before` newest first until `visit`
     /// returns false: the reverse of `scan`, for pages taken from the end.
@@ -842,6 +886,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
+pub(crate) use log_line::{Needle, SPAWN_AGENT, SUBAGENT_OBJECT};
 pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
@@ -853,11 +898,11 @@ pub struct LinePos {
 }
 
 #[cfg(test)]
-pub(crate) use log_line::PARSED_LINES;
+pub(crate) use log_line::{HEADS_READ, PARSED_BYTES, PARSED_LINES};
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_reads, record_seq, start_of_seq,
+    parse_record, record_dir, record_kind, record_reads, record_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
@@ -939,6 +984,8 @@ pub struct LocalStore {
     /// A log's sync on its close failed (`SegmentWriter::close`): its lines may be lost on the
     /// disk. The journal store then keeps every line in its journal (`store/journal_store.rs`).
     sync_failed: std::sync::atomic::AtomicBool,
+    /// The closes an append syncs after the writers' lock (`store/segment_writer.rs`).
+    closes: segment_writer::ClosesUnderWay,
     /// [`Store::unlisted`]: folders whose `session.json` is there and did not read.
     unlisted: Mutex<std::collections::BTreeSet<String>>,
     /// One lock per chat ([`cold::ChatLocks`]), held by every change that removes one of the
@@ -963,8 +1010,14 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
+    /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
+    turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
+    /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
+    segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -998,6 +1051,7 @@ impl LocalStore {
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
+            closes: Default::default(),
             unlisted: Default::default(),
             cold: Default::default(),
             cold_tag: format!("{}x{}", std::process::id(), uuid::Uuid::now_v7().simple()),
@@ -1007,7 +1061,10 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
+            turn_index: Default::default(),
             segment_starts: Default::default(),
+            segment_kinds: Default::default(),
             segment_table: Default::default(),
             #[cfg(test)]
             meta_saves: Default::default(),
@@ -1025,109 +1082,6 @@ impl LocalStore {
 
     fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
-    }
-
-    /// The log's segments, in order. A cut a crash or a failure left halfway
-    /// (`store/compact.rs` `finish_cut_locked`) is finished first: no reader ever sees a log
-    /// whose segments were cut to different ends (review of #37284 at b7496c3f, F2).
-    /// The log's segments, oldest first. A cold-archived chat's log is rehydrated first
-    /// (`store/cold.rs`): only a chat with no segment pays for the look, one `lstat` and a second
-    /// listing. The listing is taken again whatever `rehydrate` answers: another thread's
-    /// rehydrate may have put the log back since the first, and this one then answers false
-    /// (review of #39141: an append went on in `000001` of a log that ran on past it).
-    fn segments(&self, id: &str) -> Result<SegmentList> {
-        let (segments, cut_pending) = self.list_segments(id)?;
-        if !cut_pending {
-            return Ok(segments);
-        }
-        // A sealed store writes nothing: the next daemon finishes it.
-        let Ok(_open) = self.writable() else { return Ok(segments) };
-        let mut writers = self.writers.lock_or_recover();
-        self.finish_cut_locked(id, &mut writers)?;
-        drop(writers);
-        Ok(self.list_segments(id)?.0)
-    }
-
-    /// The log's segments, in order, as the folder lists them, and whether a cut's intent
-    /// (`store/compact.rs` `CUT`) is beside them: read in the same listing, so it costs nothing.
-    /// A cold archive's log is rehydrated first (`store/cold.rs`).
-    /// Segments zstd'd in place by a tool outside acpmux are decoded back first
-    /// (`store/sealed_segments.rs`): the same listing says whether there are any.
-    fn list_segments(&self, id: &str) -> Result<(SegmentList, bool)> {
-        let (mut segments, mut cut_pending, sealed) = self.listed_files(id)?;
-        if sealed {
-            match self.thaw_sealed(id) {
-                Ok(0) => {}
-                Ok(_) => (segments, cut_pending, _) = self.listed_files(id)?,
-                Err(e) => tracing::warn!(session = %id, "sealed segments stay sealed: {e:#}"),
-            }
-        }
-        if segments.is_empty() {
-            self.rehydrate(id)?;
-            let (segments, cut_pending, _) = self.listed_files(id)?;
-            return Ok((segments, cut_pending));
-        }
-        Ok((segments, cut_pending))
-    }
-
-    /// The segments on the disk now, never rehydrated.
-    fn segment_files(&self, id: &str) -> Result<SegmentList> {
-        Ok(self.listed_files(id)?.0)
-    }
-
-    /// [`Self::segment_files`], whether a cut's intent is beside them, and whether a segment
-    /// zstd'd in place with no plain one of its name is (`store/sealed_segments.rs`).
-    fn listed_files(&self, id: &str) -> Result<(SegmentList, bool, bool)> {
-        self.segment_table.list(id, &self.dir(id).join("events"))
-    }
-
-    fn list_entry(
-        &self,
-        root: &crate::home_fs::PrivateDir,
-        name: &std::ffi::OsStr,
-    ) -> Result<Option<SessionMeta>> {
-        let entry = match root.entry(name) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            other => other?,
-        };
-        let session = root.path().join(name);
-        anyhow::ensure!(!entry.is_symlink, "session entry {} is a link", session.display());
-        if !entry.is_dir {
-            return Ok(None);
-        }
-        let held = self.validate_session_dir(root, name)?;
-        let path = session.join("session.json");
-        let id = name.to_string_lossy().into_owned();
-        let file = match held.private_file(std::ffi::OsStr::new("session.json")) {
-            Ok(file) => file,
-            Err(error) => {
-                if !is_not_found(&error) {
-                    self.mark_unlisted(&id, true);
-                }
-                return Ok(None);
-            }
-        };
-        let mut text = String::new();
-        BufReader::new(file).read_to_string(&mut text)?;
-        // Only a closed chat can be a purged chat revived by a late save. Open chats need
-        // no segment enumeration: that work belongs to their on-demand log read.
-        if let Ok(meta) = serde_json::from_str::<StatusOnly>(&text)
-            && self.purged_startup_entry(&id, meta.status)?
-        {
-            return Ok(None);
-        }
-        match serde_json::from_str::<SessionMeta>(&text) {
-            Ok(mut meta) => {
-                self.parts.merge_held(&held, text.as_bytes(), &mut meta);
-                self.mark_unlisted(&id, false);
-                Ok(Some(meta))
-            }
-            Err(e) => {
-                tracing::warn!("skip {}: {e}", path.display());
-                self.mark_unlisted(&id, true);
-                Ok(None)
-            }
-        }
     }
 
     fn mark_unlisted(&self, id: &str, unread: bool) {
@@ -1309,44 +1263,8 @@ pub(crate) mod disk_fault;
 #[cfg(test)]
 pub(crate) mod test_write_fault;
 
-/// [`LocalStore::history_writer`]'s segment `000000`.
-struct SegmentZero {
-    /// Taken by `commit`.
-    file: Option<std::io::BufWriter<File>>,
-    tmp: PathBuf,
-    path: PathBuf,
-    dir: PathBuf,
-}
-
-impl HistoryWriter for SegmentZero {
-    fn write(&mut self, record: &EventRecord) -> Result<()> {
-        let Some(file) = self.file.as_mut() else { anyhow::bail!("history segment committed") };
-        serde_json::to_writer(&mut *file, record)?;
-        file.write_all(b"\n")?;
-        Ok(())
-    }
-    fn commit(mut self: Box<Self>) -> Result<()> {
-        let Some(file) = self.file.take() else { anyhow::bail!("history segment committed") };
-        let file = file.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
-        file.sync_all()?;
-        crate::home_fs::rename(&self.tmp, &self.path)?;
-        sync_directory(&self.dir)?;
-        // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
-        // folders that name them are synced too, or a power loss could keep the meta that drops the
-        // reference and lose the history it now stands for (review of #37020).
-        for made in self.dir.ancestors().skip(1).take(2) {
-            sync_directory(made)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for SegmentZero {
-    /// One never committed leaves nothing; a committed one was renamed away.
-    fn drop(&mut self) {
-        let _ = crate::home_fs::remove_file(&self.tmp);
-    }
-}
+mod segment_zero;
+use segment_zero::SegmentZero;
 
 impl Store for LocalStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
@@ -1525,7 +1443,7 @@ impl Store for LocalStore {
         let tmp = dir.join("000000.ndjson.history");
         let _ = crate::home_fs::remove_file(&tmp);
         let file = std::io::BufWriter::with_capacity(256 * 1024, open_private_append(&tmp)?);
-        Ok(Some(Box::new(SegmentZero { file: Some(file), tmp, path, dir })))
+        Ok(Some(Box::new(SegmentZero { store: self, file: Some(file), tmp, path, dir })))
     }
 
     /// Reads only past `after`: a segment whose successor starts at or before `after + 1`
@@ -1875,6 +1793,41 @@ impl Store for LocalStore {
     /// costs its own bytes, not its segment's (perf100: every older page of a
     /// scroll to the first message read and parsed its whole 8 MiB segment,
     /// and opening a chat read the log once for each of its three reads).
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        self.turn_offsets_before_in(id, before, max_turns)
+    }
+
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_in(id, before, max_turns)
+    }
+
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        Ok(self.turn_offsets_before_in(id, seq.saturating_add(1), 1)?.pop())
+    }
+
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_from_offset_in(id, segment, offset, after, before, may_match, visit)
+    }
+
     fn scan_back(
         &self,
         id: &str,
@@ -2131,7 +2084,10 @@ impl Store for LocalStore {
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
+        self.turn_index.forget(id);
         self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.
@@ -2267,90 +2223,10 @@ mod journal_write_back_tests;
 #[cfg(test)]
 mod torn_append_tests;
 
+#[cfg(all(test, acpmux_tests_rest))]
+mod deferred_close_tests;
 #[cfg(test)]
 mod held_home_reads_tests;
-
-impl LocalStore {
-    /// `Store::scan`, and with `strict` `Store::scan_strict`.
-    fn scan_lines(
-        &self,
-        id: &str,
-        after: u64,
-        strict: bool,
-        may_match: Option<&dyn Fn(&[u8]) -> bool>,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        self.log_lines(id, after, strict, &mut |line, path| {
-            if may_match.is_some_and(|may_match| !may_match(line)) {
-                return Ok(true);
-            }
-            let rec = match parse_record(line) {
-                Ok(rec) => rec,
-                Err(e) if strict => {
-                    anyhow::bail!("{}: a record could not be read: {e}", path.display())
-                }
-                Err(_) => return Ok(true),
-            };
-            Ok(rec.seq <= after || visit(rec))
-        })
-    }
-
-    /// The log's lines past `after`, as they are on the disk (no newline, no blank line, none
-    /// whose leading `seq` is at or before `after`), in order, until `visit` says stop. Each
-    /// comes with the segment it was read from.
-    fn log_lines(
-        &self,
-        id: &str,
-        after: u64,
-        strict: bool,
-        visit: &mut dyn FnMut(&[u8], &Path) -> Result<bool>,
-    ) -> Result<()> {
-        // A strict read learns that the log's segments could not be listed (`segments` lists
-        // none then).
-        if strict {
-            self.rehydrate(id)?;
-            std::fs::read_dir(self.dir(id).join("events"))?;
-        }
-        let segments = self.segments(id)?;
-        let mut line = Vec::new();
-        let mut pass = crate::perf_watch::LogPass::start(id, after == 0);
-        // The segment that holds `after + 1`, found from the segments' kept first seqs: the read
-        // opens only the segments it reads (`store/segment_starts.rs`).
-        let start = self.segment_starts.start(id, &segments, after)?;
-        for (n, (_, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
-            let mut file = cold_segments::open_segment(path)?;
-            // The segment that holds `after + 1` is read from a line at or before it, found by a
-            // search, not from its start: a read near the log's end (a settled attach's records
-            // since its view) cost the whole segment being written (`log_line::start_of_seq`).
-            // A cold segment is read from its start, as before.
-            if n == 0 && after > 0 && file.local().is_some() {
-                let from = start_of_seq(&mut file, after.saturating_add(1))?;
-                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
-            }
-            let mut reader = BufReader::with_capacity(256 * 1024, file);
-            loop {
-                line.clear();
-                if reader.read_until(b'\n', &mut line)? == 0 {
-                    break;
-                }
-                crate::perf_watch::LogPass::line(&mut pass, line.len());
-                #[cfg(test)]
-                FORWARD_READ_BYTES.with(|n| n.set(n.get() + line.len() as u64));
-                if line.iter().all(u8::is_ascii_whitespace) {
-                    continue;
-                }
-                if record_seq(&line).is_some_and(|seq| seq <= after) {
-                    continue;
-                }
-                let text = line.strip_suffix(b"\n").unwrap_or(&line);
-                if !visit(text, path)? {
-                    return Ok(());
-                }
-            }
-        }
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 thread_local! {

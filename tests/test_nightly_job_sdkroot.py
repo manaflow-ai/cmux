@@ -118,7 +118,7 @@ class Host:
         github_env = self.root / "github-env"
         github_env.write_text("")
         result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-                                env={**env, "GITHUB_ENV": str(github_env)}, capture_output=True, text=True)
+                                env={**env, "GITHUB_ENV": str(github_env)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         for line in github_env.read_text().splitlines():
             key, _, value = line.partition("=")
             env[key] = value
@@ -173,7 +173,7 @@ class NightlyJobSdkroot(unittest.TestCase):
             "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly",
             "verify-final-dmg-nightly", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
             "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas", "nightly-next-pkg",
-            "build-live-code-variant", "sign-live-code-variant",
+            "build-live-code-variant", "sign-live-code-variant", "nightly-next-build",
         ]))
 
     def test_a_link_in_each_compiling_job_takes_the_selected_xcodes_sdk(self) -> None:

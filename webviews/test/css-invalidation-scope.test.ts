@@ -256,7 +256,7 @@ test("the wide :has() ban catches each replaced form", () => {
   expect(wideHas(".nt-composer:has(.acpmux-composer-strip) .nt-box { color: red }")).toEqual([]);
 });
 
-// Size containers over the transcript (Leo, 2026-11-29, ask c-1105ee4cc6: "we don't fucking adjust fast like
+// Size containers over the transcript (Leo, 2026-11-29, ask c-1105ee4cc6: "we don't adjust fast like
 // Claude Code does when the, you know, the pane is resized"). WebKit re-resolves a size container's whole
 // subtree whenever its width changes, so `.acpmux-scroll{container-type:inline-size}` restyled every mounted
 // row on each step of a pane drag: 23 ms a step at 2000 turns, 2 ms without (bench/pane-resize-drag.bench.ts

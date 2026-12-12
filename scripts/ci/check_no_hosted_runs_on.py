@@ -5,7 +5,7 @@ Leo, 2026-11-21 00:14Z: "the ci must flow." GitHub-hosted runners (ubuntu-*, mac
 nothing for manaflow-ai, so a job whose runs-on can pick one sits queued forever: at 01:20Z 280 cmux
 runs had waited 13-15 h on `ubuntu-24.04`. A job takes an owned label instead: the persistent pool
 (`cmux-fleet-linux-x64`, cmuxterm-hq runner_pool.py POOL_LABELS), a one-job JIT label
-(`cmux-gcp-*-jit-x64`), a `glaeda-*` Mac, or `fromJSON(vars.RUNNER_POOLS).<key>`.
+(`cmux-need-*`), a `glaeda-*` Mac, or `fromJSON(vars.RUNNER_POOLS).<key>`.
 
 A hit is a hosted literal a same-repository run can reach:
   - a plain label, or a string literal inside `${{ }}` outside a fork-only branch
@@ -99,11 +99,14 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         # publishing and artifact attestations accept only GitHub's OIDC from a hosted runner (.github/runners.json
         # pools.provenance, hosted: true). It read the provenance pool, which held that label, before it was frozen.
         hosted_required = pools.marked_jobs(text, pools.HOSTED_MARK)
+        # A root / fresh-host job marked `# ephemeral-required: why` takes a hosted one-job label (#69303).
+        one_job = pools.marked_jobs(text, pools.ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
             if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in hosted_required and label.startswith("ubuntu-"))]
+                      if not (job_id in hosted_required and label.startswith("ubuntu-"))
+                      and not (job_id in one_job and pools.HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))
     return found
@@ -113,7 +116,7 @@ def main(argv: list[str]) -> int:
     found = hits(pools.workflow_files(argv))
     for name, job_id, labels in found:
         print(f"{name} {job_id}: runs-on can resolve to GitHub-hosted {', '.join(labels)}, which never starts in "
-              "manaflow-ai. Fix: an owned label (cmux-fleet-linux-x64, a cmux-gcp-*-jit-x64 label, a glaeda-* Mac, "
+              "manaflow-ai. Fix: an owned label (cmux-fleet-linux-x64, a cmux-need-* label, a glaeda-* Mac, "
               "or fromJSON(vars.RUNNER_POOLS).<key>); keep hosted labels only behind "
               "`github.repository_owner != 'manaflow-ai' &&`")
     return 1 if found else 0

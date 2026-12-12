@@ -7,11 +7,13 @@ import CmuxNextTestSupport
 import Testing
 
 /// Lucas 2026-11-16: match Helium's toolbar pixel for pixel at Compact (Helium's size): the reload glyph draws 14 px tall,
-/// the omnibar's search glyph 12 px and its text's capitals 10 px (with the text smoothing's edge), and every other
-/// density scales those by its factor over Compact's 0.9, within a pixel (each box snaps to whole pixels).
+/// and every other density scales it by its factor over Compact's 0.9, within a pixel (each box snaps to whole pixels).
+/// The omnibar's search glyph and text were Helium's too (12 px, and 10 px capitals). The field reads as a tab now, in
+/// both address bar layouts (Lucas 2026-12-04): the glyph draws in a tab icon's box, and the text is the tab title's.
+/// The density's own omnibar font (`OmnibarMetrics(tokens:)`) keeps Helium's capitals as a value chrome no longer draws.
 @MainActor @Suite(.serialized, .closesItsWindows) struct HeliumToolbarSizeTests {
     @Test(arguments: DensityPreset.allCases)
-    func reloadSearchAndTextMatchHeliumScaled(preset: DensityPreset) throws {
+    func reloadMatchesHeliumScaledAndTheFieldTakesTheTabsIconAndText(preset: DensityPreset) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
@@ -29,14 +31,18 @@ import Testing
         let icon = try #require(chrome.addressBar.chip.subviews.compactMap { $0 as? NSImageView }.first { !$0.isHidden })
         let search = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(icon))
         let font = try #require(chrome.addressBar.field.font)
-        let scale = CGFloat(preset.omnibarScaleFactor) / 0.9 // Default's toolbar row is Compact's
-        let caps = font.capHeight + 0.31 // what the eye measures: font smoothing grows the capitals about 0.31 pt
-        let tolerance: CGFloat = preset.omnibarScaleFactor == DensityPreset.compact.scaleFactor ? 0.5 : 1
-        #expect(abs(reload.height - 14 * scale) <= tolerance, "\(preset): the reload glyph is \(reload.height) tall, want \(14 * scale)")
-        let searchWant: CGFloat = preset == .cozy ? 12 * 18 / 17 : 12 * scale // Default's 18 pt box (Lucas 2026-11-18)
-        #expect(abs(search.height - searchWant) <= tolerance, "\(preset): the search glyph is \(search.height) tall, want \(searchWant)")
-        let capsWant: CGFloat = preset == .cozy ? 11 : 10 * scale // Default's are a point taller (Lucas 2026-11-17)
-        #expect(abs(caps - capsWant) <= 0.25, "\(preset): the URL's capitals are \(caps) tall, want \(capsWant)")
+        let targets: [DensityPreset: (ink: CGFloat, chipBox: CGFloat)] = [
+            .ultraCompact: (11.0, 15.0),
+            .compact: (12.5, 17.0),
+            .cozy: (13.5, 18.5),
+            .comfortable: (14.5, 20.0),
+            .spacious: (16.0, 22.0),
+        ]
+        let target = try #require(targets[preset])
+        #expect(abs(reload.height - target.ink) <= 1, "\(preset): the reload glyph is \(reload.height) tall, want \(target.ink)")
+        #expect(OmnibarStyle.iconSide == target.chipBox, "\(preset): the search glyph's box is \(OmnibarStyle.iconSide) pt, want \(target.chipBox)")
+        #expect(abs(search.height - target.ink) <= 1.5, "\(preset): the search glyph is \(search.height) tall, want \(target.ink)")
+        #expect(abs(font.pointSize - Typography.tabTitle.pointSize) < 0.01, "\(preset): the URL is \(font.pointSize) pt, a tab's title \(Typography.tabTitle.pointSize)")
     }
 
     /// Lucas 2026-11-17: the URL's H at Compact is exactly 10 pt, 20 rows at 2x, with no lit row above it, and at Default

@@ -7,7 +7,7 @@ import { MOTION_MS } from "../../../motion/scale.generated";
 /// the line and then your next character goes to the next line. It's like, but it doesn't grow
 /// nicely." To try another arm, set `cmux.experiments` to `{"composer-field-growth":"ease"}` in the
 /// pane's web inspector and reload.
-/// Leo, 2026-11-23: "stop playing the stupid fucking slow ass animation when new lines are there in the
+/// Leo, 2026-11-23: "stop playing the stupid slow bad animation when new lines are there in the
 /// composer ... We can very easily just have this be one good motion and feeling nigh instant." The
 /// default is `snap`: one critically damped move at rest in 60 ms (7 frames at 120 Hz, 62% of the way
 /// in the first 60 Hz frame), on which the transcript's rows ride (fieldGrowthEvent.ts).
