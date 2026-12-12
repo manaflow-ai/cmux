@@ -3812,7 +3812,10 @@ function TranscriptView({
     { sessionId?: string; firstId: string; room: number; end: number } | undefined
   >();
   // A chat whose rows were drawn at the view's foot (shorter than the view, older turns still to load)
-  // keeps them there for as long as it is shown, also once nothing older is left (#69184). Conversely:
+  // keeps them there while older turns load, so a page landing above moves nothing in view (#69184).
+  // Once no older turn is left, a chat shorter than the view rests at the top: the foot only ever held
+  // room for history (manaflow-ai/cmux#74391: a short chat opened during a running turn, or past the
+  // open hold's deadline, stayed glued to the bottom with an empty band above it). Conversely:
   // - A chat with zero older turns (`noOlderTurns`, or `promptCount` already met with `earlier` empty —
   //   e.g. a brand-new or 1-turn local/Cloud chat whose `available_commands_update` exceeded 16 KB)
   //   starts at the top immediately on frame 1.
@@ -3846,9 +3849,8 @@ function TranscriptView({
   )
     setFootAnchor({ sessionId, foot: olderTurnsToLoad && !openRestsAtTop(sessionId) });
   const anchorsAtFoot =
-    sessionId !== undefined && footAnchor?.sessionId === sessionId
-      ? footAnchor.foot
-      : olderTurnsToLoad && !openRestsAtTop(sessionId);
+    olderTurnsToLoad &&
+    (sessionId !== undefined && footAnchor?.sessionId === sessionId ? footAnchor.foot : !openRestsAtTop(sessionId));
   // The view's height and saved place for a cold open's estimate (`roughAbove`), read without becoming inputs.
   const coldView = useRef({ height, openAt });
   coldView.current = { height, openAt };

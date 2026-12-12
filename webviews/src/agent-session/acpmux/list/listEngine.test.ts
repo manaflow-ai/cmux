@@ -771,12 +771,25 @@ describe("a short chat's seat", () => {
     expect(rig.events.nearTop).toEqual([false]);
   });
 
-  test("rows drawn at the view's foot stay there once nothing older is left", () => {
+  test("rows drawn at the view's foot stay there while older turns are left, and rest at the top once none is", () => {
     const rig = makeRig({ rows: makeRows(3), loadsOlder: true });
     rig.render();
     expect(rig.screenY("row-2")).toBe(400 - 7 - 50);
-    rig.update({ loadsOlder: false });
+    // The owner stops asking for the foot (the chat was seen whole once), but a turn is still left above.
+    rig.update({ restsAtFoot: false, olderLeft: true });
     expect(rig.screenY("row-2")).toBe(400 - 7 - 50);
+    // manaflow-ai/cmux#74391: nothing older is left, so the short chat rests at the top, not under an empty band.
+    rig.update({ loadsOlder: false, olderLeft: false });
+    expect(rig.screenY("row-0")).toBe(16);
+  });
+
+  test("rows drawn at the view's foot rest at the top once the history says no older turn is left", () => {
+    // History still asked for (pre-turn metadata), but it holds no older turn (`noOlderTurns`).
+    const rig = makeRig({ rows: makeRows(3), loadsOlder: true });
+    rig.render();
+    expect(rig.screenY("row-2")).toBe(400 - 7 - 50);
+    rig.update({ restsAtFoot: false, olderLeft: false });
+    expect(rig.screenY("row-0")).toBe(16);
   });
 
   test("another chat does not take the last chat's seat", () => {
