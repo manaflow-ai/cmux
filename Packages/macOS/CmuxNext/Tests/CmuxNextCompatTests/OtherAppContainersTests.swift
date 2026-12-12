@@ -8,7 +8,9 @@ import Testing
 @Suite struct OtherAppContainersTests {
     @Test("A side instance's bundle id", arguments: [
         ("com.cmuxterm.app.nightly.side-try-feat-agent-send-pop-f03f49-1a2b3c", true),
+        ("com.cmuxterm.app.nightly.side-pr-1-1a2b3c-f9a8b7c", true),
         ("com.cmuxterm.app.side-pr-50307-abcdef", true),
+        ("com.cmuxterm.app.side-fresh-abcdef-f012345", true),
         ("com.cmuxterm.app.debug.feat-x.side-look-12ab56", true),
     ] as [(String, Bool)])
     func sideInstance(bundleID: String, expected: Bool) {
@@ -16,7 +18,9 @@ import Testing
     }
 
     @Test("Not a side instance", arguments: [
-        "com.cmuxterm.app", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.side-panel", "side-x-abcdef.example", "",
+        "com.cmuxterm.app", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.side-panel",
+        "com.cmuxterm.app.nightly.side-x-f123456", "com.cmuxterm.app.nightly.side-f123456",
+        "side-x-abcdef.example", "",
     ])
     func notSideInstance(bundleID: String) {
         #expect(!OtherAppContainers.isSideInstance(bundleID: bundleID))
