@@ -302,6 +302,7 @@ concurrency:
 
 {API_CALL_LOG_ENV}jobs:
   ci-infra-overlay:
+    if: {gate_condition()}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: docs-only-fallback
@@ -313,7 +314,7 @@ concurrency:
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: {gate_condition()}
-    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || fromJSON(vars.CI_LINUX_SPLIT || '{{}}')['docs-only-fallback/gate'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
     timeout-minutes: 5
     permissions:
       actions: read
