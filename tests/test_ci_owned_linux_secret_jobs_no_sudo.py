@@ -86,6 +86,13 @@ class OwnedLinuxSecretJobsNoSudo(unittest.TestCase):
                           lambda script: f"{script} (run by {' '.join(scripts.get(script, (0, ('-', '-')))[1])})", fix)
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_sdk_sandbox_job_probes_user_namespaces_without_changing_host_policy(self) -> None:
+        workflow = workflow_jobs.document(WORKFLOWS / "cmux-tui-sdks.yml")
+        job = workflow_jobs.jobs(workflow)["code-mode"]
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("bwrap --unshare-all --ro-bind / / true", commands)
+        self.assertNotIn("apparmor_restrict_unprivileged_userns", commands)
+
     def test_machine_join_is_counted_when_it_names_the_owned_label(self) -> None:
         # The job that went red: back on cmux-need-secret it must fail this test.
         document = workflow_jobs.document(WORKFLOWS / "machine-vault-e2e.yml")
