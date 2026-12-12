@@ -250,7 +250,20 @@ pub struct DialOptions {
     /// Where the dial or answer records its steps (`offer_sent`,
     /// `ice_connected`, `dtls_connected`, `channel_open`, ...).
     pub timeline: crate::Timeline,
+    /// Dial side: the caller gave this dial up ([`DialCancel`]). [`connect`] then ends at once
+    /// with [`DialError::Cancelled`] and tells the Mac (`bye`), so the Mac's answer ends too
+    /// instead of bringing up a link nobody will use.
+    pub cancel: DialCancel,
 }
+
+/// Gives a dial up from outside ([`DialOptions::cancel`]). Clones share one state.
+///
+/// The app starts a second dial beside a link it keeps (a probe went unanswered) or beside a
+/// dial in flight (the network changed), and whichever is up first is the link. The other dial
+/// used to run on: the Mac answered it and brought a link up, and the phone closed that link
+/// the moment it landed (2026-12-11, one phone, 44 minutes: 11 links closed within a second of
+/// `link up`, 9 of them such dials, landing 0.7 to 17.8 s after the phone had dropped them).
+pub type DialCancel = tokio_util::sync::CancellationToken;
 
 /// Settings > Transport > Ultra Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -309,6 +322,7 @@ impl Default for DialOptions {
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),
             timeline: crate::Timeline::new(),
+            cancel: DialCancel::new(),
         }
     }
 }
@@ -500,6 +514,9 @@ pub enum DialError {
     /// (PROTOCOL.md "When no path works"): the network blocks the link.
     #[error("no path to the peer: {0}")]
     Blocked(Box<diagnosis::PathFailures>),
+    /// The caller gave the dial up ([`DialOptions::cancel`]).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 pub type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<Dialed, DialError>> + Send + 'a>>;
@@ -616,16 +633,31 @@ pub async fn connect(
     {
         return Err(DialError::Transport(reason.into()));
     }
+    // Given up before it started: the Mac is sent nothing.
+    if options.cancel.is_cancelled() {
+        return Err(DialError::Cancelled);
+    }
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
     let dial = dialer.dial(signaling, mac, &session_id, events, options);
     // A WireGuard dial whose last way (the relay) failed too ends then, with
-    // why, instead of waiting out its timeout.
+    // why, instead of waiting out its timeout. A dial the caller gave up ends
+    // now: dropping `dial` tears down what it built (its tunnel or peer
+    // connection), and the `bye` below ends the Mac's answer, which would
+    // otherwise bring a link up for nobody ([`DialCancel`]).
     let result = tokio::select! {
+        biased;
+        () = options.cancel.cancelled() => Ok(Err(DialError::Cancelled)),
         result = tokio::time::timeout(options.timeout, dial) => result,
         () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
+    };
+    // The dial finished in the same instant the caller gave it up: its transport is dropped
+    // here, which closes it on the Mac too.
+    let result = match result {
+        Ok(Ok(_)) if options.cancel.is_cancelled() => Ok(Err(DialError::Cancelled)),
+        other => other,
     };
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,

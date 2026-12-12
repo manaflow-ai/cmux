@@ -734,9 +734,7 @@ impl Hub {
                 notes
                     .as_ref()
                     .and_then(|n| n.login.clone())
-                    .or_else(|| {
-                        crate::registry::copilot_login(&harness, &profile.as_ref()?.argv)
-                    })
+                    .or_else(|| crate::registry::copilot_login(&harness, &profile.as_ref()?.argv))
                     .or_else(|| crate::harness_health::builtin_login(&family).map(str::to_owned)),
                 var.zip(home.as_deref()),
             ),
