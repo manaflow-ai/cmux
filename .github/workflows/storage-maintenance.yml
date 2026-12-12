@@ -144,7 +144,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # The pins step may wait up to an hour for a rate-limit reset; the prune keeps its own time after it.
-    timeout-minutes: 120
+    timeout-minutes: 170
     environment: artifacts
     permissions:
       contents: read
@@ -271,10 +271,23 @@ jobs:
           set -euo pipefail
           args=(--endpoint-url "$R2_ENDPOINT" --trunk-commits "$RUNNER_TEMP/trunk-commits.txt"
                 --pin-file "$RUNNER_TEMP/pins.txt" --windows "$RUNNER_TEMP/windows.txt")
-          if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
+          # Every key a deleting run plans goes to r2-binaries-deletes.jsonl before its first delete (the
+          # artifact below); deletes stop starting after 40 minutes and the next pass carries on.
+          if [ "$PRUNE_DELETE" = true ]; then
+            args+=(--delete --manifest-out r2-binaries-deletes.jsonl --delete-seconds 2400)
+          fi
           # Cold copies need the host's certificate to encrypt the presigned deletes to.
           if [ "$COLD_PASS" = true ] && [ -f "$COLD_CERT" ]; then args+=(--cold-out "$RUNNER_TEMP/cold"); fi
           python3 scripts/ci/cmux_binaries_prune.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the list of deleted keys
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: r2-binaries-deletes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r2-binaries-deletes.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Publish the cold queue
         # Always: a run that queues nothing (dry run, deletes switched off, a failure) must replace
