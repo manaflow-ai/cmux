@@ -1,0 +1,8 @@
+! Title: Online Malicious URL Blocklist
+! Updated: 2026-11-15T00:07:51Z
+! Expires: 12 hours (update frequency)
+! Homepage: https://gitlab.com/malware-filter/urlhaus-filter
+! License: https://gitlab.com/malware-filter/urlhaus-filter#license
+! Source: https://urlhaus.abuse.ch/api/
+! cmux: the entries are removed from this bundled copy; uBlock Origin downloads the
+! current list in the update cycle it starts 2 seconds after launch (bundle-ublock.sh).

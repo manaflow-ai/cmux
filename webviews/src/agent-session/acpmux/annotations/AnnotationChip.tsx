@@ -12,7 +12,13 @@ import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
 import { RemoveGlyph } from "../composer/RemoveGlyph";
-import { removeAnnotation, clearAnnotations, annotationTag, useAnnotationNumberVersion, type ResponseAnnotation } from "./annotationModel";
+import {
+  removeAnnotation,
+  clearAnnotations,
+  annotationTag,
+  useAnnotationNumberVersion,
+  type ResponseAnnotation,
+} from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 import { useKeptHover } from "./useKeptHover";
@@ -185,7 +191,10 @@ export function AnnotationList({
           const quote = <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>;
           const showNumber = annotations.length > 1;
           return (
-            <li key={annotation.id} className={`cv-annotation-list__row${showNumber ? "" : " cv-annotation-list__row--single"}`}>
+            <li
+              key={annotation.id}
+              className={`cv-annotation-list__row${showNumber ? "" : " cv-annotation-list__row--single"}`}
+            >
               <div className="cv-annotation-list__head" data-inline={inline ? "" : undefined}>
                 {showNumber ? (
                   <span className="cv-annotation-list__lead">

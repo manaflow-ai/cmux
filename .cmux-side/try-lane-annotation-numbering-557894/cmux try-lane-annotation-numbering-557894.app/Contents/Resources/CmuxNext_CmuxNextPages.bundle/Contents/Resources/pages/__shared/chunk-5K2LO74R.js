@@ -1,0 +1,1 @@
+import{u as f,w as c}from"./chunk-REP5C764.js";function i(t){let e=f(u,t).current;return e.next=t,c(e.effect),e}function u(t){let e={current:t,next:t,effect:()=>{e.current=e.next}};return e}function m(t,e,n,r){return t.addEventListener(e,n,r),()=>{t.removeEventListener(e,n,r)}}export{m as a,i as b};

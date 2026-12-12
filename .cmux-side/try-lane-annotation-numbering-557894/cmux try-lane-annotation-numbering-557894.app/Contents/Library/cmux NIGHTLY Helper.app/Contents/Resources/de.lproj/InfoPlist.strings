@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSLocationUsageDescription</key>
+	<string>Webseiten, denen du es in cmux erlaubst, können deinen Standort verwenden.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Webseiten, denen du es in cmux erlaubst, können deinen Standort verwenden.</string>
+</dict>
+</plist>

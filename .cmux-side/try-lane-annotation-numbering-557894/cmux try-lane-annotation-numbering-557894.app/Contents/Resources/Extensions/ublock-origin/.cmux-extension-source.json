@@ -1,0 +1,11 @@
+{
+  "name": "uBlock Origin",
+  "version": "1.76.4",
+  "id": "cjpalhdlnbpafiamejdnhcphjbkeiagm",
+  "license": "GPL-3.0-or-later",
+  "zip_url": "https://github.com/gorhill/uBlock/releases/download/1.76.4/uBlock0_1.76.4.chromium.zip",
+  "zip_sha256": "4b1b27ed82e734d508ae6d255933c334f62f256e8a8aece92724b826828e3d5f",
+  "source_url": "https://github.com/gorhill/uBlock/archive/refs/tags/1.76.4.tar.gz",
+  "source_sha256": "554815c21f0d0733de98c3a314f8cf827365184d004ae49b85697bdd25963344",
+  "manifest_key": "Chrome Web Store public key (stable id)"
+}

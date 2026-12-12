@@ -201,6 +201,7 @@ export function resetAnnotationStore() {
   loaded = false;
   pendingSent.clear();
   sentById.clear();
+  sentByNumber.clear();
   lastSent = [];
   sentVersion++;
   pendingVersion++;
@@ -495,27 +496,29 @@ export function annotationsBlock(annotations: readonly ResponseAnnotation[], ses
   if (!annotations.length) return "";
   // A crop and the comment's files go after the text (designSelection.ts annotationShots), not in the
   // block: the block names the files, each as it goes ("Annotation 2 - plan.png").
-  const items = numberedAnnotations(annotations, session).map(({ id, text, annotation, source, where, attachments, number }) => {
-    const files = attachments?.length
-      ? { attachments: attachments.map((file) => annotationAttachmentName(number, file.name)) }
-      : {};
-    return where?.kind === "browser"
-      ? { id, index: number, text, annotation, ...files, page: where.url, source, where }
-      : where
-        ? {
-            id,
-            index: number,
-            text,
-            annotation,
-            ...files,
-            file: where.path,
-            lines: linesOf(where),
-            ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
-            source,
-            where,
-          }
-        : { id, index: number, text, annotation, ...files, source };
-  });
+  const items = numberedAnnotations(annotations, session).map(
+    ({ id, text, annotation, source, where, attachments, number }) => {
+      const files = attachments?.length
+        ? { attachments: attachments.map((file) => annotationAttachmentName(number, file.name)) }
+        : {};
+      return where?.kind === "browser"
+        ? { id, index: number, text, annotation, ...files, page: where.url, source, where }
+        : where
+          ? {
+              id,
+              index: number,
+              text,
+              annotation,
+              ...files,
+              file: where.path,
+              lines: linesOf(where),
+              ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
+              source,
+              where,
+            }
+          : { id, index: number, text, annotation, ...files, source };
+    },
+  );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
 }
 
@@ -699,6 +702,7 @@ export function withRequest(original: string, request: string): string {
 
 const DEFAULT_SESSION = "__default__";
 const sentById = new Map<string, { annotation: ResponseAnnotation; index: number }>();
+const sentByNumber = new Map<number, ResponseAnnotation>();
 let lastSent: readonly ResponseAnnotation[] = [];
 let sentVersion = 0;
 const sentListeners = new Set<() => void>();
@@ -755,6 +759,7 @@ export function trackSentAnnotations(session: string | undefined, annotations: r
   const ids = new Set(current.map((annotation) => annotation.id));
   const added = annotations.filter((annotation) => !ids.has(annotation.id));
   if (!added.length) return;
+  added.forEach((annotation, index) => sentByNumber.set(current.length + index + 1, annotation));
   pendingSent.set(key, [...current, ...added]);
   emitPending();
 }
@@ -817,7 +822,11 @@ export function useSentAnnotationsVersion(): number {
 export function sentAnnotation(index: number, id?: string): ResponseAnnotation | undefined {
   // An id names one annotation: an unknown one is no other turn's (or chat's) by its number.
   if (id) return sentById.get(id)?.annotation;
-  return allPending().find((annotation, pendingIndex) => pendingIndex + 1 === index) ?? lastSent[index - 1];
+  return (
+    sentByNumber.get(index) ??
+    allPending().find((annotation, pendingIndex) => pendingIndex + 1 === index) ??
+    lastSent[index - 1]
+  );
 }
 
 /** `:cmux-annotation{index="N" id="ID"}`, the id optional. */

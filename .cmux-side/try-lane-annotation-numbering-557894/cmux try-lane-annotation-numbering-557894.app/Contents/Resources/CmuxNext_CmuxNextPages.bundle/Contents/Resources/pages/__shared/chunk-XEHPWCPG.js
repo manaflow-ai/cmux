@@ -1,0 +1,1 @@
+import{a as n}from"./chunk-Z7EGFGVO.js";import{a}from"./chunk-DYFDYEYA.js";import{c as i}from"./chunk-7XI3LNW7.js";var o=i(a(),1);var l="cmux-load-fade";function u(e){let[t,r]=(0,o.useState)(e?"shown":"blank");if(t==="blank"&&e){let s=n()?"fade":"shown";return r(s),s==="fade"}return t==="fade"}export{l as a,u as b};

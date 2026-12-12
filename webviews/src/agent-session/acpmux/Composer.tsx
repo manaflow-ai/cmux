@@ -2379,7 +2379,11 @@ function ComposerFrame({
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations, sessionId),
+      withAnnotations(
+        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
+        sentAnnotations,
+        sessionId,
+      ),
       sent,
       steer,
       kept,
@@ -3702,7 +3706,10 @@ function ComposerFrame({
         attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
         trailingChips={
           annotationDraft.annotations.length && sessionId ? (
-            <AnnotationChip annotations={numberedAnnotations(annotationDraft.annotations, sessionId)} sessionId={sessionId} />
+            <AnnotationChip
+              annotations={numberedAnnotations(annotationDraft.annotations, sessionId)}
+              sessionId={sessionId}
+            />
           ) : undefined
         }
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
