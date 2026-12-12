@@ -33,11 +33,11 @@ struct ClassicImportTests {
     @Test func previewIncludesInterruptedWorkspacesThatWillBeReplaced() {
         let plan = ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 0, cleanupWorkspaces: 2),
                                         bundleID: "com.cmuxterm.app", savedAt: 1, classicRunning: false)
-        let lines = plan.promptLines(atLaunch: false)
+        let lines = plan.promptLines()
         #expect(lines.last == ClassicImportPreviewStrings.interruptedClose(2), "\(lines)")
-        // The launch's prompt says where the import waits; its Cancel reads Not Now.
-        let launch = plan.dialogSpec(atLaunch: true)
-        #expect(launch.lines.last == ClassicImportPreviewStrings.later && launch.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        // One prompt for the launch and Settings › Import: the same lines, and its Cancel reads Not Now.
+        let spec = plan.dialogSpec()
+        #expect(spec.lines == lines && spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
     }
 
     /// What the import left: each workspace's pane trees by name, the SSH
