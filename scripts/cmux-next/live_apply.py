@@ -274,7 +274,13 @@ OBJC_ATTRIBUTE = re.compile(r"@(objc|IBAction|IBOutlet|IBInspectable|NSManaged|_
 FUNC_NAME = re.compile(r"\bfunc\s+([A-Za-z_]\w*)")
 
 
-def swift_reasons(lines, added_file, confined=None):
+def func_signatures(lines):
+    """The signatures of the functions a diff's pairs add: what `swift_reasons` compares, for the whole change."""
+    return {re.sub(r"\s+", " ", re.split(r"\{", text.rstrip().strip(), maxsplit=1)[0].strip())
+            for sign, text, *_ in lines if sign == "+" and FUNC.match(text.rstrip()) and not COMMENT.match(text.rstrip())}
+
+
+def swift_reasons(lines, added_file, confined=None, moved=frozenset()):
     """Why a Swift file's change needs a rebuild; empty when it only changes function bodies.
     `lines` are the diff's ("+" or "-", text) pairs."""
     if added_file:
@@ -322,7 +328,7 @@ def swift_reasons(lines, added_file, confined=None):
                 if sign == "-" and name and confined and confined(name.group(1)):
                     continue  # every file that names it is in the patch: see classify_range
             (removed if sign == "-" else added).append(sig)
-    if set(removed) - set(added):
+    if set(removed) - set(added) - moved:  # a signature that reappears in another file of the change moved, it did not change
         reasons.add("signature")  # one went away or changed; a new function alone is fine
     return sorted(reasons)
 
@@ -332,6 +338,7 @@ def classify(files, diffs, confined=None):
     `diffs`: path -> ("+" or "-", text) pairs of that Swift file's `-U0` diff.
     Returns {"verdict", "reasons": {reason: [paths]}, "files": {kind: [paths]}}."""
     kinds, reasons = {}, {}
+    moved = set().union(*(func_signatures(d) for d in diffs.values())) if diffs else set()
 
     def note(kind, path, why=None):
         kinds.setdefault(kind, []).append(path)
@@ -348,7 +355,7 @@ def classify(files, diffs, confined=None):
             note(rule[1], path, rule[2])
         elif path.endswith(".swift"):
             # A deleted file's code stays in the running binary, and nothing calls it any more.
-            why = [] if status == "D" else swift_reasons(diffs.get(path, []), status == "A", confined)
+            why = [] if status == "D" else swift_reasons(diffs.get(path, []), status == "A", confined, moved)
             if status == "A" and os.path.basename(path) == "main.swift":
                 why = ["new entry point"]
             module = SWIFT_MODULE.search(path)
