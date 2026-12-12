@@ -577,6 +577,7 @@ pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
 pub(crate) mod single_flight;
+pub mod skills_directory;
 mod stamp_pool;
 /// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
 pub mod transfer_preflight;

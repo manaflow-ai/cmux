@@ -27,6 +27,7 @@ pub(super) mod person_stop;
 mod prompt_sender;
 pub(super) use prompt_sender::person_admitted;
 use prompt_sender::{app_pane_unproven, owner_terminal};
+mod directory;
 mod presets;
 mod queued;
 mod session_new;
@@ -2777,8 +2778,7 @@ async fn dispatch_method(
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;
             Ok(cat)
         }
-        crate::catalog::RPC_GET => Ok(hub.catalog.get()),
-        crate::catalog::RPC_REFRESH => Ok(hub.catalog.refresh(false).await),
+        m if directory::handles(m) => directory::handle(hub, conn, m, &params).await,
         "_acpmux/peer_add" => {
             let waited = hub.add_peer_from(&params).await?;
             Ok(with_wait(json!({"peers": hub.peers()}), waited))
