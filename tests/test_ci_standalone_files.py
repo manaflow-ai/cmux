@@ -153,10 +153,23 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
 
 
 def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
-    """The files under scripts/ci the run scripts reach, as they sit on disk: the overlay ships them."""
-    return frozenset(dep for script in run if (root / script).is_file()
-                     for dep in static_refs(script, root)
-                     if dep.startswith(OVERLAY_DIR + "/") and (root / dep).is_file())
+    """The run scripts and siblings under scripts/ci that the ci-stable artifact supplies."""
+    supplied: set[str] = set()
+    marker = "/" + OVERLAY_DIR + "/"
+    for script in run:
+        if not (root / script).is_file():
+            continue
+        if script.startswith(OVERLAY_DIR + "/"):
+            overlay_dir = OVERLAY_DIR
+        else:
+            index = script.find(marker)
+            if index < 0:
+                continue
+            overlay_dir = script[:index] + "/" + OVERLAY_DIR
+        supplied.add(script)
+        supplied.update(dep for dep in static_refs(script, root)
+                        if dep.startswith(overlay_dir + "/") and (root / dep).is_file())
+    return frozenset(supplied)
 
 
 def workflow_repo_cwd(raw: object) -> str | None:
@@ -634,6 +647,25 @@ class FixTests(unittest.TestCase):
         self.assertIn("# the runner and nothing else", text)
         self.assertEqual(find_misses(workflow_sets(root), root), [])
         self.assertEqual(fix_workflow_sets(root), [], "a second run changes nothing")
+
+    def test_overlay_run_script_is_supplied_by_ci_stable(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - uses: actions/checkout@v6\n        with:\n"
+            "          sparse-checkout: |\n            .github/workflows/w.yml\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - uses: actions/download-artifact@v7\n        with:\n"
+            "          pattern: ci-infra-overlay-test\n"
+            "          path: scripts/ci\n"
+            "      - run: bash scripts/ci/overlay.sh\n",
+            encoding="utf-8",
+        )
+        overlay = root / "scripts/ci/overlay.sh"
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        overlay.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
 
     def test_fix_adds_a_run_script_from_a_nested_working_directory(self) -> None:
         root = self._repo()
