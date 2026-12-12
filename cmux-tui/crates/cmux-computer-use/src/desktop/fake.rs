@@ -101,6 +101,9 @@ pub struct FakeDesktop {
     pub captures: Mutex<u32>,
     /// Full window lists read so far.
     pub window_lists: Mutex<u32>,
+    /// How long a full window list takes (what the app-by-app reads of a
+    /// real desktop cost); the on-screen list does not wait.
+    pub window_list_delay: Mutex<std::time::Duration>,
     /// Where the person's pointer is.
     pub pointer: Mutex<Option<Point>>,
     /// From capture number `.0` on, the pixels are `.1` (an app that
@@ -223,6 +226,7 @@ impl FakeDesktop {
             last_excluded: Mutex::new(vec![]),
             capture_only_apps: vec![],
             refuse_exclusion: false,
+            window_list_delay: Mutex::new(std::time::Duration::ZERO),
             apps: vec![
                 app("com.apple.Safari", "Safari", 10),
                 app("com.1password.1password", "1Password", 20),
@@ -539,7 +543,18 @@ impl Desktop for FakeDesktop {
     fn list_apps(&self) -> DResult<Vec<App>> {
         Ok(self.apps.clone())
     }
+    fn list_windows_on_screen(&self) -> DResult<Vec<Window>> {
+        *self.window_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        let mut all: Vec<Window> = self.windows.iter().map(|w| self.reframe(w.clone())).collect();
+        all.extend(self.opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
+        all.retain(|w| w.on_screen && !w.minimized);
+        Ok(all)
+    }
     fn list_windows(&self) -> DResult<Vec<Window>> {
+        let delay = *self.window_list_delay.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
         *self.window_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         let mut all: Vec<Window> = self.windows.iter().map(|w| self.reframe(w.clone())).collect();
         all.extend(self.opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
