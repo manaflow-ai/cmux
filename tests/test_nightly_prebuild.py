@@ -111,7 +111,7 @@ class Take(unittest.TestCase):
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
                     patch.object(pb.time, "monotonic", side_effect=monotonic),
-                    patch.object(pb.subprocess, "run", side_effect=stall) as run,
+                    patch.object(pb, "run_bounded", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
                     self.assertEqual(pb.main(["take", "--workdir", str(workdir)]), 0)
