@@ -382,7 +382,9 @@ jobs:
           fi
           if [[ $status != 0 ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
-            echo "hot verify: the engine's plan failed (exit $status); no look. $(tail -c 300 "$RUNNER_TEMP/plan.err" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+            diagnostic="$(python3 "$engine" summarize-error "$RUNNER_TEMP/plan.err" 2>/dev/null || true)"
+            [[ -n "$diagnostic" ]] || diagnostic="no diagnostic output"
+            echo "hot verify: the engine's plan failed (exit $status); no look. $diagnostic" | tee -a "$GITHUB_STEP_SUMMARY"
             # Red, not green: this head's cmux/ui-proof waits on a look that will never come, and a green
             # "no look" hid that (cmux#79007, 8 h). A re-run of this job plans again.
             echo "::error title=hot verify::the plan failed (exit $status) for ${HEAD_SHA:0:12}: no look, so cmux/ui-proof stays pending; re-run this job"

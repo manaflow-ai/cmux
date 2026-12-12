@@ -288,6 +288,17 @@ def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     return said or f"exited {done.returncode} and printed nothing"
 
 
+def command_summarize_error(args) -> int:
+    """Print the bounded actionable lines from a saved tool error log."""
+    path = Path(args.path)
+    try:
+        output = path.read_text(errors="replace")
+    except OSError as error:
+        raise Usage(f"cannot read {path}: {error}") from error
+    print(why_failed(output, args.max_chars))
+    return EXIT_LOOKED
+
+
 # A git call that the network cut short says one of these. A partial clone's checkout fetches its blobs then, so
 # one dropped transfer failed the whole look. cmux#72362's ui-proof at d1a7d874 (2026-12-02 12:41Z) ended with
 # 0 screens: "git checkout -q d1a7d874...: error: RPC failed; curl 18 Transferred a partial file | fatal: early EOF".
@@ -4385,6 +4396,10 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--base")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_plan)
+    p = sub.add_parser("summarize-error")
+    p.add_argument("path")
+    p.add_argument("--max-chars", type=int, default=300)
+    p.set_defaults(func=command_summarize_error)
     p = sub.add_parser("look")
     p.add_argument("--source", required=True)
     p.add_argument("--app", required=True)

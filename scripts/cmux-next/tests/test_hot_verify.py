@@ -2528,6 +2528,19 @@ warning: build failed, waiting for other jobs to finish...
         done = subprocess.CompletedProcess(["web-overlay.sh"], 1, stdout="no webviews/ in /t\n", stderr="")
         self.assertEqual(hv.why_exited(done), "no webviews/ in /t")
 
+    def test_cli_summary_keeps_an_early_compiler_cause(self):
+        with tempfile.TemporaryDirectory(prefix="hot-verify-error-") as tmp:
+            error_log = Path(tmp) / "plan.err"
+            error_log.write_text(self.ZIG_TOO_OLD)
+            done = subprocess.run(
+                [sys.executable, str(ENGINE), "summarize-error", str(error_log)],
+                check=False, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(
+            "Your Zig version v0.16.0 does not meet the required build version of v0.17.0",
+            done.stdout)
+        self.assertNotIn("waiting for other jobs to finish", done.stdout)
+
 
 class GitRetryTest(unittest.TestCase):
     """cmux#72362's ui-proof (2026-12-02 12:41Z) got 0 screens: the web checkout's lazy blob fetch died with
