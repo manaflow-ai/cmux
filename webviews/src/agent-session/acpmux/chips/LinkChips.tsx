@@ -25,7 +25,7 @@ import { githubItemRef } from "./pullRequestCardModel";
 import { useHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
-import { githubRefLabel, githubRefTitle } from "./linkChipsModel";
+import { githubPageTitle, githubRefLabel, githubRefTitle } from "./linkChipsModel";
 import { useSessionHover } from "../started/useSessionHover";
 import { SubsessionContext } from "../subagents/subsessions";
 import { useVideoLinkClick } from "./videoLinkClick";
@@ -165,7 +165,12 @@ export function UrlChip({
   const favicon = site?.icon ? (
     <img className="cv-chip__icon cv-chip__favicon" src={site.icon} alt="" width={14} height={14} />
   ) : undefined;
-  const cardMark = mark ?? favicon ?? <Globe size={16} className="cv-chip__icon" />;
+  // A GitHub page that is no pull request or issue (a run, a commit, a file) is titled by what it is,
+  // and drawn with GitHub's mark, when cmux has no page title for it (linkChipsModel.ts githubPageTitle).
+  const pageTitle = privateHost ? undefined : githubPageTitle(href);
+  const cardSiteTitle = pageTitle && (!site?.title || /^GitHub\b/.test(site.title)) ? pageTitle : site?.title;
+  const cardMark =
+    mark ?? favicon ?? (pageTitle ? <GitHubMark size={16} className="cv-chip__icon" /> : <Globe size={16} className="cv-chip__icon" />);
   const hover = useHoverCard();
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   // A pull request or an issue gets the card (Leo 2026-11-08). Its mark keeps the link's colour,
@@ -262,7 +267,7 @@ export function UrlChip({
           onOpenLink={target === "_blank" ? () => anchor?.click() : undefined}
           hover={hover}
           mark={cardMark}
-          siteTitle={site?.title}
+          siteTitle={cardSiteTitle}
           pullRequest={
             pullRequest && {
               repo: pullRequest.repo,
