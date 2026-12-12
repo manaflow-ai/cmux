@@ -64,6 +64,10 @@ extension ConversationStore {
         // Trimmed like a send, with mentions and formatting shifted to match.
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty), let meID else { return nil }
+        // Its row sits under the newest message, as a send's does: a window away from it comes
+        // back first. (Left at the end of a window far up in history, the row became the sent
+        // message there, and everything between it and the window could no longer be reached.)
+        showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
         let clientID = makeClientMessageID()
         let attachments = images.enumerated().map { offset, image in
@@ -158,6 +162,8 @@ extension ConversationStore {
 
     /// Send Message: the server sends it now; the row turns into the sent message.
     public func sendScheduledNow(rowID: String) {
+        // It goes out under the newest message: a window away from it comes back first.
+        showNewest()
         guard let original = message(rowID: rowID), original.isScheduled,
               let index = indexByID[original.id] else { return }
         if original.id.hasPrefix("local:") {
@@ -286,8 +292,14 @@ extension ConversationStore {
                         }
                     }
                     var inserted: [String] = []
-                    for message in list where self.upsert(message) {
-                        inserted.append(message.rowID)
+                    // A window away from the newest messages takes no new row: a Send Later row
+                    // belongs under the newest message, and shows when the window is back there.
+                    for message in list {
+                        guard self.isAtNewest || self.indexByID[message.id] != nil else {
+                            self.scheduledRowsWait = true
+                            continue
+                        }
+                        if self.upsert(message) { inserted.append(message.rowID) }
                     }
                     if changed || !list.isEmpty {
                         self.sortAndReindex()

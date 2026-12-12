@@ -1309,8 +1309,16 @@ pub fn run_with_drafts(
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
+    // Keep the cancellation for session retirement and supersession. A
+    // restricted Codex turn can end at a denial without a final answer.
+    // Its earlier progress text is not a reply and must not be replayed.
+    let (reply, error) = if !refused && orphan.is_none() {
+        turn_reply(&fold, admitted.family, interrupt, error)
+    } else {
+        (fold.final_text(), error)
+    };
     TurnOutcome {
-        reply: fold.final_text(),
+        reply,
         budget_stopped: over_budget.get(),
         done_draft,
         cancelled,
@@ -1332,6 +1340,25 @@ pub fn run_with_drafts(
             headers_ms: requests.first().and_then(|r| r.headers_ms),
         },
     }
+}
+
+fn turn_reply(
+    fold: &TurnFold,
+    family: crate::acpmux::Family,
+    interrupt: &Interrupt,
+    error: Option<String>,
+) -> (Option<String>, Option<String>) {
+    if family == crate::acpmux::Family::Codex
+        && interrupt.gated()
+        && !interrupt.is_set()
+        && fold.ended_on_denial()
+    {
+        return (
+            Some("I couldn’t finish that request. This turn doesn’t have permission to run that action.".into()),
+            None,
+        );
+    }
+    (fold.final_text(), error)
 }
 
 /// What a prompt's answer says it cost (Claude Code's `_meta.claude.cost_usd`).
@@ -1656,4 +1683,88 @@ pub fn idle_error(limit: Duration) -> String {
 /// Whether `error` is the idle watchdog's.
 pub fn is_idle_error(error: &str) -> bool {
     error.contains("the turn made no progress for")
+}
+
+#[cfg(test)]
+mod restricted_reply_tests {
+    use super::{Interrupt, TurnFold, turn_reply};
+    use crate::acpmux::Family;
+    use serde_json::json;
+
+    fn cancelled_after_command(option: &str, continued: bool) -> TurnFold {
+        let mut fold = TurnFold::new();
+        let mut seq = 0;
+        let mut push = |kind: &str, msg: serde_json::Value| {
+            seq += 1;
+            fold.apply(
+                &serde_json::from_value(json!({
+                    "seq": seq, "at": 1000 + seq, "dir": "mux", "kind": kind, "msg": msg
+                }))
+                .unwrap(),
+            );
+        };
+        push(
+            "agent_message_chunk",
+            json!({"params":{"update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking."}
+            }}}),
+        );
+        push(
+            "tool_call",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call","toolCallId":"cmd","title":"Command"
+            }}}),
+        );
+        push(
+            "permission_request",
+            json!({"permissionId":"p","request":{
+                "toolCall":{"toolCallId":"cmd"},"options":[{"kind":"reject_once","optionId":"no"}]
+            }}),
+        );
+        push(
+            "permission_decision",
+            json!({"permissionId":"p","outcome":{
+                "outcome":"selected","optionId":option
+            }}),
+        );
+        push(
+            "tool_call_update",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"failed"
+            }}}),
+        );
+        if continued {
+            push(
+                "agent_message_chunk",
+                json!({"params":{"update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Continuing."}
+                }}}),
+            );
+        }
+        push("turn_end", json!({"stopReason":"cancelled"}));
+        fold
+    }
+
+    #[test]
+    fn a_failed_command_or_an_earlier_denial_does_not_explain_a_later_cancel() {
+        assert!(!cancelled_after_command("yes", false).ended_on_denial());
+        assert!(!cancelled_after_command("no", true).ended_on_denial());
+    }
+
+    #[test]
+    fn codex_cancellation_after_denial_replaces_progress_only_on_restricted_turns() {
+        let fold = cancelled_after_command("no", false);
+        let interrupt = Interrupt::new();
+        let error = fold.ended().unwrap().error.clone();
+        let original = (Some("Checking.".to_owned()), error.clone());
+        let reply = |family| turn_reply(&fold, family, &interrupt, error.clone());
+        assert_eq!(reply(Family::Codex), original);
+        interrupt.set_gate(true);
+        let (text, failure) = reply(Family::Codex);
+        assert_eq!(failure, None);
+        assert!(text.unwrap().contains("permission"));
+        assert_eq!(reply(Family::Claude), original);
+        interrupt.request_hard();
+        assert_eq!(reply(Family::Codex), original);
+    }
 }

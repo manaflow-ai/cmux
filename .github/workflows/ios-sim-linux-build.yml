@@ -31,9 +31,7 @@ on:
         required: false
         default: false
 
-permissions:
-  contents: read
-  actions: write  # a superseded build cancels its own run (exit 76 below)
+permissions: {}
 
 concurrency:
   group: ios-sim-linux-build-${{ inputs.ref || github.ref }}
@@ -57,6 +55,7 @@ jobs:
     # The literal fallback never schedules: the job's if: skips outside manaflow-ai and when the variable is unset.
     permissions:
       contents: read
+      actions: write  # a superseded build cancels its own run (exit 76 below)
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -160,6 +159,8 @@ jobs:
   # Mac is not asked again. A miss, or any failure here, leaves the Mac render to shots-fleet as before.
   parity-key:
     name: Look up the screen-parity goldens by input key
+    permissions:
+      contents: read
     if: >-
       github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' &&
       (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))
@@ -315,6 +316,8 @@ jobs:
   # shots-fleet is continue-on-error, so its result reads success even when it failed: gate on its rendered output.
   file-goldens:
     name: File the screen-parity goldens under their input key
+    permissions:
+      contents: read
     needs: [parity-key, shots-fleet]
     if: >-
       !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.shots-fleet.outputs.rendered == 'true' &&
