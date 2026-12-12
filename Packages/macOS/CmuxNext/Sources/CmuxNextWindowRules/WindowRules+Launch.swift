@@ -125,8 +125,7 @@ extension WindowRules {
     /// does not answer (one pinned before `window_launch_fresh_landing`), the launch's path before the rule: it waited
     /// only for an `ensure_home` in flight (`ensureInFlight`), not for one this launch had not asked yet.
     public func freshLanding(_ facts: FreshFacts, ensureInFlight: Bool) -> FreshLanding {
-        struct Reply: Decodable { var kind: FreshLanding }
-        if let reply = call("window_launch_fresh_landing", facts, as: Reply.self) { return reply.kind }
+        if let landing = call("window_launch_fresh_landing", facts, as: FreshLanding.self) { return landing }
         if ensureInFlight { return .waitForHome }
         if !facts.emptyTree { return facts.noSavedWindowOpen ? .newTab : .saved }
         return facts.classicHome || !(facts.homeEnsured || facts.homeListed) ? .newTab : .home
