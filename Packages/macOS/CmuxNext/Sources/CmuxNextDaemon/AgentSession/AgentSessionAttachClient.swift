@@ -982,9 +982,7 @@ public actor AgentSessionAttachClient {
         return params
     }
 
-    /// One verb on the tab; the result's `data` as JSON, or the daemon's refusal. Each of `json`
-    /// (a question's answers and annotations, as JSON) goes in the request as it is.
-    /// `on`: that connection only (no reconnect), else the live one.
+    /// One verb on the tab; the result's `data` as JSON, or the daemon's refusal. Each of `json` (a question's answers and annotations, as JSON) goes in the request as it is. `on`: that connection only (no reconnect), else the live one.
     func call(_ cmd: String, _ params: [String: any Sendable], json: [String: Data?] = [:],
               timeout: Duration? = nil, on pinned: LineTransport? = nil, includeSurface: Bool = true) async throws -> Data {
         let transport: LineTransport
@@ -1004,13 +1002,14 @@ public actor AgentSessionAttachClient {
             }
         } catch DaemonError.command(_, let message, let code, let details, _) {
             throw AgentSessionAttachError(code: code ?? "agent_session.refused", message: message, details: details)
+        } catch DaemonError.timedOut(let detail) { // a silent link's connection goes, so the next call dials again (cmux#74712)
+            if self.transport === transport, await SilentAttachLink.closed(transport, after: requestTimeout, logger: logger), self.transport === transport { self.transport = nil }
+            throw DaemonError.timedOut(detail)
         }
         return Self.data(of: response.line)
     }
 
-    private func liveTransport() async throws -> LineTransport {
-        try await liveConnection().0
-    }
+    private func liveTransport() async throws -> LineTransport { try await liveConnection().0 }
 
     /// The live connection and what its daemon serves. With ``reconnect``, a connection that fails
     /// (its endpoint, its socket or its handshake) asks it and is tried once more. The wait runs in
