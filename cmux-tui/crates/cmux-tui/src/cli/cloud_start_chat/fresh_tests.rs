@@ -772,6 +772,55 @@ fn a_list_unread_to_the_cold_bound_is_given_up_there() {
     assert_eq!(spent, Duration::from_secs(5) + COLD_BOUND + Duration::from_secs(20), "{spent:?}");
 }
 
+/// The owner's Durable Object overloaded: the machine list read at the bound fails or comes back degraded.
+fn list_unread(kind: &str) -> Ran {
+    match kind {
+        "failed" => Ran {
+            code: 1,
+            stderr: json!({"code": "unavailable", "message": "Durable Object is overloaded. Requests queued for too long."})
+                .to_string(),
+            ..Ran::default()
+        },
+        "loading" => ok(json!({"loaded": false, "machines": []})),
+        _ => ok(json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}],
+                       "last_error": "Durable Object is overloaded"})),
+    }
+}
+
+/// cmux#69837, production 2026-11-30 08:03Z to 14:06Z (air-blue NIGHTLY 0c52d57): the owner object was overloaded,
+/// the reads at the 90 s bound came back unread, and every run deleted two machines still provisioning and answered
+/// `cloud.machine_stuck` ("list unread"). An unread list is read again, not taken as stuck: the start answers at
+/// 130 s on its one machine.
+#[test]
+fn an_unread_list_at_the_bound_is_read_again_and_the_start_lands_on_its_machine() {
+    let mut answers = vec![signed_in(), started()];
+    answers.extend([list_unread("failed"), list_unread("loading"), list_unread("degraded")]);
+    answers.push(listed_booting(Some("provisioning")));
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(130)));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["session_id"], "sess-1");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert!(answer["fresh_retry"].is_null(), "{answer}");
+}
+
+/// A list that stays unread is still bounded: the start is given up at [`COLD_BOUND`], naming "list unread".
+#[test]
+fn a_list_unread_to_the_cold_bound_is_given_up_there() {
+    let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
+    answers.extend(std::iter::repeat_n(list_unread("loading"), 6));
+    answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(400)));
+    let began = fake.clock;
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["fresh_retry"][0]["why"], "bound");
+    assert_eq!(answer["fresh_retry"][0]["stage"], "list unread", "{answer}");
+    let spent = fake.clock.saturating_duration_since(began);
+    assert_eq!(spent, Duration::from_secs(5) + COLD_BOUND + Duration::from_secs(20), "{spent:?}");
+}
+
 /// cmux#47002 review, 2026-11-22: the app refused before any machine was made (no Cloud connection serves
 /// claude, `agent_session.harness_missing`). The run already read the list and found no machine of its fresh
 /// name, so nothing is deleted, no second list is read, and the answer keeps this run's own retry: it never
