@@ -709,7 +709,9 @@ def referrer_role(path: str) -> Optional[str]:
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
-    if path in _NON_RUNNING_FILES:
+    if path in _NON_RUNNING_FILES or Path(path).name in (".gitignore", ".dockerignore"):
+        # An ignore list names paths, never runs them: .gitignore names scripts/ci/reach_map.py's build output,
+        # which made scripts/ci/owned_build_state.py every area.
         return "data"
     if path.startswith("ci/steps.d/") and path.endswith(".reads"):
         # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
