@@ -922,6 +922,15 @@ impl Translator {
                 // this prompt, whose result ends it; a stop stays in force for that turn
                 // (`cancelled` is kept).
                 let step_stopped = self.step_stopped.swap(false, Ordering::SeqCst);
+                // Who stopped that step, when no person did (`STEP_BY_WATCHDOG`): its turn ends
+                // `end_turn` and says so, never `cancelled`, which every client draws as the
+                // person's Stop.
+                let step_by = self
+                    .step_by
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .filter(|_| step_stopped);
                 let unread = !self.steers.lock().await.is_empty();
                 let mut carried = None;
                 // The turn a Send now ended: it ends `cancelled`, whatever the stopped step said.
@@ -966,7 +975,11 @@ impl Translator {
                     .map(|(k, _)| k.clone())
                     .collect();
                 let cancelled = self.cancelled.swap(false, Ordering::SeqCst);
-                let stop = if cancelled
+                // acpmux stopped the step, and no person's Stop came since.
+                let system_stop = step_by.is_some() && !cancelled;
+                let stop = if system_stop {
+                    "end_turn"
+                } else if cancelled
                     || sent_now
                     || (sub == "error_during_execution"
                         && line.get("result").map(Value::is_null).unwrap_or(true))
@@ -1023,6 +1036,7 @@ impl Translator {
                 // Hitting the turn limit is a normal stop, not a failure.
                 let answer = if (sub.starts_with("error") || is_error)
                     && !cancelled
+                    && !system_stop
                     && stop != "cancelled"
                     && stop != "max_turn_requests"
                 {
@@ -1056,6 +1070,12 @@ impl Translator {
                         claude.set("errors", json!(errors));
                     }
                     let mut meta = json!({"claude": claude});
+                    if let Some(by) = step_by.filter(|_| system_stop) {
+                        meta.set(
+                            "acpmux",
+                            json!({"stoppedBy": {"origin": by, "text": STEP_BY_WATCHDOG_TEXT}}),
+                        );
+                    }
                     let mut hm = serde_json::Map::new();
                     if let Some(dedupe) = dedupe_counts {
                         hm.insert("dedupe".into(), dedupe.to_json());

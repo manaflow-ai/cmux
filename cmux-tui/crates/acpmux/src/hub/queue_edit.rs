@@ -651,7 +651,7 @@ impl Hub {
         else {
             return Ok(Some("steer"));
         };
-        let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
+        let ask = child.request(method::MUX_STEP_NOW, step_now_params(session, &sid, prompt_id));
         let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
         let stopped = matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true);
         Ok(Some(if stopped { "now" } else { "steer" }))
@@ -693,6 +693,24 @@ impl Hub {
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         Ok(matches!(&answer, Ok(v) if v["withdrawn"] == true))
+    }
+}
+
+/// `MUX_STEP_NOW`'s params for the steer `prompt_id`: `_meta.personSteerNow` when it is the
+/// person's own words, so the agent is told no one asked for the stop only when no one did
+/// (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`; Leo, 2026-12-01: "this is false stop
+/// attribution").
+pub(super) fn step_now_params(session: &Session, sid: &str, prompt_id: &str) -> Value {
+    let persons = session
+        .steer_now
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .persons
+        .contains(prompt_id);
+    if persons {
+        json!({"sessionId": sid, "_meta": {(crate::claude_stdio::PERSON_STEER_NOW): true}})
+    } else {
+        json!({"sessionId": sid})
     }
 }
 
