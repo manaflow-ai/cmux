@@ -75,6 +75,9 @@ public struct ControlTabInfo: Sendable, Hashable {
     /// tab (`page-tabs-v1`) the daemon lists as a conversation. `snapshot.get`
     /// reports its kind as `page`. Nil for other tabs.
     public var page: String?
+    /// An agent tab still on the New Tab page, no chat started: the daemon lists it as a
+    /// `conversation` like a chat, so a script can't tell them apart without this.
+    public var isNewTabPage = false
 
     public init(id: String, surface: String, kind: String, title: String, name: String? = nil, terminalID: String? = nil,
                 columns: Int? = nil, rows: Int? = nil, cwd: String? = nil, url: String? = nil, gitBranch: String? = nil,
