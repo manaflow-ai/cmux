@@ -185,6 +185,7 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
     init(title: String, target: AnyObject? = nil, action: Selector? = nil, card: Bool = false) {
         self.card = card
         super.init(cornerRadius: card ? HomeChiefFormGroup.corner : Metrics.buttonCornerRadius)
+        focusRingType = .exterior
         self.target = target
         self.action = action
         self.title = ""
@@ -203,6 +204,8 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         ])
         applyTheme()
     }
+
+    override var acceptsFirstResponder: Bool { isEnabled }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
