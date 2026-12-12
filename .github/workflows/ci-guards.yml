@@ -3420,6 +3420,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
 
+      - name: Validate light nightly gates stay off cmux-need-xl
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_light_jobs_not_xl.py
+
       # .github/nightly-step-coverage.json: every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
       - name: Validate every nightly step has a pull request counterpart
