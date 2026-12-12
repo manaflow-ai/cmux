@@ -1446,3 +1446,29 @@ async fn a_sign_in_refusal_takes_no_retry_path() {
     let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
     assert!(due.contains("opencode"), "the refusal at the base's 15 min: {due:?}");
 }
+
+/// Harness Health reads every probe failure raw, as on the base: a failure being retried for the
+/// picker (Checking there) is still its sign-in evidence, and an answer clears both.
+#[tokio::test]
+async fn harness_health_sees_a_failure_during_its_retry_as_on_the_base() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    hub.probe_failed_after("acme", "Authentication required".into(), ProbeKind::Acp, [hour; 2])
+        .await;
+    assert!(hub.probe_checking("acme"), "the picker shows Checking");
+    assert_eq!(acme_row(&hub).await.get("probeError"), None);
+    assert_eq!(
+        acme_health(&hub).await.as_deref(),
+        Some("Authentication required"),
+        "health as on the base"
+    );
+    assert!(hub.probe_bars_a_spare("acme"), "no spare, as on the base");
+    hub.clear_probe_error("acme").await;
+    assert_eq!(acme_health(&hub).await, None);
+    assert!(!hub.probe_bars_a_spare("acme"));
+}
+
+async fn acme_health(hub: &Hub) -> Option<String> {
+    hub.health_subjects().await.into_iter().find(|s| s.id == "acme").and_then(|s| s.probe_error)
+}

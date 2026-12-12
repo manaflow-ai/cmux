@@ -69,6 +69,10 @@ pub(crate) struct ProbeState {
     /// Each harness's published reason (`probeError`): a probe failure that outlasted its tries,
     /// or a chat start's refusal.
     errors: HashMap<String, String>,
+    /// Each harness's latest failure, recorded raw as the base recorded every probe failure and
+    /// refusal: what Harness Health (sign-in evidence) and warm-spare admission read, unchanged
+    /// by the picker's retries. Only the picker's view (`errors`, checking) waits for a retry.
+    raw: HashMap<String, String>,
     /// Harnesses whose reason is a chat start's refusal (sign-in, auth): stands until an answer.
     confirmed: std::collections::HashSet<String>,
     /// Test only: runs inside `failed`, between its decision and its write, lock held.
@@ -92,6 +96,7 @@ impl ProbeState {
     /// remain (an unconfirmed older reason removed), else the reason stands unless a refusal is
     /// confirmed.
     pub(crate) fn failed(&mut self, harness: &str, reason: &str) -> AfterFailure {
+        self.raw.insert(harness.to_owned(), reason.to_owned());
         if !self.transient(harness) {
             // A confirmed refusal: no retry, no checking, no new reason, as on the base.
             self.between_decide_and_write();
@@ -130,6 +135,7 @@ impl ProbeState {
         self.failures.remove(harness);
         self.confirmed.remove(harness);
         self.supersede(harness);
+        self.raw.remove(harness);
         let removed = self.errors.remove(harness).is_some();
         checking || removed
     }
@@ -146,6 +152,7 @@ impl ProbeState {
 
     /// `harness`'s reason is `error` (unconfirmed). Whether it changed.
     pub(crate) fn record(&mut self, harness: &str, error: &str) -> bool {
+        self.raw.insert(harness.to_owned(), error.to_owned());
         self.errors.insert(harness.to_owned(), error.to_owned()).as_deref() != Some(error)
     }
 
@@ -169,6 +176,11 @@ impl ProbeState {
             .filter(|(h, _)| self.transient(h))
             .map(|(h, e)| (h.clone(), e.clone()))
             .collect()
+    }
+
+    /// Every harness's latest raw failure, as the base's `probe_errors` held it.
+    pub(crate) fn raw(&self) -> HashMap<String, String> {
+        self.raw.clone()
     }
 
     /// Every published reason.
@@ -304,8 +316,13 @@ impl Hub {
     /// Whether no background spare of `harness` starts: its probe failed here (a published
     /// reason) or is being retried (checking), as the base skipped it from its first failure.
     pub(crate) fn probe_bars_a_spare(&self, harness: &str) -> bool {
-        let (reason, _, checking) = self.probe_view(harness);
-        reason.is_some() || checking
+        self.probe_state().raw.contains_key(harness)
+    }
+
+    /// Every harness's latest raw probe failure or refusal, as the base recorded it: Harness
+    /// Health's sign-in evidence, which a pending picker retry does not hide.
+    pub(crate) fn probe_failures_raw(&self) -> HashMap<String, String> {
+        self.probe_state().raw()
     }
 
     /// The failed probes a read probes again after [`FAILED_REPROBE_AGE`]: not a confirmed

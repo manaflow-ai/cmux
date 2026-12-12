@@ -25,7 +25,7 @@ impl Hub {
     /// Every configured harness as the health check sees it.
     pub async fn health_subjects(&self) -> Vec<Subject> {
         let cfg = self.config.read().await;
-        let probe_errors = self.probe_errors();
+        let probe_errors = self.probe_failures_raw();
         cfg.harnesses
             .iter()
             .filter_map(|(id, p)| {
