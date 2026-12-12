@@ -2,6 +2,10 @@
 """stepgraph.py's invariants on small jobs: each one fails the break it names and passes the fix."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +107,29 @@ class OverlayBins(unittest.TestCase):
             self.assertNotIn("base-policy", head_step.text)
             self.assertIn("base-policy", base_step.text)
             self.assertNotIn("head-policy", base_step.text)
+
+    def test_check_baseline_reads_the_overlay_scripts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="stepgraph-baseline-test-") as tmp:
+            root = Path(tmp)
+            workflow = root / g.WORKFLOW
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text(yaml.safe_dump(job(("Start", "true"))))
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "add", str(g.WORKFLOW)], check=True)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+                            "-c", "commit.gpgSign=false", "commit", "-qm", "Baseline"], check=True)
+
+            overlay = root / "overlay.json"
+            overlay.write_text(json.dumps({"step_overrides": {"Start": "$BIN/start.sh"}}))
+            (root / "start.sh").write_text(f'{BB} start --state "$RUNNER_TEMP/s" x -- sleep 1\n')
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = g.main(["check", "--root", tmp, "--job", "j", "--overlay", str(overlay),
+                               "--overlay-bin", tmp, "--baseline-rev", "HEAD", "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual([finding["rule"] for finding in report["findings"]], ["never-joined"])
+            self.assertEqual(report["new"], [])
+            self.assertEqual(code, 0)
 
 
 class RcArtifactDownloadBudget(unittest.TestCase):
