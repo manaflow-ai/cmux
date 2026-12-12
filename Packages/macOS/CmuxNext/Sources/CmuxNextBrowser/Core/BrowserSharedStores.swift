@@ -25,6 +25,8 @@ public final class BrowserSharedStores {
     public let siteZoom: SiteZoomLevels
     /// Persisted website top chrome colors per site, appearance, and profile (``SiteChromeColors``).
     public let siteChrome: SiteChromeColors
+    /// Per-site Dark Page preferences shared by WebKit and Chromium (``DarkPagesStore``).
+    public let darkPages: DarkPagesStore
     /// HTTP sign-ins the user chose to remember (the WebKit engine's).
     package let httpCredentials: any BrowserHTTPCredentialStoring
     /// The app's one login keychain guard (``application(loginKeychain:)``); nil in memory-only stores, which never
@@ -43,7 +45,7 @@ public final class BrowserSharedStores {
     ///   - httpCredentials: Remembered HTTP sign-ins.
     ///   - captureHelper: Finds the helper pages' screen shares run in; nil keeps them in cmux's process.
     package init(offTheRecord: OffTheRecordProfiles, siteSettings: SiteSettingsRegistry, siteZoom: SiteZoomLevels,
-                 siteChrome: SiteChromeColors? = nil,
+                 siteChrome: SiteChromeColors? = nil, darkPages: DarkPagesStore? = nil,
                  httpCredentials: any BrowserHTTPCredentialStoring, loginKeychain: LoginKeychain? = nil,
                  captureHelper: BrowserCaptureHelper.Lookup? = nil) {
         self.loginKeychain = loginKeychain
@@ -52,6 +54,7 @@ public final class BrowserSharedStores {
         self.siteSettings = siteSettings
         self.siteZoom = siteZoom
         self.siteChrome = siteChrome ?? SiteChromeColors(directory: nil, offTheRecord: offTheRecord)
+        self.darkPages = darkPages ?? DarkPagesStore(directory: nil, offTheRecord: offTheRecord)
         self.httpCredentials = httpCredentials
     }
 
@@ -67,6 +70,7 @@ public final class BrowserSharedStores {
                 offTheRecord: offTheRecord),
             siteZoom: SiteZoomLevels(directory: SiteZoomLevels.defaultDirectory(), offTheRecord: offTheRecord),
             siteChrome: SiteChromeColors(directory: SiteChromeColors.defaultDirectory(), offTheRecord: offTheRecord),
+            darkPages: DarkPagesStore(directory: DarkPagesStore.defaultDirectory(), offTheRecord: offTheRecord),
             httpCredentials: KeychainHTTPCredentialStore.standard(loginKeychain: loginKeychain), loginKeychain: loginKeychain,
             captureHelper: captureHelper)
     }
@@ -80,6 +84,7 @@ public final class BrowserSharedStores {
             siteSettings: SiteSettingsRegistry(persistence: { _ in MemorySitePermissionPersistence() }, offTheRecord: offTheRecord),
             siteZoom: SiteZoomLevels(directory: nil, offTheRecord: offTheRecord),
             siteChrome: SiteChromeColors(directory: nil, offTheRecord: offTheRecord),
+            darkPages: DarkPagesStore(directory: nil, offTheRecord: offTheRecord),
             httpCredentials: ForgettingHTTPCredentialStore())
     }
 }

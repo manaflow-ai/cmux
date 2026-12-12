@@ -29,6 +29,9 @@ path backend/apps/api/src/domains/public-suffix-data.ts
 # The IANA root zone list: real top-level domains, refreshed whole.
 path Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/TopLevelDomains.txt
 path cmux-tui/crates/cmux-browser-rules/data/top-level-domains.txt
+# Upstream Dark Reader 4.9.133 (MIT) runtime and known-dark-sites domain list (.wtf TLD), refreshed whole.
+path Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/BrowserDarkSites.txt
+path Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/BrowserDarkReaderRuntime.js
 # A minified bundle (first-party-apps/codemirror/build-web.ts) of third-party editor code.
 path first-party-apps/codemirror/web/main.js
 path */generated/emoji-data.json

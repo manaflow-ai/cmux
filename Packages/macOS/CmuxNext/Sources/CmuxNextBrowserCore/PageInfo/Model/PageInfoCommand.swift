@@ -28,6 +28,8 @@ public nonisolated enum PageInfoCommand: Hashable, Sendable {
     /// Turns certificate warnings on again for a site the user proceeded
     /// past, and reloads (Chrome's "Turn on warnings").
     case reenableCertificateWarnings
+    /// Toggles Dark Page for the current site (persisted per host and browser profile).
+    case setDarkPage(Bool)
     case reload
     case close
 
@@ -51,7 +53,7 @@ public nonisolated enum PageInfoCommand: Hashable, Sendable {
         case .show(.main): (PageInfoCommand.showActionID, [:])
         case .show(.security): (PageInfoCommand.connectionActionID, [:])
         case .show(.cookies): (PageInfoCommand.cookiesActionID, [:])
-        case .show(.permission), .reload, .close: nil
+        case .show(.permission), .setDarkPage, .reload, .close: nil
         case .showCertificate: (PageInfoCommand.certificateActionID, [:])
         case .setPermission(let kind, let setting): (PageInfoCommand.setPermissionActionID, ["permission": kind.rawValue, "setting": setting.rawValue])
         case .resetPermissions: (PageInfoCommand.resetPermissionsActionID, [:])

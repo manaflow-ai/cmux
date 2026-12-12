@@ -70,6 +70,13 @@ extension PageInfoController {
                 guard await revoking.turnOnCertificateWarnings() else { return }
                 tab.delegate?.browserTab(tab, didRequest: .notice(notice))
             }
+        case .setDarkPage(let on):
+            guard let url = tab.state.url, let host = DarkPagesPolicy.eligibleHost(for: url),
+                  let darkPages = tab.darkPagesStore,
+                  !tab.isAgentDriven, !darkPages.isAgentTab(tab.id) else { return }
+            darkPages.set(on ? .on : nil, host: host, profile: tab.profileID)
+            darkPages.recordStatus(on ? .on : (darkPages.isKnownDarkSite(host) ? .own : .off), host: host, profile: tab.profileID)
+            refreshPermissions()
         case .show, .close, .reload:
             break
         }
@@ -118,8 +125,11 @@ extension PageInfoController {
             let site = PageInfoSite(state: tab.state)
             if site != model.site { model.site = site }
         }
+        let darkChanged = refreshDarkPage()
         guard let provider, let store, let origin = model.site.origin else {
-            if !model.permissions.isEmpty { model.permissions = [] }
+            let permsChanged = !model.permissions.isEmpty
+            if permsChanged { model.permissions = [] }
+            if (permsChanged || darkChanged), isShown { render() }
             return
         }
         let activity = provider.pageInfoActivity
@@ -141,10 +151,42 @@ extension PageInfoController {
             model.certificateWarningScope = scope
             if isShown, model.page == .security { render() }
         }
-        if rows != model.permissions {
+        if rows != model.permissions || darkChanged {
             model.permissions = rows
             if isShown { render() }
         }
+    }
+
+    private func refreshDarkPage() -> Bool {
+        let showsDarkPage: Bool
+        let darkPageOn: Bool
+        let darkPageStatus: DarkPageStatus
+        if let tab, let darkPages = tab.darkPagesStore {
+            _ = darkPages.revision
+            if !tab.isAgentDriven, !darkPages.isAgentTab(tab.id),
+               let url = tab.state.url, let host = DarkPagesPolicy.eligibleHost(for: url) {
+                showsDarkPage = true
+                darkPageStatus = darkPages.status(host: host, profile: tab.profileID)
+                darkPageOn = darkPages.choice(host: host, profile: tab.profileID) == .on && darkPageStatus != .own
+            } else {
+                showsDarkPage = false
+                darkPageOn = false
+                darkPageStatus = .off
+            }
+        } else {
+            showsDarkPage = false
+            darkPageOn = false
+            darkPageStatus = .off
+        }
+        let changed = showsDarkPage != model.showsDarkPage
+            || darkPageOn != model.darkPageOn
+            || darkPageStatus != model.darkPageStatus
+        if changed {
+            model.showsDarkPage = showsDarkPage
+            model.darkPageOn = darkPageOn
+            model.darkPageStatus = darkPageStatus
+        }
+        return changed
     }
 
     /// Certificates, site data and the engine's own permission values load

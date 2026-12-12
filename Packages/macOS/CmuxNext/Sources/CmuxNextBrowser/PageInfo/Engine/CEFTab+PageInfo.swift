@@ -10,11 +10,10 @@ extension CEFTab: PageInfoProviding {
     /// The App's registry, which the engine handed to the runtime (`CEFRuntime.adopt`).
     public var pageInfoSettings: SiteSettingsRegistry { runtime.stores.siteSettings }
 
-    /// The App's zoom per site, through the runtime as `pageInfoSettings`.
+    /// The App's zoom, chrome colors, and Dark Page preferences, through the runtime as `pageInfoSettings`.
     public var siteZoomLevels: SiteZoomLevels? { runtime.stores.siteZoom }
-
-    /// The App's persisted website chrome colors, through the runtime as `pageInfoSettings`.
     public var siteChromeColors: SiteChromeColors? { runtime.stores.siteChrome }
+    public var darkPagesStore: DarkPagesStore? { runtime.stores.darkPages }
 
     public var supportedSitePermissions: Set<SitePermissionKind> { Set(SitePermissionKind.allCases) }
 

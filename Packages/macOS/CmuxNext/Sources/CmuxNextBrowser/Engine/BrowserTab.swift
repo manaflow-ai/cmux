@@ -148,6 +148,9 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// Persisted site chrome colors this tab reads and updates (its engine's ``BrowserSharedStores``).
     var siteChromeColors: SiteChromeColors? { get }
 
+    /// Per-site Dark Page preferences this tab's chrome follows (its engine's ``BrowserSharedStores``).
+    var darkPagesStore: DarkPagesStore? { get }
+
     /// Seeds a carried-over website chrome color (e.g. from hibernation wake or stand-in swap) before the new
     /// document paints, without marking the live document as freshly sampled.
     func seedPageChromeARGB(_ argb: UInt32)
@@ -195,6 +198,7 @@ extension BrowserTab {
     public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
     public var siteChromeColors: SiteChromeColors? { nil }
+    public var darkPagesStore: DarkPagesStore? { nil }
     public func seedPageChromeARGB(_ argb: UInt32) {}
     public var pageGround: CGColor? { nil }
     public var pageChromeARGB: UInt32? { nil }
