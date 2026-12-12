@@ -118,6 +118,61 @@ class AppSymbolMapTest(unittest.TestCase):
         env = dict(os.environ, CMUX_STRIP_TOOL=str(tools / "strip"), CMUX_FILE_TOOL=str(tools / "file"))
         subprocess.run(["bash", str(STRIP), str(app)], check=True, env=env, capture_output=True)
 
+    def thin(self, app: Path, arch: str) -> None:
+        # The fixture images already hold the slice lipo would have selected.
+        subprocess.run(["bash", str(ROOT / "scripts/thin-app-bundle.sh"), str(app), arch],
+                       check=True, env=dict(os.environ, CMUX_FILE_TOOL="/usr/bin/true"), capture_output=True)
+
+    def test_thin_keeps_the_matching_compressed_records_and_v8_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "cmux RC.app"
+            resources = app / "Contents/Resources"
+            code = app / "Contents/Frameworks/CmuxNextApp.framework/Versions/A/CmuxNextApp"
+            client = resources / "bin/cmux"
+            for image, key in ((code, SLICE_UUID), (client, uuid.UUID(int=1))):
+                image.parent.mkdir(parents=True)
+                image.write_bytes(macho([("_main", 0x0F, 1, TEXT_VMADDR + 0x1000)], key))
+                image.chmod(0o755)
+            self.strip(app)
+            # The framework uses CMXSYM2, the older client CMXSYM1. Put the
+            # retained records in different positions to exercise UUID lookup.
+            maps = [resources / "cmux-symbols.bin", resources / "cmux-tui-symbols.bin"]
+            originals = [path.read_bytes() for path in maps]
+            self.assertEqual([data[:8] for data in originals], [b"CMXSYM2\0", b"CMXSYM1\0"])
+            for i, (path, data) in enumerate(zip(maps, originals)):
+                records = [uuid.UUID(int=2).bytes + data[28:]]
+                records.insert(i, data[12:])
+                path.write_bytes(data[:8] + struct.pack("<I", 2) + b"".join(records))
+            snapshots = app / "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources"
+            snapshots.mkdir(parents=True)
+            for arch, other in (("arm64", "x86_64"), ("x86_64", "arm64")):
+                for name in (arch, other):
+                    (snapshots / f"v8_context_snapshot.{name}.bin").write_text(name)
+                self.thin(app, arch)
+                self.assertEqual([path.read_bytes() for path in maps], originals)
+                self.assertEqual((snapshots / f"v8_context_snapshot.{arch}.bin").read_text(), arch)
+                self.assertFalse((snapshots / f"v8_context_snapshot.{other}.bin").exists())
+
+    def test_thin_preserves_unknown_or_incomplete_maps_and_unpaired_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "cmux.app"
+            exe = app / "Contents/MacOS/cmux"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(macho([]))
+            path = app / "Contents/Resources/cmux-symbols.bin"
+            path.parent.mkdir()
+            snapshot = app / "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/v8_context_snapshot.x86_64.bin"
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_bytes(b"keep")
+            record = struct.pack("<I", 1) + b"x"
+            unmatched = b"CMXSYM2\0" + struct.pack("<I", 2) + uuid.UUID(int=1).bytes + record + uuid.UUID(int=2).bytes + record
+            truncated = unmatched[:12] + SLICE_UUID.bytes + unmatched[28:-1]
+            for data in (unmatched, truncated, b"unknown"):
+                path.write_bytes(data)
+                self.thin(app, "arm64")
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(snapshot.read_bytes(), b"keep")
+
     def test_release_strip_writes_the_main_executable_symbol_map(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "cmux.app"

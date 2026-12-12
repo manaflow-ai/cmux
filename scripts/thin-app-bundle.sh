@@ -4,7 +4,7 @@
 #   scripts/thin-app-bundle.sh <path-to.app> <arm64|x86_64>
 #
 # Walks the bundle (nested apps, frameworks, plug-ins, dylibs, Resources/bin
-# helpers), leaves non-Mach-O files and symlinks untouched, thins fat files that
+# helpers), keeps matching symbol maps and V8 snapshots, thins fat files that
 # contain the requested slice, and fails if any fat file lacks it. Single-arch
 # files already matching the request are left as-is; single-arch files of another
 # architecture fail, since that bundle could never launch on the target machine.
@@ -80,5 +80,34 @@ while IFS= read -r -d '' path; do
   mv -f "$tmp" "$path"
   thinned=$((thinned + 1))
 done < <(list_files)
+
+# strip-release-bundle.sh wrote the maps before lipo. Select by the surviving
+# image's UUID, since the app and client can have different slice orders.
+resources="$APP_PATH/Contents/Resources"
+framework="$APP_PATH/Contents/Frameworks/CmuxNextApp.framework"
+thin_map() {
+  local map="$1" image
+  shift
+  [[ -f "$map" && ! -L "$map" ]] || return 0
+  for image in "$@"; do
+    if [[ -f "$image" && ! -L "$image" ]]; then
+      python3 -I "$(dirname "${BASH_SOURCE[0]}")/write-app-symbol-map.py" --thin "$image" "$map"
+      return
+    fi
+  done
+}
+thin_map "$resources/cmux-symbols.bin" "$framework/Versions/A/CmuxNextApp" \
+  "$framework/CmuxNextApp" "$APP_PATH/Contents/MacOS/cmux"
+thin_map "$resources/cmux-tui-symbols.bin" "$resources/bin/cmux"
+
+# Universal CEF carries a V8 snapshot for each slice. Only prune a known pair.
+snapshots="$APP_PATH/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources"
+other=arm64
+if [[ "$ARCH" == arm64 ]]; then other=x86_64; fi
+current="$snapshots/v8_context_snapshot.$ARCH.bin"
+unused="$snapshots/v8_context_snapshot.$other.bin"
+if [[ -f "$current" && ! -L "$current" && -f "$unused" && ! -L "$unused" ]]; then
+  unlink "$unused"
+fi
 
 echo "thinned $thinned fat Mach-O files to $ARCH in $APP_PATH ($kept already $ARCH-only)"

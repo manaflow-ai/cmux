@@ -2,6 +2,10 @@
 """Writes the app symbol map of a Mach-O image before the release strip.
 
     scripts/write-app-symbol-map.py [--reader BINARY] [--names-from DWARF] IMAGE OUT
+    scripts/write-app-symbol-map.py --thin IMAGE OUT
+
+--thin keeps only the record matching the thinned image's UUID. Copy it
+verbatim: the image has already been stripped and cannot recreate the names.
 
 --reader names the binary that reads OUT; OUT takes the first format unless it
 holds the CMXSYM2 magic (a client built before CMXSYM2 reads only CMXSYM1).
@@ -51,12 +55,14 @@ An executable with no such symbols also leaves OUT alone.
 
 from __future__ import annotations
 
+import mmap
 import os
 import re
 import struct
 import sys
 import tempfile
 import zlib
+from typing import Iterator
 
 MH_MAGIC_64 = 0xFEEDFACF
 V1, V2 = b"CMXSYM1\0", b"CMXSYM2\0"
@@ -98,11 +104,27 @@ def swift_names(symbols: list[tuple[int, str]]) -> int:
     return sum(name.startswith(("$s", "$S", "_T0")) for _, name in symbols)
 
 
+def load_commands(image: bytes | mmap.mmap) -> Iterator[tuple[int, int]]:
+    """Yield (command, offset) from a thin Mach-O header and its load commands."""
+    if len(image) < 32:
+        return
+    magic, _, _, _, ncmds, sizeofcmds = struct.unpack_from("<IiiIII", image)
+    end = 32 + sizeofcmds
+    if magic != MH_MAGIC_64 or end > len(image):
+        return
+    at = 32
+    for _ in range(ncmds):
+        if at + 8 > end:
+            return
+        cmd, size = struct.unpack_from("<II", image, at)
+        if size < (24 if cmd == LC_UUID else 8) or at + size > end:
+            return
+        yield cmd, at
+        at += size
+
+
 def functions(image: bytes) -> tuple[bytes, list[tuple[int, str]]] | None:
     """(UUID, [(offset from __TEXT, name)]) of a thin 64-bit Mach-O."""
-    magic, _, _, _, ncmds = struct.unpack_from("<IiiII", image, 0)
-    if magic != MH_MAGIC_64:
-        return None
     uuid = None
     text_vmaddr = None
     text_section = None
@@ -110,9 +132,7 @@ def functions(image: bytes) -> tuple[bytes, list[tuple[int, str]]] | None:
     text_end = None
     sections = 0
     symtab = None
-    at = 32
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from("<II", image, at)
+    for cmd, at in load_commands(image):
         if cmd == LC_UUID:
             uuid = image[at + 8:at + 24]
         elif cmd == LC_SEGMENT_64:
@@ -130,7 +150,6 @@ def functions(image: bytes) -> tuple[bytes, list[tuple[int, str]]] | None:
                     text_start, text_end = sect_addr, sect_addr + sect_size
         elif cmd == LC_SYMTAB:
             symtab = struct.unpack_from("<IIII", image, at + 8)
-        at += size
     if uuid is None or text_vmaddr is None or text_section is None or text_start is None or text_end is None or symtab is None:
         return None
     symoff, nsyms, stroff, strsize = symtab
@@ -160,24 +179,55 @@ def functions(image: bytes) -> tuple[bytes, list[tuple[int, str]]] | None:
     return uuid, sorted(found.items())
 
 
-def mapped_uuids(path: str) -> set[bytes]:
-    """The slice UUIDs of an existing map file; empty when there is none."""
+def read_map(path: str) -> tuple[bytes, dict[bytes, slice]]:
+    """Index complete compressed records by UUID in either map format."""
     try:
         with open(path, "rb") as f:
             blob = f.read()
     except OSError:
-        return set()
+        return b"", {}
     if blob[:8] not in (V1, V2) or len(blob) < 12:
-        return set()
+        return b"", {}
     (count,) = struct.unpack_from("<I", blob, 8)
-    uuids, at = set(), 12
+    records, at = {}, 12
     for _ in range(count):
         if at + 20 > len(blob):
-            return set()
+            return b"", {}
         (size,) = struct.unpack_from("<I", blob, at + 16)
-        uuids.add(blob[at:at + 16])
+        records[blob[at:at + 16]] = slice(at, at + 20 + size)
         at += 20 + size
-    return uuids
+    if at != len(blob) or len(records) != count:
+        return b"", {}
+    return blob, records
+
+
+def write_map(out: str, blob: bytes | bytearray) -> None:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out) or ".", prefix=".cmux-symbols-")
+    with os.fdopen(fd, "wb") as f:
+        f.write(blob)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, out)
+
+
+def thin_uuid(executable: str) -> bytes | None:
+    """Read just the load commands, even for an image with no symbol table."""
+    with open(executable, "rb") as f:
+        if os.fstat(f.fileno()).st_size < 32:
+            return None
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            for cmd, at in load_commands(image):
+                if cmd == LC_UUID:
+                    return image[at + 8:at + 24]
+    return None
+
+
+def thin_map(executable: str, out: str) -> None:
+    blob, records = read_map(out)
+    if len(records) < 2:
+        return
+    uuid = thin_uuid(executable)
+    if uuid in records:
+        write_map(out, blob[:8] + struct.pack("<I", 1) + blob[records[uuid]])
 
 
 HASH_MARK = b"\x01"
@@ -261,6 +311,9 @@ def payload(symbols: list[tuple[int, str]], v2: bool) -> bytes:
 
 def main() -> int:
     args = sys.argv[1:]
+    if args[:1] == ["--thin"]:
+        thin_map(args[1], args[2])
+        return 0
     reader = names_from = None
     while args[:1] in (["--reader"], ["--names-from"]):
         if args[0] == "--reader":
@@ -273,7 +326,7 @@ def main() -> int:
         data = f.read()
     images = slices(data)
     found = [t for t in (functions(s) for s in images) if t]
-    if found and {uuid for uuid, _ in found} <= mapped_uuids(out):
+    if found and {uuid for uuid, _ in found} <= read_map(out)[1].keys():
         print(f"app symbol map: {out} already maps {executable}; unchanged")
         return 0
     dsym: dict[bytes, list[tuple[int, str]]] = {}
@@ -303,11 +356,7 @@ def main() -> int:
         packed = payload(symbols, v2)
         blob += uuid + struct.pack("<I", len(packed)) + packed
         count += len(symbols) - 1  # not the end-of-__text entry
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out) or ".", prefix=".cmux-symbols-")
-    with os.fdopen(fd, "wb") as f:
-        f.write(blob)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, out)
+    write_map(out, blob)
     swift_count = sum(swift_names(symbols) for _, symbols in tables)
     source = f", {from_dsym} slice(s) named from {names_from}" if from_dsym else ""
     print(f"app symbol map: {count} functions ({swift_count} Swift) in {len(tables)} slice(s){source}, "
