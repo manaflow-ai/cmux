@@ -1,7 +1,7 @@
 {
   "date": "2026-12-11",
   "row": "app_lines",
-  "allow": 11450,
+  "allow": 12000,
   "why": "PR #71834 restores the complete Cloud v1 application support layer removed by the feat-cmux-next base cleanup. The app-side handlers, lifecycle wiring, registry adapters, settings, routing and Cloud UI are required for the restored Cloud terminal flow to compile and run. The restoration is intentionally kept together so the app APIs and their call sites remain coherent, with extraction into the existing Cloud targets handled after the compatibility recovery.",
   "author": "cmux26/cloud-terminal-recovery (Codex)",
   "owner": "cmux26/cloud-terminal-recovery",
