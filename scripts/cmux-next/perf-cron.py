@@ -2402,6 +2402,45 @@ def rerun_stale_linux(state, cur, t, side_tip=None):
     return back
 
 
+def rerun_stale_goal_mac(state, cur, t):
+    """Put back to do each goal Mac part (PARTS "goal") the tip measurement in flight ran to done, whose newest store
+    carried its goal rows (goal_rows_missing) and is older than PART_STALE_HOURS, while the measurement still has
+    another Mac part to do (pure on state). part_order then runs it first. Each part runs again at most once per
+    PART_STALE_HOURS (cur['mac_reruns'], else the measurement's start). A part that failed, or stored no goal row at
+    this commit, is not put back: the same commit and harness would fail again, and a newer tip is its fix
+    (goal_harness_fixed). Returns the parts put back.
+
+    2026-12-01: tip 1b98b229 (started 2026-11-29 22:52Z) held cmux20-bench for 35 h, 33.5 h of it yielding to the
+    fleet. chat-anim and infinite-tabs stored their goal rows at 11-30 03:53Z, and both then waited for the pass's
+    last 8 Mac parts, so NOW's typing-latency and infinite-tabs-flat read stale (no value) once the rows passed 24 h:
+    a pass longer than the stale bound let every goal it had already read go dark."""
+    if cur.get("kind") != "tip" or cur.get("closed_at") or not needs_mac(cur):
+        return []
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    reruns = cur.get("mac_reruns") if isinstance(cur.get("mac_reruns"), dict) else {}
+    todo = set(cur.get("parts_todo") or [])
+    back = []
+    for name, rec in (cur.get("parts") or {}).items():
+        part = PART_BY_NAME.get(name)
+        if (not part or not part.get("goal") or is_linux_part(name) or name == "build" or name in todo
+                or not isinstance(rec, dict) or rec.get("state") != "done"):
+            continue
+        e = stored.get(name)
+        at = parse_iso(e.get("at")) if isinstance(e, dict) and e.get("at") else None
+        if not at or e.get("sha") != cur.get("sha") or goal_rows_missing(state, name, e):
+            continue
+        if hours_between(at, t) <= PART_STALE_HOURS:
+            continue
+        last = parse_iso(reruns[name]) if reruns.get(name) else parse_iso(cur.get("started_at"))
+        if not last or hours_between(last, t) <= PART_STALE_HOURS:
+            continue
+        back.append(name)
+    if back:
+        cur["parts_todo"].extend(back)
+        cur["mac_reruns"] = {**reruns, **{name: iso(t) for name in back}}
+    return back
+
+
 def drop_dead_measurement(state, t, measurable):
     """End the measurement in flight when it ran too long (ABANDON_HOURS of active time, or ABANDON_WALL_HOURS in
     all) or, while it still has a Mac part to run, the cron no longer measures its commit (another split-spring.sh
@@ -2739,6 +2778,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
         disable_mac_parts(cur, mac_disabled)
     if cur:
         rerun_stale_linux(state, cur, t, side_tip)
+        rerun_stale_goal_mac(state, cur, t)
     tree_wait = wait_for_tree(cur, t, tree_ready) if cur else ""
     if not cur:
         return {"action": "none", "reason": "nothing new to measure: the newest measurable feat-cmux-next commit "
