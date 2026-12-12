@@ -25,12 +25,24 @@ final class ProjectPaletteBridge {
     func respond(_ request: AgentProjectPaletteRequest) -> Bool {
         guard let palette = controller(), let view else { return false }
         switch request.operation {
-        case .show(let model):
+        case .show(let model, let anchor):
             guard model.page == .add, session == nil, let window = view.window else { return false }
             let page = Page(model)
             session = request.id
             pages = [page]
-            palette.show(page: spec(for: page, session: request.id), relativeTo: window, anchor: view)
+            let surface: NSView = view.page ?? view.webView
+            let placement = Self.placement(
+                for: anchor,
+                bounds: surface.bounds,
+                isFlipped: surface.isFlipped,
+                zoom: view.uiPointerPageZoom
+            )
+            palette.show(
+                page: spec(for: page, session: request.id),
+                relativeTo: window,
+                anchor: surface,
+                placement: placement
+            )
             rootLevel = palette.model.nav.top?.id
             return true
         case .update(let model, let push):
@@ -123,6 +135,31 @@ final class ProjectPaletteBridge {
         }
         continuation.yield(items)
         continuation.finish()
+    }
+
+    /// Converts a CSS viewport anchor rect from the page into a view-local placement for `PaletteController`.
+    static func placement(
+        for anchor: AgentProjectPaletteAnchor?,
+        bounds: CGRect,
+        isFlipped: Bool,
+        zoom: Double
+    ) -> PaletteAnchorPlacement? {
+        guard let anchor, anchor.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = max(0.25, CGFloat(zoom))
+        let rect = anchor.rect
+        let scaled = CGRect(
+            x: rect.minX * scale,
+            y: rect.minY * scale,
+            width: max(1, rect.width * scale),
+            height: max(1, rect.height * scale)
+        )
+        let local = isFlipped
+            ? scaled
+            : CGRect(x: scaled.minX, y: bounds.height - scaled.maxY, width: scaled.width, height: scaled.height)
+        return PaletteAnchorPlacement(
+            rectInView: local,
+            side: anchor.side == .top ? .above : .below
+        )
     }
 
     /// The GitHub page's rows that open github.com (webviews `SourcePicker.tsx` `githubRows`): Connect to GitHub,

@@ -118,6 +118,27 @@ const LOCATION_FOLDERS_CAP = 260;
 /// `.acpmux-folder-popover .acpmux-location-folders`, composerLocation.css), taller than the shared one.
 export const FOLDER_MENU_LIST_CAP = 440;
 
+/// Shortest useful height of the Add project source picker at default Text Size (search field plus source rows).
+export const SOURCE_PICKER_SHORTEST = 220;
+
+/// The side the Add project source picker opens on relative to the composer's folder pill, keeping the same
+/// away-from-input rule as `FolderPopover` so transitioning from the folder menu stays anchored without jumping.
+export function sourcePickerSide(
+  anchor: UiVirtualAnchor | undefined,
+  viewportHeight = window.innerHeight,
+): UiPopupSide {
+  if (!anchor) return "bottom";
+  const fromControl = locationMenuSide(
+    anchor.contextElement ?? null,
+    viewportHeight,
+    FOLDER_MENU_LIST_CAP,
+    SOURCE_PICKER_SHORTEST,
+  );
+  if (fromControl) return fromControl;
+  const rect = anchor.getBoundingClientRect();
+  return resolveUiSide(rect, SOURCE_PICKER_SHORTEST, viewportHeight, { side: "above" }) === "above" ? "top" : "bottom";
+}
+
 /// What a location menu draws around its folder list at the default Text Size: a field or Choose
 /// folder… and the menu's padding. Rows and padding follow Text Size.
 const LOCATION_MENU_CHROME = 60;

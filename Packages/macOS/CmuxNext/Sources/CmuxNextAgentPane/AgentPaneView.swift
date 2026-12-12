@@ -549,7 +549,6 @@ public final class AgentPaneView: NSView {
 
     public override func layout() {
         super.layout()
-        if projectPaletteID != nil { onProjectPaletteLayout?() }
         let frame = topBar.placeBar(pageIn: bounds)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
@@ -561,6 +560,7 @@ public final class AgentPaneView: NSView {
             // Out of sight for a paint hold: its window follows it there and it draws (a hidden Chromium page draws no frame).
             if moved, drawsUnseenForHold { page.chromiumWindowMoved(); page.setChromiumVisibility(true) }
         } else { webView.frame = shown }
+        if projectPaletteID != nil { onProjectPaletteLayout?() }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
         if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }

@@ -692,6 +692,7 @@ export function FolderPopover({
       {sources && sourcesOpen && (
         <SourcePicker
           open
+          anchor={anchor}
           options={sources}
           current={current}
           currentPeer={currentPeer}

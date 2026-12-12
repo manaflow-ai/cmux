@@ -11,6 +11,7 @@ import {
   folderMenuShortest,
   locationMenuHeights,
   locationMenuSide,
+  sourcePickerSide,
 } from "../src/agent-session/acpmux/locationPopover";
 
 const VIEWPORT = 560;
@@ -121,4 +122,29 @@ test("a chat pane's strip over the field opens up, and a composer with no field 
 
 test("no control gives no side", () => {
   expect(locationMenuSide(null, VIEWPORT)).toBeUndefined();
+});
+
+test("Add project source picker keeps the same side above the composer as the folder picker (#77375)", () => {
+  const pillAboveComposer = control(740, 740, 880, [770, 850]);
+  const anchor = {
+    getBoundingClientRect: () => pillAboveComposer.getBoundingClientRect(),
+    contextElement: pillAboveComposer,
+  };
+  expect(sourcePickerSide(anchor, 900)).toBe("top");
+
+  const pillAtTop = control(40, 40, 140, [70, 130]);
+  expect(
+    sourcePickerSide(
+      { getBoundingClientRect: () => pillAtTop.getBoundingClientRect(), contextElement: pillAtTop },
+      900,
+    ),
+  ).toBe("bottom");
+
+  // Virtual anchor without contextElement still picks above when near the bottom of the viewport.
+  const rectOnly = (top: number) => ({
+    getBoundingClientRect: () => ({ left: 100, top, right: 200, bottom: top + 24, width: 100, height: 24 }) as DOMRect,
+  });
+  expect(sourcePickerSide(rectOnly(740), 900)).toBe("top");
+  expect(sourcePickerSide(rectOnly(40), 900)).toBe("bottom");
+  expect(sourcePickerSide(undefined, 900)).toBe("bottom");
 });

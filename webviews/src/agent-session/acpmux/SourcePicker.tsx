@@ -4,12 +4,14 @@ import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
 import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
-import { Popover } from "../../ui/Popover";
+import type { UiPopupSide } from "../../ui/openSide";
+import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
 import { githubCloudSetupStateFromStatus, shouldShowGitHubCloudSetup } from "./githubCloudSetup";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
 import { useT, type StringKey } from "./i18n";
+import { sourcePickerSide } from "./locationPopover";
 import { useProjectPaletteHost, type SourceIcon, type SourcePage } from "./projectPaletteHost";
 import {
   cloudGitURLFolder,
@@ -29,8 +31,7 @@ export type SourcePickerOptions = {
   onEmpty?(): void;
 };
 
-/// The panel's top edge, from the top of the page: near the top like the command palette, clear of the composer
-/// and its chips wherever the composer sits.
+/// Fallback top edge when rendered without a folder-pill anchor.
 const PALETTE_TOP = 40;
 
 const paletteAnchor = {
@@ -39,6 +40,7 @@ const paletteAnchor = {
 
 export function SourcePicker({
   open,
+  anchor,
   options,
   current,
   currentPeer,
@@ -50,6 +52,8 @@ export function SourcePicker({
   startPage,
 }: {
   open: boolean;
+  /// The composer's folder pill, so transitioning from the folder menu stays anchored to it.
+  anchor?: UiVirtualAnchor;
   /// The page it opens on (the GitHub page, opened again after Connect to GitHub); none: the sources.
   startPage?: SourcePage;
   options: SourcePickerOptions;
@@ -66,6 +70,11 @@ export function SourcePicker({
   const [page, setPage] = useState<SourcePage>(startPage ?? "add");
   const [query, setQuery] = useState("");
   const [machine, setMachine] = useState<CloudFolder>();
+  // The side is decided once when the picker opens and stays fixed across source sub-pages (e.g. GitHub).
+  const [side, setSide] = useState<UiPopupSide>(() => (open ? sourcePickerSide(anchor) : "top"));
+  useLayoutEffect(() => {
+    if (open) setSide(sourcePickerSide(anchor));
+  }, [anchor, open]);
   const clone = useGitURLClone(onClone, onCloning, pick, cloudFolders !== undefined);
   const typed = query.trim();
   const goTo = (next: SourcePage, text = "") => {
@@ -230,6 +239,19 @@ export function SourcePicker({
   };
   const messageEnabled = page === "url" && Boolean(typed) && !clone.cloning;
   const native = useProjectPaletteHost(open, {
+    anchor: anchor
+      ? () => {
+          const rect = anchor.getBoundingClientRect();
+          if (rect.width <= 0 && rect.height <= 0) return undefined;
+          return {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            side: sourcePickerSide(anchor),
+          };
+        }
+      : undefined,
     model: {
       page,
       title: t("source.title"),
@@ -287,18 +309,19 @@ export function SourcePicker({
         if (details?.escape) back();
         else if (details?.outsidePress && page === "add" && !query) dismiss();
       }}
-      anchor={open ? paletteAnchor : null}
+      anchor={open ? (anchor ?? paletteAnchor) : null}
       label={t("source.title")}
-      align="center"
+      side={anchor ? side : "bottom"}
+      align={anchor ? "start" : "center"}
       flip={false}
       popupSettle="own"
       className="acpmux-add-project-palette ui-glass-material"
       hostGlass={false}
-      data-page-glass="the centered project palette draws its own ui-glass-material; its pages change its height, which the App's glass cannot follow"
+      data-page-glass="the anchored project picker draws its own ui-glass-material; its pages change its height, which the App's glass cannot follow"
       initialFocus={false}
       finalFocus={finalFocus}
     >
-      <div key={page}>
+      <div className="acpmux-add-project-page" key={page}>
         {page === "url" ? (
           <GitURLField
             scope={scope}
