@@ -66,6 +66,7 @@ const DAEMON_FRESH_SECS: u64 = 10;
 const DAEMON_SPENT_BACKOFF: Duration = Duration::from_secs(60);
 /// How long finding a running daemon may take before the wait reads directly: a live process can
 /// hold the daemon lock and never answer, and `connect_running` waits on such a holder.
+// timeout: on no answer the wait reads GitHub directly; a hung lock holder costs this once
 const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// GitHub 403s from the daemon in a row before the wait ends with that refusal. The daemon reads
 /// with this machine's own GitHub login, so a direct read would be refused the same way; a 403

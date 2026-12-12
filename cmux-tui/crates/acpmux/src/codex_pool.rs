@@ -85,9 +85,11 @@ pub const SERVER_IDLE_ENV: &str = "ACPMUX_CODEX_POOL_SERVER_IDLE_SECS";
 /// How often the keeper asks the server for its loaded threads.
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// The longest a relay waits for a server it started to listen.
-const START_WAIT: Duration = Duration::from_secs(15); // timeout: a relay must yield when its app-server never listens
+// timeout: a local app-server that does not listen by then failed to start; the chat reports it
+const START_WAIT: Duration = Duration::from_secs(15);
 /// The longest a relay waits for its unsubscribes when the chat ends.
-const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500); // timeout: chat shutdown gets a bounded unsubscribe grace
+// timeout: best-effort unsubscribes as the chat ends; the server unloads idle threads anyway
+const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500);
 /// The id prefix of the relay's own requests, whose answers the chat never sees.
 const OWN_ID: &str = "acpmux.codex-link.";
 /// The longest line taken either way (a turn's image input).
@@ -1262,7 +1264,8 @@ pub async fn loaded_threads(socket: &Path) -> Result<usize> {
         }
         Ok(count)
     };
-    let count = tokio::time::timeout(Duration::from_secs(10), ask) // timeout: pool status asks must yield if the server stalls
+    // timeout: a local read of the server's loaded threads; no answer is a failed read
+    let count = tokio::time::timeout(Duration::from_secs(10), ask)
         .await
         .map_err(|_| anyhow!("timed out"))?;
     let _ = ws.close(None).await;
