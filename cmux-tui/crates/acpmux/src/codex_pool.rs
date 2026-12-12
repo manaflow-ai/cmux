@@ -85,9 +85,9 @@ pub const SERVER_IDLE_ENV: &str = "ACPMUX_CODEX_POOL_SERVER_IDLE_SECS";
 /// How often the keeper asks the server for its loaded threads.
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// The longest a relay waits for a server it started to listen.
-const START_WAIT: Duration = Duration::from_secs(15);
+const START_WAIT: Duration = Duration::from_secs(15); // timeout: a relay must yield when its app-server never listens
 /// The longest a relay waits for its unsubscribes when the chat ends.
-const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500);
+const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500); // timeout: chat shutdown gets a bounded unsubscribe grace
 /// The id prefix of the relay's own requests, whose answers the chat never sees.
 const OWN_ID: &str = "acpmux.codex-link.";
 /// The longest line taken either way (a turn's image input).
@@ -97,7 +97,7 @@ const MAX_SOCKET_PATH: usize = 100;
 /// Chats per shared server; the next go to another server of the same launch.
 pub const SHARD_CHATS: usize = 32;
 /// Servers per launch; past them a chat runs its own app-server.
-const MAX_SHARDS: usize = 64;
+const MAX_SHARDS: usize = 128;
 /// A server that ends on its own more than this many times in [`RESTART_WINDOW`] is not
 /// started again by its keeper.
 pub const RESTARTS: usize = 5;
@@ -731,6 +731,7 @@ mod exec;
 #[cfg(unix)]
 use exec::exec_own;
 
+#[cfg(unix)]
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
 #[cfg(unix)]
@@ -1261,7 +1262,7 @@ pub async fn loaded_threads(socket: &Path) -> Result<usize> {
         }
         Ok(count)
     };
-    let count = tokio::time::timeout(Duration::from_secs(10), ask)
+    let count = tokio::time::timeout(Duration::from_secs(10), ask) // timeout: pool status asks must yield if the server stalls
         .await
         .map_err(|_| anyhow!("timed out"))?;
     let _ = ws.close(None).await;

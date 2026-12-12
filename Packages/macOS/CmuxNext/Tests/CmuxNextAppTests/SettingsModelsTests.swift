@@ -480,7 +480,7 @@ import Testing
         #expect(daemon.calls.withLock { $0 }.isEmpty)
     }
 
-    @Test(arguments: ["grok", "cursor"])
+    @Test(arguments: ["grok", "cursor", "antigravity"])
     func nativeSubscriptionReflectsAnExistingLogin(provider: String) async throws {
         let daemon = Daemon()
         daemon.nativeProvider.withLock { $0 = provider }
@@ -981,5 +981,57 @@ import Testing
         // A note without a state reads it again.
         await models.changed(Data(#"{"jsonrpc":"2.0","method":"_acpmux/connections.changed"}"#.utf8))
         #expect(daemon.calls.withLock { $0 }.last?.method == "_acpmux/connections")
+    }
+
+    @Test func subscriptionWithNullInstanceCanBeRenamedAndRemoved() async throws {
+        let daemon = Daemon()
+        let models = make(daemon: daemon)
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+            ["id": "openai-key", "kind": "api-key", "provider": "openai", "families": ["codex"], "label": "OpenAI", "signed_in": true, "enabled": true],
+        ]])
+
+        // A subscription with a real instance still requires that instance.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "codex-2", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "codex-2", "instance": .null], context: click)
+        }
+        // An API key without an instance is still rejected.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "openai-key", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "openai-key", "instance": .null], context: click)
+        }
+        #expect(daemon.calls.withLock { $0 }.isEmpty)
+
+        _ = try await models.run(["action": "rename", "id": "claude-2", "instance": .null, "name": "Work Claude"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/account/set", params: ["id": "claude-2", "name": "Work Claude"])) })
+
+        // Re-apply because mutate(.accountSet) refreshed connections above.
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "claude-2", "instance": .null], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/route/remove", params: ["id": "claude-2"])) })
+
+        models.apply(["connections": [
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "codex-2", "instance": "sub-inst"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/connections/remove", params: ["id": "codex-2", "instance": "sub-inst"])) })
+    }
+
+    @Test func openRouterDeviceProviderMatchesApiKeyConnections() {
+        #expect(ModelDeviceProvider.openrouter.connectionKind == "api-key")
+        #expect(ModelDeviceProvider.chatgpt.connectionKind == "chatgpt-plan")
+        #expect(ModelDeviceProvider.kimi.connectionKind == "kimi-plan")
+        #expect(ModelDeviceProvider.openrouter.matches(["id": "openrouter-key", "kind": "api-key", "provider": "openrouter"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "openai-key", "kind": "api-key", "provider": "openai"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "chatgpt-1", "kind": "chatgpt-plan", "provider": "openai"]))
     }
 }

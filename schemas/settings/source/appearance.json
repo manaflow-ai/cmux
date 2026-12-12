@@ -137,6 +137,13 @@
           },
           "keywords": [
             "theme",
+            "default",
+            "global",
+            "change",
+            "switch",
+            "choose",
+            "pick",
+            "select",
             "color",
             "colors",
             "color scheme",
@@ -2947,11 +2954,11 @@
           },
           "help": {
             "key": "settings.appearance.chromeStyle.help",
-            "text": "Flat keeps panes edge to edge with dividers. Flat (No Border) removes pane dividers while keeping the sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card."
+            "text": "Flat keeps panes edge to edge with dividers and a sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card."
           },
           "summary": {
             "key": "settings.appearance.chromeStyle.summary",
-            "text": "Flat, Flat (No Border), Shell or Connected Tab Sheet"
+            "text": "Flat, Shell or Connected Tab Sheet"
           },
           "kind": "choice",
           "swift_owner": "ChromeStyleSetting",
@@ -2968,8 +2975,6 @@
             "style",
             "chrome",
             "flat",
-            "borderless",
-            "no border",
             "shell",
             "connected",
             "tab",

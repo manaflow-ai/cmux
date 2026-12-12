@@ -55,7 +55,7 @@
   "appearance.statusIndicator.style": "braille",
   "appearance.statusIndicator.color": "#00e5ff",
 
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.density": "cozy",
 
   // Neon tubes: capsule tabs and sidebar rows, a roomier sidebar, detailed status marks.

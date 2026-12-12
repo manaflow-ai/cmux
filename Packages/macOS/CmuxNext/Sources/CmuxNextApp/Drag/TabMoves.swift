@@ -56,7 +56,7 @@ enum TabMoves {
         let id = StripTabID(tab.id), store = services.daemon(for: pane).store
         source.stripModel.departures.insert(id)
         return { closesPane, completion in
-            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose() : nil
+            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose(sizedByDaemon: false) : nil
             return { ok in
                 if !ok { source.stripModel.departures.remove(id) }
                 source.finishPaneClose(close, failed: !ok)
@@ -139,9 +139,9 @@ enum TabMoves {
             return .terminal(opts)
         }
         let completion = depart(tab, services: services)(false, completion)
-        // With `tab-split-client-pane-v1` the new pane shows in this turn, holding the tab, and the layout takes it before the handler returns (``TabSplitCommand``); a drag's drop (`roomDecided`) lands by its own preview and waits.
+        // With `tab-split-client-pane-v1` the new pane shows in this turn, holding the tab, and the layout takes it before the handler returns (``TabSplitCommand``): a key's move and a drag's drop alike.
         let send = TabSplitCommand(surface: surface, source: from, target: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: transaction)
-            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil || roomDecided) { connection in try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
+            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
         if send.shown { BenchSpans.measure("moveTabToSplit.layout") { services.paneController(for: pane)?.workspace?.applyCurrent() } }
         services.registry.track(Task {
             let ok = await send.run()

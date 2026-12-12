@@ -20,6 +20,8 @@ pub mod lean;
 pub mod stream;
 pub mod vt;
 
+mod wire;
+
 /// A cell color as the CLI authored it, before a theme resolves it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Color {

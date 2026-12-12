@@ -31,7 +31,7 @@ class UnittestResults(unittest.TestCase):
         source.write_text(text)
         out = Path(folder) / f"{name}.json"
         status = subprocess.run([sys.executable, str(RESULTS), str(source), str(out)], capture_output=True,
-                                text=True).returncode
+                                text=True, stdin=subprocess.DEVNULL).returncode
         return status, out, json.loads(out.read_text())
 
     def test_each_verdict_by_class_and_name(self):
@@ -54,13 +54,13 @@ class UnittestResults(unittest.TestCase):
             _, head, _ = self.results(tmp, "head", TESTS.format(fail="red", sub="False"))
             _, base, _ = self.results(tmp, "base", TESTS.format(fail="red", sub="True"))
             both = subprocess.run([sys.executable, str(COMPARE), "--label", "PR-scoped webview rule", str(head),
-                                   str(base)], capture_output=True, text=True)
+                                   str(base)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(both.returncode, 1, both.stdout)
             self.assertIn("red on this change::Case.test_sub", both.stdout)
             self.assertIn("red on the base too::Case.test_fail", both.stdout)
             _, head, _ = self.results(tmp, "head", TESTS.format(fail="red", sub="True"))
             base_only = subprocess.run([sys.executable, str(COMPARE), "--label", "PR-scoped webview rule",
-                                        str(head), str(base)], capture_output=True, text=True)
+                                        str(head), str(base)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(base_only.returncode, 0, base_only.stdout)
 
 

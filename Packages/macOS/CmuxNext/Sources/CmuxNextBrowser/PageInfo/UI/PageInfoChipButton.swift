@@ -76,7 +76,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         performWithTheme {
             let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
             let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
-            icon.contentTintColor = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.iconInk)
+            icon.contentTintColor = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
             text.textColor = tint
         }
     }

@@ -30,7 +30,9 @@ extension SignInButton {
         stack.alignment = .leading
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.setHuggingPriority(.required, for: .horizontal)
+        // Lower than `SignInBackendLabel`'s horizontal compression resistance so the stack widens to
+        // fit the backend host instead of crushing the label to the Sign In button's width ("Sign….dev").
+        stack.setHuggingPriority(.defaultLow, for: .horizontal)
         return stack
     }
 
@@ -45,10 +47,15 @@ extension SignInButton {
 final class SignInBackendLabel: ChromeLabel {
     convenience init(_ line: String) {
         self.init(labelWithString: line)
+        translatesAutoresizingMaskIntoConstraints = false
         identifier = SignInButton.backendLineIdentifier
         font = Typography.caption
         lineBreakMode = .byTruncatingMiddle
-        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        truncatesLastVisibleLine = true
+        // Above `NSStackView`'s default hugging (500) so unconstrained layouts show the full backend
+        // host, yet below `.required` (1000) so constrained containers truncate the caption while
+        // `SignInButton` keeps its full title.
+        setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         applyColors()
     }
 

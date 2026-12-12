@@ -101,6 +101,56 @@ fn a_running_command_parks_only_under_relaunch() {
 }
 
 #[test]
+fn an_interactive_command_never_parks_even_under_relaunch() {
+    let vim = ParkFacts {
+        command_running: true,
+        interactive_command: true,
+        children: Some(true),
+        prompt_since_ms: None,
+        ..idle_shell()
+    };
+    let relaunch = ParkRules { running_commands: true, ..PARK_TABS };
+    for rules in [relaunch, PARK_TABS, ParkRules::PRESSURE] {
+        assert_eq!(
+            park_refusal(&vim, rules),
+            Some(ParkRefusal::CommandRunning),
+            "relaunching an idle vim loses its buffer, under {rules:?}"
+        );
+    }
+}
+
+#[test]
+fn a_resumable_agent_row_waives_only_the_command_that_is_the_agent() {
+    // `claude` runs; its idle row says the respawn resumes it.
+    let agent = ParkFacts {
+        resumable_agent: true,
+        command_running: true,
+        command_is_agent: true,
+        children: Some(true),
+        prompt_since_ms: None,
+        ..idle_shell()
+    };
+    assert_eq!(park_refusal(&agent, PARK_TABS), None);
+    // claude exits, its `SessionEnd` is lost, the row stays; vim runs after it.
+    let vim = ParkFacts { command_is_agent: false, interactive_command: true, ..agent };
+    assert_eq!(
+        park_refusal(&vim, PARK_TABS),
+        Some(ParkRefusal::CommandRunning),
+        "a stale agent row must not end the vim for a resume of the agent"
+    );
+    // No command runs (an agent with no shell integration): the row decides, as before.
+    let no_marks = ParkFacts { command_running: false, command_is_agent: false, ..agent };
+    assert_eq!(park_refusal(&no_marks, PARK_TABS), None);
+}
+
+#[test]
+fn the_command_is_the_agent_only_when_the_agent_reported_since_it_started() {
+    assert!(command_is_agent(1_000, 1_000));
+    assert!(command_is_agent(1_000, 5_000), "an agent reports from inside its command");
+    assert!(!command_is_agent(5_000, 4_999), "a command started after the agent's last report");
+}
+
+#[test]
 fn an_unused_starting_shell_parks_only_through_park_tabs() {
     let starting = ParkFacts { prompt_since_ms: None, used: false, ..idle_shell() };
     assert_eq!(park_refusal(&starting, PARK_TABS), None);

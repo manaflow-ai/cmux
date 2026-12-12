@@ -262,6 +262,10 @@ MAIN_ACTOR = [
     ("poll on the main actor", r"(^|[^.\w])poll\(&"),
     ("synchronous file read on the main actor", r"\b(Data|String)\(contentsOf(File)?:"),
     ("synchronous GPU readback on the main actor (CoreImage/Metal wait)", r"\bcreateCGImage\(|\bwaitUntilCompleted\(|\bwaitUntilScheduled\("),
+    # A line for the app's output log waits for the file or pipe behind it: NotificationCenterService.note's held the
+    # main thread 205 ms in write(2) under the stressed sidebar-scroll benchmark, and behind a pipe nobody reads it
+    # never returns. CmuxNextCompat's OutputLines writes them on a queue of its own, in order.
+    ("standard error or output write on the main actor (use OutputLines)", r"\bFileHandle\.standard(Error|Output)\.write\("),
 ]
 
 ISOLATED_DEINIT = re.compile(r"^\s*isolated\s+deinit\b")

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 906,
+  "count": 897,
   "sections": [
     {
       "id": "general",
@@ -11,7 +11,7 @@
           "title": "Attachment View",
           "help": "How pictures and files show in the composer and in sent messages.",
           "kind": "choice",
-          "default": "strip",
+          "default": "inline",
           "group": "Agent Chat",
           "values": [
             "inline",
@@ -2843,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2877,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },
@@ -3705,16 +3691,9 @@
           "default": "flat",
           "group": "Panes",
           "values": [
-            "default",
-            "card",
-            "card-outlined",
             "flat",
-            "flat-sidebar-line",
-            "bare",
-            "panes",
-            "two-tone",
-            "floating",
-            "blocks"
+            "shell",
+            "connected-tab-sheet"
           ]
         },
         {
@@ -5924,7 +5903,7 @@
         {
           "key": "sidebar.profileMenu.style",
           "title": "Profile Menu",
-          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
           "kind": "choice",
           "default": "app",
           "group": "Sidebar",
@@ -8065,41 +8044,6 @@
           ]
         },
         {
-          "key": "home.chiefPetEnabled",
-          "title": "Show Chief Pet",
-          "help": "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Chief Pet"
-        },
-        {
-          "key": "home.chiefPetMascot",
-          "title": "Character",
-          "help": "",
-          "kind": "choice",
-          "default": "orb",
-          "group": "Chief Pet",
-          "values": [
-            "fox",
-            "machine",
-            "machine-cyan",
-            "machine-blue",
-            "moon",
-            "moon-blue",
-            "mochi",
-            "captain",
-            "sprout",
-            "bolt",
-            "fox-arctic",
-            "machine-violet",
-            "machine-gold",
-            "moon-rose",
-            "orb",
-            "orb-spark",
-            "orb-hood"
-          ]
-        },
-        {
           "key": "home.clipboardHistory",
           "title": "Clipboard History in the + Menu",
           "help": "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -8803,46 +8747,6 @@
           "group": "Machine Colors"
         },
         {
-          "key": "cloud.addFolderLive",
-          "title": "Add Folders to Running Cloud Chats",
-          "help": "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.agentMemory.follow",
-          "title": "Carry Your Agent Memory to Cloud Machines",
-          "help": "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.agentsStartWithoutAsking",
-          "title": "Let Agents Use Cloud Without Asking",
-          "help": "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.autoCloud",
-          "title": "Auto Places Chats in Cloud",
-          "help": "Auto runs a new chat on this Mac when it has room, else on a Cloud machine.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.defaultImage",
-          "title": "Default Image",
-          "help": "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
-          "kind": "text",
-          "default": "auto",
-          "group": "Cloud Workspaces"
-        },
-        {
           "key": "cloud.defaultMachineSize",
           "title": "Default Machine Size",
           "help": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
@@ -8859,39 +8763,25 @@
           ]
         },
         {
-          "key": "cloud.newWorkspaceFolder",
-          "title": "New Cloud Workspaces Start In",
-          "help": "Current Folder copies your git working copy to the new machine.",
+          "key": "cloud.githubAuthMode",
+          "title": "Cloud GitHub Auth Mode",
+          "help": "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none.",
           "kind": "choice",
-          "default": "inherit",
+          "default": "unset",
           "group": "Cloud Workspaces",
           "values": [
-            "inherit",
-            "empty"
+            "unset",
+            "app",
+            "local",
+            "none"
           ]
-        },
-        {
-          "key": "cloud.newWorkspacesInCloud",
-          "title": "Run New Workspaces in Cloud",
-          "help": "Each new workspace gets its own Cloud machine, and its chats run there.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.turnCheckpoints",
-          "title": "Save a Checkpoint Before Each Cloud Chat Turn",
-          "help": "Back to Before This Turn restores the machine in seconds. Keeps the newest few.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
         },
         {
           "key": "cloud.useMyGitHubLogin",
           "title": "Use My GitHub Login on Cloud Machines",
-          "help": "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+          "help": "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Cloud Workspaces"
         },
         {
@@ -9032,6 +8922,14 @@
           "kind": "toggle",
           "default": true,
           "group": "Developer Tools"
+        },
+        {
+          "key": "developerTools.pointAtElement",
+          "title": "Point at Element in Menus",
+          "help": "Adds Point at Element… to right-click menus.",
+          "kind": "toggle",
+          "default": false,
+          "group": "UI Inspection"
         },
         {
           "key": "experiments.agentBadges",
@@ -9473,7 +9371,7 @@
           "title": "Hosts Sidebar",
           "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "Labs"
         },
         {

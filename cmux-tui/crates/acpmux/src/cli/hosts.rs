@@ -8,8 +8,8 @@
 //! (`host self-update`) is in `host_auto_update.rs`, and the lock that keeps
 //! two updates of one host apart in `host_lock.rs`.
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 #[path = "host_auto_update.rs"]
 mod host_auto_update;
+#[path = "host_downgrade.rs"]
+mod host_downgrade;
 #[path = "host_hold.rs"]
 pub(crate) mod host_hold;
 #[path = "host_lock.rs"]
@@ -30,6 +32,7 @@ mod host_update;
 pub(crate) use host_auto_update::{
     NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script, take_auto_update_off,
 };
+pub(crate) use host_downgrade::{NEWER_INSTALLED, NewerInstalled, RestartWindow, downgrade_check};
 pub(crate) use host_hold::hold;
 #[cfg(test)]
 pub(crate) use host_lock::unfence;
@@ -39,8 +42,8 @@ use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_ba
 /// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
 pub use host_update::busy_sessions;
 pub(crate) use host_update::{
-    CLOUD_VM_MARK, Caller, Channel, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url,
-    cloud_vm_check, restart_window_check, self_update, stamp_restart, update, watch_channel,
+    CLOUD_VM_MARK, Caller, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url, cloud_vm_check,
+    restart_window_check, self_update, signed_channel, stamp_restart, update, watch_channel,
 };
 
 /// Where `host setup` installs acpmux and what its daemon runs.
@@ -415,64 +418,6 @@ pub(crate) fn push_binary(
         ),
     )
 }
-
-/// The reason code [`downgrade_check`] refuses a push with.
-pub(crate) const NEWER_INSTALLED: &str = "newerInstalled";
-
-/// Shell defining `acpmux_downgrade INSTALLED PUSHED`, which runs on the
-/// host, under its update lock, right before a pushed binary replaces the
-/// installed one: true (it prints [`REFUSED`] [`NEWER_INSTALLED`] and why on
-/// stderr) when INSTALLED is built from a newer commit than PUSHED, by the
-/// `acpmux-commit-time=<secs>;` stamp each carries (acpmux-build-id's
-/// `COMMIT_STAMP`), read from their bytes. A pushed binary with no stamp is
-/// from before the stamp, so older than any stamped one. An installed binary
-/// with no stamp (or 0, a build that could not tell) is never protected, and
-/// `$d` 1 (`--allow-downgrade`) turns the check off. gcp-codex-swarm-08,
-/// 2026-11-15: its self-update timer installed one build, then a cmux app
-/// whose bundled acpmux was hours older pushed that one over it, again and
-/// again, as the app's update queue does for every peer on another build.
-pub(crate) fn downgrade_check() -> String {
-    format!(
-        r#"acpmux_ct() {{ LC_ALL=C grep -aoE 'acpmux-commit-time=[0-9]+;' "$1" 2>/dev/null | head -n 1 | tr -cd '0-9'; }}
-acpmux_at() {{ case "$(uname -s 2>/dev/null)" in Linux*) date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ;; *) date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ;; esac 2>/dev/null || echo "$1"; }}
-acpmux_downgrade() {{
-  [ "$d" != 1 ] && [ -f "$1" ] || return 1
-  acpmux_i=$(acpmux_ct "$1"); case "$acpmux_i" in ''|0) return 1;; esac
-  acpmux_n=$(acpmux_ct "$2")
-  if [ -z "$acpmux_n" ]; then acpmux_w="a commit from before acpmux stamped commit times"
-  elif [ "$acpmux_n" = 0 ] || [ "$acpmux_n" -ge "$acpmux_i" ]; then return 1
-  else acpmux_w="a commit of $(acpmux_at "$acpmux_n")"; fi
-  echo "{REFUSED}{NEWER_INSTALLED}"
-  echo "the installed acpmux is built from a newer commit ($(acpmux_at "$acpmux_i")) than the pushed binary ($acpmux_w), so nothing was changed: pass --allow-downgrade to move it back" >&2
-}}
-"#
-    )
-}
-
-/// The host refused a push of an older build ([`downgrade_check`]): why.
-#[derive(Debug)]
-pub(crate) struct NewerInstalled(pub String);
-
-impl std::fmt::Display for NewerInstalled {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NewerInstalled {}
-
-/// The host's install step kept its restart window
-/// ([`restart_window_check`]): why. Nothing was changed.
-#[derive(Debug)]
-pub(crate) struct RestartWindow(pub String);
-
-impl std::fmt::Display for RestartWindow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for RestartWindow {}
 
 /// `host update`'s push: copy `local` to the remote [`DAEMON_BIN`] (by a
 /// rename, never in place: macOS kills a running binary that is
@@ -915,6 +860,11 @@ fi; fi
 /// no readiness callback there, so the caller reads the status after a grace.
 const SYSTEMD_STARTED: &str = "ACPMUX_SYSTEMD_STARTED";
 
+/// Sets `$acpmux_masked` when `acpmux.service` is masked: a pause someone set,
+/// which [`linux_restart`] never undoes. `systemctl --user cat` succeeds on a
+/// masked unit, so only `is-enabled` tells.
+const UNIT_MASKED: &str = r#"acpmux_masked=; [ "$(systemctl --user is-enabled acpmux.service 2>/dev/null)" = masked ] && acpmux_masked=1"#;
+
 /// Sets `$p` to the running daemon's pid (from `daemon status`) and `$u` to
 /// the acpmux systemd unit it runs under, if any. Prefer the user manager's
 /// `MainPID`: it is authoritative even when `/proc/$p/cgroup` is hidden from
@@ -1003,6 +953,16 @@ if [ -n "$acpmux_q" ] && [ "$acpmux_q" != "$(systemctl --user show acpmux.servic
 /// is refused first at setup ([`FOREIGN_UNIT_REFUSAL`]) and moved to
 /// `acpmux.service` by an update ([`migrate`]). Once the unit (re)started, the
 /// self-update timer is installed beside it ([`host_auto_update`]).
+///
+/// A masked `acpmux.service` is someone's deliberate pause and stays masked
+/// ([`UNIT_MASKED`]): the script never writes, enables or starts it. A daemon
+/// that runs anyway (one a client started) restarts in place, detached, and
+/// says so ([`IN_PLACE`] `unitMasked`); with none running the script refuses
+/// (`unitMasked`, exit 3) before it stops or starts anything. A Linux host,
+/// 2026-12-08: `systemctl --user cat` answers for a masked unit, so the update
+/// shut its daemon down, then failed `enable --now` on the mask, and the
+/// rollback did the same: every attempt stopped the daemon, the next daemon's
+/// update watch started the update again, 23 restarts in 6 h.
 fn linux_restart(install: bool, json: bool) -> String {
     let unit = if install {
         format!(
@@ -1025,7 +985,10 @@ fn linux_restart(install: bool, json: bool) -> String {
     let refresh = if install { String::new() } else { unit_refresh() };
     let auto_update = host_auto_update::install_script();
     format!(
-        "{refresh}{}{foreign}if {usable}; then
+        "{refresh}{}{foreign}{UNIT_MASKED}
+if [ -n \"$acpmux_masked\" ] && [ -z \"$p\" ]; then echo {REFUSED}unitMasked; echo 'acpmux.service is masked and no daemon of ~/.acpmux runs, so the update starts none (the mask stays)' >&2; exit 3
+elif [ -n \"$acpmux_masked\" ]; then echo {IN_PLACE}unitMasked; {detached}
+elif {usable}; then
 acpmux_auto_update() {{
 {auto_update}}}
 if systemctl --user is-active --quiet acpmux.service && {{ [ -z \"$p\" ] || [ \"$u\" = acpmux.service ]; }}; then systemctl --user restart acpmux.service && acpmux_auto_update && echo {SYSTEMD_STARTED}
@@ -1278,7 +1241,7 @@ pub(crate) fn install_daemon(
     let home = run(r, "echo $HOME")?;
     // A LaunchAgent a cmux app runs stays the app's (`daemon_service::launchd_program`): a
     // rewrite back to ~/.local/bin would only have the app take it over again.
-    use crate::cli::daemon_service;
+    use crate::daemon_service;
     let existing = run(r, "cat ~/Library/LaunchAgents/com.acpmux.daemon.plist 2>/dev/null; true")?;
     let held = daemon_service::plist_program(&existing).filter(|program| {
         daemon_service::app_bin_dir(program).is_some()

@@ -73,12 +73,10 @@ await requireBrowserLane("settings-group-titles-browser.test.ts", async () => {
         // The stills first, so a red run still shows what it drew.
         if (out) {
           await page.screenshot({ path: path.join(out, `settings-updates-top-${colorScheme}-chromium.png`) });
-          await page.locator('[data-section="updates"] .more-options').scrollIntoViewIfNeeded();
-          await page.screenshot({ path: path.join(out, `settings-updates-more-${colorScheme}-chromium.png`) });
         }
         expect(drawn.page).toBe("Updates");
-        // The settings overhaul (2026-11-11) folds Updates into one card: its common rows, the rest
-        // behind More Options, and the idle-install timings off the page (rowLevelsData.ts).
+        // The settings overhaul (2026-11-11) folds Updates into one untitled card, with the idle-install
+        // timings off the page (rowLevelsData.ts).
         expect(drawn.groups).toEqual([]);
       } finally {
         await page.close();

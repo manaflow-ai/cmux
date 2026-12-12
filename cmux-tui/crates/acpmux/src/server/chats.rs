@@ -333,7 +333,9 @@ pub(super) async fn route(
     // caller's origin for each operation before running its handler.
     let of_a_session = matches!(
         m,
-        crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE
+        crate::rpc::method::MUX_CHAT_ROUTE_SET
+            | crate::rpc::method::MUX_CHAT_MOVE
+            | crate::rpc::method::MUX_CHAT_SELECT
     );
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
@@ -776,7 +778,7 @@ pub(super) fn push_activity(hub: &Hub, conn: &Conn, ev: &HubEvent) {
     }
 }
 
-/// `_acpmux/watch_take_over {sessionId, ifLive?, endsTerminal?, endsOwner?, stopsWork?}`: the watched chat
+/// `_acpmux/watch_take_over {sessionId, ifLive?, waitWhileLive?, endsTerminal?, endsOwner?, stopsWork?}`: the watched chat
 /// runs the conversation itself (`hub/watch.rs`). `endsTerminal` is the terminal process that runs
 /// the conversation now, which ends first where only one process may run it
 /// (`hub/terminal_owner.rs`). `endsOwner: true` names that process as acpmux itself recorded it
@@ -802,6 +804,12 @@ pub(super) async fn watch_take_over(
         let owner = ends_owner.then(|| Hub::recorded_owner(&s)).flatten()?;
         Some(crate::adopt::EndsTerminal { stops_work, ..owner })
     });
+    // `waitWhileLive`: a reply's take over waits while another app runs the conversation
+    // (`hub/take_over_wait.rs`), instead of the `adopt.live` choice. Only with `ifLive` refuse.
+    let wait = params.get("waitWhileLive").and_then(Value::as_bool).unwrap_or(false);
+    if wait && if_live == crate::adopt::IfLive::Refuse {
+        return hub.watch_take_over_when_free(&s, ends_terminal).await;
+    }
     hub.watch_take_over(&s, if_live, ends_terminal).await
 }
 

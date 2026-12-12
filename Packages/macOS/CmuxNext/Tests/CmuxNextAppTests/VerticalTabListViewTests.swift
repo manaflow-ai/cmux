@@ -164,7 +164,7 @@ import Testing
         let harness = Harness()
         defer { harness.window.closeAfterTest() }
         var clicks = 0
-        harness.list.performReorderHaptic = { clicks += 1 }
+        harness.list.performReorderHaptic = { _ in clicks += 1 }
         let row0 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t0")) })
         let row1 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t1")) })
         let row2 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t2")) })

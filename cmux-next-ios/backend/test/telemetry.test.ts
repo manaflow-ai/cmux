@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
 import handler from "../src/index.ts"
-import { CATALOGS, compileCatalog, datasetFor, flattenRecord, HISTOGRAM_BOUNDS_V1, histogramQuantile, LIMITS, parseBatch, RESERVED_KEYS, telemetrySwitch } from "../src/telemetry.ts"
+import { CATALOGS, compileCatalog, datasetFor, flattenRecord, HISTOGRAM_BOUNDS_V1, histogramQuantile, LIMITS, parseBatch, RESERVED_KEYS, telemetrySwitch, timelineEnabled } from "../src/telemetry.ts"
 import { call, token } from "./helpers.ts"
 
 const PATH = "/v1/diagnostics/telemetry"
@@ -55,6 +55,7 @@ const batch = (records: Array<unknown>, client = clientBlock()) => ({ version: 1
 const launchCatalog = files["launch.json"]!
 const connection = files["connection_window.json"]!
 const appExit = files["app_exit.json"]!
+const latency = files["latency_window.json"]!
 
 // MARK: Harness: the Worker's own fetch with an env we control, and a fake Axiom.
 
@@ -108,13 +109,77 @@ describe("catalogs", () => {
   })
 })
 
+// MARK: The verbose session timeline
+
+describe("the session timeline is for verified manaflow.ai accounts only", () => {
+  const timeline = files["timeline_event.json"]!
+  const grant = async (sub?: string, envOver: Record<string, unknown> = {}) => {
+    const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext
+    const req = new Request("https://api.test/v1/diagnostics/timeline", { headers: sub ? { authorization: `Bearer ${await token(sub)}` } : {} })
+    const res = await handler.fetch(req, { ...testEnv, ...envOver } as Env, ctx)
+    return { status: res.status, json: (await res.json()) as any }
+  }
+
+  it("grants a verified manaflow.ai person and no one else", async () => {
+    expect(await grant("tina")).toMatchObject({ status: 200, json: { granted: true } })
+    // Unverified, a look-alike, a prefix, another company, another team domain, a subdomain, agents and services.
+    const refused: Record<string, string> = { una: "unverified", look: "not_manaflow", pre: "not_manaflow", out: "not_manaflow", ted: "not_manaflow", tom: "not_manaflow", sub: "not_manaflow", agent: "agent_account", alice: "not_manaflow" }
+    for (const [sub, why] of Object.entries(refused)) expect(await grant(sub), sub).toMatchObject({ status: 200, json: { granted: false, why } })
+    expect((await grant()).status).toBe(401)
+  })
+
+  it("is off in production unless TIMELINE_ENABLED says true, and off wherever telemetry is off", async () => {
+    expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(false)
+    expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "true" })).toBe(true)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(true)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: "false", TELEMETRY_ENABLED: "true" })).toBe(false)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "false" })).toBe(false)
+    expect(await grant("tina", { TIMELINE_ENABLED: "false" })).toMatchObject({ status: 200, json: { granted: false, why: "disabled" } })
+    for (const [name, deployed] of Object.entries(JSON.parse(testEnv.TEST_DEPLOYED_BINDINGS!) as Record<string, { vars: Record<string, string> }>)) {
+      // Production's value is a decision, written out: "true" since 2026-12-11 (Aziz), "false" to turn it off. Never unset,
+      // never another word, so a change to it is a visible line in wrangler.jsonc and fails here until this says the same.
+      if (deployed.vars.ENVIRONMENT === "prod") expect(deployed.vars.TIMELINE_ENABLED, `${name} states the timeline switch`).toBe("true")
+    }
+  })
+
+  it("exports a granted account's events with its user id, and refuses everyone else's whatever the body claims", async () => {
+    const calls = fakeAxiom()
+    const ok = await post(batch([record(timeline)]), { tok: await token("tina") })
+    expect(ok).toMatchObject({ status: 202, json: { accepted: 1, rejected: [] } })
+    expect(calls[0]!.events[0]).toMatchObject({ kind: "timeline_event", user_id: "tina", side: "mac" })
+    for (const sub of ["out", "una", "look", "pre", "ted", "sub", "agent", undefined]) {
+      calls.length = 0
+      const mine = record(timeline, { audience: "team", user_id: "tina" })
+      const r = await post(batch([mine, record(launchCatalog)]), sub ? { tok: await token(sub) } : {})
+      expect(r, String(sub)).toMatchObject({ status: 202, json: { accepted: 1, rejected: [{ id: mine.id, reason: "not_allowed" }] } })
+      // The launch record still lands; the timeline event never reaches Axiom.
+      expect(calls.flatMap((c) => c.events).map((e) => e.kind), String(sub)).toEqual(["launch"])
+    }
+    calls.length = 0
+    const off = await post(batch([record(timeline)]), { tok: await token("tina"), env: { TIMELINE_ENABLED: "false" } })
+    expect(off).toMatchObject({ status: 202, json: { accepted: 0, rejected: [{ reason: "not_allowed" }] } })
+    expect(calls).toHaveLength(0)
+  })
+
+  it("holds no field that can carry text: words, numbers and flags only", () => {
+    for (const [key, spec] of Object.entries(timeline.fields)) expect(["code", "number", "flag"], key).toContain(spec.type)
+    for (const banned of ["title", "name_text", "path_text", "cwd", "directory", "workspace", "workspace_name", "text", "message", "detail", "email", "token", "url", "host", "ip"]) expect(timeline.fields).not.toHaveProperty(banned)
+    // A word is one short token (the route's CODE rule): a sentence, a path or an address is refused, record and all.
+    for (const text of ["My Workspace", "/Users/me/project", "me@example.com", "10.0.0.7", "a".repeat(41)]) {
+      const r = parseBatch(batch([record(timeline, { fields: { area: { code: "link" }, name: { code: "up" }, reason: { code: text } } })]), LIMITS.signedIn)
+      expect(r.rejected.map((x) => x.reason), text).toEqual(["bad_code"])
+    }
+  })
+})
+
 // MARK: Validation, per record
 
 describe("a record is checked against its catalog", () => {
   for (const c of catalogs) {
     it(`accepts the valid sample of ${c.kind}`, async () => {
       const calls = fakeAxiom()
-      const r = await post(batch([record(c)]))
+      // The verbose timeline is accepted from a verified manaflow.ai account only (below); the rest from anyone.
+      const r = await post(batch([record(c)]), c.kind === "timeline_event" ? { tok: await token("tina") } : {})
       expect(r).toMatchObject({ status: 202, json: { accepted: 1, rejected: [] } })
       expect(calls).toHaveLength(1)
       expect(calls[0]!.events[0]).toMatchObject({ kind: c.kind })
@@ -175,6 +240,72 @@ describe("a record is checked against its catalog", () => {
       }
     }
   }
+
+  // What a link to a Mac measured about itself (docs/OBSERVABILITY.md, "What the link lane feeds it").
+  const LINK_COUNTS = [
+    "probe_count",
+    "probe_late_count",
+    "probe_lane_count",
+    "repair_on_count",
+    "repair_rebuilt_count",
+    "held_ms",
+    "held_bytes",
+    "peak_up_bytes",
+    "peak_down_bytes",
+    "drop_count",
+    "drop_busy_count",
+    "drop_probe_count"
+  ]
+  const linkContext = { transport: { code: "wireguard" }, path: { code: "relay" }, network: { code: "cellular" }, app_foreground: true }
+
+  it("accepts a link's own counts as a link_quality record, each bounded by the catalog", async () => {
+    for (const key of LINK_COUNTS) expect(latency.fields[key], key).toMatchObject({ type: "number", max: expect.any(Number) })
+    expect(latency.fields.surface!.values).toContain("link_quality")
+    const calls = fakeAxiom()
+    const counts = Object.fromEntries(LINK_COUNTS.map((key, i) => [key, i + 1]))
+    const quality = record(latency, { fields: { surface: { code: "link_quality" }, op: { code: "link" }, ...linkContext, ...counts } })
+    // The two new durations ride the surface and keys every Worker since telemetry-v1 knows: only their op is new.
+    const durations = ["path_change", "busy"].map((op) =>
+      record(latency, { fields: { surface: { code: "link_rtt" }, op: { code: op }, ...linkContext, latency_ms: { histogram: HISTOGRAM }, count: 12, ok_count: 10, fail_count: 0, timeout_count: 2 } })
+    )
+    const r = await post(batch([quality, ...durations]))
+    expect(r.json).toMatchObject({ accepted: 3, rejected: [] })
+    const [event, moved] = calls[0]!.events
+    expect(event).toMatchObject({ kind: "latency_window", surface: "link_quality", op: "link", transport: "wireguard", path: "relay", network: "cellular", ...counts, build: "450", app_version: "1.2.0", config: "TestFlight" })
+    expect(event).not.toHaveProperty("latency_ms")
+    expect(moved).toMatchObject({ surface: "link_rtt", op: "path_change", timeout_count: 2, latency_ms_count: 10, latency_ms_p50: 50 })
+  })
+
+  it("refuses a link_quality record with a count above its bound or a key the catalog does not list, and keeps the rest of the batch", async () => {
+    fakeAxiom()
+    const base = { surface: { code: "link_quality" }, op: { code: "link" }, ...linkContext }
+    const good = record(latency, { fields: { ...base, drop_count: 1, drop_busy_count: 1 } })
+    const r = await post(
+      batch([
+        record(latency, { fields: { ...base, held_ms: 86_400_001 } }),
+        record(latency, { fields: { ...base, probe_count: -1 } }),
+        record(latency, { fields: { ...base, peak_up_bytes: "fast" } }),
+        record(latency, { fields: { ...base, mac_name: { code: "studio" } } }),
+        good
+      ])
+    )
+    expect(r.json.accepted).toBe(1)
+    expect(r.json.rejected.map((x: any) => x.reason)).toEqual(["out_of_range", "out_of_range", "bad_field_type", "unknown_field"])
+  })
+
+  it("a Worker built before the link counts refuses that record alone: the durations and every other record still land", () => {
+    // The rollout order in docs/OBSERVABILITY.md: a phone that knows the new keys can reach a Worker that does not.
+    const older = structuredClone(latency)
+    for (const key of LINK_COUNTS) delete older.fields[key]
+    older.fields.surface!.values = older.fields.surface!.values!.filter((v) => v !== "link_quality")
+    const before = compileCatalog(older)
+    expect(before.fields.get("surface")).toMatchObject({ type: "code" })
+    expect((before.fields.get("surface") as { values: ReadonlySet<string> }).values.has("link_quality")).toBe(false)
+    expect(before.fields.has("drop_count")).toBe(false)
+    // An op is a free code in both, so `link_rtt` with op `path_change` or `busy` needs no catalog change.
+    expect(before.fields.get("op")).toEqual({ type: "code" })
+    expect((before.fields.get("surface") as { values: ReadonlySet<string> }).values.has("link_rtt")).toBe(true)
+  })
 
   it("accepts a partly filled record and one without a window", async () => {
     fakeAxiom()

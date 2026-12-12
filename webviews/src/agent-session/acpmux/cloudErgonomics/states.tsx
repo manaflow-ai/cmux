@@ -142,7 +142,7 @@ const HOST_ANSWERS: readonly HostAnswer[] = [
     message: "Claude Code did not start on paint-dev.",
     from: "checklist-harness",
   },
-  // CloudStartChat: a Pro refusal keeps its own code (CloudStartView's Upgrade, This Mac, Not now).
+  // CloudStartChat: a Pro refusal keeps its own code (CloudStartView's pricing dialog).
   { id: "cloud_plan_required", code: "cloud_plan_required", message: "Cloud machines need a Pro plan." },
   // The same refusal in a team that is not the person's own (CloudStartChat `teams`): "This team has no Cloud plan".
   {

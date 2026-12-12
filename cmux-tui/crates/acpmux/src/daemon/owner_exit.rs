@@ -92,6 +92,12 @@ pub(crate) fn owner_gone() -> bool {
     *GONE.borrow()
 }
 
+/// A receiver of [`owner_gone`]: true while the owner followed now has exited. The update watch
+/// (`exe_swap.rs`) ends a hold with it: with the app gone, a swap cuts no pane.
+pub(crate) fn gone_watch() -> watch::Receiver<bool> {
+    GONE.subscribe()
+}
+
 /// Starts the thread that marks `GONE` once `pid` exits, unless a later owner was adopted by then.
 fn watch_owner(pid: u32, generation: u64) -> bool {
     let spawned = std::thread::Builder::new().name("acpmux-owner-watch".into()).spawn(move || {
