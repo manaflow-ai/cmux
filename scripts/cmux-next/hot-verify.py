@@ -2928,7 +2928,8 @@ def command_look(args) -> int:
         # shot first, then the copy is made again from that app and shot after (look(), built). Without this no
         # Swift PR could get a look, and cmux/ui-proof held every one pending (cmux#62345, cmux#61438, 2026-11-27).
         swapped = getattr(args, "head_app", None)
-        built = planned["needs_build"] and (swap_carries(planned) if swapped else can_build_swift_app(planned))
+        prebuilt = getattr(args, "prebuilt_fleet_app", None)
+        built = planned["needs_build"] and (bool(prebuilt) or (swap_carries(planned) if swapped else can_build_swift_app(planned)))
         if planned["needs_build"] and not built:
             receipt["errors"].append("the change needs a build: " + "; ".join(planned["build"]))
             return finish(out, receipt, phases, began, EXIT_NEEDS_BUILD)
