@@ -4,13 +4,13 @@ use super::{helper, state::Shared};
 use serde_json::{Value, json};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
 
 /// Staging and the fresh TCC probe run outside the hub socket and async executor.
-pub(super) async fn refresh(shared: Arc<Shared>) {
+pub(super) async fn refresh(shared: Arc<Shared>, _daemon: Weak<crate::hub::Hub>) {
     let home = shared.home.clone();
     let mut interval = tokio::time::interval(REFRESH_EVERY);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -18,7 +18,19 @@ pub(super) async fn refresh(shared: Arc<Shared>) {
         interval.tick().await;
         let home = home.clone();
         match tokio::task::spawn_blocking(move || read(&home)).await {
-            Ok(report) => shared.set_screen_share(report),
+            Ok(report) => {
+                #[cfg(feature = "hub-carrier")]
+                let report = {
+                    let mut report = report;
+                    if let Some(carrier) =
+                        _daemon.upgrade().and_then(|daemon| daemon.hub_carrier.get())
+                    {
+                        report["daemonId"] = json!(carrier.public_key());
+                    }
+                    report
+                };
+                shared.set_screen_share(report);
+            }
             Err(e) => tracing::warn!("{}: readiness probe ended: {e}", super::LOG),
         }
     }
@@ -42,7 +54,7 @@ fn read(home: &Path) -> Value {
     )
 }
 
-fn console_session() -> &'static str {
+pub(super) fn console_session() -> &'static str {
     let Ok(console) = std::fs::metadata("/dev/console") else { return "unknown" };
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };

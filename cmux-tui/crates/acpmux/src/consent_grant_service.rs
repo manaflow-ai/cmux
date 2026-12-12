@@ -8,6 +8,7 @@
 //! - After the ok answer the dialer sends one request record (at most 8 KiB) and gets one answer
 //!   record, then the circuit closes. `{"op":"status","grantor"?}` answers this machine's ids and
 //!   switches; `{"op":"set","grant"}` applies a signed grant and answers the same, or the refusal.
+//!   On a Mac, `screen_share_open_grant` opens a fixed OS Settings pane on this device.
 //! - The carrier carries grants; it decides nothing. A grant counts only when a key this machine
 //!   pinned signed it, so a carrier, relay or platform that forges or alters one is refused.
 
@@ -78,6 +79,14 @@ impl ConsentGate for ConfiguredConsentGate {
         let Some(hub) = self.hub.upgrade() else {
             return json!({"ok": false, "reason": "service.off", "error": "stopping"});
         };
+        #[cfg(target_os = "macos")]
+        if self.fixed.is_none()
+            && request.len() <= MAX_REQUEST_BYTES
+            && let Ok(body) = serde_json::from_slice::<Value>(&request)
+            && body.get("op").and_then(Value::as_str) == Some("screen_share_open_grant")
+        {
+            return crate::share_host::grant_pane::open(body).await;
+        }
         let node_key = hub.hub_carrier.get().map(|carrier| carrier.public_key());
         let own = own_grantor(&hub);
         let fixed = self.fixed.clone();
