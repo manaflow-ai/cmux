@@ -8648,7 +8648,7 @@
       "type" : "boolean"
     },
     "updates.whatsNewInstall" : {
-      "default" : false,
+      "default" : true,
       "description" : "An Install button for each version listed in What's New.",
       "title" : "Install Versions from What's New",
       "type" : "boolean"
