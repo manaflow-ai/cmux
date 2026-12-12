@@ -638,7 +638,6 @@ impl Brain {
         // and gives no decision.
         if crate::approval::MEMORY_TOOLS.contains(&tool.as_str())
             || crate::approval::CHIEF_TOOLS.contains(&tool.as_str())
-            || crate::approval::COORDINATOR_TOOLS.contains(&tool.as_str())
         {
             self.audit(Entry {
                 who: people,
