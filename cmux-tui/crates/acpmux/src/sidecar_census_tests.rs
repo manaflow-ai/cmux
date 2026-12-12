@@ -1288,6 +1288,7 @@ fn a_codex_plugins_server_runs_in_the_plugins_folder() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: Some(cwd.to_path_buf()),
+        exec: None,
     };
     let clear = [
         who(&runtime, &[&runtime, "./mcp/launch.mjs"], &plugin),
@@ -1329,6 +1330,7 @@ fn a_configured_cwd_is_where_a_relative_server_runs() {
         exe: "/usr/bin/python3".into(),
         argv: vec!["/usr/bin/python3".into(), "server.py".into()],
         cwd: Some(cwd.to_path_buf()),
+        exec: None,
     };
     for (cwd, server) in [(&tools, true), (&work, false)] {
         let identity = who(cwd);
@@ -1365,6 +1367,7 @@ fn a_server_whose_interpreter_moved_is_still_that_server() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let cases = [
         (who(&old, &[&old, &script, "mcp"]), true),
