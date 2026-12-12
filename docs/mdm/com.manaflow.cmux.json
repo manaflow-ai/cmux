@@ -5421,7 +5421,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"
@@ -5493,12 +5493,6 @@
       "default" : false,
       "description" : "Lists Slack and Google in Connections before they can be connected.",
       "title" : "Upcoming Connections",
-      "type" : "boolean"
-    },
-    "labs.hostsSidebar" : {
-      "default" : true,
-      "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
-      "title" : "Hosts Sidebar",
       "type" : "boolean"
     },
     "labs.liveCode" : {

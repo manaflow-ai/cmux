@@ -211,7 +211,6 @@ tunable sidebar.notificationIcon = .bell
 tunable sidebar.nowLine = false
 tunable sidebar.pinnedRowLeading = .pinThenIcon
 tunable sidebar.presenceDots = false
-tunable sidebar.remoteMachines.resources = .row
 tunable sidebar.rowBadge = .corner
 tunable sidebar.rowBadgePreview = false
 tunable sidebar.rowBadgeStack = .five
