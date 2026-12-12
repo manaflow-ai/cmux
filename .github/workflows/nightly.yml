@@ -1,5 +1,5 @@
-name: Nightly macOS build
 # Short `Why:` note filenames are relative to docs/ci/nightly-workflow-notes/.
+name: Nightly macOS build
 # Why: name.md
 run-name: >-
   ${{ inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
@@ -1402,7 +1402,7 @@ jobs:
         if: *shared-if-6
         continue-on-error: true
         timeout-minutes: 1
-        env:
+        env: &nightly-env-dup-2
           # Why: 2026-11-30-ci-pool-tokens.md
           POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
@@ -1536,10 +1536,7 @@ jobs:
         if: &same-if-51 (inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        env:
-          # Why: 2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: *pool-tokens
-          POOL_FLOOR: "1000"
+        env: *nightly-env-dup-2
         run: *run-pick-pool-token
       - name: Mint the glaeda read token for the unsigned restore
         id: resume-read-token-mint
@@ -2090,6 +2087,8 @@ jobs:
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
+          WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
+          COLD_CACHE: ${{ needs.decide.outputs.cold_cache }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
 
@@ -2543,7 +2542,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout attestation controls
         uses: *a-checkout
-        with:
+        with: &nightly-with-dup-6
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout: scripts/ci
@@ -2644,6 +2643,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ needs.decide.outputs.head_sha }}
+          sparse: ${{ needs.decide.outputs.one_job == 'true' && format('.github{0}scripts', fromJSON('"\n"')) || '' }}
+          keep-git: true
       - name: Checkout build ref
         id: checkout
         if: steps.mirror.outputs.served != 'true'
@@ -2719,10 +2720,7 @@ jobs:
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
         timeout-minutes: 1
-        env:
-          # Why: 2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: *pool-tokens
-          POOL_FLOOR: "1000"
+        env: *nightly-env-dup-2
         run: *run-pick-pool-token
       - name: Mint the glaeda read token for the build-commit choice
         id: choose-read-token-mint
@@ -3531,8 +3529,7 @@ jobs:
 
 
       # Why: 2026-11-26-build-sign-notarize-nightly-2.md
-      - &x55
-        name: Parse signing and notarize scripts with /bin/bash 3.2
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: |
@@ -3663,7 +3660,7 @@ jobs:
       - &x61
         name: Import signing cert
         if: ${{ !env.LEFT_SLOT }}
-        env:
+        env: &nightly-env-dup-1
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
@@ -3786,9 +3783,7 @@ jobs:
       - &x67
         name: Import signing cert for the DMG signature
         if: ${{ !env.LEFT_SLOT }}
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
 
 
@@ -4414,7 +4409,8 @@ jobs:
       - *checkout-default
 
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
-      - name: Claim the whole Mac for signing
+      - &nightly-step-dup-8
+        name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
 
       # Why: 2026-11-26-recover-nightly-next-notarization-1.md
@@ -4447,7 +4443,8 @@ jobs:
       - *select-xcode-sdk
       - *set-up-node
 
-      - name: Install create-dmg
+      - &nightly-step-dup-7
+        name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
 
       - name: Continue the newest accepted pending notarization
@@ -5072,6 +5069,7 @@ jobs:
             .node-version-22
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
+            scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
           sparse-checkout-cone-mode: false
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
@@ -6126,7 +6124,8 @@ jobs:
       - *clean-owned-workdir
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
+      - &nightly-step-dup-3
+        name: Unpack this run's scripts/ci
         id: run-scripts
         if: *same-if-39
         continue-on-error: true
@@ -6421,6 +6420,11 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/nightly-steps/inline-21-generate-deltas-and-revised-ap.sh
+            scripts/select-ci-xcode.sh
+            scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
+            scripts/ci/signing-keychain.sh
           sparse-checkout-cone-mode: false
 
       - &claim-publication-mac
@@ -6539,6 +6543,7 @@ jobs:
             scripts/ci/nightly-steps/republish-deltas-upload-appcasts.sh
             scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
             .gitmodules
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-write
@@ -6612,10 +6617,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci
+        with: *nightly-with-dup-6
       - name: Cancel older queued nightly-next runs this commit contains
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6769,10 +6771,7 @@ jobs:
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
         timeout-minutes: 1
-        env:
-          # Why: 2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: *pool-tokens
-          POOL_FLOOR: "1000"
+        env: *nightly-env-dup-2
         run: *run-pick-pool-token
       - name: Mint a spare read token for the pick
         id: pick-spare-token-mint
@@ -6839,9 +6838,7 @@ jobs:
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-pkg/input --connections 32
       # Why: 2026-11-28-nightly-next-pkg-comments.md
       - name: Import signing cert for the .pkg
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
       - name: Build, sign, notarize and upload the pre-warming .pkg
         timeout-minutes: 50
@@ -7076,7 +7073,8 @@ jobs:
           APP_NAME: *same-nightly-product-app-name-49
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
       # Why: 2026-12-11-the-parse-reads-no-build-output.md
-      - name: Start the bash 3.2 parse of the signing and notarize scripts
+      - &start-bash32-parse
+        name: Start the bash 3.2 parse of the signing and notarize scripts
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: |
@@ -7093,7 +7091,8 @@ jobs:
       - *x11
       - *x13
       - *x2
-      - name: Reuse the validated on-host Ghostty CLI helper
+      - &reuse-local-helper
+        name: Reuse the validated on-host Ghostty CLI helper
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
         continue-on-error: true
         timeout-minutes: 1
@@ -7326,7 +7325,8 @@ jobs:
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks
-      - name: Parse signing and notarize scripts with /bin/bash 3.2
+      - &join-bash32-parse
+        name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
       - name: Hand a type error with no machine fix to fixit-handoff
@@ -7733,6 +7733,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/result_key.py
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
@@ -7782,13 +7783,14 @@ jobs:
           GH_TOKEN_SPARES: *pool-spares-5
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
-      - *x55
+      - *start-bash32-parse
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
       - *x2
+      - *reuse-local-helper
+      - *x1
       - *one-zig-kept
       # Why: 2026-12-03-prebuild-zig-packages.md
       - name: Cache Zig packages
@@ -7798,7 +7800,7 @@ jobs:
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-35
         uses: *a-cache-restore
         with: *helper-cache
       - *one-helper-build
@@ -7849,6 +7851,7 @@ jobs:
       # Why: x37.md
       - *x37
       - *pb5
+      - *join-bash32-parse
       - *x38
       - *x39
       - *x40
@@ -8401,14 +8404,12 @@ jobs:
       - *hold-the-whole-mac
       - *github-token-for-git
       - *checkout-default
-      - name: Claim the whole Mac for signing
-        run: ./scripts/ci/signing-runner-claim.sh
+      - *nightly-step-dup-8
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
       - *set-up-node
-      - name: Install create-dmg
-        run: bash scripts/ci/nightly-steps/install-create-dmg.sh
+      - *nightly-step-dup-7
       # Why: 2026-12-01-live-code-overlay-parallel-download.md
       - name: Download the live code overlay (parallel ranges)
         id: live-code-parallel
@@ -8435,9 +8436,7 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code"
       - name: Import the Developer ID certificate
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
       - name: Sign the variant as the nightly is signed
         env:
@@ -8537,7 +8536,8 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
+      - &nightly-step-dup-4
+        name: Unpack this run's scripts/ci
         id: run-scripts
         if: *same-if-39
         continue-on-error: true
@@ -8830,7 +8830,8 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-publication-tooling-a
-      - name: Take the nightly-next publish lease
+      - &nightly-step-dup-5
+        name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
         run: *publish-lease-lock
@@ -8926,6 +8927,7 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-read
@@ -8939,10 +8941,7 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - name: Take the nightly-next publish lease
-        id: lease
-        env: *next-publish-lease
-        run: *publish-lease-lock
+      - *nightly-step-dup-5
       - name: Recheck the NEXT publication head
         id: current
         env:
@@ -9063,11 +9062,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
-        id: run-scripts
-        if: *same-if-39
-        continue-on-error: true
-        run: *nightly-scripts-unpack
+      - *nightly-step-dup-4
       # Why: 2026-11-27-retry-nightly-next-1.md
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
@@ -9148,13 +9143,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
-        id: run-scripts
-        if: *same-if-39
-        continue-on-error: true
-        env:
-          SCRIPTS_DIR: .publish-tooling
-        run: *nightly-scripts-unpack
+      - *nightly-step-dup-3
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

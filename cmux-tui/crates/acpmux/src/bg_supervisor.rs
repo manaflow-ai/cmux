@@ -459,7 +459,7 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     let (chld_tx, chld) = watch::channel(0u64);
     let (stop_tx, stop_all) = watch::channel(false);
     let mut sigchld = signal(SignalKind::child())?;
-    let mut term = signal(SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     let mut int = signal(SignalKind::interrupt())?;
     let mut hup = signal(SignalKind::hangup())?;
     tokio::task::spawn_local(async move {
@@ -471,7 +471,7 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     tokio::task::spawn_local(async move {
         loop {
             tokio::select! {
-                _ = term.recv() => { let _ = stop.send(true); }
+                _ = term.stopped() => { let _ = stop.send(true); }
                 _ = int.recv() => { let _ = stop.send(true); }
                 _ = hup.recv() => {}
             }
