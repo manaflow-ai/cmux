@@ -57,7 +57,9 @@ git reset -q --hard "$base"; repair c
 out="$(run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "reuse: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not replaced"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "second pull request opened"
-grep -q '^pr edit 7 .*--add-label base-autofix' "$tmp/gh.log" || fail "the reused pull request is not labelled"
+# The label goes on through the REST issues API (#80845), not `gh pr edit --add-label`.
+grep -q '^api -X POST repos/[^ ]*/issues/7/labels -f labels\[\]=base-autofix' "$tmp/gh.log" \
+  || fail "the reused pull request is not labelled: $(cat "$tmp/gh.log")"
 
 # 5. The label cannot be set (missing label, no grant): the pull request still opens, unlabelled.
 rm -f "$GH_STUB_OPEN"; : > "$GH_STUB_LOG"
