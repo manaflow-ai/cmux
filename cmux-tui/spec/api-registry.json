@@ -45,10 +45,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 549
+        "methods": 550
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:780b03b7d04a491e",
+      "digest": "fnv1a64:e11a8cbcfef3b211",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"

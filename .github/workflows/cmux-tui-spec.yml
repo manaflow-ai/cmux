@@ -147,6 +147,7 @@ on:
       - ".github/actions/mirror-checkout/**"
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
+      - "schemas/theme/theme-sides.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -1053,17 +1054,19 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/apt-ensure.sh bubblewrap
-          # Ubuntu 24.04 (the pool runners) refuses unprivileged user namespaces to unconfined
-          # programs, so bwrap cannot start and the four linux_sandbox::bwrap tests fail on every
-          # run, base included (as cmux-tui-sdks.yml).
-          # Only when the host still restricts them: an owned elastic runner host already
-          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
-          # Not every owned host has 0 (2026-12-11: one still has 1 and no sysctl.d entry), and
-          # there this sudo asks for a password and the job fails (runs 48816414727, 48829066328).
-          # The value is a host security setting: it is set on the host, never from this job.
-          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # bwrap needs an unprivileged user namespace. Probe it first: a host that already allows it
+          # (an owned host's /etc/sysctl.d entry or the bwrap AppArmor profile) needs no sudo, and an
+          # owned runner user has none (run 48967517599: "sudo: a password is required").
+          # sudo only where the probe fails and sudo needs no password; else the machine's failure, named.
+          if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+            userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+            if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ] && sudo -n true 2>/dev/null; then
+              sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+            if ! bwrap --unshare-all --ro-bind / / true; then
+              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap (user namespaces refused) and has no passwordless sudo: set kernel.apparmor_restrict_unprivileged_userns=0 in the host's /etc/sysctl.d or give /usr/bin/bwrap an AppArmor profile with userns; the machine's failure, not the tests'"
+              exit 1
+            fi
           fi
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
