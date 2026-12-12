@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "retry-nightly-next",
-  "step": "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)",
-  "plumbing": true,
-  "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-}

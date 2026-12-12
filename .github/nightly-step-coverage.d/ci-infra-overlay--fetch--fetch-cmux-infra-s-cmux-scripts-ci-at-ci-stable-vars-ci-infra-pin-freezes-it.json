@@ -1,7 +1,0 @@
-{
-  "workflow": "ci-infra-overlay.yml",
-  "job": "fetch",
-  "step": "Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)",
-  "plumbing": true,
-  "note": "fetches the overlay tree once per run for the jobs' overlay step; fail-soft, no check of its own"
-}

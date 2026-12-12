@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-classic-handoff.yml",
+  "job": "nightly-handoff-gate",
+  "step": "Require the classic NIGHTLY handoff for publication-capable main events",
+  "nightly_only": "refuses a publication-capable main push, schedule or dispatch unless vars.CLASSIC_NIGHTLY_HANDOFF is set; a pull request is none of those events"
+}

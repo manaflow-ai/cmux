@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Refuse a corrupt runner workspace",
+  "plumbing": true,
+  "note": "clears a self-hosted runner workspace whose .git has no HEAD commit so the warm checkout clones fresh; no check of the commit"
+}

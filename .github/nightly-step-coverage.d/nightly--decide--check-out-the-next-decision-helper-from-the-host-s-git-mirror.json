@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Check out the NEXT decision helper from the host's git mirror",
+  "plumbing": true,
+  "note": "a sparse checkout of the decision helper from the host's git mirror; continue-on-error"
+}
