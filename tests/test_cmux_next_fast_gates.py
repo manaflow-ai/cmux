@@ -3805,5 +3805,37 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
 
 
+class DispatchPlanUnreadIsNoFork(unittest.TestCase):
+    """cmux#80272 at 7a00b403 (2026-12-12): the dispatch's plan step read the head repo on a spent token, got nothing,
+    took the PR for a fork, and compile (Swift test targets) passed with no test target compiled. resolve refuses a
+    fork head on dispatch already; an unread answer must still compile."""
+
+    def plan(self, gh_body: str) -> dict[str, str]:
+        step = step_named(job(workflow(), "compile-swift-tests")["steps"], "Plan the test targets (dispatch)")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            fake = root / "bin" / "gh"
+            fake.write_text("#!/bin/sh\n" + gh_body + "\n", encoding="utf-8")
+            fake.chmod(0o755)
+            out = root / "out"
+            out.write_text("", encoding="utf-8")
+            env = {"PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", "PR": "80272",
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
+            subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=root, check=True, capture_output=True,
+                           text=True, timeout=60)
+            return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+    def test_an_unread_head_repo_still_compiles(self):
+        got = self.plan('echo "API rate limit exceeded" >&2; exit 1')
+        self.assertNotEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "CmuxNext")  # no file list either: the whole package's test targets
+
+    def test_a_head_in_another_repo_is_a_fork(self):
+        got = self.plan('case "$*" in *head.repo.full_name*) echo someone/cmux ;; *) exit 1 ;; esac')
+        self.assertEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
