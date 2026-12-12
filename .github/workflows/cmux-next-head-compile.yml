@@ -184,7 +184,7 @@ jobs:
       deployment: false
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds a secret that must not reach a vendor runner (cmux#79871)
     permissions:
       issues: write
       pull-requests: write

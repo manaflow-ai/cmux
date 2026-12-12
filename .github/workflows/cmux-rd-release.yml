@@ -59,7 +59,7 @@ jobs:
   tag:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: release tag
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
     # with a named error past it; this is that plus slack for the first steps.
     # Run 46227490170 slept 2989s, then 2688s, for REST resets and was cut at

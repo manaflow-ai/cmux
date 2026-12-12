@@ -14,6 +14,7 @@
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { EventEmitter, once } from "node:events";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { ServerWebSocket } from "bun";
@@ -96,12 +97,22 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     eventsDelayMs: 0,
     /// Attaches answered with an error before one is served (a timed-out or refused attach).
     refuseAttaches: 0,
-    attaches: 0,
+    attachReplies: 0,
     /// A daemon just restarted at load (12-08: exit 72, "run no task for too long"): its list lacks
     /// the chat and its attach answers `no_session` until the chat is restored.
     chatMissing: false,
   };
   const sockets = new Set<ServerWebSocket<unknown>>();
+  const attachEvents = new EventEmitter();
+
+  async function waitForAttachReplies(count: number) {
+    const signal = AbortSignal.timeout(20_000);
+    try {
+      while (knobs.attachReplies < count) await once(attachEvents, "reply", { signal });
+    } catch (cause) {
+      throw new Error(`Expected ${count} attach replies, received ${knobs.attachReplies}`, { cause });
+    }
+  }
 
   function answer(method: string): unknown {
     switch (method) {
@@ -129,8 +140,6 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       port: 0,
       hostname: "127.0.0.1",
       fetch(request, server) {
-        if (new URL(request.url).pathname === "/__test/state")
-          return Response.json({ attaches: knobs.attaches, chatMissing: knobs.chatMissing });
         return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
       },
       websocket: {
@@ -144,10 +153,14 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
           const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: unknown };
           if (message.id === undefined) return;
           const reply = (body: Record<string, unknown>) => {
-            if (ws.readyState === 1) ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...body }));
+            if (ws.readyState !== 1) return;
+            ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...body }));
+            if (message.method === "_acpmux/attach") {
+              knobs.attachReplies += 1;
+              attachEvents.emit("reply");
+            }
           };
           if (message.method === "_acpmux/attach") {
-            knobs.attaches += 1;
             if (knobs.chatMissing) {
               reply({ error: { code: -32602, message: "no such session", data: { reason: "no_session" } } });
               return;
@@ -176,10 +189,6 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       server: { port: 0, host: "127.0.0.1", strictPort: false },
       logLevel: "error",
     });
-    vite.middlewares.use("/__test/state", (_request, response) => {
-      response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify({ attaches: knobs.attaches, chatMissing: knobs.chatMissing }));
-    });
     await vite.listen();
     await warmViteServer(vite, "/");
     browser = await chromium.launch({ headless: true });
@@ -193,7 +202,7 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     knobs.attachDelayMs = 0;
     knobs.eventsDelayMs = 0;
     knobs.refuseAttaches = 0;
-    knobs.attaches = 0;
+    knobs.attachReplies = 0;
     knobs.chatMissing = false;
   });
 
@@ -257,16 +266,9 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     await revealAndWatch(page);
     await showsSubagent(page);
     knobs.attachDelayMs = 2_500;
-    const before = knobs.attaches;
+    const before = knobs.attachReplies;
     dropSockets();
-    await page.waitForFunction(
-      (target) =>
-        fetch("/__test/state")
-          .then((response) => response.json())
-          .then((state) => state.attaches > target),
-      before,
-      { timeout: 20_000 },
-    );
+    await waitForAttachReplies(before + 1);
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();
@@ -278,16 +280,9 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     await showsSubagent(page);
     knobs.refuseAttaches = 1;
     knobs.attachDelayMs = 1_000;
-    const before = knobs.attaches;
+    const before = knobs.attachReplies;
     dropSockets();
-    await page.waitForFunction(
-      (target) =>
-        fetch("/__test/state")
-          .then((response) => response.json())
-          .then((state) => state.attaches >= target + 2),
-      before,
-      { timeout: 20_000 },
-    );
+    await waitForAttachReplies(before + 2);
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();
@@ -295,38 +290,38 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
 
   test("the daemon restarts at load and the chat is missing for a while: the pane comes back on its subagent", async () => {
     const page = await goto();
-    await revealAndWatch(page);
-    await showsSubagent(page);
-    knobs.chatMissing = true;
-    const before = knobs.attaches;
-    dropSockets();
-    await page.waitForFunction(
-      (target) =>
-        fetch("/__test/state")
-          .then((response) => response.json())
-          .then((state) => state.attaches > target),
-      before,
-      { timeout: 20_000 },
-    );
-    // The page read the chat as missing; the restored daemon lists it again and says so.
-    const missingTimeAttaches = knobs.attaches;
-    knobs.chatMissing = false;
-    for (const ws of sockets)
-      ws.send(
-        JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
+    try {
+      await revealAndWatch(page);
+      await showsSubagent(page);
+      knobs.chatMissing = true;
+      dropSockets();
+      // The pane clears native action handlers when the socket closes. Wait for its snapshot to
+      // record the missing chat before the daemon advertises its return.
+      await page.waitForFunction(
+        (sessionId) => window.cmuxAcpmuxDebug?.chatState().missingSession === sessionId,
+        CHAT,
+        { timeout: 20_000 },
       );
-    await page.waitForFunction(
-      (target) =>
-        fetch("/__test/state")
-          .then((response) => response.json())
-          .then((state) => state.attaches > target),
-      missingTimeAttaches,
-      { timeout: 20_000 },
-    );
-    expect(knobs.attaches).toBeGreaterThan(missingTimeAttaches);
-    await showsSubagent(page);
-    expect(await parentFrames(page)).toEqual([]);
-    await page.close();
+      const missingTimeAttaches = knobs.attachReplies;
+      knobs.chatMissing = false;
+      for (const ws of sockets)
+        ws.send(
+          JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
+        );
+      await waitForAttachReplies(missingTimeAttaches + 1);
+      await page.waitForFunction(
+        (sessionId) => {
+          const chat = window.cmuxAcpmuxDebug?.chatState();
+          return chat?.sessionId === sessionId && chat.missingSession === null;
+        },
+        CHAT,
+        { timeout: 20_000 },
+      );
+      await showsSubagent(page);
+      expect(await parentFrames(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
   });
 
   test("the subagent's own records are slow: its loading state, never the chat", async () => {

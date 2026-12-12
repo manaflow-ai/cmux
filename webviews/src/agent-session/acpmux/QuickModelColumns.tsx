@@ -1013,7 +1013,10 @@ function Columns({
   );
   const levelsOf = (model: QuickModel): Choice[] => {
     if (model.efforts?.length === 0) return [];
-    if (runs(model)) return sessionLevels;
+    // When the live session reports levels, those are authoritative for the running model; if the
+    // session has not reported an effort option yet (reattaching, resuming, or switching), fall
+    // back to the model's catalog/probed efforts instead of showing Reasoning: None.
+    if (runs(model) && sessionLevels.length > 0) return sessionLevels;
     if (!model.efforts) return [];
     const levels = reasoningChoices(
       model.efforts.map((value) => ({ value })),
@@ -1136,7 +1139,7 @@ function Columns({
   const level = setting?.effort;
   const levelChosen = !!setting?.chosen;
   const fastOn = !!setting?.fast;
-  const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
+  const canLandEffort = focusRuns ? !!effort || menu.inlineEffort === true : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
@@ -1275,8 +1278,12 @@ function Columns({
   const land = (row: QuickModel, next: Shown, byHand = false) => {
     if (row.disabled) return;
     const target = next.model;
-    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session.
-    const canLand = runs(row) && byHand ? !!effort : menu.inlineEffort === true || (runs(row) && !!effort);
+    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
+    // (or via `onModelEffort` when the session has not reported its live effort option yet).
+    const canLand =
+      runs(row) && byHand
+        ? !!effort || menu.inlineEffort === true
+        : menu.inlineEffort === true || (runs(row) && !!effort);
     // A held pick with no level keeps none: the column's carried level is no choice.
     const lands = canLand && (next.chosen || !next.picked) ? next.effort : undefined;
     const pendingHere = !!pending && keyOf(target) === keyOf(pending.model);
@@ -1292,7 +1299,10 @@ function Columns({
       if (same) return;
       setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });
       if (pendingHere) setPending(undefined);
-      if (lands && lands !== now.effort) effort?.onPick(lands);
+      if (lands && lands !== now.effort) {
+        if (effort) effort.onPick(lands);
+        else menu.onModelEffort?.(target.id, lands);
+      }
       if (fast && next.fast !== now.fast) fast.onChange(next.fast);
       return;
     }
