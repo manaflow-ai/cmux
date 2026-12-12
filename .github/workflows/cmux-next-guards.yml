@@ -878,9 +878,13 @@ jobs:
           head_budget=$(( job_deadline - reserve - $(date +%s) ))
           if [ "$head_budget" -lt 60 ]; then head_budget=60; fi
           head_status=0
+          # 360 s with no output also ends it (exit 97, step_watchdog.py): the longest healthy silence seen is 175 s.
           timeout --kill-after=10 "$head_budget" \
+            python3 scripts/ci/step_watchdog.py --silent-seconds 360 --label "ci guard group head pass" -- \
             scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
-          if [ "$head_status" -eq 124 ] || [ "$head_status" -eq 137 ]; then
+          head_cut=false
+          if [ "$head_status" -eq 124 ] || [ "$head_status" -eq 137 ] || [ "$head_status" -eq 97 ]; then
+            head_cut=true
             echo "::error title=ci guard group head pass cut::the head pass hit its ${head_budget}s bound (exit ${head_status}); its unfinished steps have no head result"
             scripts/ci/guards-local.sh --list --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" 2>/dev/null \
               | sed -n 's/^  - //p; s/  (Linux only; skipped here)$//' | sort -u > "$RUNNER_TEMP/guards-plan.txt" || true
