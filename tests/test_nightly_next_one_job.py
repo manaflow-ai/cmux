@@ -701,6 +701,23 @@ echo provenance > "$2.ref"
             self.assertLess(names.index(name), hand, name)
             self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
 
+    def test_bundle_size_report_runs_after_signing_and_publication(self) -> None:
+        steps = self.job["steps"]
+        names = [step.get("name") for step in steps]
+        report = names.index("Bundle size budget")
+        for name in ("Upload nightly-next appcasts to R2",
+                     "Build, sign, notarize and upload the pre-warming .pkg",
+                     "Release the Nightly build source reservation"):
+            self.assertLess(names.index(name), report, name)
+        self.assertLess(report, names.index("Wipe this job's credentials and temp files"))
+        self.assertNotIn("Start the bundle size budget", names)
+        step = steps[report]
+        self.assertEqual(step["timeout-minutes"], 5)
+        self.assertIs(step["continue-on-error"], True)
+        self.assertIn("verify-final-dmg-bundle-size-budget.sh", step["run"])
+        self.assertIn("feed_written == 'true'", step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"])
+        self.assertIn("nightly-out/appcast-arm64.xml", step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"])
+
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
         with tempfile.TemporaryDirectory() as tmp:
