@@ -21,13 +21,26 @@ final class GlobalSearchPanelCaptureManager {
     var terminalCaptureFingerprints: [UUID: UInt64] = [:]
     /// What each agent-session panel last indexed, to skip unchanged upserts.
     private var agentSessionIndexStates: [UUID: AgentSessionIndexState] = [:]
-    /// Terminal panels with a refresh in flight. `cancelCaptures` bumps the
-    /// generation, and a refresh that sees it moved after an await writes no
-    /// document or state back for a pane that closed under it.
+    /// The refresh generation that recorded each of those states, so a purge
+    /// can drop a state an overtaken refresh recorded for the document the
+    /// purge deleted.
+    private var agentSessionIndexStateGenerations: [UUID: Int] = [:]
+    /// Terminal panels with a refresh in flight. A newer refresh and
+    /// `cancelCaptures` each bump the generation, and a refresh that sees it
+    /// moved after an await writes no document or state back: not for a pane
+    /// that closed under it, and not the title it read before a rename. A
+    /// write that already landed in the index is still recorded, unless the
+    /// captures were cancelled, so the next refresh compares against what
+    /// the index holds.
     private var terminalRefreshEpochs: [UUID: TerminalRefreshEpoch] = [:]
+    /// Source of refresh generations. One counter for every panel, so a
+    /// generation kept after its epoch is gone still orders against later ones.
+    private var lastTerminalRefreshGeneration = 0
 
     private struct TerminalRefreshEpoch {
         var generation = 0
+        /// The generation `cancelCaptures` last moved to.
+        var cancelledGeneration = 0
         var inFlight = 0
     }
 
@@ -82,7 +95,7 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
-        await purgeAgentSessionDocument(forPanelID: panelID, index: index)
+        await purgeAgentSessionDocument(forPanelID: panelID, index: index, generation: generation)
         guard isCurrentTerminalRefresh(panelID, generation: generation),
               let terminalPanel = context.panel as? TerminalPanel else {
             return
@@ -92,6 +105,8 @@ final class GlobalSearchPanelCaptureManager {
 
     private func beginTerminalRefresh(forPanelID panelID: UUID) -> Int {
         var epoch = terminalRefreshEpochs[panelID] ?? TerminalRefreshEpoch()
+        lastTerminalRefreshGeneration += 1
+        epoch.generation = lastTerminalRefreshGeneration
         epoch.inFlight += 1
         terminalRefreshEpochs[panelID] = epoch
         return epoch.generation
@@ -103,10 +118,17 @@ final class GlobalSearchPanelCaptureManager {
         terminalRefreshEpochs[panelID] = epoch.inFlight > 0 ? epoch : nil
     }
 
-    /// Whether a terminal refresh may still write: its task isn't cancelled
-    /// and the panel's captures weren't cancelled since it began.
+    /// Whether a terminal refresh may still write: its task isn't cancelled,
+    /// and since it began no newer refresh started and the panel's captures
+    /// weren't cancelled.
     private func isCurrentTerminalRefresh(_ panelID: UUID, generation: Int) -> Bool {
         !Task.isCancelled && terminalRefreshEpochs[panelID]?.generation == generation
+    }
+
+    /// Whether the panel's captures were cancelled after the refresh that
+    /// holds `generation` began.
+    private func wereCapturesCancelled(_ panelID: UUID, since generation: Int) -> Bool {
+        (terminalRefreshEpochs[panelID]?.cancelledGeneration ?? 0) > generation
     }
 
     /// Drops transcript readers for sessions no panel indexes anymore.
@@ -238,7 +260,13 @@ final class GlobalSearchPanelCaptureManager {
         cancelMarkdownCapture(forPanelID: panelID)
         terminalCaptureFingerprints[panelID] = nil
         agentSessionIndexStates[panelID] = nil
-        terminalRefreshEpochs[panelID]?.generation += 1
+        agentSessionIndexStateGenerations[panelID] = nil
+        if var epoch = terminalRefreshEpochs[panelID] {
+            lastTerminalRefreshGeneration += 1
+            epoch.generation = lastTerminalRefreshGeneration
+            epoch.cancelledGeneration = epoch.generation
+            terminalRefreshEpochs[panelID] = epoch
+        }
     }
 
     private func cancelBrowserCapture(forPanelID panelID: UUID) {
@@ -292,9 +320,12 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
 
+        let title = context.panelTitle
+        let location = context.location
         let prepared = await Task.detached(priority: .utility) {
             let text = GlobalSearchTerminalText.strippedVT(capturedVT)
-            return (text: text, fingerprint: GlobalSearchTerminalText.fingerprint(text))
+            let fingerprint = GlobalSearchTerminalText.fingerprint(text, title: title, location: location)
+            return (text: text, fingerprint: fingerprint)
         }.value
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
         guard terminalCaptureFingerprints[panelID] != prepared.fingerprint else { return }
@@ -305,9 +336,18 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
 
+        let previousFingerprint = terminalCaptureFingerprints[panelID]
         do {
             try await index.upsert(document)
-            guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
+            // The row is in the index now. Record it even if a newer refresh
+            // began meanwhile, or that one skips against the older
+            // fingerprint; an overtaken refresh leaves a fingerprint the
+            // newer one already recorded.
+            guard !wereCapturesCancelled(panelID, since: generation) else { return }
+            guard isCurrentTerminalRefresh(panelID, generation: generation)
+                || terminalCaptureFingerprints[panelID] == previousFingerprint else {
+                return
+            }
             terminalCaptureFingerprints[panelID] = prepared.fingerprint
         } catch {
 #if DEBUG
@@ -347,7 +387,9 @@ final class GlobalSearchPanelCaptureManager {
             title: title,
             location: context.location
         )
-        guard next != previous else {
+        // Read again: an overtaken refresh may have recorded its write while
+        // this one waited on the transcript.
+        guard next != agentSessionIndexStates[panelID] else {
             // An overlapping refresh that fell back to the scrollback can
             // index it after this session's document landed.
             if terminalCaptureFingerprints.removeValue(forKey: panelID) != nil {
@@ -376,8 +418,17 @@ final class GlobalSearchPanelCaptureManager {
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return true }
         do {
             try await index.upsert(document)
-            guard isCurrentTerminalRefresh(panelID, generation: generation) else { return true }
-            agentSessionIndexStates[panelID] = next
+            // The document is in the index now. Record it even if a newer
+            // refresh began meanwhile, or that one skips against the older
+            // state; an overtaken refresh leaves a state the newer one
+            // already recorded.
+            guard !wereCapturesCancelled(panelID, since: generation) else { return true }
+            let isCurrent = isCurrentTerminalRefresh(panelID, generation: generation)
+            if isCurrent || agentSessionIndexStates[panelID] == previous {
+                agentSessionIndexStates[panelID] = next
+                agentSessionIndexStateGenerations[panelID] = generation
+            }
+            guard isCurrent else { return true }
         } catch {
 #if DEBUG
             cmuxDebugLog("globalSearch.agentSession.upsert failed panel=\(panelID.uuidString.prefix(5)) error=\(error.localizedDescription)")
@@ -390,16 +441,19 @@ final class GlobalSearchPanelCaptureManager {
         return true
     }
 
-    private func purgeAgentSessionDocument(forPanelID panelID: UUID, index: SearchIndex) async {
-        guard let state = agentSessionIndexStates[panelID] else { return }
+    private func purgeAgentSessionDocument(forPanelID panelID: UUID, index: SearchIndex, generation: Int) async {
+        guard agentSessionIndexStates[panelID] != nil else { return }
         let documentID = SearchIndexDocument.panelStableID(panelID: panelID, kind: .agentSession)
         do {
             try await index.deleteDocument(id: documentID)
             // The index is the source of truth for whether the session document
             // is gone. Keep the state so a failed delete is retried next time;
-            // do not clear a newer session state that arrived while awaiting.
-            if agentSessionIndexStates[panelID] == state {
+            // do not clear a state a newer refresh recorded while awaiting.
+            // One recorded late by a refresh this one overtook describes the
+            // deleted document, so it goes too.
+            if (agentSessionIndexStateGenerations[panelID] ?? 0) <= generation {
                 agentSessionIndexStates[panelID] = nil
+                agentSessionIndexStateGenerations[panelID] = nil
             }
         } catch {
 #if DEBUG

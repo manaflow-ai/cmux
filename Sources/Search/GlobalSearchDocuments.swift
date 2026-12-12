@@ -25,6 +25,33 @@ struct GlobalSearchPanelContext {
     }
 }
 
+extension GlobalSearchPanelContext {
+    /// The context for a panel that lives in `workspace`.
+    ///
+    /// The pane's title is the one its tab shows: a rename or the agent's
+    /// session title, else the title the terminal last set. The workspace
+    /// holds those; a terminal panel's own `displayTitle` doesn't follow them.
+    init(
+        windowID: UUID,
+        windowTitle: String,
+        workspace: Workspace,
+        workspaceTitle: String,
+        panel: any Panel
+    ) {
+        let panelTitle = (workspace.panelTitle(panelId: panel.id) ?? panel.displayTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(
+            windowID: windowID,
+            windowTitle: windowTitle,
+            workspaceID: workspace.id,
+            workspaceTitle: workspaceTitle,
+            panelID: panel.id,
+            panelTitle: panelTitle.isEmpty ? workspaceTitle : panelTitle,
+            panel: panel
+        )
+    }
+}
+
 struct BrowserPagePayload: Decodable {
     let title: String
     let url: String

@@ -66,6 +66,21 @@ import Testing
         #expect(GlobalSearchTerminalText.fingerprint(text) != GlobalSearchTerminalText.fingerprint(text + " "))
     }
 
+    @Test func rowFingerprintChangesWhenTheTabIsRenamedOrMoved() {
+        let text = "deploy 31771540184 succeeded"
+        let base = GlobalSearchTerminalText.fingerprint(text, title: "Terminal", location: "Window 1 > api")
+
+        #expect(base == GlobalSearchTerminalText.fingerprint(text, title: "Terminal", location: "Window 1 > api"))
+        #expect(base != GlobalSearchTerminalText.fingerprint(text, title: "Billing export", location: "Window 1 > api"))
+        #expect(base != GlobalSearchTerminalText.fingerprint(text, title: "Terminal", location: "Window 1 > billing"))
+        #expect(base != GlobalSearchTerminalText.fingerprint(text + " ", title: "Terminal", location: "Window 1 > api"))
+        // The same characters split differently between the fields are different rows.
+        #expect(
+            GlobalSearchTerminalText.fingerprint("a", title: "bc", location: "d")
+                != GlobalSearchTerminalText.fingerprint("a", title: "b", location: "cd")
+        )
+    }
+
     @Test func fingerprintOfEmptyTextIsTheOffsetBasis() {
         #expect(GlobalSearchTerminalText.fingerprint("") == 0xcbf2_9ce4_8422_2325)
     }
