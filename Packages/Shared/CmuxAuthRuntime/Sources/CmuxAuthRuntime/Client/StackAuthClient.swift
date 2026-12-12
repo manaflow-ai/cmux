@@ -261,7 +261,8 @@ extension Team {
     }
 
     /// Whether this is a cmux VM personal tenant (``CMUXAuthTeam/isVmPersonalTenant(clientReadOnlyMetadata:)``).
-    var cmuxVmPersonalTenant: Bool {
+    /// Public: every list of the person's teams skips it (the iPhone's own team fetch too).
+    public var cmuxVmPersonalTenant: Bool {
         CMUXAuthTeam.isVmPersonalTenant(clientReadOnlyMetadata: clientReadOnlyMetadata)
     }
 }
