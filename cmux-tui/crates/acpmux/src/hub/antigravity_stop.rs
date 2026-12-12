@@ -133,7 +133,7 @@ fn port_in_log(text: &str) -> Option<u16> {
             let (_, rest) = line.split_once("listening on random port at ")?;
             rest.trim_end().strip_suffix(" for HTTP")?.trim().parse().ok()
         })
-        .last()
+        .next_back()
 }
 
 /// Whether a Connect JSON POST of `body` to [`CANCEL_ONE`] on `127.0.0.1:port` is answered 200.
