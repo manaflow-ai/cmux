@@ -169,8 +169,57 @@ jobs:
       # does every run with vars.NEXT_WEB_BUNDLE_SPARSE set to 0. The cmux-tui protocol specs are not key inputs,
       # but webviews' postinstall (gen-strings.mjs) generates TypeScript from acpmux-protocol.json, so bun install
       # fails without them.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true' && (!inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0')
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
+            /*
+            !/*/
+            /.github/actions/cache-restore/
+            /webviews/
+            /scripts/
+            /schemas/
+            /web/data/
+            /config/
+            /clients/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /cmux-tui/crates/*/spec/
+          keep-git: true
+      - name: Drop any partial mirror-borrowing git store before fallback
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror-1.outputs.served != 'true' && (!inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0')
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
       - name: Check out the source key's dirs
-        if: ${{ !inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0' }}
+        if: ${{ steps.mirror-1.outputs.served != 'true' && !inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -228,8 +277,19 @@ jobs:
           echo "::error::the sparse checkout still lacks source key inputs; set vars.NEXT_WEB_BUNDLE_SPARSE=0 for the full tree"
           git ls-files -t -- "${inputs[@]}" | grep '^S ' | head -20
           exit 1
+      - name: Check out the workspace (host git mirror)
+        id: mirror-2
+        if: steps.mirror-action.outputs.ready == 'true' && (inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0')
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+      - name: Drop any partial mirror-borrowing git store before fallback
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror-2.outputs.served != 'true' && (inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0')
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
       - name: Check out the whole tree
-        if: ${{ inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0' }}
+        if: ${{ steps.mirror-2.outputs.served != 'true' && (inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -556,6 +616,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3  # retention-class: report
 
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
+
   # cas/1 (RFD 0166, cmuxterm-hq docs/rfd/0166-own-cdn.md): the same tree cut into content-defined
   # chunks, as one manifest, one pack and its index, so an app holding an older web update can move
   # only the chunks it lacks (`cmux app web-cas fetch`) instead of the whole archive. This job builds
@@ -571,7 +638,50 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
+            # setup-cmux-tui-rust runs it when ~/.cargo/bin joins PATH: without it the job failed with exit 127
+            # (job 144694430485; tests/test_ci_sparse_checkout_runs.py).
+            /scripts/ci/keep-job-zig-first.sh
+            /cmux-tui/
+            # cmux-tui's bin crate links the cmux VM CLI by path, and cargo loads every member
+            # (tests/test_ci_sparse_cargo_path_deps.py).
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /scripts/cmux-next/
+            # The cas-publish build sources cargo-mem-env.sh, which runs the other two.
+            /scripts/ci/cargo-mem-env.sh
+            /scripts/ci/cargo-mem-jobs.sh
+            /scripts/ci/cargo-giant-lock.sh
+            /.gitmodules
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           filter: blob:none
@@ -698,7 +808,45 @@ jobs:
     steps:
       # Only the scripts and the two files this job reads: the whole tree (57k files) took about
       # 55 s to check out.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            /scripts/ci/
+            /scripts/cmux-next/
+            /webviews/src/web-abi.json
+            /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+            /.gitmodules
+          keep-git: true
+      - name: Drop any partial mirror-borrowing git store before fallback
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           filter: blob:none
@@ -966,3 +1114,10 @@ jobs:
           up latest.json "public, max-age=30, must-revalidate"
           curl -fsS --retry 3 --max-time 60 "https://files.cmux.com/cmux-next-web/$folder/latest.json?check=$GITHUB_RUN_ID" | python3 -c 'import json,sys; m=json.load(sys.stdin); assert m["key"]==sys.argv[1], m' "$KEY"
           echo "${PR:+#}${PR:-$REF} layer ${head:0:12} on ${base:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/$folder/latest.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
