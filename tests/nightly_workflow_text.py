@@ -56,8 +56,11 @@ def step_body(path: str) -> str:
 
 def expand(text: str) -> str:
     def inline(match: re.Match[str]) -> str:
+        path = match.group("path") or match.group("signing_path")
+        if not (ROOT / path).is_file():
+            return match.group(0)
         indent = match.group("indent")
-        body = "\n".join(f"{indent}  {line}" if line else "" for line in step_body(match.group("path") or match.group("signing_path")).split("\n"))
+        body = "\n".join(f"{indent}  {line}" if line else "" for line in step_body(path).split("\n"))
         return f"{indent}run: |\n{body}"
 
     return inline_scripts(STEP_CALL.sub(inline, text))
@@ -66,8 +69,11 @@ def expand(text: str) -> str:
 def inline_scripts(text: str) -> str:
     """TEXT with only its moved github-script modules put back inline (moved `run:` steps stay calls)."""
     def inline_script(match: re.Match[str]) -> str:
+        path = match.group("path")
+        if not (ROOT / path).is_file():
+            return match.group(0)
         indent = match.group("indent")
-        body = "\n".join(f"{indent}  {line}" if line else "" for line in script_body(match.group("path")).split("\n"))
+        body = "\n".join(f"{indent}  {line}" if line else "" for line in script_body(path).split("\n"))
         return f"{indent}script: |\n{body}"
 
     return SCRIPT_CALL.sub(inline_script, text)
@@ -105,7 +111,17 @@ def write_out_step_aliases(text: str) -> str:
         return f"{indent}- " + NESTED_ANCHOR.sub(r"\1", anchors[name][1][len(indent) + 2:])
 
     text = re.sub(r"^( *)- \*([A-Za-z0-9_-]+)\n", alias, text, flags=re.MULTILINE)
-    return STEP_ANCHOR.sub(lambda m: f"{m.group(1)}- " + m.group(3)[len(m.group(1)) + 2:], text)
+    text = STEP_ANCHOR.sub(lambda m: f"{m.group(1)}- " + m.group(3)[len(m.group(1)) + 2:], text)
+    scalars = {
+        m.group(1): m.group(2)
+        for m in re.finditer(r"^[ \t]*(?:- )?[A-Za-z0-9_.-]+: &([A-Za-z0-9_-]+) ([^|>\n][^\n]*)$", text, re.MULTILINE)
+    }
+    return re.sub(
+        r"^([ \t]*(?:- )?[A-Za-z0-9_.-]+:) \*([A-Za-z0-9_-]+)[ \t]*$",
+        lambda m: f"{m.group(1)} {scalars[m.group(2)]}" if m.group(2) in scalars else m.group(0),
+        text,
+        flags=re.MULTILINE,
+    )
 
 
 if __name__ == "__main__":
