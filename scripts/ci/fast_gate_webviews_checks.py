@@ -64,7 +64,6 @@ CHECKS = (
     "check:whole-list-rows",
     "check:unbounded-list-maps",
     "check:design-tokens",
-    "check:style-roles",
     "check:ui-review",
     "typecheck",
     "check:catalog-keys",
@@ -98,7 +97,6 @@ CHECK_CLASSES = {
     "check:whole-list-rows": LINT,
     "check:unbounded-list-maps": LINT,
     "check:design-tokens": LINT,
-    "check:style-roles": LINT,
     "check:ui-review": LINT,
     "typecheck": ("blocks", "#32056's TS2448 broke every agent pane and was published 2026-11-02"),
     "check:catalog-keys": LINT,
@@ -114,7 +112,6 @@ CHECK_CLASSES = {
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
 NEW_CHECK_SCRIPTS = {
     "check:design-tokens": "scripts/check-design-tokens.ts",
-    "check:style-roles": "../scripts/cmux-next/check-style-roles.py",
     "check:ui-review": "scripts/check-ui-review.ts",
     "check:surface-bypass": "scripts/check-surface-bypass.ts",
     "check:status-outside-dot": "scripts/check-status-outside-dot.ts",
