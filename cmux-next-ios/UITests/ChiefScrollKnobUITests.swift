@@ -314,7 +314,10 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         let wanted = track[0] + 3 + (track[1] - 6 - own[3]) * 0.15
         let drop = origin.withOffset(CGVector(dx: own[0] + own[2] / 2, dy: wanted + own[3] / 2))
         send("begin", ["name": "finger-drag"])
-        grab.press(forDuration: 0.5, thenDragTo: drop, withVelocity: XCUIGestureVelocity(rawValue: 220), thenHoldForDuration: 2.5)
+        // The finger rests where it stopped while the pages on the way land (39 of them): 8 s, as
+        // a host under load lands about 4 a second (25 in the 4.6 s a 2.5 s hold gave, where a
+        // quiet one landed 37), and the bar is held to the place, not to how fast it got there.
+        grab.press(forDuration: 0.5, thenDragTo: drop, withVelocity: XCUIGestureVelocity(rawValue: 220), thenHoldForDuration: 8)
         // The runner writes its state when it answers a command: one more, so the state read
         // next is the state after the finger left.
         send("wait", ["ms": 600])
