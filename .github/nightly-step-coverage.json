@@ -45,6 +45,9 @@
   "workflows": {
     "nightly.yml": {
       "check-nightly-app-store-shelf": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -566,6 +569,9 @@
         }
       },
       "build-nightly-remote-daemon": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -611,6 +617,9 @@
         "Drop the mirror-borrowing git store": {
           "plumbing": true
         },
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -650,6 +659,9 @@
         }
       },
       "check-nightly-webviews": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -776,6 +788,9 @@
         }
       },
       "prepare-nightly-variant-primary": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -841,6 +856,9 @@
         }
       },
       "prepare-nightly-variant": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -913,6 +931,9 @@
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -1025,6 +1046,9 @@
         }
       },
       "verify-signed-nightly": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1077,6 +1101,9 @@
       },
       "verify-final-dmg-nightly": {
         "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
