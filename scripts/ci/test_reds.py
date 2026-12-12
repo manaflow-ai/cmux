@@ -496,9 +496,50 @@ def volatile(text: str) -> str:
     return text
 
 
+# A name a test makes unique per run from the clock: `rr${Date.now().toString(36)}${random.toString(36)}`
+# (scripts/cmux-next/release/test/helpers.ts uniquePrefix), so a database role the error quotes is rrmxkq88xp2bj9_owner_g
+# on one run and rrmxkhtc1z4i5u_owner_g on the next. cmux#81235 at 5be5258f (2026-12-12, 'rails', run 49000793686):
+# seven db-release.test.ts tests failed with the base's assertions (run 48983774119), and one, whose expected text
+# names that role, was refused "1 test(s) fail differently". Such a word is masked only as a pair, never alone: the
+# two errors' words line up one for one, and each differing pair is the same length, agrees up to an 8-character
+# base-36 window, and that window reads as a millisecond time in 2020-2039 on both sides, the two within
+# CLOCK_TWIN_DAYS of each other, with at most CLOCK_TWIN_TAIL characters after it. Anything else that differs
+# (another word, another expectation, a hex id, a count) is still a different failure.
+CLOCK_TWIN_SPAN = (1577836800000, 2208988800000)  # 2020-01-01 to 2040-01-01, in ms
+CLOCK_TWIN_DAYS = 30
+CLOCK_TWIN_TAIL = 6
+CLOCK_TWIN_WORD = re.compile(r"[a-z0-9]+|[^a-z0-9]+")
+
+
+def _clock_twins(head: str, base: str) -> bool:
+    """Whether words HEAD and BASE differ only by a per-run base-36 clock stamp (the rule above)."""
+    if len(head) != len(base) or len(head) < 8 or not re.fullmatch(r"[a-z0-9]+", head + base):
+        return False
+    lo, hi = CLOCK_TWIN_SPAN
+    for at in range(len(head) - 7):
+        if head[:at] != base[:at]:
+            return False
+        if len(head) - at - 8 > CLOCK_TWIN_TAIL:
+            continue
+        a, b = int(head[at:at + 8], 36), int(base[at:at + 8], 36)
+        if lo <= a < hi and lo <= b < hi and abs(a - b) < CLOCK_TWIN_DAYS * 86_400_000:
+            return True
+    return False
+
+
 def same_error(head: str | None, base: str | None) -> bool:
-    """Whether two printed errors say the same thing once their run-to-run tokens are masked."""
-    return bool(head) and bool(base) and volatile(head) == volatile(base)
+    """Whether two printed errors say the same thing once their run-to-run tokens are masked (VOLATILE, and a
+    per-run clock stamp both sides print in the same place: _clock_twins)."""
+    if not head or not base:
+        return False
+    head, base = volatile(head), volatile(base)
+    if head == base:
+        return True
+    words, others = CLOCK_TWIN_WORD.findall(head), CLOCK_TWIN_WORD.findall(base)
+    if len(words) != len(others):
+        return False
+    differ = [(a, b) for a, b in zip(words, others) if a != b]
+    return bool(differ) and all(_clock_twins(a, b) for a, b in differ)
 
 
 def plain(log: str) -> str:
