@@ -3969,9 +3969,86 @@ function shapeLiveTurn(
   foldsPrompt = false,
   workOpen = false,
 ): AcpmuxRow[] {
-  const all = turn.filter((row) => row.kind !== "typing" && !isVisiblyEmptyMessage(row) && !hidesEveryCall(row));
-  const kept = withoutReadWork(all);
-  const worked = all.some((row) => row.kind === "activity" && row.inBackground === undefined);
+  // Keep the shaped prefix by the live turn row object, whose identity survives each streamed append.
+  // Reuse it until a retained row or the open tail changes.
+  // Reuse it until a retained row or the open tail changes.
+  const previous = liveTurnCaches.get(user);
+  const cache = previous ?? {
+    turn: [],
+    all: [],
+    allAt: [],
+    kept: [],
+    keptAt: [],
+    drawn: [],
+    shaped: [],
+    hasReadWork: false,
+    worked: false,
+    workedCount: 0,
+    hasSummaryOrBackground: false,
+    summaryOrBackgroundCount: 0,
+  };
+  const changedAt = liveTurnChangedAt(previous?.turn, turn);
+  let all: AcpmuxRow[];
+  let kept: AcpmuxRow[];
+  if (previous && !previous.hasReadWork) {
+    all = cache.all;
+    kept = cache.kept;
+    let readWorkGained = false;
+    while (cache.allAt.length && cache.allAt.at(-1)! >= changedAt) {
+      const removed = all.at(-1)!;
+      if (removed.kind === "activity" && removed.inBackground === undefined) cache.workedCount -= 1;
+      if (removed.kind === "turnSummary" || removed.kind === BACKGROUND_TURN) cache.summaryOrBackgroundCount -= 1;
+      cache.allAt.pop();
+      all.pop();
+    }
+    while (cache.keptAt.length && cache.keptAt.at(-1)! >= changedAt) {
+      cache.keptAt.pop();
+      kept.pop();
+    }
+    for (let at = changedAt; at < turn.length; at += 1) {
+      const row = turn[at]!;
+      if (row.kind === "typing" || isVisiblyEmptyMessage(row) || hidesEveryCall(row)) continue;
+      all.push(row);
+      cache.allAt.push(at);
+      kept.push(row);
+      cache.keptAt.push(at);
+      if (row.readAtOpen !== undefined) {
+        cache.hasReadWork = true;
+        readWorkGained = true;
+      }
+      if (row.kind === "activity" && row.inBackground === undefined) cache.workedCount += 1;
+      if (row.kind === "turnSummary" || row.kind === BACKGROUND_TURN) cache.summaryOrBackgroundCount += 1;
+    }
+    if (readWorkGained) {
+      kept = withoutReadWork(all);
+      cache.keptAt = kept.map((row) => all.indexOf(row));
+    }
+  } else {
+    all = [];
+    cache.allAt = [];
+    cache.keptAt = [];
+    for (let at = 0; at < turn.length; at += 1) {
+      const row = turn[at]!;
+      if (row.kind === "typing" || isVisiblyEmptyMessage(row) || hidesEveryCall(row)) continue;
+      all.push(row);
+      cache.allAt.push(at);
+    }
+    kept = withoutReadWork(all);
+    for (const row of kept) cache.keptAt.push(all.indexOf(row));
+    cache.hasReadWork = all.some((row) => row.readAtOpen !== undefined);
+    cache.workedCount = all.filter((row) => row.kind === "activity" && row.inBackground === undefined).length;
+    cache.worked = cache.workedCount > 0;
+    cache.summaryOrBackgroundCount = all.filter(
+      (row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN,
+    ).length;
+    cache.hasSummaryOrBackground = cache.summaryOrBackgroundCount > 0;
+  }
+  cache.worked = cache.workedCount > 0;
+  cache.hasSummaryOrBackground = cache.summaryOrBackgroundCount > 0;
+  cache.turn = turn;
+  cache.all = all;
+  cache.kept = kept;
+  const worked = cache.worked;
   // The agent's wrap-up call draws as its card the moment the call returns, not once the turn ends:
   // the turn ends only after one more model request (6 s and more), and the card waited that long
   // (Leo, 2026-11-19, on the Needs your input cards: "plus it's not instant yet"). Same id as the
@@ -3991,8 +4068,14 @@ function shapeLiveTurn(
     worked,
     workOpen,
     all,
+    cache,
   );
-  if (!wrapUp) return shaped;
+  cache.drawn = drawn;
+  cache.shaped = shaped;
+  if (!wrapUp) {
+    liveTurnCaches.set(user, cache);
+    return shaped;
+  }
   const card: AcpmuxRow = {
     id: `${NEXT_STEP}-${user.id}`,
     // Another wrap-up, or an updated call, is another version: the row's memo compares id and version.
@@ -4008,11 +4091,26 @@ function shapeLiveTurn(
   let reply = shaped.length - 1;
   // ends: reply walks back to a reply or falls below zero
   while (reply >= 0 && !isReply(shaped[reply]!)) reply -= 1;
-  if (reply >= 0 && shaped.slice(reply + 1).some(personCameIn))
+  if (reply >= 0 && shaped.slice(reply + 1).some(personCameIn)) {
+    liveTurnCaches.set(user, cache);
     return [...shaped.slice(0, reply + 1), card, ...shaped.slice(reply + 1)];
+  }
   // Over the live line, which stays the turn's last row.
   const line = shaped.at(-1);
+  liveTurnCaches.set(user, cache);
   return line && line.kind === THINKING ? [...shaped.slice(0, -1), card, line] : [...shaped, card];
+}
+
+/// Streaming updates either append a new row or replace the current tail row. The row store keeps
+/// earlier rows referentially stable, so the only prefix that can change is the previous tail.
+function liveTurnChangedAt(previous: readonly AcpmuxRow[] | undefined, next: readonly AcpmuxRow[]): number {
+  if (!previous) return 0;
+  // Retention can shed the front of a long turn. The cached indexes and shaped prefix then refer
+  // to different rows, so rebuild from the new head instead of reusing stale prefix objects.
+  if (next.length < previous.length || next[0] !== previous[0]) return 0;
+  if (next.length > previous.length && next[previous.length - 1] === previous[previous.length - 1]) return previous.length;
+  if (next.length === previous.length && next[next.length - 1] === previous[previous.length - 1]) return next.length;
+  return Math.max(0, Math.min(previous.length, next.length) - 1);
 }
 
 /// The wrap-up call that is the turn's newest call, once returned, read as its card with its return
@@ -4091,6 +4189,7 @@ function shapeLiveRows(
   worked = drawn.some((row) => row.kind === "activity" && row.inBackground === undefined),
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
+  liveCache?: LiveTurnCache,
 ): AcpmuxRow[] {
   // A started chat's card with no row after it is not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
@@ -4117,20 +4216,50 @@ function shapeLiveRows(
   // A notice that opens the rows drawn here starts its stretch too, when the harness's turn began
   // before it.
   // One start and one formula with the ended turn's "Worked for" (`turnClock`).
-  const clock = turnClock(user, clockRows, turnStartedAtMs);
+  const clockTailKind = clockRows.at(-1)?.kind;
+  const cachedClock =
+    liveCache?.clockRowsLength !== undefined &&
+    liveCache.clockLiveStart === turnStartedAtMs &&
+    liveCache.clockTail === clockRows.at(-1) &&
+    clockTailKind === "activity" &&
+    liveCache.clockTailKind === "activity";
+  const clock = cachedClock
+    ? { start: liveCache.clockStart!, durationMs: liveCache.clockDurationMs, answered: liveCache.clockAnswered! }
+    : turnClock(user, clockRows, turnStartedAtMs);
+  if (liveCache) {
+    liveCache.clockRowsLength = clockRows.length;
+    liveCache.clockLiveStart = turnStartedAtMs;
+    liveCache.clockTail = clockRows.at(-1);
+    liveCache.clockTailKind = clockTailKind;
+    liveCache.clockStart = clock.start;
+    liveCache.clockDurationMs = clock.durationMs;
+    liveCache.clockAnswered = clock.answered;
+  }
   const start = clock.start;
   const at = start + clockOffset;
   const shapeAs = (arm: string): AcpmuxRow[] => {
     const lineOnly = arm === "line";
     // A call still running before the latest run keeps its own row.
     const carried = lineOnly ? undefined : runningBeforeLastRun(drawn);
-    const rows = codexRuns(drawn, named?.tool.id, lineOnly, carried, arm === "open");
+    const codex = liveCache?.codex ?? {
+      raw: [],
+      length: 0,
+      out: [],
+      latest: 0,
+      beforeLatest: 0,
+      ended: -1,
+      named: undefined,
+      lineOnly: false,
+      open: false,
+    };
+    if (liveCache && !liveCache.codex) liveCache.codex = codex;
+    const rows = codexRuns(drawn, named?.tool.id, lineOnly, carried, arm === "open", codex);
     return codexLiveTurn(user, drawn, rows, last, named, at, clockOffset, trayAgents, start);
   };
   let shaped = shapeAs(chosen);
   // `folded` hides work only under a "Working for" that opens it: a turn with no such line
   // (`livesUnderHeader`) keeps every call in sight, as `open` does.
-  const headed = livesUnderHeader(user, drawn, shaped, foldsPrompt, worked);
+  const headed = livesUnderHeader(user, drawn, shaped, foldsPrompt, worked, liveCache?.hasSummaryOrBackground);
   if (!headed && folds && chosen === "line") shaped = shapeAs("open");
   // The line is the turn's last row, made fresh here.
   if (named?.earlier) shaped.at(-1)!.linedCall = named.tool.id;
@@ -4328,11 +4457,12 @@ function livesUnderHeader(
   shaped: readonly AcpmuxRow[],
   foldsPrompt: boolean,
   worked: boolean,
+  hasSummaryOrBackground = drawn.some((row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN),
 ): boolean {
   if (experimentArm(liveTurnClock) !== "top") return false;
   // A running background turn's work stands under its line's "Working for" (the tail in `shapeTurn`).
   if (user.kind === BACKGROUND_TURN) return drawn.some((row) => row.kind === "activity");
-  if (drawn.some((row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN)) return false;
+  if (hasSummaryOrBackground) return false;
   // Another agent's message that started the turn folds under its "Worked for" when it ends
   // (`foldsPrompt`, shapedTurn), so its "Working for" stands from the start, in that place: the line
   // never comes in over the message at the first call, and the turn's end only swaps its words (Leo,
@@ -5004,6 +5134,18 @@ const FIRST_THOUGHT_MS = 100;
 /// sixth `RUN_STATES`: the minimap's edit-card versions are pinned to five.
 const OPEN_RUN_STATES = 2;
 
+type CodexRunsCache = {
+  raw: readonly AcpmuxRow[];
+  length: number;
+  out: readonly AcpmuxRow[];
+  latest: number;
+  beforeLatest: number;
+  ended: number;
+  named: string | undefined;
+  lineOnly: boolean;
+  open: boolean;
+};
+
 /// A running turn's runs as the Codex desktop app draws them (cx-ncc.108; Lucas, 2026-11-11): each
 /// run folds into a summary line ("Read 6 files, ran 4 commands"), the latest too as calls finish,
 /// and opens on click. The call in flight is not in the run: the live line names it (WorkingFor.tsx
@@ -5160,14 +5302,23 @@ function codexRuns(
   lineOnly = false,
   carried?: ReadonlySet<string>,
   open = false,
+  cache?: CodexRunsCache,
 ): AcpmuxRow[] {
+  const changedAt = cache ? liveTurnChangedAt(cache.raw, rows) : 0;
   // A started chats' card after the run is not a step: the run before it is still in flight.
   let latest = rows.length - 1;
   // ends: `latest` falls by one each pass, to 0 at most
   while (latest > 0 && rows[latest]!.kind === STARTED_SESSIONS) latest -= 1;
   let ended = -1;
-  if (lineOnly || open)
-    for (let at = rows.length - 1; at >= 0 && ended < 0; at -= 1) if (rows[at]!.kind === "turnSummary") ended = at;
+  if (lineOnly || open) {
+    if (cache && cache.ended >= 0 && cache.length <= rows.length && cache.ended < changedAt) ended = cache.ended;
+    else {
+      const from = cache && changedAt > cache.length ? cache.length : changedAt;
+      for (let at = rows.length - 1; at >= from && ended < 0; at -= 1)
+        if (rows[at]!.kind === "turnSummary") ended = at;
+      if (ended < 0 && cache && cache.ended >= 0 && cache.ended < changedAt) ended = cache.ended;
+    }
+  }
   // One pass that pushes, not a `flatMap`: a running turn of thousands of rows is shaped on every
   // record, and a one-row array per row was most of the pass's cost.
   const shape = (row: AcpmuxRow, index: number): AcpmuxRow[] => {
@@ -5198,11 +5349,33 @@ function codexRuns(
       },
     ];
   };
-  const out: AcpmuxRow[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
+  const append =
+    cache !== undefined &&
+    cache.length <= rows.length &&
+    cache.lineOnly === lineOnly &&
+    cache.open === open &&
+    cache.named === named &&
+    cache.length > 0 &&
+    changedAt >= cache.length - 1;
+  const from = append ? cache!.latest : 0;
+  const out: AcpmuxRow[] = append ? cache!.out.slice(0, cache!.beforeLatest) : [];
+  let beforeLatest = append ? out.length : 0;
+  for (let index = from; index < rows.length; index += 1) {
     const row = rows[index]!;
+    if (index === latest) beforeLatest = out.length;
     if (row.kind !== "activity") out.push(row);
     else for (const shaped of shape(row, index)) out.push(shaped);
+  }
+  if (cache) {
+    cache.raw = rows;
+    cache.length = rows.length;
+    cache.out = out;
+    cache.latest = latest;
+    cache.beforeLatest = beforeLatest;
+    cache.ended = ended;
+    cache.named = named;
+    cache.lineOnly = lineOnly;
+    cache.open = open;
   }
   return out;
 }
@@ -5616,6 +5789,31 @@ function inWorkedRun(row: AcpmuxRow, ids: string[], head?: string): AcpmuxRow {
   workedRunRows.set(row, { key, row: shaped });
   return shaped;
 }
+
+type LiveTurnCache = {
+  turn: readonly AcpmuxRow[];
+  all: AcpmuxRow[];
+  allAt: number[];
+  kept: AcpmuxRow[];
+  keptAt: number[];
+  drawn: AcpmuxRow[];
+  shaped: readonly AcpmuxRow[];
+  hasReadWork: boolean;
+  worked: boolean;
+  workedCount: number;
+  hasSummaryOrBackground: boolean;
+  summaryOrBackgroundCount: number;
+  clockRowsLength?: number;
+  clockLiveStart?: number;
+  clockTail?: AcpmuxRow;
+  clockTailKind?: AcpmuxRow["kind"];
+  clockStart?: number;
+  clockDurationMs?: number;
+  clockAnswered?: boolean;
+  codex?: CodexRunsCache;
+};
+
+const liveTurnCaches = new WeakMap<AcpmuxRow, LiveTurnCache>();
 
 /// `joinBareWorked`, the same object for the same two lines: each reshape of the bare turn (last, or
 /// the next opened) rejoins them.
