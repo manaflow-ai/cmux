@@ -68,6 +68,13 @@ MIN_RUN = 370
 # How long one dispatched run may take to post its result: successful runs took up to 826s on 2026-11-09.
 TIMEOUT = 1200
 NO_VERDICT = "no verdict"  # a pending fast-gates status whose gates job was cancelled or timed out
+# One `gh api` call. A busy machine's gh wrapper can spend over a minute before gh sends a call, so a 60 s bound with
+# no retry refused merges after 20 minutes of waiting on one slow read or dispatch (2026-12-12: five refusals in
+# 40 minutes, on four different endpoints). Each attempt now gets GH_TIMEOUT, and a call that times out is asked
+# again; only GH_ATTEMPTS timeouts in a row refuse.
+GH_TIMEOUT = 150
+GH_ATTEMPTS = 3
+GH_RETRY_PAUSE = 5
 
 
 class Refused(Exception):
@@ -96,10 +103,20 @@ class Api:
         self.repo = repo
 
     def gh(self, *args: str) -> str:
-        try:
-            out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
-        except subprocess.TimeoutExpired:
-            raise Refused(f"gh api {args[0]} took over 60s") from None
+        # The dispatch (-X POST) is asked again too: a timed-out dispatch may have started a run, so a second ask can
+        # start a second one, and the gate waits for the run id the answered ask names. One spare run beats a
+        # refused merge after 20 minutes of waiting.
+        what = next((a for a in args if a.startswith("repos/")), args[0] if args else "")
+        for attempt in range(1, GH_ATTEMPTS + 1):
+            try:
+                out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+                break
+            except subprocess.TimeoutExpired:
+                if attempt == GH_ATTEMPTS:
+                    raise Refused(f"gh api {what} took over {GH_TIMEOUT}s, {GH_ATTEMPTS} times in a row") from None
+                print(f"note: gh api {what} took over {GH_TIMEOUT}s (attempt {attempt} of {GH_ATTEMPTS}); asking again",
+                      file=sys.stderr)
+                time.sleep(GH_RETRY_PAUSE)
         if out.returncode != 0:
             if _rate.is_rate_limited(out.stderr):
                 raise RateLimited(f"GitHub rate-limited gh api {args[0]} ({out.stderr.strip()[:200]}); "
