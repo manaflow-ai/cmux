@@ -93,6 +93,8 @@ fn cmux_next_persisted_agent_host_record_every_older_shape_loads() {
             bad.iter().map(|b| b.reason.as_str()).collect::<Vec<_>>()
         );
         let record = &good[0].1;
+        let direct = load_record(dir.path(), session).unwrap().unwrap().unwrap();
+        assert_eq!(serde_json::to_value(direct).unwrap(), serde_json::to_value(record).unwrap());
         assert_eq!(record.record_version, version, "{}", path.display());
         // Nothing the old build wrote is dropped on the way in.
         let read_back = serde_json::to_value(record).unwrap();
@@ -106,6 +108,24 @@ fn cmux_next_persisted_agent_host_record_every_older_shape_loads() {
             );
         }
     }
+}
+
+#[test]
+fn cmux_next_persisted_agent_host_record_direct_lookup_checks_only_the_requested_record() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let other = record_path(dir.path(), "other");
+    std::fs::write(&other, b"not JSON").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert!(load_record(dir.path(), "missing").unwrap().is_none());
+    assert!(load_record(dir.path(), "other").unwrap().unwrap().is_err());
+    assert!(load_record(dir.path(), "../other").is_err());
+
+    let linked = record_path(dir.path(), "linked");
+    std::os::unix::fs::symlink(other, linked).unwrap();
+    let refused = load_record(dir.path(), "linked").unwrap().unwrap().unwrap_err();
+    assert_eq!(refused.reason, "record is not an owner-only regular file");
 }
 
 #[test]
