@@ -34,7 +34,7 @@ Fragment names are `cloud.<noun>.<verb>`; the full name is `cmux.cloud.<noun>.<v
 | --- | --- | --- | --- | --- | --- |
 | `cloud.auth.status` | read | default | `auth status` | none (host) | the host answers from its sign-in |
 | `cloud.machine.list` | read | default | `machine list` | `cloud.machine.list {cursor?, limit?}` | one page; a listing from the first page to the last also removes unseen machines |
-| `cloud.machine.watch` | read | never | `machine watch` (hidden) | none | answers `{revision}`; the stream is the `cloud.machine.watch` events (below) |
+| `cloud.machine.watch` | read | never | `machine watch` (hidden) | none | answers `{revision, listed, machines}` from the projection with no call (what `cmux machine list` reads when the app is closed); the stream is the `cloud.machine.watch` events (below) |
 | `cloud.machine.get` | read | default | `machine get` | `cloud.machine.get` | `cloud.machine.not_found` removes it here too |
 | `cloud.machine.create` | mutation, mutate-own | never | `machine create` (hidden) | `cloud.machine.create` | key required; retry an unknown outcome with the same key; a same-key retry returns the same machine; origin `user` only, gesture required |
 | `cloud.machine.rename` | mutation, mutate-shared | default | `machine rename` | `cloud.machine.rename` | key required; retry an unknown outcome with the same key |

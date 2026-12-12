@@ -67,6 +67,17 @@
             "type": "integer",
             "minimum": 0,
             "description": "The machine projection revision now."
+          },
+          "listed": {
+            "type": "boolean",
+            "description": "Whether a whole machine listing filled the projection since sign-in. While false, a machine missing from machines may still exist."
+          },
+          "machines": {
+            "type": "array",
+            "description": "The machine records the projection holds now, in id order. No call is made to read them.",
+            "items": {
+              "type": "object"
+            }
           }
         },
         "required": [
@@ -81,7 +92,7 @@
         "expose": "never",
         "group": "cloud"
       },
-      "docs": "The machine change stream. The catalog has no stream class yet, so this read answers the current projection revision; the server then sends cloud.machine.watch events after each op: {type: upsert, revision, machine} or {type: removed, revision, id}. One revision per projection change; no timer, no polling.",
+      "docs": "The machine change stream. The catalog has no stream class yet, so this read answers the current projection revision and the records it holds (no call, so it answers with the app closed); the server then sends cloud.machine.watch events after each op: {type: upsert, revision, machine} or {type: removed, revision, id}. One revision per projection change; no timer, no polling.",
       "since": "cloud/1"
     },
     {
