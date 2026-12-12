@@ -137,8 +137,6 @@ ALLOWED = {
         "the -L test of the run's own tag link: it reads the entry, never writes through it",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 2):
         "removes the run's own tag link only when it is a link; nothing is written through it",
-    ("scripts/cmux-next/bench_launch.py", 'f"/tmp/{name}"]'):
-        "a candidate path of the tagged app's own socket (name is cmux-debug-<tag>.sock), connected to, not made",
     ("scripts/cmux-next/classic-to-next-live.py", 'return f"/tmp/cmux-{channel}.sock"'):
         "the app's control socket by channel (ControlSocketPath.swift), connected to, not made",
     ("scripts/cmux-next/classic-to-next-live.py", 'return f"/tmp/cmux-{channel}-{slug('):
