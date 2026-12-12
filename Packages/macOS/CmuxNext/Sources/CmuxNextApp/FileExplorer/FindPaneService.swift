@@ -27,6 +27,7 @@ final class FindPaneService: InternalPageProvider {
     var title: String { FileExplorerStrings.findTitle }
     var symbol: String { "text.magnifyingglass" }
 
+    func title(forRoute route: String) -> String? { title } // a search tab names its tool; its folder is its hover card's path
     func route(for key: String) -> String? { (views[key]?.model.root ?? roots[key])?.path }
 
     func restore(_ route: String, for key: String) {

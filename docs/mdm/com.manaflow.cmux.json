@@ -2,7 +2,7 @@
   "description" : "Managed settings for cmux (every channel). Keys are cmux.json key paths; capitalized keys are policy keys. Forced values lock the setting; non-forced values replace its default. Exception: agents.chats.roots adds locked roots to the user list; agents.chats.enabled and agents.chats.discovery can only be forced off.",
   "properties" : {
     "agentPane.attachmentView" : {
-      "default" : "strip",
+      "default" : "inline",
       "description" : "How pictures and files show in the composer and in sent messages.",
       "enum" : [
         "inline",
@@ -258,17 +258,6 @@
       "title" : "Chat Header",
       "type" : "string"
     },
-    "agentPane.display.layout.messages" : {
-      "default" : "bubbles",
-      "description" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-      "enum" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "title" : "Message Layout",
-      "type" : "string"
-    },
     "agentPane.display.liveLineTokens" : {
       "default" : "off",
       "description" : "Show how many tokens a running turn has written so far, after its time.",
@@ -285,7 +274,6 @@
       "description" : "What runs down the chat's edge.",
       "enum" : [
         "compact",
-        "full",
         "off"
       ],
       "title" : "Chat Minimap",
@@ -2432,16 +2420,9 @@
       "default" : "flat",
       "description" : "Whether panes sit in one rounded card, and where lines are drawn.",
       "enum" : [
-        "default",
-        "card",
-        "card-outlined",
         "flat",
-        "flat-sidebar-line",
-        "bare",
-        "panes",
-        "two-tone",
-        "floating",
-        "blocks"
+        "shell",
+        "connected-tab-sheet"
       ],
       "title" : "Window Style",
       "type" : "string"
@@ -4171,36 +4152,6 @@
       "title" : "Sidebar for Tasks That Mention",
       "type" : "array"
     },
-    "cloud.addFolderLive" : {
-      "default" : true,
-      "description" : "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go.",
-      "title" : "Add Folders to Running Cloud Chats",
-      "type" : "boolean"
-    },
-    "cloud.agentMemory.follow" : {
-      "default" : true,
-      "description" : "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push.",
-      "title" : "Carry Your Agent Memory to Cloud Machines",
-      "type" : "boolean"
-    },
-    "cloud.agentsStartWithoutAsking" : {
-      "default" : true,
-      "description" : "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this.",
-      "title" : "Let Agents Use Cloud Without Asking",
-      "type" : "boolean"
-    },
-    "cloud.autoCloud" : {
-      "default" : false,
-      "description" : "Auto runs a new chat on this Mac when it has room, else on a Cloud machine.",
-      "title" : "Auto Places Chats in Cloud",
-      "type" : "boolean"
-    },
-    "cloud.defaultImage" : {
-      "default" : "auto",
-      "description" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
-      "title" : "Default Image",
-      "type" : "string"
-    },
     "cloud.defaultMachineSize" : {
       "default" : "auto",
       "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
@@ -4215,31 +4166,21 @@
       "title" : "Default Machine Size",
       "type" : "string"
     },
-    "cloud.newWorkspaceFolder" : {
-      "default" : "inherit",
-      "description" : "Current Folder copies your git working copy to the new machine.",
+    "cloud.githubAuthMode" : {
+      "default" : "unset",
+      "description" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none.",
       "enum" : [
-        "inherit",
-        "empty"
+        "unset",
+        "app",
+        "local",
+        "none"
       ],
-      "title" : "New Cloud Workspaces Start In",
+      "title" : "Cloud GitHub Auth Mode",
       "type" : "string"
     },
-    "cloud.newWorkspacesInCloud" : {
-      "default" : false,
-      "description" : "Each new workspace gets its own Cloud machine, and its chats run there.",
-      "title" : "Run New Workspaces in Cloud",
-      "type" : "boolean"
-    },
-    "cloud.turnCheckpoints" : {
-      "default" : false,
-      "description" : "Back to Before This Turn restores the machine in seconds. Keeps the newest few.",
-      "title" : "Save a Checkpoint Before Each Cloud Chat Turn",
-      "type" : "boolean"
-    },
     "cloud.useMyGitHubLogin" : {
-      "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "default" : false,
+      "description" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -4407,9 +4348,15 @@
       "title" : "Developer Tools for cmux Pages",
       "type" : "boolean"
     },
+    "developerTools.pointAtElement" : {
+      "default" : false,
+      "description" : "Adds Point at Element… to right-click menus.",
+      "title" : "Point at Element in Menus",
+      "type" : "boolean"
+    },
     "deviceHub.url" : {
       "default" : "",
-      "description" : "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+      "description" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
       "title" : "Device Hub Address",
       "type" : "string"
     },
@@ -5467,37 +5414,6 @@
       "title" : "Floating Chief Style",
       "type" : "string"
     },
-    "home.chiefPetEnabled" : {
-      "default" : false,
-      "description" : "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.",
-      "title" : "Show Chief Pet",
-      "type" : "boolean"
-    },
-    "home.chiefPetMascot" : {
-      "default" : "orb",
-      "description" : "Character",
-      "enum" : [
-        "fox",
-        "machine",
-        "machine-cyan",
-        "machine-blue",
-        "moon",
-        "moon-blue",
-        "mochi",
-        "captain",
-        "sprout",
-        "bolt",
-        "fox-arctic",
-        "machine-violet",
-        "machine-gold",
-        "moon-rose",
-        "orb",
-        "orb-spark",
-        "orb-hood"
-      ],
-      "title" : "Character",
-      "type" : "string"
-    },
     "home.clipboardHistory" : {
       "default" : true,
       "description" : "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -5505,7 +5421,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"
@@ -5577,12 +5493,6 @@
       "default" : false,
       "description" : "Lists Slack and Google in Connections before they can be connected.",
       "title" : "Upcoming Connections",
-      "type" : "boolean"
-    },
-    "labs.hostsSidebar" : {
-      "default" : false,
-      "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
-      "title" : "Hosts Sidebar",
       "type" : "boolean"
     },
     "labs.liveCode" : {
@@ -5891,7 +5801,7 @@
     },
     "macScreen.debug.relayOnly" : {
       "default" : false,
-      "description" : "Mac Screen tabs connect only through the relay, to test it.",
+      "description" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
       "title" : "Relay Only",
       "type" : "boolean"
     },
@@ -7305,7 +7215,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"
@@ -8561,6 +8471,12 @@
       ],
       "title" : "Calm Mode",
       "type" : "string"
+    },
+    "ui.haptics.dragReorder" : {
+      "default" : true,
+      "description" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+      "title" : "Drag-to-Reorder Haptics",
+      "type" : "boolean"
     },
     "ui.paneAnimations" : {
       "default" : true,

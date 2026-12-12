@@ -1,14 +1,14 @@
 //! `cmux github credential get|store|erase` (moved out of `github_cli.rs`, which is past its line
-//! budget): git's credential helper on a Cloud machine. The person's own carried GitHub login
-//! first when it reaches the repo (`github_own_login.rs`), else a token the machine's Cloud agent
-//! mints for that one repo (`github_cli::ask_retrying`). Nothing is kept, so `store` and `erase`
-//! do nothing.
+//! budget): git's credential helper on a Cloud machine. Asks the machine's Cloud agent for a
+//! short-lived cmux GitHub App token first (`github_cli::ask_retrying`), falling back to the
+//! person's carried GitHub login only when the App does not cover the repository
+//! (`github_own_login.rs`). Nothing is kept, so `store` and `erase` do nothing.
 
 use std::io::{Read, Write};
 use std::path::Path;
 
 use crate::cloud::wire::AGENT_SOCKET;
-use crate::github_cli::{ask_retrying, git_op, own_login_token, usage};
+use crate::github_cli::{ask_retrying, credential_get, git_op, usage};
 
 pub(crate) fn credential(args: &[String]) -> u8 {
     match args {
@@ -26,17 +26,10 @@ pub(crate) fn credential(args: &[String]) -> u8 {
     }
     let workflows = std::env::var("CMUX_GITHUB_WORKFLOWS").is_ok_and(|v| v == "1");
     let socket = Path::new(AGENT_SOCKET);
-    // The person's own GitHub login, when their Mac carried it here: first, when it reaches the
-    // repository (`github_own_login.rs`).
-    let own = own_login_token();
-    let gh = crate::github_own_login::probe_gh();
-    let token: &str = own.as_ref().map_or("", |token| token.as_str());
-    let mut probe = |repo: &str| crate::github_own_login::probe(&gh, token, repo);
-    let (out, note) = crate::github_own_login::credential_get_own_first(
+    let (out, note) = credential_get(
         &input,
         git_op(),
         workflows,
-        own.is_some().then_some((token, &mut probe as &mut dyn FnMut(&str) -> _)),
         &mut |ask| ask_retrying(socket, ask),
     );
     if let Some(note) = note {

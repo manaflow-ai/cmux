@@ -429,6 +429,43 @@ fn still_held(session: &str, records: Vec<EventRecord>, recorded: &HashSet<Strin
     owed
 }
 
+/// What a restore point carries of `session`'s pair records (`queue.rs` `QueueCarry`): the held
+/// messages still owed (`still_held`) and, for each peer, its last pause or resume, so a load
+/// from the point folds these and the records past it as a load of the whole log folds all of
+/// them. The records of settled holds (accepted, released, dropped) are left out: they change
+/// nothing a later record reads.
+pub(super) fn carried_records(
+    session: &str,
+    records: &[EventRecord],
+    recorded: &HashSet<String>,
+) -> Vec<EventRecord> {
+    let mut owed: HashSet<String> = still_held(session, records.to_vec(), recorded)
+        .held
+        .into_iter()
+        .map(|h| h.prompt_id)
+        .collect();
+    let peer = |r: &EventRecord| r.msg.get("peer").and_then(Value::as_str).map(str::to_owned);
+    let mut last: HashMap<Option<String>, usize> = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        if matches!(r.kind.as_str(), "agent_pair_paused" | "agent_pair_resumed") {
+            last.insert(peer(r), i);
+        }
+    }
+    let last: HashSet<usize> = last.into_values().collect();
+    records
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| match r.kind.as_str() {
+            "agent_pair_held" => {
+                r.msg.get("promptId").and_then(Value::as_str).is_some_and(|id| owed.remove(id))
+            }
+            "agent_pair_paused" | "agent_pair_resumed" => last.contains(i),
+            _ => false,
+        })
+        .map(|(_, r)| r.clone())
+        .collect()
+}
+
 impl Hub {
     /// The guard's settings from now on (the daemon sets them from its environment at start).
     pub fn set_agent_pair_guard(&self, guard: PairGuard) {
@@ -437,6 +474,13 @@ impl Hub {
 
     fn agent_pair_guard(&self) -> PairGuard {
         *self.agent_pairs.guard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many messages the paused pairs hold, for tests.
+    #[cfg(test)]
+    pub(super) fn pair_holds(&self) -> usize {
+        let state = self.pairs_state();
+        state.pairs.values().filter_map(|p| p.paused.as_ref()).map(|p| p.held.len()).sum()
     }
 
     fn pairs_state(&self) -> std::sync::MutexGuard<'_, PairsState> {

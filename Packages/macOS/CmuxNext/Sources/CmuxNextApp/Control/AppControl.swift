@@ -100,7 +100,7 @@ final class AppControl {
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
         service.router.register(VideoControl().methods() + FeedbackControl().methods())
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
-        service.router.register([.agentAcpmux {
+        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
             return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
                 .map { ($0.socketPath, $0.home.path) }
@@ -115,7 +115,6 @@ final class AppControl {
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
@@ -162,9 +161,9 @@ final class AppControl {
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
-        service.router.register([budget.method(registry: registry)])
+        service.router.register([budget.method(registry: registry), .mainActor("debug.input_dispatch") { [weak services] _ in .value(services.flatMap(DebugNativeInput.report) ?? .null) }])  // + debug.input_dispatch: which input reached the app's dispatch
         service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
-        service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
+        service.router.register([services.personInput.actAsMe.debugMethod()])  // debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
         service.router.register([
@@ -246,7 +245,7 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHome.delivery(services: services))
             },
-            // Room, workspace and terminal theme scopes.
+            // Room, workspace and terminal theme scopes (a terminal's follows its workspace).
             .mainActor("debug.themes") { [weak services] _ in
                 guard let services else { return .value(.null) }
                 return .value(DebugThemes.report(services: services))
@@ -486,6 +485,7 @@ final class AppControl {
             },
             .mainActor("debug.sidebar_filter") { [weak services] call in .value(services.map { DebugSidebarFilter.run(call.params, $0) } ?? .null) },
             .mainActor("debug.sidebar_rows") { [weak services] call in .value(services.map { DebugSidebarRows.report(call.params, services: $0) } ?? .null) },
+            .mainActor("debug.sidebar_conformance") { [weak services] call in .value(services.map { DebugSidebarConformance.handle(call.params, services: $0) } ?? .null) }, // the shown sidebar against a full rebuild (sidebar_conformance.py)
             .mainActor("debug.sidebar_wheel") { [weak services] call in .value(services.map { DebugSidebarWheel.post(call.params, services: $0) } ?? .null) },
             .mainActor("debug.text_field") { [weak services] call in .value(DebugFieldEditor.run(call.params, window: services?.windows.active?.window)) },
             .mainActor("debug.sidebar_rename") { [weak services] call in
@@ -517,7 +517,7 @@ final class AppControl {
             // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
-            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services),
+            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services), DebugNewTab.stagesMethod(services),
             // Agent chat open: stages and the pane's surface per frame (Leo 2026-10-22, the black gap).
             DebugChatOpenTrace.method(services),
             // R131: hover card retarget timing across the focused strip's tabs.

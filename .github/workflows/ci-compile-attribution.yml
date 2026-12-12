@@ -49,12 +49,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ci-compile-attribution
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   analyze:
     name: Analyze
     environment:
       name: ci-attribution-agent
       deployment: false
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.path == '.github/workflows/main-compile-probe.yml') }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.path == '.github/workflows/main-compile-probe.yml') }}
     # Analysis only reads trusted main history and the Actions/PR APIs. It
     # needs no secret or write token, so use the shared Linux runner pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -68,6 +75,7 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       probes: ${{ steps.analyze.outputs.probes }}
       fix: ${{ steps.analyze.outputs.fix }}
+    needs: ci-infra-overlay
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -95,6 +103,12 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Analyze
         id: analyze
         env:
@@ -125,7 +139,7 @@ jobs:
     name: ${{ needs.analyze.outputs.headline || 'report' }}
     needs: analyze
     if: ${{ needs.analyze.outputs.state == 'red' || needs.analyze.outputs.state == 'green' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: attribution must follow a failed compile within a minute
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: attribution must follow a failed compile within a minute
     timeout-minutes: 10
     permissions:
       actions: write # dispatches main-compile-probe.yml
@@ -161,6 +175,13 @@ jobs:
           name: compile-report
           path: ${{ runner.temp }}/compile-report
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.analyze.outputs.state == 'red'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Comment on the culprits
         if: ${{ needs.analyze.outputs.state == 'red' }}
         env:
@@ -204,7 +225,7 @@ jobs:
       deployment: false
     needs: [analyze, report]
     if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the revert PR App key
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: holds the revert PR App key
     timeout-minutes: 30
     concurrency:
       group: ci-compile-attribution-fix
@@ -287,6 +308,13 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.app-token.outputs.token != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Pushed and opened by the org's App so the pull request's CI runs. A
       # fix-forward merges itself when its checks pass; a revert only of a
       # confirmed culprit, and never by itself.

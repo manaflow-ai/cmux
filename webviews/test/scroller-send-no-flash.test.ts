@@ -7,8 +7,13 @@ import { JSDOM } from "jsdom";
 import type { ScrollTimers } from "../src/scrollers";
 import { importWithDom } from "./support/importWithDom";
 
-const { MINIMAL_SCROLLER_ATTRIBUTE, SCROLLING_ATTRIBUTE, SHOWN_SCROLLER_ATTRIBUTE, installScrollingMarks } =
-  await importWithDom(() => import("../src/scrollers"));
+const {
+  MINIMAL_SCROLLER_ATTRIBUTE,
+  SCROLLING_ATTRIBUTE,
+  SETTLING_SCROLLER_ATTRIBUTE,
+  SHOWN_SCROLLER_ATTRIBUTE,
+  installScrollingMarks,
+} = await importWithDom(() => import("../src/scrollers"));
 
 const timers: ScrollTimers = { set: () => 0, clear: () => {} };
 
@@ -37,7 +42,7 @@ function page() {
     $(id).dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true, composed: true }));
     $(id).dispatchEvent(new dom.window.Event("pointerup", { bubbles: true, composed: true }));
   };
-  return { scroll, key, press };
+  return { scroll, key, press, $ };
 }
 
 test("Enter in the composer: the send's scroll of the transcript does not show its thumb", () => {
@@ -60,6 +65,21 @@ test("a click on Send: an ordinary scroller elsewhere that the page scrolls show
 
 test("typing in the composer still shows the composer's own thumb as its caret scrolls it", () => {
   const { scroll, key } = page();
+  key("composer", "a");
+  expect(scroll("composer")).toBe(true);
+});
+
+// Leo, 2026-12-08: "also shift entering in the composer the composer growing animation loses frames under load and
+// the scroll thumb flickers intermittently". A Shift-Return grows the field to a height its text fits; the growth
+// scrolls the field to hold the text on its bottom edge (composer/fieldGrowth.ts holdBottom). That scroll is the
+// motion's: marked as the key's, it held the thumb's ink up past the motion's end.
+test("Shift-Return in the composer: the growth's own scroll of the settling field does not show its thumb", () => {
+  const { scroll, key, $ } = page();
+  $("composer").setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  key("composer", "Enter");
+  expect(scroll("composer")).toBe(false);
+  // Landed, the caret's scroll of a long draft is the typist's again.
+  $("composer").removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
   key("composer", "a");
   expect(scroll("composer")).toBe(true);
 });

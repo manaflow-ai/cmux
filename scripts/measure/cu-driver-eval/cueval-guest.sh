@@ -129,8 +129,8 @@ if [[ -n "$cu_cli" ]]; then
   # What the agent will be told: tools/list from both bridges, kept with the results. Input stays open
   # 3 s so the answers come before the bridge sees the end of it.
   tools_list() {
-    { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cueval-probe","version":"0"}}}' \
-        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 3; } | "$@" 2>/dev/null &
+    local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cueval-probe","version":"0"}}}'
+    { printf '%s\n' "$init" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 3; } | "$@" 2>/dev/null &
     local probe=$! n
     for n in $(seq 1 10); do kill -0 "$probe" 2>/dev/null || break; sleep 1; done
     kill "$probe" 2>/dev/null; wait "$probe" 2>/dev/null

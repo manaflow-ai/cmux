@@ -82,8 +82,8 @@ enum PaneHandlers {
         // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
         // "it should open the gui chat with whatever is selected's settings").
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
-        if !page, CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
-                                                cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
+        if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                             cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
@@ -117,7 +117,7 @@ enum PaneHandlers {
                                                                     page: page, shown: controller != nil)) else {
             return ctx.refuse(MiscHandlerStrings.daemonOffline)
         }
-        let cwd = plan.cwd
+        let cwd = plan.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):

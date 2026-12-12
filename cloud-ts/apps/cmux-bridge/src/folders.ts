@@ -157,14 +157,15 @@ function projectedStart(client: CloudClient, cwd: string, log: (line: string) =>
   const id = newId("fd");
   const src = serving(client, log).add(id, cwd);
   if (statePath) remember(statePath, id, src.root);
-  const field: FolderStart = { id, name: src.name, projected: true };
+  const projection = src.projection();
+  const field: FolderStart = { id, name: src.name, projected: true, projection };
   return {
     field,
     // Nothing was copied: a folder served for a start that never came is asked for by no machine.
     discard() {},
     send() {
       const url = `/v1/folders/${encodeURIComponent(id)}`;
-      return client.call("POST", url, { projection: src.projection() }).then(
+      return client.call("POST", url, { projection }).then(
         () => {
           // Said when the folder was added, before the control plane knew of its start: said again now that it does.
           serving(client, log).announce();

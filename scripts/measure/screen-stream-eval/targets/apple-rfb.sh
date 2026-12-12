@@ -31,7 +31,7 @@ case "$verb" in
     need_host
     input=$1 samples=$2 raw=$3
     # A hard bound per view, so a stalled server can never hold the run.
-    perl -e 'alarm shift; exec @ARGV' $((samples * 2 + 120)) \
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' $((samples * 2 + 120)) \
       python3 -I "$viewer" latency --host "$host" --input "$input" --samples "$samples" \
       --marker-log "${EVAL_MARKER_LOG:-}" --out "$raw" 2>"$EVAL_STATE/latency-$input.err"
     ;;
@@ -50,7 +50,7 @@ PY
     nonce=()
     [[ -n "${EVAL_SCENE_NONCE:-}" ]] && nonce=(--nonce "$EVAL_SCENE_NONCE")
     rc=0
-    perl -e 'alarm shift; exec @ARGV' $((seconds + 120)) \
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' $((seconds + 120)) \
       python3 -I "$viewer" window --host "$host" --seconds "$seconds" --frame "$snapshot" --go "$go" \
       --out "$raw" ${nonce[@]+"${nonce[@]}"} 2>"$EVAL_STATE/window.err" || rc=$?
     # The scene waits for GO: a viewer that failed before it must still release the host's timeline.

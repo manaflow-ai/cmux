@@ -77,6 +77,10 @@
       "swift": "HomeRules.KeeperEnsureRequest",
       "access": "internal"
     },
+    "chief_brain::keeper::OwnerConnectedRequest": {
+      "swift": "HomeRules.KeeperOwnerConnectedRequest",
+      "access": "internal"
+    },
     "chief_brain::keeper::KeeperRequest": {
       "swift": "HomeRules.KeeperRequest",
       "access": "internal"

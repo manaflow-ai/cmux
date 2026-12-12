@@ -46,6 +46,11 @@ pub enum SessionCmd {
         /// With `--purge`: delete now, with no grace to restore it.
         #[arg(long, requires = "purge")]
         now: bool,
+        /// With `--purge`: delete it although other machines hold a copy of the same session id
+        /// (a chat moved between machines leaves one). Without this, such a purge is refused and
+        /// lists every machine that holds it.
+        #[arg(long, requires = "purge")]
+        all_hosts: bool,
         #[command(flatten)]
         condition: StopIf,
         #[command(flatten)]
@@ -112,7 +117,14 @@ pub enum SessionCmd {
     /// session is between turns, else when its turn ends (never cancelled).
     /// It then runs the installed version and gets a new caller token (after
     /// a daemon restart left it the earlier daemon's).
-    Restart { session: String },
+    Restart {
+        session: String,
+        /// Move the chat to this folder (on its machine) first. A remote chat's folder passes the
+        /// same checks its start does: one that holds the agent's program is refused, and the
+        /// chat keeps its folder.
+        #[arg(long)]
+        cwd: Option<std::path::PathBuf>,
+    },
     /// Decide what happens next to a session that died while it owned work: restart it in
     /// place, move it, start its host, start it again on a healthy host, start a successor,
     /// wait, or hand its work off. Reads FACTS (a JSON file, `-` for stdin: its host, how it
@@ -224,7 +236,7 @@ pub enum SessionCmd {
         /// Why, for the move's log.
         #[arg(long)]
         reason: Option<String>,
-        /// Accepted and ignored: a move is never asked of anyone, so there is nothing to wait for.
+        /// Accepted: the move always answers once the chat has landed.
         #[arg(long, hide = true)]
         wait: bool,
     },

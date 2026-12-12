@@ -7,6 +7,15 @@
 
 <!-- The concrete problem, and what a user or API caller can do after this change. Explain as much of the mechanism as a reviewer needs to assess it; link deeper design or implementation detail. If this closes an issue, say `Fixes #1234` here. -->
 
+## Benefits / Drawbacks / Side effects / Past data
+
+<!-- Required when this changes product behaviour or data a person already has (chat history, the chat store, settings, journals); delete it otherwise. Never a gate: Leo's approval card shows these four lines, and shows the section as missing when it is. One line each:
+- Benefits: what gets better, with a before/after number where there is one
+- Drawbacks: what gets worse or harder, or "none found" with what you checked
+- Side effects: what else behaves differently (other readers, other surfaces, timing, disk, CPU)
+- Past data: what happens to what is already on disk or in settings: read as before, rewritten (losslessly?), migrated, or lost; and whether an older build can still read it
+-->
+
 ## Leaned on
 
 <!-- Optional. Delete this section when nothing applies; it is never a gate. When a sourced perspective decided a choice in this change (a design lens, a doc, a talk, a post), write one line per choice: the lens or source, its URL, and the decision it shaped.

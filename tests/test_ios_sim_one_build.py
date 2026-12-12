@@ -90,7 +90,7 @@ class OneBuildTests(unittest.TestCase):
             out = subprocess.run(
                 ["bash", "-c", 'note() { :; }; ui_one_build=$1; ui_prebuild_status=$2; ui_prebuild_pid=""\n'
                  + snippet + '\nprintf "%s" "$ui_prebuild_status"', "x", one_build, pid_status],
-                capture_output=True, text=True, check=True).stdout
+                capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
             self.assertEqual(out, want, f"ui_one_build={one_build}")
 
     def test_kit_tests_keep_the_main_build_and_side_prebuild(self):
@@ -121,7 +121,7 @@ class ClearKeptDerivedDataTests(unittest.TestCase):
         target = checkout / rel
         (target / "Build/Intermediates.noindex").mkdir(parents=True)
         done = subprocess.run(["bash", str(checkout / "scripts/cmux-next" / CLEAR.name), str(target)],
-                              capture_output=True, text=True, check=False)
+                              capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
         return done, target
 
     def test_clears_a_kept_folder(self):

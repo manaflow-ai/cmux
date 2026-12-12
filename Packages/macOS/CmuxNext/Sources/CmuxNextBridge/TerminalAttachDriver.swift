@@ -289,7 +289,8 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
         } catch {
             guard let driver = owner.value else { return nil }
             if !(error is CancellationError) { driver.onFailure(error) }
-            driver.send(.openFailed(attempt: attempt))
+            // The daemon's own answer that the terminal no longer exists is definite; anything else may pass.
+            driver.send(DaemonError.surfaceNotFound(error) ? .openRefused(attempt: attempt) : .openFailed(attempt: attempt))
             driver.finishTask(attempt)
             return nil
         }

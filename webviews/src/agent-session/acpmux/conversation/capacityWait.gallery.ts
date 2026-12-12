@@ -52,6 +52,22 @@ export default agentPaneEntry({
         resumesAt: GALLERY_NOW + 12 * 60_000,
       }),
     },
+    // Lawrence, 2026-12-07: "we have capacity now but the error message still exists". The continuation
+    // runs and answers while an older acpmux still names the cut turn's wait: no wait shows over it.
+    answered: {
+      height: 640,
+      note: "Capacity came back: acpmux's continuation answers, so the wait above it is gone; only the failed turn's line stays.",
+      snapshot: chat(
+        [
+          user(prompt, 6),
+          assistant("Running the sidebar tests first.", 5.8),
+          summary(1.2, { status: "failed", durationMs: 97_000, error: OVERLOAD, turnId: "t-held" }),
+          user("continue", 1, { incoming: { kind: "hidden" } }),
+          assistant("Resuming from the saved test output: two failures left in the sidebar suite.", 0.2),
+        ],
+        { isWorking: true, capacityWait: { reason: "capacity", turnId: "t-held", error: OVERLOAD } },
+      ),
+    },
     deciding: {
       note: "acpmux is still deciding when to go on (no time yet): any moment now.",
       snapshot: held(OVERLOAD, { reason: "capacity" }),

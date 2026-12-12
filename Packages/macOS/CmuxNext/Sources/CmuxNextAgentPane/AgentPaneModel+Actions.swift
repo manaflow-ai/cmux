@@ -15,6 +15,12 @@ extension AgentPaneModel {
         "remote.connect", "newCloudMachine", "palette.openCloudPane", "palette.mobileConnect", "device.add", "cloudMove",
         "cloudBringBack", "machine.reconnect", "palette.auth.signIn",
     ]
+    /// Connect actions that provision billable Cloud VMs, move local chats/repos off-device,
+    /// reconnect/wake remote machines, or initiate browser OAuth sign-in: these keep the
+    /// user-gesture gate; the remaining connect actions only open in-app UI/sheets.
+    static let gatedConnectActions: Set<String> = [
+        "newCloudMachine", "cloudMove", "cloudBringBack", "palette.auth.signIn", "machine.reconnect",
+    ]
     /// The arguments a connect action runs with.
     static let connectArguments: [String: [String: String]] = ["palette.openCloudPane": ["route": "/get"]]
     /// The command palette pages any agent tab may open: the chats page (Show all, the + menu's
@@ -35,8 +41,7 @@ extension AgentPaneModel {
     /// one-time token, handed to the new tab's page unread (the page keeps what it names).
     static let cloudStartActions: Set<String> = ["palette.newCloudChat"]
     /// The chat menu's Switch to Terminal on half of a terminal and chat pair (``AgentPaneHeaderHooks/switchesToTerminal``,
-    /// user 2026-11-20): the app's Toggle Terminal and Chat on this tab, the tab right-click's same row. It shows another
-    /// tab, so it spends the person's gesture.
+    /// user 2026-11-20): the app's Toggle Terminal and Chat on this tab, the tab right-click's same row.
     static let terminalSwitchActions: Set<String> = ["palette.toggleTerminalChat"]
     /// Set Up Computer Use from the chat's "Computer use is not set up" notice (`@computer-use`,
     /// ``AgentPaneComputerUseState``). It opens the onboarding step, so it spends the person's key press or click from
@@ -62,7 +67,7 @@ extension AgentPaneModel {
     static let githubActions: Set<String> = ["accounts.githubConnect"]
     /// The model picker's "Set up more for Cloud…" row with Cloud picked (webviews cloudPickerEntries.ts, cmux#51731):
     /// the app's Open Settings on Settings > Cloud (`#/settings/cloud`, DeepLink.cloudRoute), where more ways to reach models on Cloud are set up. The page names no
-    /// section; the app fixes it. It opens a tab, so it spends the person's gesture.
+    /// section; the app fixes it.
     static let settingsActions: Set<String> = ["openSettings"]
     /// The arguments a settings action runs with: Settings > Cloud unless the page names one of ``settingsSections``.
     static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/cloud"]]
@@ -76,6 +81,18 @@ extension AgentPaneModel {
         "connections": "#/settings/integrations",
         "machineSize": "#/settings/machines?focus=cloud.defaultMachineSize",
     ]
+    /// The Settings pages that open on one Cloud environment the page names (`environment`, the page's own focus,
+    /// `?focus=<id>`): Projects & Setup, from the composer's Cloud options > Environment variables. Only an id that
+    /// is a plain token goes into the route; anything else opens the page on its Default.
+    static let settingsEnvironmentSections: Set<String> = ["projects"]
+
+    /// `route` with `environment` as its focus, for a section that opens on one environment and an id that is
+    /// a plain token; else `route` as it is.
+    static func settingsRoute(_ route: String, section: String, environment: String?) -> String {
+        guard settingsEnvironmentSections.contains(section), let environment, (1...128).contains(environment.count),
+              environment.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return route }
+        return "\(route)?focus=\(environment)"
+    }
 
     /// `action.run` from the page. Any agent tab may open the New Tab
     /// page (a blank chat's New), the command palette's chats page ("Show all", decision K1), and the
@@ -92,27 +109,33 @@ extension AgentPaneModel {
                    queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
                    section: String? = nil) -> [String: Any] {
         let screenShare = id == "session.screenShare"
-        let gated = Self.connectActions.contains(id) || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
+        let supported = id == "newTab.page" || Self.paletteActions.contains(id) || Self.connectActions.contains(id)
+            || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
             || Self.terminalSwitchActions.contains(id) || Self.folderActions.contains(id) || Self.placeActions.contains(id)
             || Self.setupActions.contains(id) || screenShare || Self.githubActions.contains(id) || Self.settingsActions.contains(id)
-        guard id == "newTab.page" || Self.paletteActions.contains(id) || gated, let onRunAction else {
+        guard supported, let onRunAction else {
             return Self.unsupported("action.run")
         }
         // Bound to the chat whose menu offered it: a tab that shows another chat by now runs nothing.
         if let session, header?.showsChat(session) != true {
             return Self.refused("This chat is no longer shown.")
         }
-        // A chat that asks for its own conversation back from the terminal that holds it (`mode: chat`, webviews direct.ts
-        // `takeOver`) shows no other tab, and a reply's prompt follows it on the same key press: it needs the person's
-        // gesture and leaves the grant to that prompt (a take back that spent it left the reply "Not sent").
-        if gated {
-            let takesBack = Self.terminalSwitchActions.contains(id) && mode == "chat"
-            let granted = takesBack ? transport.gestures.isAvailable
-                : Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
+        // Keep user-gesture gating for actions that share the Mac's screen, trigger OS permission
+        // onboarding, provision billable Cloud VMs, move/evacuate local chats off-device, open
+        // external apps/clipboard/checkout/OAuth flows, or spin up new Cloud chats; pure in-app UI
+        // navigation (New Tab, Command Palette, Settings, Switch to Terminal, in-app connect sheets)
+        // runs without consuming a single-use gesture credit.
+        let requiresGesture = screenShare || Self.setupActions.contains(id) || Self.gatedConnectActions.contains(id)
+            || Self.folderActions.contains(id) || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
+            || Self.placeActions.contains(id) || Self.githubActions.contains(id)
+        if requiresGesture {
+            let granted = Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
-        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] { arguments["route"] = route }
+        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
+            arguments["route"] = Self.settingsRoute(route, section: section, environment: environment)
+        }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
         if let mode { arguments["mode"] = mode }
         if let priority { arguments["priority"] = priority }

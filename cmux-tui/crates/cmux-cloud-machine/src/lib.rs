@@ -16,7 +16,6 @@ pub mod error;
 pub mod folder_name;
 pub mod github;
 pub mod github_setup;
-pub mod harness_copy;
 mod json;
 pub mod keep_running_allowance;
 pub mod last_seen;

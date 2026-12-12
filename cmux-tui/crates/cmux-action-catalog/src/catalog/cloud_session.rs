@@ -23,7 +23,7 @@ pub static ACTIONS: &[Action] = &[
         category: "cloud",
         symbol: "sparkles",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("cloudMachine", "connection", 221).folder("connection")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::AGENT_3, args::NAME_6.optional(), args::CWD_3.optional(), args::FROM_FOLDER, args::MODEL.optional(), CONNECTION.optional()],
         targets: &["machine"],
         cli_name: "cloud start-session",

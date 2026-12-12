@@ -20,7 +20,7 @@ extension AddressBarView {
     /// animates a hover change, nil snaps.
     func updateQuietIcons(fade: MotionFade?) {
         let alpha: CGFloat = showsQuietIcons ? 1 : 0
-        for view in [chip as NSView, starButton as NSView, annotateButton as NSView] where view.alphaValue != alpha {
+        for view in [chip as NSView, starButton as NSView, annotateButton as NSView, egressButton as NSView] where view.alphaValue != alpha {
             if let fade {
                 Motion.feedback.animate(fade, in: view) { view.animator().alphaValue = alpha }
             } else {

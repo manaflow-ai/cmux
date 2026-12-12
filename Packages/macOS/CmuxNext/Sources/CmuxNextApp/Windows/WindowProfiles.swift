@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextLayout
 import CmuxNextSidebar
 
 /// Which of a window's workspaces its current room shows
@@ -34,10 +35,8 @@ enum WindowProfiles {
         return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons.map(\.store) }
     }
 
-    /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click).
-    static func shown(_ members: [String], profile: ProfileID, machines: MachineRegistry, keeping: String? = nil) -> [String] {
-        ClosingWorkspaces.shared.survivors((visible(members, profile: profile, machines: machines) + (keeping.flatMap { members.contains($0) ? [$0] : nil } ?? [])).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
-    }
+    /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click), once (`registry.rows`).
+    static func shown(_ members: [String], profile: ProfileID, machines: MachineRegistry, registry: WindowRegistryStore, keeping: String? = nil) -> [String] { ClosingWorkspaces.shared.survivors(registry.rows(visible(members, profile: profile, machines: machines), of: members, keeping: keeping)) }
 
     /// The room a workspace is in for "select it and switch the window":
     /// its pin, else the first following room in room order, else nil when

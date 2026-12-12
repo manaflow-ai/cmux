@@ -28,9 +28,59 @@ export type EstimateSource = {
   attachments: unknown;
 };
 
-/// The look a height in the page's height cache was measured with.
-export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">) =>
-  `${String(source.look)}:${String(source.attachments)}`;
+/// Serializes `ResolvedTranscriptLook` (`{ look, tokens }`) deterministically with sorted token keys
+/// and a safe fallback for any other value.
+function serializeTranscriptLook(tl: unknown): string {
+  if (!tl || typeof tl !== "object") return String(tl ?? "");
+  const obj = tl as { look?: unknown; tokens?: unknown };
+  if (typeof obj.look === "string") {
+    const tokens = obj.tokens && typeof obj.tokens === "object" ? (obj.tokens as Record<string, unknown>) : undefined;
+    const tokenPairs = tokens
+      ? Object.keys(tokens)
+          .sort()
+          .map((k) => `${k}=${String(tokens[k] ?? "")}`)
+          .join(",")
+      : "";
+    return `${obj.look}{${tokenPairs}}`;
+  }
+  try {
+    return JSON.stringify(tl) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/// The look a height in the page's height cache was measured with: serializes layout-affecting
+/// `ChatDisplay` fields instead of `String(look)` (`"[object Object]"`) so custom font/scale/look
+/// settings never read stale row heights from another look.
+export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">) => {
+  const look = source.look;
+  let lookKey: string;
+  if (look && typeof look === "object") {
+    const d = look as Record<string, unknown>;
+    lookKey = [
+      d.font,
+      d.uiFont,
+      d.uiFamily,
+      d.proseFamily,
+      d.fontSize,
+      d.lineHeight,
+      d.codeFamily,
+      d.codeScale,
+      d.minimal,
+      d.replyFont,
+      d.replyFontSize,
+      d.promptFont,
+      d.promptFontSize,
+      serializeTranscriptLook(d.transcriptLook),
+    ]
+      .map((v) => String(v ?? ""))
+      .join("|");
+  } else {
+    lookKey = String(look ?? "");
+  }
+  return `${lookKey}:${String(source.attachments)}`;
+};
 
 export class ListEstimator {
   /// Prepared text by row (model.ts keeps the most recently measured).

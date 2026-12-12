@@ -51,6 +51,7 @@ pub(super) const SWAP_VERB: &str = "__swap";
 /// The keys an app's identity is made of (dev-build-try IDENTITY_KEYS): the try takes exactly the app's own.
 const IDENTITY_KEYS: &[&str] = &[
     "CFBundleIdentifier",
+    "CrProductDirName",
     "CFBundleName",
     "CFBundleDisplayName",
     "CFBundleVersion",
@@ -207,6 +208,11 @@ pub(super) fn reidentified(
         if identity_key(key) {
             out.insert(key.clone(), value.clone());
         }
+    }
+    if let Some(bundle_id) =
+        out.get("CFBundleIdentifier").and_then(plist::Value::as_string).map(str::to_owned)
+    {
+        out.insert("CrProductDirName".to_owned(), format!("{bundle_id}/Chromium").into());
     }
     out.insert(MARKER.to_owned(), plist::Value::Dictionary(marker));
     out
@@ -424,8 +430,7 @@ pub(super) fn identify(socket: &Path, app: &Path) -> Option<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 sends nothing; it only asks whether the pid exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    cmux_process::pid::running(pid)
 }
 
 /// Waits for `pid` to end, at most `bound`.
@@ -599,4 +604,24 @@ pub(super) fn is_try(app: &Path) -> bool {
 /// Reads `value`'s `original` path as the receipt names it.
 pub(super) fn receipt_original(value: &Value) -> Option<PathBuf> {
     value.get_nonempty_str("original").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod cr_product_dir_tests {
+    use super::{identity_key, reidentified};
+
+    #[test]
+    fn reidentified_syncs_cr_product_dir_name_to_source_bundle_id() {
+        assert!(identity_key("CrProductDirName"));
+        let mut build = plist::Dictionary::new();
+        build.insert("CFBundleIdentifier".into(), "com.cmuxterm.app.debug.pr".into());
+        build.insert("CrProductDirName".into(), "com.cmuxterm.app.debug.pr/Chromium".into());
+        let mut source = plist::Dictionary::new();
+        source.insert("CFBundleIdentifier".into(), "com.cmuxterm.app.nightly".into());
+        let out = reidentified(&build, &source, plist::Dictionary::new());
+        assert_eq!(
+            out.get("CrProductDirName").and_then(plist::Value::as_string),
+            Some("com.cmuxterm.app.nightly/Chromium")
+        );
+    }
 }

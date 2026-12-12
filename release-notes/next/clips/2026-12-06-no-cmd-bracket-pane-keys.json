@@ -1,0 +1,80 @@
+{
+  "caption": "Hold ⌘ in a split: the next pane shows its pane keys, and no ⌘[ or ⌘].",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A workspace of its own",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Panes"
+      ]
+    },
+    {
+      "title": "Show it",
+      "cmux": [
+        "workspace",
+        "name:Panes",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "Split right",
+      "cmux": [
+        "action",
+        "run",
+        "splitRight"
+      ],
+      "wait": 2
+    },
+    {
+      "title": "Back to the left pane",
+      "cmux": [
+        "action",
+        "run",
+        "focusLeft"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Hold ⌘",
+      "rpc": {
+        "method": "debug.shortcut_hints",
+        "params": {
+          "modifier": "cmd",
+          "force": true
+        }
+      },
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "Let go",
+      "rpc": {
+        "method": "debug.shortcut_hints",
+        "params": {
+          "modifier": "release",
+          "force": true
+        }
+      },
+      "wait": 1,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.2,
+    0.05,
+    0.8,
+    0.7
+  ]
+}

@@ -90,7 +90,7 @@ jobs:
     # 2026-11-04 the pool's blacksmith-4vcpu-ubuntu-2404 held it (126357110799) 10 minutes before the
     # pool reconciler marked that size dead. Either way every webview shard and the verdict waited.
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     # 11: the shard pick and the picked shards' file list (webviews_pr_shards.py, each bounded at 150 s) run here too.
     timeout-minutes: 11
     # actions: read: a pull request's handoff below reads the base's webview test history (an artifact of its newest push).
@@ -129,6 +129,12 @@ jobs:
           PUSH_BASE: ${{ inputs.push_base }}
         run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A post-merge batch call (inputs.sha set) runs every subarea, as a push base of `all` does.
       - name: Classify web subareas
         id: scope
@@ -140,11 +146,11 @@ jobs:
       # A pull request whose React inputs (this head's and its merge parent's, web_subareas.py green_key) match a head
       # whose react-apps-check, or agent pane check, already passed has nothing new to prove: the area is
       # routed off, exactly as for a pull request touching no React input. The passing run saves the marker (react-apps-check,
-      # agent-pane-real-acpmux). Never on a push, a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
+      # agent-pane-real-acpmux). Also on a feat-cmux-next push (not a post-merge batch call, RFD 0165): a push whose inputs and parent inputs match a passed head skips the shard, and a green push saves the marker. Never on a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
       # im asking for 99% fewer minutes of ci time, period."
       - name: Look up a green marker for the React inputs
         id: react-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -154,7 +160,7 @@ jobs:
 
       - name: Look up a green marker for the agent pane inputs
         id: agent-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -270,12 +276,12 @@ jobs:
         id: react-shards
         if: ${{ steps.reuse.outputs.react_apps == 'true' }}
         env:
-          # 12 again on 2026-11-27: run 45778691646's shard 1 (435 files, 65 failing first tries, on an 8 of 16 vCPU
+          #  24 on 2026-12-09 (Leo, 2026-12-05: "any full wall time <5min for prs i think is maybe ok if it's specific ones"; ask-7299545533): a shard that runs takes 37 to 65 min at p50 (12 shards, test step 1900 to 3900 s, ci-timing 7 days), so half the tests per shard is about 35 min. 12 again on 2026-11-27: run 45778691646's shard 1 (435 files, 65 failing first tries, on an 8 of 16 vCPU
           # runner: 4 files at a time, 2 dev server files) hit the 90 min job limit three times on a gallery-only pull
           # request while still progressing. 12 shards cut each shard's closure by a third (690 s of tests a shard at
           # 12 against about 1000 s at 8, runs 43338660731 to 43342364793); the split is timing-based, so the count is
-          # the only knob. scripts/ci/react-apps-check-fleet.sh --count and tests/test_web_validation.py move with it.
-          REACT_APPS_SHARDS: "12"
+          # the only knob. scripts/ci/react-apps-check-fleet.sh --count (a cmux-infra copy: 24 in manaflow-ai/cmux-infra#2939, here with the next pin bump) and tests/test_web_validation.py move with it.
+          REACT_APPS_SHARDS: "24"
           FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           # Into feat-cmux-next a FULL path runs the sampled pick; its post-merge batch runs every shard
           # (webviews_pr_shards.py full_to_batch). CI_WEBVIEWS_FULL_TO_BATCH=0 runs every shard for it again.
@@ -283,7 +289,7 @@ jobs:
           CI_WEBVIEWS_FULL_TO_BATCH: ${{ vars.CI_WEBVIEWS_FULL_TO_BATCH || '1' }}
           CMUX_WEB_TEST_DURATIONS: ${{ runner.temp }}/webviews-durations/manifest.json
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SHARD_HEAD_START: "1:120"
           # Where react-apps-check runs (scripts/ci/react_apps_fleet.py): a feat-cmux-next pull request whose pick
           # runs only touched tests runs it on the fleet (ci/steps.toml's react-apps-check, pr-pipeline.yml).
@@ -415,6 +421,13 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -562,6 +575,13 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -584,6 +604,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -678,7 +699,7 @@ jobs:
     # (pr-pipeline.yml); a push, dispatch, the post-merge batch and a pull request into any other base still run it
     # here. Web status counts the skip as fine only on such a pull request.
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.production_build == 'true' && (inputs.only == '' || inputs.only == 'web-production-build') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_XL || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -690,6 +711,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -784,6 +812,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -896,6 +931,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -918,6 +960,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -997,7 +1040,7 @@ jobs:
 
       - name: Install headless engines
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && bash "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && bash "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Run the real-daemon pane checks
         working-directory: webviews
@@ -1020,12 +1063,12 @@ jobs:
           exit "$status"
 
       - name: Mark these agent pane inputs green
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/agent-green-marker" && date -u > "$RUNNER_TEMP/agent-green-marker/passed"
 
       - name: Save the agent pane green marker
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1047,7 +1090,7 @@ jobs:
     # web-browser job); a push, dispatch, the post-merge batch and a pull request into any other base still run them
     # here. Web status counts the skip as fine only on such a pull request.
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.instant == 'true' && (inputs.only == '' || inputs.only == 'web-instant-navigation') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_XL || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -1059,6 +1102,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -1296,6 +1346,13 @@ jobs:
             echo "warm=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (vars.CI_REACT_SHARD_RECEIPT || '1') != '0'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Same-input receipt (scripts/ci/react_shard_receipt.py): this shard already went green on exactly these inputs
       # (the merge commit's and its parent's input files (the ones whose change runs this check), this run's shard handoff, the shard and the run's
       # configuration), so it restores that run's head results and skips every step that would compute them again.
@@ -1357,6 +1414,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -1420,10 +1478,20 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.receipt.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.receipt.outputs.hit != 'true' }}
@@ -1739,7 +1807,7 @@ jobs:
         if: ${{ steps.receipt.outputs.hit != 'true' && steps.shard-tests.outputs.none != 'true' }}
         continue-on-error: true
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
 
       # The fixture copies the real webviews tree, so a finding already on the base fails it too: #48230's experiment
       # id agent-pane.high-contrast-look made it red on feat-cmux-next, and every web-view pull request's shard 1 went
@@ -1896,7 +1964,11 @@ jobs:
           # needed to narrow them: they ran 4 at a time on 16 vCPU before it, and its jobs / 4
           # took them to 2, which doubled the phase that is most of a shard's wall time. The
           # shard split reads these widths (run-webviews-tests.sh), so it balances on them.
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          # A pull request into feat-cmux-next runs them 6 at a time: on run 42520388932 a dev file
+          # took about as long 4 at once as alone (35 -> 17 s, 224 -> 196, 24 -> 22), and the split's
+          # model of that run puts the slowest shard at 564 s at 6 against 655 s at 4, on every
+          # webview head's verdict (pr-verdict-fast). Pushes and main keep 4.
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           # A pull request's red files run again 3 at a time before any alone retry (run-webviews-tests.sh); a file red
           # again on the same tests gets no alone retry, react-apps-base-check judges it. In 14 shard logs after #49329
           # the one-at-a-time retries were 31% of the test step and 108 of 113 failed the same tests again. A push keeps
@@ -2294,6 +2366,12 @@ jobs:
           name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
           path: ${{ runner.temp }}/ci-web-base-bundles
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The head's runner and font pin, as the base check's replay uses them; then the merge parent, as it does.
       - name: Pick this shard's base reds
         id: pick
@@ -2307,7 +2385,7 @@ jobs:
           mkdir -p "$runner"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           # The head shards run only the change's affected files (empty: every file), so only those can be red there.
@@ -2431,7 +2509,7 @@ jobs:
       - name: Install headless engines
         if: ${{ steps.pick.outputs.files != '0' }}
         working-directory: webviews
-        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
+        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && bash "$RUNNER_TEMP/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
 
       # The base check's replay with the head's runner and no retry, at the head shards' widths (the base check
       # replays one at a time; one at a time here, shard 1's 600 s file plus the others ran past the head shards).
@@ -2441,7 +2519,7 @@ jobs:
         env:
           CMUX_NEXT_STYLE_GUARDS: warn
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
           SHARD: ${{ matrix.shard }}
@@ -2490,7 +2568,11 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
-    timeout-minutes: 55
+    # 75 on 2026-12-09: on the 4 vCPU pool the base replay runs its files 1 at a time, and a red base spends each
+    # file's whole limit. At 55 the first replay had 1600 s less setup: cmux#78091 (job 148134040905) replayed 9 of
+    # 15 files in 26 min (7 FAIL at their limit, 2 TIMEOUT) and left 6 NOT RUN, so 39 base reds had no base result
+    # and failed a change with 0 reds of its own. 75 gives it 2800 s; a green base still ends in minutes.
+    timeout-minutes: 75
     # actions: read: the base's webview test history is an artifact of its newest push.
     permissions:
       contents: read
@@ -2517,6 +2599,12 @@ jobs:
           pattern: react-apps-head-results-shard*
           path: ${{ runner.temp }}/head-shards
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A shard that published no results fails the check here, as its missing download failed its own base check.
       - name: Join the head shards' results
         env:
@@ -2575,7 +2663,7 @@ jobs:
           date +%s > "$RUNNER_TEMP/job-started"
           # The head's font pin, kept for the base's engines: a base from before it has no such script, and the
           # comparison has to draw the same face as the head did (pin-browser-test-font.sh needs no checkout).
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           git checkout -q --detach HEAD^1
@@ -2785,7 +2873,7 @@ jobs:
       - name: Install headless engines
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         working-directory: webviews
-        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
+        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && bash "$RUNNER_TEMP/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
 
       # Its compare exits red on the change's reds and lists their files for the head re-run below;
       # the job's verdict is the last step's. A red the base passed is replayed there again, at most
@@ -2803,8 +2891,8 @@ jobs:
           # The base replays after the first share one budget: this job's timeout-minutes (keep the two equal) less
           # the time gone and REPLAY_RESERVE seconds for the head re-run (its setup, up to 11 min, and one file at
           # the runner's 900 s ceiling) and the verdict. #41414 review: three replays of a 900 s file plus the
-          # head re-run came to 60 minutes inside a 55-minute job, cut with no verdict.
-          JOB_TIMEOUT_MINUTES: "55"
+          # head re-run came to 60 minutes inside a 55-minute job, cut with no verdict. This job's timeout-minutes.
+          JOB_TIMEOUT_MINUTES: "75"
           REPLAY_RESERVE: "1700"
           CMUX_NEXT_STYLE_GUARDS: warn
           # At the head shards' widths, as react-apps-base-early replays (whose verdicts this job already takes): one
@@ -2844,7 +2932,7 @@ jobs:
             # 01:24, the fixed stop was 01:25, and its one file was NOT RUN, a base red failing the change).
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
-              "$first_started" "${JOB_TIMEOUT_MINUTES:-55}" "${REPLAY_RESERVE:-0}" || true)"
+              "$first_started" "${JOB_TIMEOUT_MINUTES:-75}" "${REPLAY_RESERVE:-0}" || true)"
             CMUX_WEB_TEST_FILES_FROM="$files" \
               CMUX_WEB_TEST_RESULTS="$BASE_RESULTS" \
               CMUX_WEB_TEST_STOP_AT="$stop_at" \
@@ -2993,7 +3081,7 @@ jobs:
       - name: Install head headless engines
         if: ${{ steps.base.outputs.rerun == 'true' }}
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
 
       - name: Re-run the change's reds alone on the head
         id: rerun
@@ -3004,7 +3092,7 @@ jobs:
           BASE_RESULTS: ${{ runner.temp }}/base-results.json
           HEAD_RERUN: ${{ runner.temp }}/head-rerun-results.json
           # This job's timeout-minutes (keep them equal), for the re-run's stop.
-          JOB_TIMEOUT_MINUTES: "55"
+          JOB_TIMEOUT_MINUTES: "75"
           CMUX_NEXT_STYLE_GUARDS: warn
           CMUX_WEB_TEST_JOBS: "1"
           CMUX_WEB_TEST_RETRIES: "0"
@@ -3047,7 +3135,7 @@ jobs:
     needs: [web-subarea-scope, react-apps-check-shard, react-apps-base-check]
     if: ${{ always() && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && inputs.only == '' }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check webview test shards
@@ -3101,11 +3189,11 @@ jobs:
           PY
 
       - name: Save the green marker for these React inputs
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/react-green-marker" && date -u > "$RUNNER_TEMP/react-green-marker/passed"
       - name: Save the green marker (cache)
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -3123,7 +3211,7 @@ jobs:
     needs: [web-subarea-scope, react-apps-check-shard]
     if: ${{ !cancelled() && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.react-apps-check-shard.result != 'skipped' }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Checkout the shard helper
@@ -3147,6 +3235,13 @@ jobs:
           pattern: webviews-test-durations*
           path: ${{ runner.temp }}/durations
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.durations-download.outcome == 'success'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge the duration manifest
         id: durations-merge
         if: ${{ steps.durations-download.outcome == 'success' }}
@@ -3231,6 +3326,15 @@ jobs:
           key: webviews-test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: webviews-test-history-${{ github.ref_name }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.history-download.outcome == 'success'"
+        # Optional upkeep, as every step before the stuck-reds one: a missed lay never reddens a push.
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The artifact first; when its list or download answers no (a 403 from the repository's spent token quota), wait
       # up to 25 min for its reset, then use the cached copy. When neither reads, a fresh history of this push alone goes
       # to the cache only (fresh=true): saving it as the artifact would replace the whole accumulated history with one
@@ -3358,6 +3462,13 @@ jobs:
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -3453,8 +3564,8 @@ jobs:
   web-db-migrations:
     needs: web-subarea-scope
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.db == 'true' && (inputs.only == '' || inputs.only == 'web-db-migrations') }}
-    # Why: needs Docker (services); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
+    # Why: needs Docker (services); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     # Matches web-production-build and diff-sidecar-check, the other 15s here.
     timeout-minutes: 15
     defaults:
@@ -3482,6 +3593,13 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -3573,7 +3691,7 @@ jobs:
     # cancellation so a superseded push does not start another runner.
     if: ${{ !cancelled() && inputs.only == '' }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed web jobs

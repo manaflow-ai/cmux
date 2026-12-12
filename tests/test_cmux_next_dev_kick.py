@@ -45,8 +45,8 @@ check(len(tick_steps) == 1 and "!cancelled()" in str(tick_steps[0].get("if", "")
       "a failed DEV dispatch still wakes the tick")
 
 check("vars." not in text.split("runs-on:", 1)[1].split("\n", 1)[0] and "32vcpu" not in text and
-      "|| 'cmux-gcp-secret-jit-x64' }}" in text and "'ubuntu-24.04'" in text and "cmux-fleet-linux-x64" not in text,
-      "DEV kick holds a write token, so it keeps a one-job runner (cmux-gcp-secret-jit-x64 since Blacksmith's #68244 "
+      "|| 'cmux-need-secret' }}" in text and "'ubuntu-24.04'" in text and "cmux-fleet-linux-x64" not in text,
+      "DEV kick holds a write token, so it keeps a one-job runner (cmux-need-secret since Blacksmith's #68244 "
       "retirement), never the persistent fleet pool, named literally")
 
 # 2026-11-24: every push's kick went red on "HTTP 403: API rate limit exceeded for installation" (runs 45381829805 to
@@ -79,7 +79,7 @@ def run_kick(step, answers, bot="bot"):
         fake.chmod(0o755)
         env = {"PATH": f"{tmp}:/usr/bin:/bin", "BOT_TOKEN": bot, "REPO_TOKEN": "repo", "GH_REPO": "o/r",
                "KICK": step["env"]["KICK"]}
-        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         tried = log.read_text().split() if log.exists() else []
         return proc.returncode, proc.stdout + proc.stderr, tried
 
@@ -106,7 +106,8 @@ for step in kick_steps:
     check(code == 0 and tried == ["repo"] and "::warning" in out,
           f"{step['name']}: with no cmux-bot token the kick runs on github.token alone")
 
-if failures:
-    print("FAIL: cmux NEXT DEV kick\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: cmux NEXT DEV kick")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: cmux NEXT DEV kick\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: cmux NEXT DEV kick")

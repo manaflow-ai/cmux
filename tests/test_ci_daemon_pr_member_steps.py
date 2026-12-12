@@ -43,7 +43,8 @@ WORKSPACE_INPUTS = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust
 SCRIPT_INPUTS = (RUNNER, PACKAGES, "scripts/ci/cmux-tui-test-target.sh", "scripts/ci/cargo-giant-lock.sh",
                  "tests/test_ci_daemon_pr_member_steps.py")
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')
-MANIFEST_REL = re.compile(r'env!\("CARGO_MANIFEST_DIR"\)\s*,\s*"/([^"]+)"')
+# concat!(env!("CARGO_MANIFEST_DIR"), "/p") or acpmux's crate::manifest_path("/p") (cmux#78789).
+MANIFEST_REL = re.compile(r'(?:env!\("CARGO_MANIFEST_DIR"\)\s*,\s*|\bmanifest_path\(\s*)"/([^"]+)"')
 
 
 def tracked(*paths: str) -> list[str]:
@@ -90,6 +91,15 @@ def pairs(args: list[str]) -> set[str]:
 
 
 class DaemonPrMemberSteps(unittest.TestCase):
+    def test_a_new_subdirectory_is_named_with_the_line_to_add(self) -> None:
+        # A new directory under a member's src/ is the usual miss (mux/journal_maintenance, 2026-12-07): inputs are
+        # one-directory globs, so each directory needs its own line. The failure must print that line.
+        step = self.steps["cmux-next-tui-core"]
+        fake = "cmux-tui/crates/cmux-tui-core/src/mux/zz_fake_new_dir/sink.rs"
+        self.assertEqual(ci_steps.input_lines_to_add(step.inputs, [fake]),
+                         ['  "cmux-tui/crates/cmux-tui-core/src/mux/zz_fake_new_dir/*",'])
+        self.assertEqual(ci_steps.input_lines_to_add(step.inputs, tracked("cmux-tui/crates/cmux-tui-core")), [])
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.steps = ci_steps.load().steps
@@ -125,7 +135,8 @@ class DaemonPrMemberSteps(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(tracked(member_dir))
                 missed = [f for f in files if not any(p.match(f) for p in named)]
-                self.assertEqual(missed, [], f"add each file's directory as `DIR/*` to [step.{name}] inputs")
+                self.assertEqual(missed, [], f"add these lines to [step.{name}] inputs in ci/steps.toml (sorted among "
+                                 f"its siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, missed)))
 
     def test_the_fixture_scan_finds_the_known_reads(self) -> None:
         self.assertIn("cmux-tui/persisted-formats/agent-host-record", fixtures("cmux-tui/crates/acpmux"))

@@ -60,7 +60,8 @@ struct KeyResizeReduceMotionKeyTurnTests {
         }
         // No pass comes: nothing is awaited from the press to the last tick, so the main run loop never ends a turn and
         // the size drawn ahead never goes to Ghostty. The snap must not wait for it.
-        let before = host.frame, bound = Int(TerminalFramePresenter.resizeHoldTicks) + 1
+        // The frame ticks RESIZE P0 21's snap waited at most for its terminals: a snap that waits again shows within them.
+        let before = host.frame, bound = 4
         try #require(PaneResize.press("p2", .right, model: rig.model, view: rig.root), "the last press moved nothing")
         // A press that drew no size ahead would show at the first tick whatever the snap waits for.
         #expect(surfaces.contains { $0.frameOwnership.pendingAhead != nil }, "the last press drew no size ahead: the snap has nothing to wait for")

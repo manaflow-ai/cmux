@@ -1,6 +1,6 @@
-// The Quick Composer panel is 680 x 220 (QuickComposerPanel.swift). The Chief Dock (about 304 px
-// tall, absolutely positioned) cannot fit beside the prompt there: drawn, its mascot sits on the
-// prompt and takes its clicks. So the dock is off in the Quick Composer by default, and dogfood
+// The Quick Composer panel is 680 x 220 (QuickComposerPanel.swift). The Chief Dock (absolutely
+// positioned) cannot fit beside the prompt there: drawn, it sits on the prompt and takes its
+// clicks. So the dock is off in the Quick Composer by default, and dogfood
 // opts in with {"chief-dock":"on"} while the dock is redesigned for the panel.
 //
 // The real agent pane (vite.config.acpmux-pane.mjs) as the Quick Composer (the handshake's

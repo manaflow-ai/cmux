@@ -135,6 +135,60 @@ printf '%s
     assert_eq!(claude_status(&machine, &cli).await.unwrap_err().reason, reason::SHARED_MACHINE);
 }
 
+/// A Claude whose `auth status` answers with text (a launcher wrapper outside a terminal,
+/// cmux NEXT Settings, 2026-12-08), run under a bare PATH and a scratch HOME.
+#[cfg(unix)]
+fn claude_fixture(root: &Path, version: &str, auth_answer: &str) -> (Cli, Machine) {
+    let program = root.join("claude");
+    crate::test_exec::write_executable(
+        &program,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo '{version} (Claude Code)' ;;\n  *) echo '{auth_answer}'; exit 1 ;;\nesac\n"
+        ),
+    );
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let cli = Cli {
+        program: program.to_string_lossy().into_owned(),
+        globals: Vec::new(),
+        env: BTreeMap::from([
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ]),
+    };
+    (cli, Machine { root: root.to_owned(), home })
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_status_text_answer_from_a_current_cli_is_not_an_update() {
+    let root = tempfile::tempdir().unwrap();
+    let (cli, machine) =
+        claude_fixture(root.path(), "2.1.337", "launcher: Claude runs only in a terminal");
+    assert_eq!(claude_version_state(&cli).await, ClaudeVersion::Current);
+    let err = claude_status(&machine, &cli).await.unwrap_err();
+    assert_eq!(err.reason, reason::FAILED, "{}", err.message);
+    assert!(err.message.contains("launcher: Claude runs only in a terminal"), "{}", err.message);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_status_asks_for_an_update_only_below_the_minimum() {
+    let root = tempfile::tempdir().unwrap();
+    let (cli, machine) = claude_fixture(root.path(), "2.0.5", "error: unknown command 'auth'");
+    assert_eq!(claude_version_state(&cli).await, ClaudeVersion::BelowMinimum);
+    assert_eq!(claude_status(&machine, &cli).await.unwrap_err().reason, reason::UPDATE_CLAUDE);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_version_unknown_is_never_old() {
+    let root = tempfile::tempdir().unwrap();
+    let (cli, machine) = claude_fixture(root.path(), "dev", "not json");
+    assert_eq!(claude_version_state(&cli).await, ClaudeVersion::Unknown);
+    assert_eq!(claude_status(&machine, &cli).await.unwrap_err().reason, reason::FAILED);
+}
+
 #[test]
 fn shared_machine_by_vm_kind() {
     let root = dir("kind");
@@ -711,9 +765,9 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     // An owner machine saves the Gemini key with no CLI run.
     save_api_key(&m, &cli, Agent::Gemini, "AIzaOwner1").await.unwrap();
     assert!(signed_in_at(Agent::Gemini, &root.join("home/.gemini")));
-    // Whitespace is stripped from a paste (`key_check::without_whitespace`), so a bad key
-    // needs a character no Gemini key has.
-    let e = save_api_key(&m, &cli, Agent::Gemini, "not/a key").await.unwrap_err();
+    // A paste's spaces are dropped (`key_check::without_whitespace`), so a bad key is one with
+    // a character no Gemini key has.
+    let e = save_api_key(&m, &cli, Agent::Gemini, "not#a#key").await.unwrap_err();
     assert_eq!(e.reason, reason::BAD_CODE);
     // A team machine: refused before anything runs or is written.
     std::fs::create_dir_all(root.join("etc/cmux")).unwrap();
@@ -923,7 +977,8 @@ async fn opencode_signs_in_with_a_key_only() {
     let e = start(&m, &cli, Agent::OpenCode, None).await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED, "{e:?}");
     assert!(Agent::OpenCode.takes_api_key() && !Agent::OpenCode.signs_in_by_link());
-    let e = save_api_key(&m, &cli, Agent::OpenCode, "two wörds").await.unwrap_err();
+    // A paste's spaces are dropped; a character no key holds is refused.
+    let e = save_api_key(&m, &cli, Agent::OpenCode, "sk-oc-k\u{e9}y").await.unwrap_err();
     assert_eq!(e.reason, reason::BAD_CODE, "{e:?}");
     save_api_key(&m, &cli, Agent::OpenCode, "  sk-oc-0123456789 \n").await.expect("saved");
     let store = home.join(".local/share/opencode");
@@ -1063,6 +1118,75 @@ fn codex_stub(root: &Path, approve: &Path) -> PathBuf {
             approve = approve.display()
         ),
     )
+}
+
+/// `codex login` (its browser flow): prints its page with the listener's redirect, waits for the
+/// callback (APPROVE stands for the browser reaching `127.0.0.1:1455/auth/callback`), then writes
+/// the sign-in where Codex reads it. Any `--device-auth` exits 9: the browser flow never asks one.
+#[cfg(unix)]
+fn codex_browser_stub(root: &Path, approve: &Path) -> PathBuf {
+    stub(
+        root,
+        "codex",
+        &format!(
+            "[ \"$*\" = login ] || exit 9\n\
+             printf 'Starting local login server on http://localhost:1455.\\nIf your browser did not open, navigate to this URL to authenticate:\\n\\nhttps://auth.openai.com/oauth/authorize?response_type=code&client_id=app_x&redirect_uri=http%%3A%%2F%%2F127.0.0.1%%3A1455%%2Fauth%%2Fcallback&code_challenge=c&code_challenge_method=S256&state=s\\n\\n'\n\
+             i=0; while [ ! -e {approve} ]; do i=$((i+1)); [ $i -gt 300 ] && exit 3; sleep 0.05; done\n\
+             printf '{{\"tokens\":{{\"id_token\":\"x\"}}}}' > \"$CODEX_HOME/auth.json\"\n",
+            approve = approve.display()
+        ),
+    )
+}
+
+/// Sign in with ChatGPT (Leo 2026-12-08: "where is sign in with chatgpt"): the browser flow
+/// answers the page and its listener's port, no code; the mocked callback signs Codex in.
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_browser_flow_answers_the_page_and_signs_in_on_the_callback() {
+    let root = dir("codex-browser");
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    let approve = root.join("approve");
+    let m = Machine { root: root.clone(), home: home.clone() };
+    let mut cli = Cli {
+        program: codex_browser_stub(&root, &approve).display().to_string(),
+        ..Cli::default()
+    };
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("CODEX_HOME".into(), home.join(".codex").display().to_string());
+    let started =
+        start_in_flow(&m, &cli, Agent::Codex, None, None, Flow::Browser).await.expect("started");
+    assert_eq!(started.user_code, None);
+    assert_eq!(started.callback_port, Some(1455));
+    assert!(
+        started
+            .auto_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("https://auth.openai.com/oauth/authorize?"))
+    );
+    std::fs::write(&approve, "").unwrap();
+    let done = finish(&started.login_id, None, None).await.expect("finished");
+    assert!(done.signed_in);
+    assert!(home.join(".codex/auth.json").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn browser_offer_needs_the_listener_redirect() {
+    let ok = "https://auth.openai.com/oauth/authorize?client_id=app_x&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=s";
+    assert_eq!(
+        super::parse::browser_offer(&format!("go to\n{ok}\n")).map(|o| o.url),
+        Some(ok.to_owned())
+    );
+    assert_eq!(super::parse::auto_url(ok).map(|(_, p)| p), Some(1455));
+    for bad in [
+        "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F10.0.0.1%3A1455%2Fauth%2Fcallback",
+        "https://evil.example/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+        "https://auth.openai.com/codex/device",
+        "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
+    ] {
+        assert!(super::parse::browser_offer(&format!("{bad}\n")).is_none(), "{bad}");
+    }
 }
 
 /// A sign-in in a second home writes there, never in the CLI's own store.
@@ -1401,4 +1525,34 @@ async fn codex_device_flow_endings_are_named() {
         assert!(!running(&started.login_id));
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// An unsubmitted Claude sign-in (no code sent yet) can be superseded cleanly via
+/// `cancel_unsubmitted_claude` so starting a fresh sign-in in the same store succeeds.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_unsubmitted_claude_allows_starting_a_new_attempt() {
+    let root = dir("claude-supersede");
+    let home = root.join("home");
+    let store = home.join(".claude");
+    std::fs::create_dir_all(&store).unwrap();
+    let program = stub(
+        &root,
+        "claude",
+        "echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s1 '\nread code\nexit 1\n",
+    );
+    let m = Machine { root: root.clone(), home: home.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("CLAUDE_CONFIG_DIR".into(), store.display().to_string());
+
+    let first = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("first");
+    assert!(running(&first.login_id));
+    assert_eq!(cancel_unsubmitted_claude(&store).await.as_deref(), Some(first.login_id.as_str()));
+    assert!(!running(&first.login_id));
+
+    let second = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("second");
+    assert!(running(&second.login_id));
+    assert!(cancel(&second.login_id));
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -11,15 +11,17 @@ import type { MachineSize } from "../index.ts";
 //
 // Scope: the cmux NEXT plans only (Plus, Pro, Max, and the per-seat Team proposal below). Zero-data-retention model
 // usage is derived from a plan's monthly price (USD at list per plan dollar, per person a month); shared-data mode is
-// RETAINED_MULTIPLIER times it; machine time is a number per plan. A backend is set to one profile (PRICING_PROFILES;
+// free for everyone signed in, paying or not, the same SIGNED_IN_FREE_QUOTA for all (cmux issue
+// https://github.com/manaflow-ai/cmux/issues/74496): what a plan buys is zero data retention; machine time is a number
+// per plan. A backend is set to one profile (PRICING_PROFILES;
 // `matched` unless set),
 // and a page reads the numbers a backend answers, never these constants.
 //
-// THE MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (90,000 / 225,000 / 900,000 vCPU-minutes):
+// PRO AND MAX MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (9,000 / 225,000 / 900,000 vCPU-minutes):
 // shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
 // sizes are the live plans' (8 / 32 / 64 at once).
 
-export const PRICING_VERSION = "2026-12-06.2";
+export const PRICING_VERSION = "2026-12-08.1";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
@@ -41,10 +43,10 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  matched: { machine_minutes: { next_plus: 12_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  safe3x: { machine_minutes: { next_plus: 7_500, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  factor7: { machine_minutes: { next_plus: 15_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  generous: { machine_minutes: { next_plus: 22_500, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
+  matched: { machine_minutes: { next_plus: 9_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
+  safe3x: { machine_minutes: { next_plus: 7_500, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
+  factor7: { machine_minutes: { next_plus: 15_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
+  generous: { machine_minutes: { next_plus: 22_500, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 1.5, zdr_service_tier: "standard" },
 };
 export const DEFAULT_PRICING_PROFILE: PricingProfile = "matched";
 export const ZDR_USAGE_PER_DOLLAR = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].zdr_usage_per_dollar;
@@ -56,8 +58,18 @@ export const ZDR_USAGE_PER_DOLLAR = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].zd
 export type InferenceQuotaUsd = { five_hour_usd: number; week_usd: number; monthly_usd: number };
 
 /**
+ * Shared-data mode (the provider may retain and use prompts and outputs, the person agreed): free for everyone signed
+ * in, with a plan or without, and the same for all (Austin, 2026-12-08: "the inference is free for non-zdr... no
+ * matter what if you pay or not"; "the same free non-ZDR limit for everyone"). The platform's
+ * DEFAULT_SIGNED_IN_FREE_LIMITS (cmux-platform SignedInFree.ts), which a backend answers: a page reads that answer.
+ */
+export const SIGNED_IN_FREE_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0.4, week_usd: 1, monthly_usd: 3 };
+/** A zero quota: zero data retention for a person with no plan runs only on credits they bought. */
+const NO_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0, week_usd: 0, monthly_usd: 0 };
+
+/**
  * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier): the one number
- * the shared-data amount is derived from. People are told it ("3x more included usage"), read from the backend's
+ * the shared-data amount is derived from. People are told it ("1.5x more included usage"), read from the backend's
  * answer (`retained_multiplier`), never from a page.
  */
 export const RETAINED_MULTIPLIER = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].retained_multiplier;
@@ -93,7 +105,7 @@ export type PlanPricing = {
   inference: {
     /** Zero data retention: cmux pays the provider. Past the month's amount: inference credits, else refused. */
     zdr: InferenceQuotaUsd;
-    /** The provider may retain and use the data (opt-in): costs cmux nothing, and is still a quota. Never billed. */
+    /** The provider may retain and use the data (opt-in): SIGNED_IN_FREE_QUOTA, the same with any plan or none. Never billed. */
     retained: InferenceQuotaUsd;
     /** Auto top-up: the most a month it may buy, by default and at most. Off until the person turns it on. */
     auto_top_up: { default_cap_usd: number; max_cap_usd: number };
@@ -103,14 +115,16 @@ export type PlanPricing = {
 /**
  * The proposal (the default profile). One Particle-1 call of a coding agent is about $0.009 at list with no cache
  * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $4 of zero data
- * retention is about 40 prompts and its $12 of shared data about 120. Plus is $10 a month (Austin, 2026-12-06); what
- * a subscriber is charged is the checkout's price, which this file does not set.
+ * retention is about 40 prompts. Shared data is free for everyone signed in, $3 a month for every plan and none
+ * (SIGNED_IN_FREE_QUOTA). Plus is $10 a month (Austin, 2026-12-06); what a subscriber is charged is the checkout's
+ * price, which this file does not set.
  *
- * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data |
- * | ----------- | ----------------------- | ------------------- | ----------- |
- * | Plus  $10   | 12,000                  | $4                  | $12         |
- * | Pro   $50   | 75,000                  | $20                 | $60         |
- * | Max   $200  | 300,000                 | $80                 | $240        |
+ * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data (free) |
+ * | ----------- | ----------------------- | ------------------- | ------------------ |
+ * | Signed in   | 0                       | credits only        | $3                 |
+ * | Plus  $10   | 9,000                   | $4                  | $3                 |
+ * | Pro   $50   | 75,000                  | $20                 | $3                 |
+ * | Max   $200  | 300,000                 | $80                 | $3                 |
  */
 const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_usd: number, upgrade_to: PricedPlanId | null, machines: Omit<PlanPricing["machines"], "minutes_included">, auto_top_up: PlanPricing["inference"]["auto_top_up"]): PlanPricing => ({
   id,
@@ -118,7 +132,7 @@ const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_us
   price_usd,
   upgrade_to,
   machines: { ...machines, minutes_included: of(profile).machine_minutes[id] },
-  inference: { zdr: zdrQuotaFor(price_usd, profile), retained: retainedQuotaFor(price_usd, profile), auto_top_up },
+  inference: { zdr: zdrQuotaFor(price_usd, profile), retained: SIGNED_IN_FREE_QUOTA, auto_top_up },
 });
 /** The table of one profile. */
 export const planPricingFor = (profile: PricingProfile): Readonly<Record<PricedPlanId, PlanPricing>> => ({
@@ -151,7 +165,7 @@ export const nextTeamPricing = (seats: number, seat_price_usd: number = NEXT_TEA
     seats: n,
     price_usd: n * seat_price_usd,
     machines: { max_active: Math.min(max.max_active, pro.max_active * n), max_saved: Math.min(max.max_saved, pro.max_saved * n), sizes: [...pro.sizes], minutes_included: n * seat_price_usd * of(profile).team_machine_minutes_per_dollar },
-    inference_per_person: { zdr: zdrQuotaFor(seat_price_usd, profile), retained: retainedQuotaFor(seat_price_usd, profile) },
+    inference_per_person: { zdr: zdrQuotaFor(seat_price_usd, profile), retained: SIGNED_IN_FREE_QUOTA },
   };
 };
 /** The share of a person's monthly quota a member added `elapsed` (0 to 1) of the way through the period gets. */
@@ -162,11 +176,12 @@ export const proratedQuota = (q: InferenceQuotaUsd, elapsed: number): InferenceQ
 
 /**
  * This pricing is the cmux NEXT plans' alone (Plus, Pro, Max). Every other plan id has an explicit row, so none is a
- * missing one (which would read as "not available" by accident, or worse as "no limit"): `null` is "included models:
- * not available", a finite zero, and what lifts it is OTHER_PLAN_UPGRADE_TO. Their machine limits are not this
- * file's: they stay exactly what each plan has today.
+ * missing one (which would read as "not available" by accident, or worse as "no limit"): each has no zero data
+ * retention of its own (a finite zero: credits only, and what lifts it is OTHER_PLAN_UPGRADE_TO) and the free
+ * shared-data quota everyone signed in has. Their machine limits are not this file's: they stay what each plan has.
  */
-export const OTHER_PLAN_INFERENCE: Readonly<Record<string, { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } | null>> = { team: null, go: null, plus: null, pro: null, founders: null, max: null, free: null, intro: null, pass: null };
+const OTHER: { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } = { zdr: NO_QUOTA, retained: SIGNED_IN_FREE_QUOTA };
+export const OTHER_PLAN_INFERENCE: Readonly<Record<string, { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } | null>> = { team: OTHER, go: OTHER, plus: OTHER, pro: OTHER, founders: OTHER, max: OTHER, free: OTHER, intro: OTHER, pass: OTHER };
 /** The plan a person on any other plan is offered for included models. */
 export const OTHER_PLAN_UPGRADE_TO: PricedPlanId = "next_plus";
 
@@ -209,7 +224,16 @@ export const CREDIT_VALUE = {
  * (`grants` says it where a backend answers packs; `inference_credits` is the same number under its first name).
  * Credits bought are used after the plan's own amount, and end 12 months on.
  */
-export type CreditPack = { id: string; price_usd: number; credits: number; grants?: number; inference_credits?: number };
+export type CreditPack = {
+  id: string;
+  price_usd: number;
+  credits: number;
+  grants?: number;
+  inference_credits?: number;
+  /** What the pack is of, where the backend sells two kinds: model usage credits, or machine minutes (`minutes`). */
+  kind?: CreditKind;
+  minutes?: number;
+};
 export const CREDIT_PACKS: readonly CreditPack[] = [
   { id: "pack_10", price_usd: 10, credits: 1_000 },
   { id: "pack_25", price_usd: 25, credits: 2_500 },
@@ -283,7 +307,8 @@ export const LIMIT_CODES = ["cloud_inference_limit", "cloud_spend_cap", "cloud_h
 export type UsageBar = { kind: LimitKind; scope: "person" | "team"; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null; member?: { id: string; name: string } };
 /**
  * `GET /v1/account/usage`: everything the account's billing area shows, in one answer. `bars`: every quota of the
- * plan with what is used. `credits`: the one balance. `retained`: the opt-in tier's switch state. `auto_top_up`: off
+ * plan with what is used. `credits`: the model usage balance. `machine_credits`: the machine minutes bought apart,
+ * where the backend keeps them (absent: it has one balance). `retained`: the opt-in tier's switch state. `auto_top_up`: off
  * unless `enabled`. `packs`: what can be bought (empty: buying is not offered on this backend).
  */
 export type AccountUsage = {
@@ -296,6 +321,8 @@ export type AccountUsage = {
   credit_draw?: { used: number; limit: number | null };
   bars: UsageBar[];
   credits: { balance: number; can_buy: boolean; expires_at: number | null };
+  /** Machine minutes bought apart from model usage: what is left of them, in vCPU-minutes. */
+  machine_credits?: { minutes: number; can_buy: boolean; expires_at: number | null };
   retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
   /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
   retained_multiplier: number | null;

@@ -1,0 +1,16 @@
+# A job's measured memory (with headroom) must fit the smallest runner its overflow variable can name: the acpmux
+# cargo build's rustc was SIGKILLed on an 8 GB overflow runner, run 48103587147, 2026-12-08.
+[step.overflow-memory-floor]
+job = "linux"
+timeout = 120
+title = "A job's measured memory fits the smallest runner its CI_OVERFLOW_LINUX variable can name"
+about = "scripts/ci/overflow_memory_floor.py: job-size-classes.json mem_gib x runner-vocabulary.json headroom against the shape memory of the overflow variable the job's runs-on reads"
+inputs = [
+  "scripts/ci/overflow_memory_floor.py",
+  ".github/job-size-classes.json",
+  ".github/runner-vocabulary.json",
+  ".github/workflows/*.yml",
+]
+run = '''
+python3 -I scripts/ci/overflow_memory_floor.py
+'''

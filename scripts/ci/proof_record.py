@@ -42,6 +42,7 @@ from typing import Callable, Iterable, TypeVar
 T = TypeVar("T")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_read  # noqa: E402
 import gh_http  # noqa: E402
 
 KIND = "cmux-proof-record"
@@ -340,9 +341,20 @@ def rerun_gate_job(repo: str, run_id: int | str, job_id: int | str, run=subproce
     return "reran"
 
 
-# Exit status of `gate` when the record could not be read: the caller fails its job (rerunnable) rather than post
-# the printed `error` for a build that passed, which no sanctioned path could refresh.
+# Exit status of `gate` when the record could not be read after its retries (scripts/ci/gate_read.py, about 2 min).
+# It prints `pending` with an "unknown" description: an unread record is no verdict, so never a pass and never a red
+# (a rate limit or a 5xx is not the pull request's fault). Callers post that pending, warn, and do not fail the job.
 UNREAD = 3
+
+
+def unread_line(what: str, error: BaseException) -> str:
+    """The state and description a gate prints for a read that still failed: pending, unknown, never a pass.
+    The description names the error's kind only (read_error), never a response body."""
+    inner = error.error if isinstance(error, gate_read.Unread) else error
+    kind = read_error(inner) if isinstance(inner, Exception) else type(inner).__name__
+    print(f"::warning title={what}: unknown (GitHub read failed)::{what} not read ({kind}) after its retries; "
+          "posted pending, not a verdict. Re-run this job once GitHub answers.", file=sys.stderr)
+    return f"pending\tunknown: {what} not read ({kind}); re-run this job"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -366,11 +378,14 @@ def main(argv: list[str] | None = None) -> int:
     if not (repo and pr and sha and tokens):
         print("error\tproof record not read: REPO, PR, SHA and GH_TOKEN are needed")
         return UNREAD
+    bots = [b for b in a.bots.split(",") if b]
     try:
-        comments = with_tokens(lambda token: pr_comments(repo, pr, token), tokens)
-        record = find(comments, a.suite, sha, [b for b in a.bots.split(",") if b], writer_check(repo, tokens))
-    except Exception as e:  # noqa: BLE001 - an unread record is an error state, never a pass
-        print(f"error\tproof record not read ({read_error(e)}): see job log")
+        record = gate_read.read(
+            lambda: find(with_tokens(lambda token: pr_comments(repo, pr, token), tokens), a.suite, sha, bots,
+                         writer_check(repo, tokens)),
+            what=f"the {a.suite} proof record", describe=gate_read.kind)
+    except gate_read.Unread as e:  # unknown: never a pass, never a red
+        print(unread_line(f"{a.suite} proof record", e))
         return UNREAD
     state, desc = gate(record, a.suite)
     print(f"{state}\t{desc}")

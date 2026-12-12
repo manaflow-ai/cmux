@@ -20,7 +20,10 @@ fn the_exec_description_names_the_session_offer_only_where_it_is() {
     let with =
         descriptors(&[json!({"name": OFFER}), json!({"name": "sessions_suggest_tasks"})], false);
     let text = with[0]["description"].as_str().unwrap();
-    assert!(text.contains("cmux.sessions_offer_session({title, prompt, worktree?})"), "{text}");
+    assert!(
+        text.contains("cmux.sessions_offer_session({title, prompt, cwd?, worktree?})"),
+        "{text}"
+    );
     let without = descriptors(&[json!({"name": "pane_split"})], false);
     assert!(!without[0]["description"].as_str().unwrap().contains("offer_session"));
 }

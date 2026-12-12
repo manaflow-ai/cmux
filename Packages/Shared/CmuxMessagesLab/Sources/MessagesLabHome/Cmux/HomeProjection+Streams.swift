@@ -93,7 +93,7 @@ extension ProjectionCore {
     /// The posted reply as the transcript shows it (HomeMapping.id: no alias).
     private func finalMessage(_ item: TranscriptItem) -> Message {
         let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: summary, media: media, links: links)
-        return HomeMapping.message(item, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots)
+        return HomeMapping.message(item, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots, videos: videos)
     }
 
     /// The message the posted reply will be: the same mapping (parts, format) as a committed agent message.
@@ -101,14 +101,14 @@ extension ProjectionCore {
         let item = TranscriptItem(key: row.turn, seq: nil, author: row.author, parts: [.text(row.text)],
                                   createdAt: Date(), delivery: .committed)
         guard HomeMapping.isAgent(row.author, summary) else {
-            return HomeMapping.message(item, aliases: aliases, me: me, summary: summary, media: media, links: links)
+            return HomeMapping.message(item, aliases: aliases, me: me, summary: summary, media: media, links: links, videos: videos)
         }
         // An agent's reply: the same parts as HomeMapping.parts(markdown: true), at the token's cost
         // (HomeStreamMapper keeps the reply's rendered lines between tokens).
         var bare = item
         bare.parts = []
         var message = HomeMapping.message(bare, aliases: aliases, me: me, summary: summary, media: media, links: links)
-        message.parts = streamMappers.mapper(row.turn).parts(row.text, links: links)
+        message.parts = streamMappers.mapper(row.turn).parts(row.text, links: links, videos: videos)
         message.format = .markdown
         return message
     }

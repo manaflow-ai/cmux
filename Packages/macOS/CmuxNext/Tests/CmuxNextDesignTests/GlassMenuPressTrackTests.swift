@@ -18,7 +18,6 @@ import Testing
 
         func close() {
             glass.close()
-            window.closeAfterTest()
         }
 
         /// The screen centre of row `index` of the root menu, or of its open submenu.
@@ -82,6 +81,7 @@ import Testing
 
     /// Hold, drag onto Settings, release: Settings runs and the menu closes.
     @Test func dragOntoARowAndReleaseRunsIt() throws {
+        defer { closeTheWindowsThisTestOpened() }
         let fixture = try Self.fixture()
         defer { fixture.close() }
         let settings = try fixture.center(of: 0)
@@ -94,6 +94,7 @@ import Testing
 
     /// Lawrence's gesture: hold, drag over Developers (its submenu opens), on to Inspect Element, release.
     @Test func dragIntoASubmenuAndReleaseRunsTheSubmenuRow() throws {
+        defer { closeTheWindowsThisTestOpened() }
         let fixture = try Self.fixture()
         defer { fixture.close() }
         try fixture.press(.leftMouseDragged, at: try fixture.center(of: 3))
@@ -108,6 +109,7 @@ import Testing
 
     /// Press and release on the control is a click: the menu stays open for a second click.
     @Test func aClickOnTheControlLeavesTheMenuOpen() throws {
+        defer { closeTheWindowsThisTestOpened() }
         let fixture = try Self.fixture()
         defer { fixture.close() }
         try fixture.press(.leftMouseUp, at: fixture.anchorCenter)
@@ -118,6 +120,7 @@ import Testing
 
     /// A release on a disabled row, or on a submenu's row, runs nothing and leaves the menu open.
     @Test func releasingOnADisabledOrSubmenuRowLeavesTheMenuOpen() throws {
+        defer { closeTheWindowsThisTestOpened() }
         let fixture = try Self.fixture()
         defer { fixture.close() }
         for index in [1, 3] {
@@ -132,6 +135,7 @@ import Testing
 
     /// Dragged over the menu, then released off it and off the control: the menu closes, nothing runs.
     @Test func releasingOutsideClosesTheMenuAndRunsNothing() throws {
+        defer { closeTheWindowsThisTestOpened() }
         let fixture = try Self.fixture()
         defer { fixture.close() }
         try fixture.press(.leftMouseDragged, at: try fixture.center(of: 0))
@@ -139,5 +143,66 @@ import Testing
         #expect(!fixture.glass.isShown)
         Self.runLoopTurn()
         #expect(fixture.target.ran.isEmpty)
+    }
+
+    private final class TrackingAnchorView: NSView, GlassMenuAnchorControl {
+        var holdsPress = false
+        var isMenuOpen = false
+        var pressTracker: ((NSEvent) -> Void)?
+    }
+
+    /// Any `GlassMenuAnchorControl` passed to `GlassMenu.show(from:)` automatically tracks a held
+    /// press into submenus and clears `isMenuOpen` / `pressTracker` on close — even when the caller
+    /// lives outside the control's module (e.g. New Tab's toolbar presenter anchoring to `ChromeIconButton`).
+    @Test func showFromAnchorControlAttachesPressTrackerAndClearsOnClose() throws {
+        defer { closeTheWindowsThisTestOpened() }
+        let window = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 500, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        try #require(window.screen != nil)
+        let anchor = TrackingAnchorView(frame: NSRect(x: 20, y: 340, width: 32, height: 32))
+        anchor.holdsPress = true
+        window.contentView?.addSubview(anchor)
+
+        let target = GlassMenuActionTarget()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let parentItem = menu.addItem(withTitle: "Show in Toolbar", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let subItem = sub.addItem(withTitle: "Downloads", action: #selector(GlassMenuActionTarget.run(_:)), keyEquivalent: "")
+        subItem.target = target
+        parentItem.submenu = sub
+
+        let glass = GlassMenu(menu: menu)
+        defer { glass.close() }
+        try #require(glass.show(from: anchor, trailing: true))
+        #expect(anchor.isMenuOpen, "GlassMenu.show(from:) must mark a GlassMenuAnchorControl open")
+        let tracker = try #require(anchor.pressTracker, "GlassMenu.show(from:) must attach pressTracker when holdsPress is true")
+
+        func mouse(_ type: NSEvent.EventType, at screenPoint: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: window.convertPoint(fromScreen: screenPoint), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: type == .leftMouseUp ? 0 : 1))
+        }
+
+        let parentView = try #require(glass.list.view(at: 0))
+        let parentRect = try #require(parentView.window).convertToScreen(parentView.convert(parentView.bounds, to: nil))
+        tracker(try mouse(.leftMouseDragged, at: CGPoint(x: parentRect.midX, y: parentRect.midY)))
+        let child = try #require(glass.child, "dragging onto a submenu row via anchor pressTracker must open its submenu")
+
+        let childView = try #require(child.list.view(at: 0))
+        let childRect = try #require(childView.window).convertToScreen(childView.convert(childView.bounds, to: nil))
+        let childPoint = CGPoint(x: childRect.midX, y: childRect.midY)
+        tracker(try mouse(.leftMouseDragged, at: childPoint))
+        tracker(try mouse(.leftMouseUp, at: childPoint))
+
+        #expect(!glass.isShown)
+        #expect(!anchor.isMenuOpen)
+        #expect(anchor.pressTracker == nil)
+        Self.runLoopTurn()
+        #expect(target.ran == ["Downloads"])
     }
 }

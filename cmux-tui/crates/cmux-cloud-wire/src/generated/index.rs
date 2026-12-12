@@ -57,7 +57,6 @@ pub mod op_names {
     pub const CLOUD_MACHINE_LINK_TOKEN: &str = "cloud.machine.link_token";
     pub const CLOUD_MACHINE_LIST: &str = "cloud.machine.list";
     pub const CLOUD_MACHINE_PAUSE: &str = "cloud.machine.pause";
-    pub const CLOUD_MACHINE_PLACE: &str = "cloud.machine.place";
     pub const CLOUD_MACHINE_RENAME: &str = "cloud.machine.rename";
     pub const CLOUD_MACHINE_RESIZE: &str = "cloud.machine.resize";
     pub const CLOUD_MACHINE_START: &str = "cloud.machine.start";
@@ -207,14 +206,6 @@ pub mod op_names {
     pub const TEAM_AI_LIMIT_MEMBER_SET: &str = "team.ai_limit.member.set";
     pub const TEAM_AI_LIMIT_SET: &str = "team.ai_limit.set";
     pub const TEAM_AUDIT_LIST: &str = "team.audit.list";
-    pub const TEAM_CLOUD_SESSION_ARCHIVE: &str = "team.cloud.session.archive";
-    pub const TEAM_CLOUD_SESSION_FOLLOW: &str = "team.cloud.session.follow";
-    pub const TEAM_CLOUD_SESSION_GET: &str = "team.cloud.session.get";
-    pub const TEAM_CLOUD_SESSION_LIST: &str = "team.cloud.session.list";
-    pub const TEAM_CLOUD_SESSION_PUBLISH: &str = "team.cloud.session.publish";
-    pub const TEAM_CLOUD_SESSION_REASSIGN: &str = "team.cloud.session.reassign";
-    pub const TEAM_CLOUD_SESSION_REMOVE: &str = "team.cloud.session.remove";
-    pub const TEAM_CLOUD_SESSION_VIEWING: &str = "team.cloud.session.viewing";
     pub const TEAM_DEVICE_COMPLIANCE: &str = "team.device.compliance";
     pub const TEAM_DEVICE_ENROLL: &str = "team.device.enroll";
     pub const TEAM_DEVICE_POLICY: &str = "team.device.policy";
@@ -323,7 +314,6 @@ pub mod op_names {
         CLOUD_MACHINE_LINK_TOKEN,
         CLOUD_MACHINE_LIST,
         CLOUD_MACHINE_PAUSE,
-        CLOUD_MACHINE_PLACE,
         CLOUD_MACHINE_RENAME,
         CLOUD_MACHINE_RESIZE,
         CLOUD_MACHINE_START,
@@ -473,14 +463,6 @@ pub mod op_names {
         TEAM_AI_LIMIT_MEMBER_SET,
         TEAM_AI_LIMIT_SET,
         TEAM_AUDIT_LIST,
-        TEAM_CLOUD_SESSION_ARCHIVE,
-        TEAM_CLOUD_SESSION_FOLLOW,
-        TEAM_CLOUD_SESSION_GET,
-        TEAM_CLOUD_SESSION_LIST,
-        TEAM_CLOUD_SESSION_PUBLISH,
-        TEAM_CLOUD_SESSION_REASSIGN,
-        TEAM_CLOUD_SESSION_REMOVE,
-        TEAM_CLOUD_SESSION_VIEWING,
         TEAM_DEVICE_COMPLIANCE,
         TEAM_DEVICE_ENROLL,
         TEAM_DEVICE_POLICY,
@@ -592,7 +574,6 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.machine.link_token" => visitor.visit::<CloudMachineLinkTokenOp>(),
         "cloud.machine.list" => visitor.visit::<CloudMachineListOp>(),
         "cloud.machine.pause" => visitor.visit::<CloudMachinePauseOp>(),
-        "cloud.machine.place" => visitor.visit::<CloudMachinePlaceOp>(),
         "cloud.machine.rename" => visitor.visit::<CloudMachineRenameOp>(),
         "cloud.machine.resize" => visitor.visit::<CloudMachineResizeOp>(),
         "cloud.machine.start" => visitor.visit::<CloudMachineStartOp>(),
@@ -742,14 +723,6 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.ai_limit.member.set" => visitor.visit::<TeamAiLimitMemberSetOp>(),
         "team.ai_limit.set" => visitor.visit::<TeamAiLimitSetOp>(),
         "team.audit.list" => visitor.visit::<TeamAuditListOp>(),
-        "team.cloud.session.archive" => visitor.visit::<TeamCloudSessionArchiveOp>(),
-        "team.cloud.session.follow" => visitor.visit::<TeamCloudSessionFollowOp>(),
-        "team.cloud.session.get" => visitor.visit::<TeamCloudSessionGetOp>(),
-        "team.cloud.session.list" => visitor.visit::<TeamCloudSessionListOp>(),
-        "team.cloud.session.publish" => visitor.visit::<TeamCloudSessionPublishOp>(),
-        "team.cloud.session.reassign" => visitor.visit::<TeamCloudSessionReassignOp>(),
-        "team.cloud.session.remove" => visitor.visit::<TeamCloudSessionRemoveOp>(),
-        "team.cloud.session.viewing" => visitor.visit::<TeamCloudSessionViewingOp>(),
         "team.device.compliance" => visitor.visit::<TeamDeviceComplianceOp>(),
         "team.device.enroll" => visitor.visit::<TeamDeviceEnrollOp>(),
         "team.device.policy" => visitor.visit::<TeamDevicePolicyOp>(),

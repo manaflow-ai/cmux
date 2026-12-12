@@ -4,14 +4,16 @@ import { useSyncExternalStore } from "react";
 /// the `agentPane.display.layout.*` rows (schemas/settings/source/agent-pane-display.json). The
 /// host's `display` event carries them with the rest of the chat's look (setChatDisplay), so a
 /// changed setting reshapes the open chat at once, with no reload. Each value lands on the page
-/// root as a data attribute (`<html data-chat-messages="flat">`) and chatLayout.css draws it; the
-/// default of each leaves no attribute, so a page with none of these set renders as before.
+/// root as a data attribute (`<html data-chat-composer="pill">`) and chatLayout.css draws it; the
+/// default of each leaves no attribute, so a page with none of these set renders as before. Your
+/// messages are always bubbles: Message Layout (`agentPane.display.layout.messages`: bubbles, flat
+/// rows, cards) is removed (Leo, 2026-12-08: "i dont think we want those options"), and a stored
+/// value is a retired key (schemas/settings/retired-keys.json) this map never reads.
 ///
 /// Every arm is height-neutral for the transcript's row model (model.ts): a message keeps its
 /// padding, line height and column share, only its side, fill and outline change, so the
 /// virtual list's measured heights stay right when a look switches under an open chat.
 export const CHAT_LAYOUT = {
-  messages: { key: "agentPane.display.layout.messages", attr: "chatMessages", arms: ["bubbles", "flat", "card"] },
   composer: { key: "agentPane.display.layout.composer", attr: "chatComposer", arms: ["rounded", "pill", "square"] },
   header: { key: "agentPane.display.layout.header", attr: "chatHeader", arms: ["full", "quiet"] },
 } as const;
@@ -20,7 +22,6 @@ type Slots = typeof CHAT_LAYOUT;
 export type ChatLayout = { [K in keyof Slots]: Slots[K]["arms"][number] };
 
 export const DEFAULT_CHAT_LAYOUT: ChatLayout = {
-  messages: "bubbles",
   composer: "rounded",
   header: "full",
 };

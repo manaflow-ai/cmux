@@ -431,3 +431,9 @@ pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "questions_tests.rs"]
 mod tests;
+
+/// True when a permission request is an agent's question: what tells the person about it says
+/// the agent asks, never that it needs a permission.
+pub(crate) fn is_question(request: &Value) -> bool {
+    needs_person(request)
+}

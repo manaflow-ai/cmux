@@ -12,12 +12,15 @@ list every 5 s with the job's runtime token: the artifact service download-artif
 repository's shared REST budget. It reads no REST endpoint: run 46284261962 (2026-11-29) read the job
 list on github.token and got HTTP 403 "rate-limited until 16:55Z" for 20 min after the hand-off at
 16:35:37 (tests/test_ci_no_github_token_own_run_reads.py is the detector). The archive is handed off
-once its artifact is listed with a size (finalized). A failing archive or notes job uploads a small
-`...-failed-RUN` marker artifact (`if: failure()`), which is how this script learns it ended without a
-hand-off. Exits 0 when the archive is handed off; 1 on the archive's failure marker, the deadline, or
-no runtime token. The note is optional: once the archive is ready, the note (or its failure marker)
-gets a short grace, then the signer goes on without it (the upload writes the first line only, as
-when `notes` fails).
+once its artifact is listed with a size (finalized) and the name-filtered lookup download-artifact
+makes (ListArtifacts with name_filter) finds it too: in run 48125247813 (2026-12-08) the plain list
+showed the finalized archive at 18:17:57.7 and the next step's download-artifact, 0.5 s later, answered
+"Artifact not found" from the filtered lookup, so the signer failed with the archive uploaded. A
+failing archive or notes job uploads a small `...-failed-RUN` marker artifact (`if: failure()`), which
+is how this script learns it ended without a hand-off. Exits 0 when the archive is handed off; 1 on
+the archive's failure marker, the deadline, or no runtime token. The note is optional: once the
+archive is ready, the note (or its failure marker) gets a short grace, then the signer goes on without
+it (the upload writes the first line only, as when `notes` fails).
 """
 from __future__ import annotations
 
@@ -38,6 +41,8 @@ NOTES_GRACE_S = 90.0
 MAX_ERRORS = 120
 
 Listed = Callable[[], dict[str, int]]
+# Looks one artifact up by name as download-artifact does; raises a READ_ERRORS error while it misses it.
+Found = Callable[[str], object]
 
 READ_ERRORS = (OSError, TimeoutError, ValueError, deadline_http.BrokenAnswer, fetch_run_artifact.Failed)
 
@@ -52,8 +57,20 @@ def names(run_id: str) -> dict[str, str]:
 
 def wait(listed: Listed, artifacts: dict[str, str], *, deadline_s: float,
          clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-         log: Callable[[str], None] = print, notes_grace_s: float = NOTES_GRACE_S) -> int:
+         log: Callable[[str], None] = print, notes_grace_s: float = NOTES_GRACE_S,
+         found: Found | None = None) -> int:
     start = clock()
+
+    def downloadable(name: str) -> bool:
+        if found is None:
+            return True
+        try:
+            found(name)
+            return True
+        except READ_ERRORS as err:
+            log(f"{name} is listed, but the by-name lookup download-artifact makes misses it yet: {err}")
+            return False
+
     ready_at: float | None = None
     errors = 0
     while True:
@@ -72,7 +89,7 @@ def wait(listed: Listed, artifacts: dict[str, str], *, deadline_s: float,
             if artifacts["archive_failed"] in sizes:
                 log("::error::the archive job failed before handing off the archive; nothing to sign")
                 return 1
-            if sizes.get(artifacts["archive"], 0) > 0:
+            if sizes.get(artifacts["archive"], 0) > 0 and downloadable(artifacts["archive"]):
                 ready_at = now
                 log(f"archive handed off after {now - start:.0f} s of waiting")
         if ready_at is not None:
@@ -102,12 +119,12 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
     try:
-        listed = fetch_run_artifact.Api(env["ACTIONS_RESULTS_URL"], env["ACTIONS_RUNTIME_TOKEN"]).listed
+        api = fetch_run_artifact.Api(env["ACTIONS_RESULTS_URL"], env["ACTIONS_RUNTIME_TOKEN"])
     except fetch_run_artifact.Failed as err:
         print(f"::error::artifact list unavailable: {err}", file=sys.stderr)
         return 1
-    return wait(listed, names(env["GITHUB_RUN_ID"]), deadline_s=args.deadline_minutes * 60,
-                log=lambda m: print(m, flush=True))
+    return wait(api.listed, names(env["GITHUB_RUN_ID"]), deadline_s=args.deadline_minutes * 60,
+                log=lambda m: print(m, flush=True), found=api.artifact)
 
 
 if __name__ == "__main__":

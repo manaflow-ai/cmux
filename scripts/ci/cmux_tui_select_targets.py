@@ -45,11 +45,14 @@ def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
     """(LINUX_RUNNER, LINUX_FAT_RUNNER), as plan-build's env expressions chose them before this file."""
     owner = env.get("REPO_OWNER", "")
     fork_pr = env.get("EVENT_NAME") == "pull_request" and env.get("FORK_PR") == "true"
-    linux = "ubuntu-24.04" if owner != "manaflow-ai" or fork_pr else "cmux-linux"
+    # The overflow switch (CI_OVERFLOW_LINUX on) sends both owned build labels to its 16 vCPU label, as plan-build does.
+    spill = (env.get("CI_OVERFLOW_LINUX_L", "")
+             if env.get("CI_OVERFLOW_LINUX") and env.get("GIT_REF") != "refs/heads/nightly-next" else "")
+    linux = "ubuntu-24.04" if owner != "manaflow-ai" or fork_pr else (spill or "cmux-linux")
     lto = env["LTO"]
     nightly = env["NIGHTLY_RUNNER"] == "true"
     thin_push = lto == "thin" and env.get("EVENT_NAME") == "push" and env.get("GIT_REF") == "refs/heads/feat-cmux-next"
-    fat = (env.get("LINUX_FAT_RUNNER_LABEL") or FAT_RUNNER) if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
+    fat = (env.get("LINUX_FAT_RUNNER_LABEL") or spill or FAT_RUNNER) if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
     return linux, fat
 
 

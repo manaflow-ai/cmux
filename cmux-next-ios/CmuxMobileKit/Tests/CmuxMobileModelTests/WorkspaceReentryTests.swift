@@ -70,13 +70,13 @@ import Testing
     /// Only a workspace still loaded in this launch reopens where it was left: after a relaunch
     /// the saved tab is for the launch restore, and any other open starts at the top-left.
     @Test func aRelaunchStartsAtTheTopLeftAgain() throws {
-        let suite = "cmuxMobile.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let first = AppStore.mock(tabMemory: TabMemory(defaults: defaults))
+        let url = TabMemoryTests.file()
+        let database = WorkspaceMemoryDatabase(url: url)
+        let first = AppStore.mock(tabMemory: TabMemory(database: database, account: { "user-a" }))
         first.noteOpened(tabID: "t-docs", in: "ws-cmux")
         #expect(first.openingTab(for: try #require(first.workspace(id: "ws-cmux")))?.id == "t-docs")
-        let relaunched = AppStore.mock(tabMemory: TabMemory(defaults: defaults))
+        database.flush()
+        let relaunched = AppStore.mock(tabMemory: TabMemory(database: WorkspaceMemoryDatabase(url: url), account: { "user-a" }))
         #expect(relaunched.lastTabByWorkspace["ws-cmux"] == "t-docs")
         #expect(relaunched.openingTab(for: try #require(relaunched.workspace(id: "ws-cmux")))?.id == "t-claude")
     }

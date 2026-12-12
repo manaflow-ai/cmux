@@ -428,8 +428,8 @@ where
                 if mux_input_v1 && let Some(input) = crate::mux_input::encode_local_line(&line)? {
                     remote.send_on(cmux_remote_protocol::Lane::Interactive, input).await?;
                 } else {
-                    let lane = crate::mux_lanes::classify_client_line(&line);
-                    for packet in crate::mux_codec::encode_line(message, &line)? {
+                    let (sanitized, lane) = crate::mux_lanes::prepare_client_line(&line);
+                    for packet in crate::mux_codec::encode_line(message, &sanitized)? {
                         remote.send_on(lane, packet).await?;
                     }
                 }

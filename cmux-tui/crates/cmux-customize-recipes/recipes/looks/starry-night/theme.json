@@ -40,5 +40,5 @@
   "appearance.background": "van-gogh-starry-night",
   "appearance.backgroundBlur": "glass",
   "appearance.backgroundOpacity": 0.68,
-  "appearance.chromeStyle": "floating"
+  "appearance.chromeStyle": "shell"
 }

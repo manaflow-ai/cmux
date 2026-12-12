@@ -83,8 +83,11 @@ public final class ClassicMigrationRunState {
     /// Records each step in the daemon's ledger.
     public let client: ClassicImportClient
     public var outcome: ClassicMigrationOutcome
-    /// Who started the run (only the launch's run parks background workspaces).
+    /// Who started the run.
     public let mode: ClassicImportMode
+    /// Whether non-selected workspaces park their terminals right after creation (automatic runs,
+    /// Stage 4 onboarding runs, and large manual imports > 8 workspaces) so macOS PTYs never exhaust.
+    public let parksBackgroundTerminals: Bool
     public let plan: ClassicMigrationPlan
     /// cmux-next group ids by classic group id.
     public let groups: [String: WorkspaceGroupID]
@@ -102,10 +105,12 @@ public final class ClassicMigrationRunState {
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
                 groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
+                parksBackgroundTerminals: Bool? = nil,
                 progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
         self.client = client
         self.outcome = outcome
         self.mode = mode
+        self.parksBackgroundTerminals = parksBackgroundTerminals ?? (mode == .automatic || plan.workspaces.count > 8)
         self.plan = plan
         self.groups = groups
         self.hosts = hosts
@@ -117,5 +122,31 @@ public final class ClassicMigrationRunState {
     public func handled() {
         handledCount += 1
         progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+    }
+}
+
+public extension ImmersiveClassicImportResult {
+    static func from(outcome: ClassicMigrationOutcome,
+                     summaryNotice: (ClassicImportSummary) -> String,
+                     settingsComplete: String) -> (result: Self, notice: String?) {
+        if outcome.decision?.reason == "classic_running" {
+            return (.classicRunning(notice: outcome.notice), nil)
+        }
+        if !outcome.opened.isEmpty {
+            let base = summaryNotice(outcome.summary)
+            let notice = outcome.failures.isEmpty ? base : "\(base) (\(outcome.failures.count) left for next launch)"
+            return (.imported(workspaces: outcome.opened.count, settingsOnly: false, notice: notice), notice)
+        }
+        if outcome.summary.settingsOnly {
+            return (.imported(workspaces: 0, settingsOnly: true, notice: settingsComplete), settingsComplete)
+        }
+        if outcome.summary.alreadyHere > 0 {
+            return (.alreadyHere, nil)
+        }
+        if outcome.summary.leftCloudVMs || outcome.summary.leftSSH || outcome.summary.leftTabs {
+            let notice = summaryNotice(outcome.summary)
+            return (.imported(workspaces: 0, settingsOnly: false, notice: notice), notice)
+        }
+        return (.nothingSaved, nil)
     }
 }

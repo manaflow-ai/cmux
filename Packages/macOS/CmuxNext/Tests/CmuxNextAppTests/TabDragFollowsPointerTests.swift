@@ -54,6 +54,7 @@ struct TabDragFollowsPointerTests {
             f.frame()
         }
         try #require(strip.drag != nil, "the drag left the bar")
+        #expect(strip.newTabButton.isHidden, "the + stays hidden while dragging a tab")
         let lifted = strip.tabsClip.convert(cell.frame, to: nil)
         #expect(abs(lifted.minX - (startFrame.minX + travel)) < 1,
                 "\(tabCount) tab(s): the lifted tab is at x \(lifted.minX), not under the pointer at \(startFrame.minX + travel)")
@@ -62,6 +63,7 @@ struct TabDragFollowsPointerTests {
         }
         strip.mouseUp(with: try f.event(.leftMouseUp, at: NSPoint(x: start.x + travel, y: start.y)))
         f.frame()
+        #expect(!strip.newTabButton.isHidden, "the + returns once the drag ends")
     }
 
     @Test func backOverItsBarTheTabSitsInTheGapInsideTheBar() async throws {

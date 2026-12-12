@@ -28,12 +28,99 @@ _spec.loader.exec_module(matrix)
 WORKFLOW = ROOT / ".github/workflows/cloud-chat-proof.yml"
 
 
+class ProductionOnlyWorkflow(unittest.TestCase):
+    def test_dispatch_uses_the_signed_production_job_and_requires_its_result(self):
+        import os
+        import subprocess
+
+        import yaml
+
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        flow = workflow[True]["workflow_dispatch"]["inputs"]["flow"]
+        jobs = workflow["jobs"]
+        self.assertEqual(flow["default"], "chat")
+        self.assertIn("production-chat", flow["options"])
+        self.assertIn("inputs.flow != 'production-chat'", jobs["resolve"]["if"])
+        self.assertNotIn("production-chat", jobs["proof-staging"]["if"])
+        self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
+        self.assertIn("ci-infra-overlay", jobs["proof-prod"]["needs"])
+        self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
+        self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
+
+        verdict = jobs["verdict"]["steps"][0]["run"]
+        for mode, staging, prod, status in (
+            ("production-chat", "skipped", "success", 0),
+            ("production-chat", "skipped", "failure", 1),
+            ("production-chat", "skipped", "skipped", 1),
+            ("production-chat", "success", "success", 1),
+            ("chat", "success", "success", 0),
+            ("chat", "skipped", "success", 1),
+            ("github-pr-app", "success", "skipped", 0),
+        ):
+            with self.subTest(mode=mode, staging=staging, prod=prod):
+                env = {**os.environ, "FLOW": mode, "STAGING": staging, "PROD": prod,
+                       "CLEANUP_MACHINE": "", "PAUSED_CAPTURE": "false"}
+                result = subprocess.run(["bash", "-ec", verdict], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+
 def chat_steps() -> list[str]:
     """The staging and prod "Cloud chat and reply" steps' text (env and run)."""
     text = WORKFLOW.read_text(encoding="utf-8")
     steps = re.split(r"\n      - name: ", text)
     return [s for s in steps if re.match(r"(Staging|Prod) Cloud chat and reply", s)]
 
+
+class FixtureMachineTests(unittest.TestCase):
+    def call(self, result=None, *, rpc_error=None, stdout=None):
+        import subprocess
+        from unittest.mock import patch
+        reply = {"jsonrpc": "2.0", "id": 2}
+        reply.update({"error": rpc_error} if rpc_error else {"result": result})
+        output = stdout if stdout is not None else json.dumps({"id": 1, "result": {}}) + "\n" + json.dumps(reply)
+        env = {"CMUX_CLOUD_V2_TOKEN_COMMAND": '["app-cmux","auth","token"]'}
+        with patch.object(proof_model_stub.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")) as run:
+            answer = proof_model_stub.create_machine("app-bridge", env, "proof-own")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["app-bridge", "mcp", "--all"])
+        self.assertIs(kwargs["env"], env)
+        request = json.loads(kwargs["input"].splitlines()[-1])
+        self.assertEqual(request["params"], {"name": "machine_create", "arguments": {"name": "proof-own"}})
+        self.assertGreater(kwargs["timeout"], 0)
+        return answer
+
+    def test_allocates_through_the_apps_authenticated_machine_api(self):
+        code, out, err = self.call({"structuredContent": {"machine_id": "m-proof"}})
+        self.assertEqual((code, json.loads(out), err), (0, {"machine_id": "m-proof"}, ""))
+
+    def test_server_auth_or_admission_refusal_stays_a_failure(self):
+        for reason in ("not_signed_in", "cloud_plan_required", "cloud_setup_required"):
+            with self.subTest(reason=reason):
+                code, out, err = self.call({"isError": True, "structuredContent": {
+                    "error": {"code": reason, "message": "refused"}}})
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertEqual(json.loads(err)["code"], reason)
+
+    def test_transport_or_missing_reply_cannot_be_a_machine(self):
+        for kwargs in ({"rpc_error": {"code": -32601, "message": "unknown method"}},
+                       {"stdout": '{"id":1,"result":{}}\ninvalid-json'}, {"result": {}}):
+            with self.subTest(kwargs=kwargs):
+                code, out, err = self.call(**kwargs)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err)
+
+def browser_env(bin_dir: str) -> dict:
+    """A PATH of BIN_DIR alone, holding the fakes and links to the few tools the browser step runs: a runner's own
+    Chromium or Chrome (Linux runners ship them) must not stand in for a fake that fails."""
+    import shutil
+    for tool in ("mktemp", "tr", "grep", "sed", "head", "tail", "rm", "timeout"):
+        found = shutil.which(tool, path="/usr/bin:/bin")
+        if found and not Path(bin_dir, tool).exists():
+            Path(bin_dir, tool).symlink_to(found)
+    return {"PATH": bin_dir, "HOME": bin_dir}
 
 class WorkflowCallsNoRealModel(unittest.TestCase):
     def test_both_chat_steps_run_the_stub(self):
@@ -148,11 +235,66 @@ class StubShape(unittest.TestCase):
         steps = turn["steps"]
         self.assertEqual(steps[0], {"shell": "cat cmux-folder-proof.txt"})
         self.assertIn("agent-browser open", steps[1]["shell"])
+        self.assertIn("for c in chromium-browser chromium google-chrome", steps[1]["shell"])  # the Cloud machine has no agent-browser
         self.assertTrue(steps[2]["text"].startswith("MARK title="))
         self.assertIn("folder={{result.0", steps[2]["text"])
         no_folder = proof_model_stub.script("https://example.com/", "MARK", None)["steps"]
         self.assertEqual(len(no_folder), 2)
         self.assertNotIn("folder=", no_folder[1]["text"])
+
+    def test_reply_uses_a_single_line_browser_title(self):
+        import model_stub
+
+        turn = proof_model_stub.script("https://example.com/", "MARK", "proof.txt")
+        template = turn["steps"][-1]["text"]
+        self.assertEqual(model_stub.render(template, "nonce", ["folder123\n", "Example Domain\n"]),
+                         "MARK title=Example Domain folder=folder123")
+        codex = proof_model_stub.script("https://example.com/", "MARK", "proof.txt", codex=True)
+        self.assertEqual(model_stub.render(codex["steps"][-1]["text"], "nonce", ["folder123\n", "Example Domain\n"]),
+                         "\nMARK title=Example Domain folder=folder123")
+
+    def test_browser_step_reads_the_title_without_agent_browser(self):
+        # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
+        import subprocess, tempfile
+        url = "https://example.com/?cmux_browser_proof=ab"
+        with tempfile.TemporaryDirectory() as bin_dir:
+            fake = Path(bin_dir, "chromium-browser")
+            fake.write_text("#!/bin/sh\nprintf '<html><head><title>Example Domain</title></head>\\n<body></body></html>\\n'\n")
+            fake.chmod(0o755)
+            env = browser_env(bin_dir)
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
+            fake.write_text("#!/bin/sh\nexit 1\n")
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(done.returncode, 0)
+
+    def test_browser_step_falls_back_when_agent_browser_fails_and_says_why(self):
+        # Run 48498004674: the browser step navigated and read no title, with no reason anywhere. An agent-browser
+        # that fails falls back to Chromium (run with --no-sandbox, as a container needs); with no title at all the
+        # step names each browser's last error line.
+        import subprocess, tempfile
+        url = "https://example.com/?cmux_browser_proof=ab"
+        with tempfile.TemporaryDirectory() as bin_dir:
+            ab = Path(bin_dir, "agent-browser")
+            ab.write_text("#!/bin/sh\necho 'browser not installed' >&2\nexit 1\n")
+            ab.chmod(0o755)
+            fake = Path(bin_dir, "chromium-browser")
+            fake.write_text("#!/bin/sh\ncase \"$*\" in *--no-sandbox*) ;; *) echo 'No usable sandbox' >&2; exit 1;; esac\n"
+                            "printf '<html><head><title>Example Domain</title></head></html>\\n'\n")
+            fake.chmod(0o755)
+            env = browser_env(bin_dir)
+            run = lambda: subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                         capture_output=True, text=True, timeout=30)
+            done = run()
+            self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
+            fake.write_text("#!/bin/sh\necho 'chromium crashed' >&2\nexit 1\n")
+            done = run()
+            self.assertNotEqual(done.returncode, 0)
+            self.assertTrue(done.stdout.startswith("no browser read the page\n"))
+            self.assertIn("browser not installed", done.stdout)
+            self.assertIn("chromium crashed", done.stdout)
 
     def test_install_command_points_the_agent_and_says_ready(self):
         for claude in (True, False):
@@ -183,7 +325,8 @@ class StubShape(unittest.TestCase):
                            capture_output=True)
             env = json.loads(Path(home, ".claude/settings.json").read_text())["env"]
             self.assertEqual(env, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4242",
-                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc"})
+                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc",
+                           "ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-proofstubabc"})
             self.assertEqual(Path(home, ".config/cmux/agent-auth/claude").read_text(), "own\n")
             # No key (a caller with no made-up login): only the base URL, and no choice is recorded.
             Path(home, ".claude/settings.json").unlink()

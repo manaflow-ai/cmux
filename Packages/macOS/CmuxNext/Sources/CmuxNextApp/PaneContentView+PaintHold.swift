@@ -11,18 +11,15 @@ import CmuxNextWakeups
 extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
-/// (no-flicker audit). Content that is not a page has nothing to wait for.
-extension InternalPageView: PaneFirstPaintGated {
-    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted } ?? false }
+/// (no-flicker audit). Content that is not a page has nothing to wait for, and neither has a tab that came back and stands in for its page (`PageUnseenPlacement.standIn`).
+extension InternalPageView: PaneFirstPaintGated, PanePaintHoldPagePlacing {
+    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted && !pagePlacement.standsIn } ?? false }
 
     public func whenFirstPainted(_ body: @escaping () -> Void) {
         guard let page = content as? PageWebView else { return body() }
         page.whenPainted(body)
     }
 }
-
-/// The Cloud progress page in a window's content area: transparent until it paints, like a page tab.
-extension CloudProgressHost: PaneFirstPaintGated {}
 
 /// Zero-copy reveal gate for a terminal whose target size/scale changed or whose volatile IOSurface
 /// was purged while parked: holds the outgoing tab up to 100 ms (0 ms when unchanged) while keyboard
@@ -62,6 +59,7 @@ extension PaneContentView {
             holdKeepsStrip = false
             paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
             refreshNativeToolOwner()
+            syncStripSiteChrome()
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()

@@ -17,7 +17,7 @@ pub(crate) struct Report {
 pub(super) const CMUX_CLI: &str = "CMUX_BUNDLED_CLI_PATH";
 pub(super) const CMUX_SOCKET: &str = "CMUX_SOCKET_PATH";
 /// How long the report may take. The resume never waits longer for it.
-const REPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const REPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // timeout: resume reporting must yield when the terminal does not answer
 
 impl Report {
     /// The hook command for this report: `<cli> --socket <socket> hooks enqueue <agent>

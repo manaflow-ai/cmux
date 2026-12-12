@@ -7,6 +7,7 @@
 use super::full_access_bound::FullAccessEnd;
 use super::full_access_bound::OffLatch;
 use super::person::ANSWERED_BY_SLOT;
+use super::stalled_turn::TurnActivity;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
@@ -59,17 +60,16 @@ pub(super) struct OpenWork {
     turn_carried: bool,
     /// The person's own prompt started this turn (`turn_started` `persons`).
     turn_persons: bool,
-    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`), which
-    /// never logged its start: the restart came in between.
-    carry_next: Option<(String, Value)>,
+    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
+    /// which never logged its start: the restart came in between.
+    carry_next: Option<(String, Value, u64)>,
     /// A Web steer raised the turn the open one carried into, before the open one's end was
     /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
     next_raised: bool,
-    /// When that turn started and when its model last showed a sign of work
-    /// (`tap.rs` `logged_from_the_model`; 0 for none), Unix ms: the
-    /// recovered turn keeps its age and its stalled count (`stalled_turn.rs`).
+    /// When that turn started, Unix ms.
     turn_at: u64,
-    heard_at: u64,
+    /// The activity and deadline class to restore in `watch_stalled_turn`.
+    turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
     /// The `session/prompt` request id written to this host for that turn,
@@ -180,28 +180,7 @@ impl Hub {
 
     /// The host records as the full-access bound reads them, or `None` when they cannot be read.
     pub(super) fn read_host_records() -> Option<HostRecords> {
-        let dir = agent_host::hosts_dir();
-        let (good, bad) = agent_host::load_records(&dir).ok()?;
-        let mut unreadable = std::collections::HashSet::new();
-        let mut live: std::collections::HashSet<String> = good
-            .into_iter()
-            .filter(|(_, r)| {
-                agent_host::liveness(&dir, &r.session_id, &r.start_nonce) != Liveness::Dead
-            })
-            .map(|(_, r)| r.session_id)
-            .collect();
-        for b in bad {
-            // A dead host's unreadable record must not block the session.
-            if let Some(nonce) = &b.start_nonce
-                && agent_host::liveness(&dir, &b.session_id, nonce) == Liveness::Dead
-            {
-                let _ = crate::home_fs::remove_file(&b.path);
-                continue;
-            }
-            unreadable.insert(b.session_id.clone());
-            live.insert(b.session_id);
-        }
-        Some(HostRecords { live, unreadable })
+        Self::read_host_records_in(&agent_host::hosts_dir()).map(|(records, _)| records)
     }
 
     /// Reach `child`, this session's hosted agent, again over a new link when its link was lost
@@ -606,6 +585,7 @@ impl Hub {
     ) -> bool {
         if agent_host::liveness(dir, &record.session_id, &record.start_nonce) == Liveness::Dead {
             agent_host::remove_artifacts(dir, &record);
+            self.hosts_changed(None);
             return false;
         }
         let Some(session) = self.session_by_id(&record.session_id) else {
@@ -632,6 +612,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(dir, &record);
+                self.hosts_changed(None);
             } else {
                 self.hold_unresolved(Some(&record.session_id)).await;
             }
@@ -695,10 +676,12 @@ impl Hub {
         if end_host_blocking(dir.clone(), session.id.clone(), nonce, host_pid).await {
             if let Some(record) = record {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
             } else if let Some(b) = bad.iter().find(|b| b.session_id == session.id) {
                 let _ = crate::home_fs::remove_file(&b.path);
             }
             self.append(session, "mux", "host_ended", json!({}));
+            self.hosts_changed(Some(&session.id));
         } else {
             tracing::warn!(session = %session.id, "could not end its unadopted agent host");
         }
@@ -785,6 +768,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 hold.take();
             }
             tracing::warn!(session = %session.id, ended, "agent host ended at adoption: its start was cut by the restart, so the chat has no agent session; the next prompt starts it again");
@@ -807,6 +791,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 // Ended: nothing it had can be written now.
                 hold.take();
             }
@@ -1048,6 +1033,7 @@ impl Hub {
             };
             turn.trigger = work.turn_trigger;
             turn.turn_seq = turn_seq;
+            turn.device = self.logged_phone(control, work.turn_device.as_deref(), work.turn_at);
             if work.turn_at > 0 {
                 turn.started_at = work.turn_at;
             }
@@ -1059,8 +1045,8 @@ impl Hub {
             };
             self.recover_carried(session, child, turn, None, continues);
         } else if work.turn.is_none()
-            && let Some((from, record)) = &work.carry_next
-            && let Some(next) = super::carried_turn::NextTurn::from_record(record)
+            && let Some((from, record, at)) = &work.carry_next
+            && let Some(next) = super::carried_turn::NextTurn::from_record(record, self, *at)
         {
             let super::carried_turn::NextTurn { carried, next, continues } = next;
             let begin = Some((from.clone(), carried));
@@ -1100,6 +1086,9 @@ impl Hub {
                         .clone()
                         .unwrap_or_else(|| super::prompt_line::prompt_line(&prompt, &client, None));
                     self.resume_before_turn();
+                    // The paired device that sent it, as logged (`turn_started` `device`).
+                    let device =
+                        self.logged_device(control, work.turn_device.as_deref(), started_at);
                     // A daemon restart preserves whether this was the person's prompt. Keep
                     // that waited-on protection until the restored turn's first token, just as
                     // `auto_resume::start_turn` does for a fresh prompt.
@@ -1123,27 +1112,24 @@ impl Hub {
                         // As logged (`turn_started` `persons`); an older record's takes notices.
                         persons: work.turn_persons,
                         accepted: true,
-                        // The paired device that sent it, as logged (`turn_started` `device`).
-                        device: work.turn_device.clone().filter(|_| control == Control::Web),
+                        device: device.clone(),
                     });
                     if work.turn_trigger {
                         self.restore_trigger_background(session, &turn_id);
                     }
-                    let device = work.turn_device.clone().filter(|_| control == Control::Web);
-                    session.floor.mark_last_turn(control == Control::Web, device.clone());
-                    // A Web turn in flight in an agent the sandbox did not
-                    // start does not go on (tools that do not ask).
-                    if control == Control::Web && session.floor.unsandboxed.load(Ordering::SeqCst) {
-                        self.remote_floor_cancel(session, "remote.unsandboxed_agent");
-                    }
-                    // Nor one in a mode only a machine's Full-access setting allows, unless the
-                    // machine that sent it (as logged) still has it (`full_access_hold`).
-                    if self.full_access_hold(&session.meta(), control, device.as_deref()).is_err() {
-                        self.remote_floor_cancel(session, "remote.full_access_ended");
-                    }
+                    // A Web turn in flight in an agent the sandbox did not start, or in a mode only
+                    // a machine's Full access allows, does not go on; nor a Local one of the phone
+                    // served as the app whose Full access ended (`carried_turn.rs`).
+                    self.recovered_floor(session, control, device.as_deref());
                     *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
                         work.open_tools.clone();
-                    self.watch_stalled_turn(session, Some(work.heard_at.max(started_at)));
+                    self.watch_stalled_turn(
+                        session,
+                        Some(TurnActivity {
+                            at: work.turn_activity.at.max(started_at),
+                            ..work.turn_activity
+                        }),
+                    );
                     self.set_status(session, NotWaiting::Running);
                     // Its cap counts from its start, as logged (`turn_cap.rs`).
                     self.arm_turn_cap(session, &turn_id);
@@ -1244,6 +1230,7 @@ impl Hub {
                                 prompt_id: &prompt_id,
                                 turn_id: &turn_id,
                                 control,
+                                device: device.as_deref().filter(|_| control == Control::Local),
                                 trust_gate,
                                 error,
                                 not_before: *not_before,
@@ -1255,7 +1242,7 @@ impl Hub {
                             // Its task takes the turn lock once this one lets it go.
                             hub.start_carried(&s, &c, &turn_id, carried, None, install_turn);
                             if raised {
-                                hub.recovered_floor(&s, Control::Web);
+                                hub.recovered_floor(&s, Control::Web, None);
                             }
                             drop(guard);
                             return;
@@ -1628,6 +1615,7 @@ impl Hub {
         .await;
         if ended {
             agent_host::remove_artifacts(&dir, record);
+            self.hosts_changed(None);
         } else {
             tracing::warn!(session = %session.id, "could not end an agent host that did not answer");
         }

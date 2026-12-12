@@ -3,7 +3,9 @@
 //!
 //! A human message's `attachment` parts with an image type are read from the
 //! conversation owner (`conversation-attachment-read`) and go to the turn's
-//! agent as ACP `image` blocks next to the message text. The OptChat log
+//! agent as ACP `image` blocks next to the message text; a video goes as its
+//! poster (the first frame its sender made), its bytes as a file of the turn
+//! (`files.rs`). The OptChat log
 //! keeps the user line's text plus one reference per image (its SHA-256,
 //! name, size and type), never the bytes; a description of each image,
 //! written by the compactor's deny-all model, follows as a `note` line that
@@ -82,6 +84,20 @@ pub fn short(hash: &str) -> &str {
     &hash[..hash.len().min(12)]
 }
 
+/// True when the turn's model sees the part: an image, or a video by its
+/// poster (the first frame its sender made, `DerivedImage`); the video's
+/// bytes go to the turn as a file (`files::read_files`).
+pub fn is_image_part(part: &Part) -> bool {
+    match part {
+        Part::Attachment {
+            mime_type, poster, ..
+        } => {
+            mime_type.starts_with("image/") || (mime_type.starts_with("video/") && poster.is_some())
+        }
+        _ => false,
+    }
+}
+
 /// The image parts of `message`, read from the owner (see [`read_image`]).
 pub fn read_images(port: &mut dyn ConversationPort, message: &Message) -> Vec<TurnImage> {
     message
@@ -113,11 +129,17 @@ pub fn read_image(port: &mut dyn ConversationPort, source: &ImageRef) -> Option<
         width,
         height,
         preview,
+        poster,
         ..
     } = &source.part
     else {
         return None;
     };
+    if mime_type.starts_with("video/") {
+        return poster
+            .as_ref()
+            .map(|poster| read_poster(port, source, poster));
+    }
     if !mime_type.starts_with("image/") {
         return None;
     }
@@ -176,6 +198,53 @@ pub fn read_image(port: &mut dyn ConversationPort, source: &ImageRef) -> Option<
     }
     image.note = Some(format!("not readable: {}", why.join("; ")));
     Some(image)
+}
+
+/// What the model sees of a video: its poster, read from the owner as is
+/// (a JPEG or WebP of at most 2 MB, under the model's per-image limit). The
+/// reference names the video's own type and says the picture is its poster
+/// frame; the video itself is the turn's file. Never silently dropped: a
+/// poster that cannot be read keeps the reference with a note.
+fn read_poster(
+    port: &mut dyn ConversationPort,
+    source: &ImageRef,
+    poster: &cmux_conversation::DerivedImage,
+) -> TurnImage {
+    let Part::Attachment {
+        hash,
+        name,
+        width,
+        height,
+        ..
+    } = &source.part
+    else {
+        unreachable!("read_poster takes an attachment part")
+    };
+    let mut image = TurnImage {
+        source: source.clone(),
+        hash: hash.clone(),
+        name: name.clone(),
+        mime_type: poster.mime_type.clone(),
+        width: *width,
+        height: *height,
+        data: None,
+        note: None,
+    };
+    if !VIEWABLE.contains(&poster.mime_type.as_str()) {
+        image.note = Some(format!(
+            "not readable: the model does not read a {} poster",
+            poster.mime_type
+        ));
+        return image;
+    }
+    match port.attachment(&source.conversation, hash, "poster", poster.byte_count) {
+        Ok(data) => {
+            image.data = Some(data);
+            image.note = Some(format!("sent as its {} poster frame", poster.mime_type));
+        }
+        Err(e) => image.note = Some(format!("not readable: poster: {e}")),
+    }
+    image
 }
 
 /// The original read whole and made small enough for the model: its
@@ -463,6 +532,99 @@ mod tests {
         assert!(!reference.contains("not readable"), "{reference}");
         // The base64 the model gets is under the API's 5 MB.
         assert!(image.data.as_ref().unwrap().len() <= 5_000_000);
+    }
+
+    fn video(poster: Option<DerivedImage>) -> ImageRef {
+        ImageRef {
+            conversation: "c1".into(),
+            part: Part::Attachment {
+                hash: "ef".repeat(32),
+                name: "CMUX-SCENES.mov".into(),
+                mime_type: "video/quicktime".into(),
+                byte_count: 3_141_592,
+                width: Some(1080),
+                height: Some(1920),
+                duration_ms: Some(6_000),
+                poster,
+                preview: None,
+            },
+        }
+    }
+
+    /// A video sent from the iPhone or the Mac's Home carries its first
+    /// frame as its poster: the model sees that frame, never the movie's
+    /// bytes, and the reference says what the picture is.
+    #[test]
+    fn a_video_reaches_the_model_as_its_poster_frame() {
+        let jpeg = super::super::image_fit::fit(
+            &super::super::image_fit::tests::screenshot_png(1080, 1920),
+            2_000_000,
+        )
+        .unwrap()
+        .jpeg;
+        let source = video(Some(DerivedImage {
+            hash: "12".repeat(32),
+            mime_type: "image/jpeg".into(),
+            byte_count: jpeg.len() as u64,
+        }));
+        assert!(is_image_part(&source.part));
+        assert!(super::super::files::is_file_part(&source.part));
+        let mut owner = Owner::default();
+        owner
+            .files
+            .insert(("ef".repeat(32), "poster".into()), jpeg.clone());
+        let image = read_image(&mut owner, &source).unwrap();
+        assert_eq!(owner.reads, vec![("ef".repeat(32), "poster".to_owned())]);
+        assert_eq!(image.mime_type, "image/jpeg");
+        let block = image.block().unwrap();
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["mimeType"], "image/jpeg");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(block["data"].as_str().unwrap())
+                .unwrap(),
+            jpeg
+        );
+        let reference = image.reference();
+        assert!(
+            reference.contains(
+                "\"CMUX-SCENES.mov\" 1080x1920 video/quicktime, sent as its image/jpeg poster frame"
+            ),
+            "{reference}"
+        );
+        // The redescribe path reads the log's references by this prefix.
+        assert!(
+            reference.starts_with("[image sha256:efefefefefef"),
+            "{reference}"
+        );
+    }
+
+    #[test]
+    fn a_video_without_a_poster_is_a_file_only() {
+        let source = video(None);
+        assert!(!is_image_part(&source.part));
+        assert!(super::super::files::is_file_part(&source.part));
+        let mut owner = Owner::default();
+        assert!(read_image(&mut owner, &source).is_none());
+        assert!(owner.reads.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_poster_says_why_in_its_reference() {
+        let source = video(Some(DerivedImage {
+            hash: "12".repeat(32),
+            mime_type: "image/jpeg".into(),
+            byte_count: 10,
+        }));
+        let mut owner = Owner::default();
+        let image = read_image(&mut owner, &source).unwrap();
+        assert!(image.data.is_none());
+        assert!(image.block().is_none());
+        assert!(
+            image.reference().contains("not readable: poster"),
+            "{}",
+            image.reference()
+        );
     }
 
     #[test]

@@ -59,6 +59,8 @@ HARNESS = "felt-fleet"
 ROWS_PER_ITEM = 2
 FRAME_120 = 1000 / 120
 KEY_TO_GLYPH_MS = 50
+MAX_STREAM_SECONDS = 300
+STREAM_INTERVAL = 0.1
 
 
 def load(name, path):
@@ -81,6 +83,18 @@ def run_agent():
 
     def handle_prompt(rid, params):
         text = fake.prompt_text(params)
+        stream = re.fullmatch(r"\s*stream:\s*(\d{1,3})\s*", text)
+        if stream and 1 <= int(stream[1]) <= MAX_STREAM_SECONDS:
+            sid = params["sessionId"]
+            end = time.monotonic() + int(stream[1])
+            chunk = 0
+            while time.monotonic() < end:
+                fake.update(sid, {"sessionUpdate": "agent_message_chunk",
+                                  "content": {"type": "text", "text": f"Streaming row {chunk}.\n"}})
+                chunk += 1
+                time.sleep(STREAM_INTERVAL)
+            fake.send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            return
         m = re.match(r"bulk:\s*(\d+)\s+(\d+)", text)
         if not m:
             return inner(rid, params)

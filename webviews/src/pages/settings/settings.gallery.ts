@@ -53,7 +53,10 @@ const account: AccountsRow = {
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
+  name: "Sam Okafor",
   detail: "sam@example.com",
+  avatar: null,
+  initials: "SO",
   status: "Signed in",
   statusKind: "success",
   busy: false,
@@ -66,7 +69,10 @@ const cmuxSignedIn: AccountsCmux = {
 };
 const cmuxSignedOut: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
@@ -75,7 +81,10 @@ const cmuxSignedOut: AccountsCmux = {
 };
 const cmuxSigningIn: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signing in…",
   statusKind: "neutral",
   busy: true,
@@ -300,6 +309,11 @@ const variant = (section: string, extra: Omit<SettingsPageVariant, "section"> = 
   if (!isCategory(section) && categoryOf(section) === defaultCategory)
     throw new Error(`settings gallery: ${JSON.stringify(section)} is not a Settings category or alias`);
   return { section, host, accounts: accounts(), ...extra };
+};
+/** The host with no space or workspace theme: the Color scheme row shows appearance.theme alone. */
+const noScopeTheme: Partial<HostLists> = {
+  ...host,
+  theme: { levels: ["room", "workspace"], current: { room: null, workspace: null } },
 };
 /** The Endpoint form captured in view (the tab sits below the Agents list), once `ready` shows. */
 const showEndpoint =
@@ -1313,17 +1327,69 @@ Object.assign(variants, {
     options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
     note: "Match System Appearance: a light and a dark theme.",
   }),
+  // #80076: a workspace theme that is a light/dark pair. Its note names the side in effect: Rose
+  // Pine Dawn under light, Dracula under dark (ScopeOverrides.tsx), never the raw pair.
+  "theme-sides-override": variant("theme", {
+    allThemes: true,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    host: {
+      ...host,
+      theme: { levels: ["room", "workspace"], current: { room: null, workspace: "light:Rose Pine Dawn,dark:Dracula" } },
+    },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-override="workspace"]')],
+    note: "A workspace theme pair: the note names the scheme of the side in effect.",
+  }),
+  // #80076 (themeSides.ts): appearance.theme is one light and one dark scheme; the Color scheme
+  // picker lists the side in effect only. Shot in both gallery schemes: the light shot lists light
+  // schemes and shows the light slot, the dark shot the dark ones.
+  "theme-sides-picker": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "The Color scheme picker on a light/dark pair: light lists light schemes with Catppuccin Latte chosen; dark lists dark schemes with Catppuccin Mocha chosen.",
+  }),
+  "theme-sides-row": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "One stored pair: the row shows the light slot under a light appearance and the dark slot under a dark one, so switching the system appearance flips it.",
+  }),
+  "theme-sides-migrated": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    // What the settings owner writes for an old single "Dracula" (theme_sides.rs migrated()).
+    options: { values: { "appearance.theme": "light:Apple System Colors Light,dark:Dracula" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "An old single theme (Dracula, a dark scheme) after the one-time migration: dark keeps Dracula; light gets the default, Apple System Colors Light.",
+  }),
+  "theme-sides-legacy-single": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "Dracula" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "An old single theme before the settings owner migrates it: the page reads it as the same two slots (slotsOf).",
+  }),
   "theme-overrides": variant("theme", {
     allThemes: true,
     options: { values: { "appearance.theme": "Nord" } },
     host: {
       ...host,
       theme: {
-        levels: ["room", "workspace", "terminal"],
-        current: { room: null, workspace: "Tokyo Night", terminal: "Gruvbox Dark" },
+        levels: ["room", "workspace"],
+        current: { room: "Gruvbox Dark", workspace: "Tokyo Night" },
       },
     },
-    note: "Scope overrides inline on the setting (P4): no space, workspace or terminal tabs.",
+    note: "Scope overrides inline on the setting (P4): no space or workspace tabs. A terminal takes its workspace's theme.",
   }),
   "theme-app-separate": variant("theme", {
     allThemes: true,
@@ -1690,21 +1756,10 @@ Object.assign(variants, {
     steps: [click('[data-chief="agent_release"]'), wait('[data-card="chiefs"] section.chief-editor')],
     note: "A Chief row opens its editor in the card: backend, lock and history, never a dialog.",
   }),
-  // Settings > Chief's look with the pet off (the default): the Chief's character stays checked.
-  "chief-pet-off": variant("chief", {
-    focus: "home.chiefPetMascot",
-    note: "Chief Pet, pet off: the chosen character (Orb) is checked; Show Pet floats it.",
-  }),
-  // Settings > Chief's look with Mochi, the first animated set, picked and the pet shown.
-  "chief-pet-mochi": variant("chief", {
-    focus: "home.chiefPetMascot",
-    options: { values: { "home.chiefPetMascot": "mochi", "home.chiefPetEnabled": true } },
-    note: "Chief Pet with Mochi picked: the preview and the checked card show its static frame.",
-  }),
-  // Settings > Chief > Look's foot: the chat's Bubble Style, the row a search for it lands on.
+  // Settings > Chief > Chat: the chat's Bubble Style, the row a search for it lands on.
   "chief-look-bubbles": variant("chief", {
     focus: "home.chiefBubbleStyle",
-    note: "Look: the pet, the characters, then Bubble Style at the card's foot (no Chief Chat card of its own).",
+    note: "Chat: Bubble Style and Show the Feed in Chief in the Chief Chat card.",
   }),
   "agents-add-custom": variant("agents", {
     focus: "agents.add",
@@ -2147,19 +2202,8 @@ variants["devices-screen-sharing-offline"] = variant("devices", {
 
 for (const { name, scale } of pageDensities) {
   variants[`density-${name}`] = variant("appearance", {
-    note: `${name}: scaled content, controls and navigation, with centered disclosure content and concentric corners on hover.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.hover({ selector: ".content .more-options" });
-    },
-  });
-  variants[`density-${name}-disclosure-open`] = variant("appearance", {
-    note: `${name}: centered disclosure content with its rows open.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.click({ selector: ".content .more-options" });
-      await ctx.hover({ selector: ".content .more-options" });
-    },
+    note: `${name}: scaled content, controls and navigation.`,
+    play: pageDensityPlay(scale),
   });
 }
 
@@ -2195,17 +2239,14 @@ export default settingsPageEntry({
     "pages/settings/components/ArtBrowser.tsx",
     "pages/settings/components/BackdropLink.tsx",
     "pages/settings/components/BackdropScope.tsx",
-    "pages/settings/components/ChiefPetCard.tsx",
     "pages/settings/components/ChannelsCard.tsx",
     "pages/settings/components/ImportSuggestionsCard.tsx",
-    "pages/settings/components/VoiceInputCard.tsx",
     "pages/settings/components/FontPicker.tsx",
     "pages/settings/components/GhosttyDiagnostics.tsx",
     "pages/settings/components/GroupList.tsx",
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",
     "pages/settings/components/HostSections.tsx",
-    "pages/settings/components/MoreOptions.tsx",
     "pages/settings/components/PlaceholderSection.tsx",
     "pages/settings/components/ReadOnlyBanner.tsx",
     "pages/settings/components/RowNotice.tsx",

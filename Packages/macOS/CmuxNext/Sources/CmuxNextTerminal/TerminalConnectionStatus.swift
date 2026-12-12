@@ -9,6 +9,8 @@ public nonisolated enum TerminalDisconnectCause: Sendable, Equatable {
     /// An administrator turned off the feature that reaches this terminal's
     /// machine (`DisabledFeatures`); the view does not reconnect.
     case turnedOffByOrganization
+    /// The session says the terminal no longer exists (it was closed); the view does not reconnect.
+    case terminalClosed
 }
 
 /// A terminal view's link to its terminal. A disconnected view keeps its

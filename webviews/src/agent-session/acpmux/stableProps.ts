@@ -16,7 +16,7 @@
 // The functions are for what runs after a render (events, effects, a menu opening): a function the
 // part calls while it renders reads what its parent had then, so the part must not take one whose
 // result can change without the rest of its props changing (`eager` below).
-import { createElement, isValidElement, useRef, type ReactElement } from "react";
+import { createElement, isValidElement, useRef, useState, type ReactElement } from "react";
 
 type Fn = (...args: unknown[]) => unknown;
 type Path = readonly (string | number)[];
@@ -251,4 +251,42 @@ function eagerCall(stabilizer: Stabilizer, name: string, calls: unknown[][], res
     eagerCalls.set(results, call);
   }
   return call;
+}
+
+/// `rows` as given last time while each row says the same: a row is the same object, or a plain
+/// object with the same own fields, each the same value or an array of the same values. A row field
+/// that is a getter is never read here (the model picker's catalog reads its `models` lazily, only
+/// once a menu opens: test/model-picker-idle.test.tsx), so a row with one counts as the same only
+/// when it is the same object.
+/// The kept rows live in state, not a ref, so the React Compiler still compiles this hook (a ref read
+/// during render makes it skip the hook: scripts/check-compiler-bails.mjs); a real change stores the
+/// new rows with React's "information from previous renders" update, one extra render per change.
+export function useSameRows<R extends object>(rows: readonly R[]): readonly R[] {
+  const [held, setHeld] = useState(rows);
+  if (held === rows || sameRows(held, rows)) return held;
+  setHeld(rows);
+  return rows;
+}
+
+function sameRows<R extends object>(before: readonly R[], next: readonly R[]): boolean {
+  if (before.length !== next.length) return false;
+  for (let at = 0; at < next.length; at += 1) if (!sameRow(before[at]!, next[at]!)) return false;
+  return true;
+}
+
+function sameRow(before: object, next: object): boolean {
+  if (before === next) return true;
+  if (!isPlainObject(before) || !isPlainObject(next)) return false;
+  const keys = Object.keys(next);
+  if (keys.length !== Object.keys(before).length) return false;
+  for (const key of keys) {
+    const a = Object.getOwnPropertyDescriptor(before, key);
+    const b = Object.getOwnPropertyDescriptor(next, key);
+    if (!a || !b || a.get || b.get || a.set || b.set) return false;
+    if (Object.is(a.value, b.value)) continue;
+    if (!Array.isArray(a.value) || !Array.isArray(b.value) || a.value.length !== b.value.length) return false;
+    for (let index = 0; index < b.value.length; index += 1)
+      if (!Object.is(a.value[index], b.value[index])) return false;
+  }
+  return true;
 }

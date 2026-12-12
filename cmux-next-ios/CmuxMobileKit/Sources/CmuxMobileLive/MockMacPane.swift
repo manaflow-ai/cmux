@@ -22,8 +22,9 @@ import Foundation
 /// the app as a real one does: the `resized` replay is the screen the app drew at the old
 /// grid, and the app draws its new frame at the new grid 80 ms later.
 ///
-/// `-cmux-mobile-mock-mac-theme dark|light`: the Mac sends its terminal theme, as a real
-/// Mac does on every link (each terminal surface then applies it as it is made).
+/// `-cmux-mobile-mock-mac-theme dark|light|#rrggbb`: the Mac sends its terminal theme, as a real
+/// Mac does on every link (each terminal surface then applies it as it is made); `#rrggbb` is the
+/// theme's background.
 ///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
 /// and each surface's is `macPTY<surface>` (EdgeSwipeProbe).
@@ -84,8 +85,10 @@ final class MockMacPane: @unchecked Sendable {
             script.append((at, String(change[0]), Grid.parse(String(change[1]))))
         }
         if let look = defaults.string(forKey: "cmux-mobile-mock-mac-theme") {
-            let dark = look != "light"
-            let background = dark ? "#1e1e1e" : "#fdf6e3", foreground = dark ? "#d4d4d4" : "#586e75"
+            // A `#rrggbb` is a theme's background (one of the Mac's bundled themes, ComposerTallRimUITests).
+            let background = CmuxMobileTerminalTheme.rgb(look) != nil ? look.lowercased() : look == "light" ? "#fdf6e3" : "#1e1e1e"
+            let dark = CmuxMobileTerminalTheme(lines: ["background = \(background)", "foreground = #808080"])?.isDark ?? true
+            let foreground = dark ? "#d4d4d4" : "#586e75"
             let appearance = CmuxMobileMacAppearance(
                 theme: .init(background: background, foreground: foreground, palette: (0..<8).map { _ in foreground }),
                 terminal: ["background = \(background)", "foreground = \(foreground)"])

@@ -269,7 +269,8 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// EXCLUDED). Every other cmux MCP tool is denied in the turn's settings
 /// and stays reachable through the `cmux` CLI on its own host. Names:
 /// `agents_*` and `render` (cmux mcp agent tools). `agents_chat_send`,
-/// `agents_chat_read` and `agents_chat_state` reach the agent chats the user
+/// `agents_chat_read`, `agents_chat_state` and the live chat setting controls
+/// reach the agent chats the user
 /// started in the app (#25571): a send is the Chief's agent message, under
 /// the daemon's agent message policy, and starts a turn in that chat, a
 /// restored chat no tab has shown yet included.
@@ -287,7 +288,13 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// workspace versus groups, you don't need to make a workspace for that"):
 /// the Chief lists, renames, moves and groups the person's workspaces in its
 /// own turn instead of spawning a helper.
-pub const CHIEF_CMUX_TOOLS: [&str; 39] = [
+///
+/// `video_info` and `video_frames` read a video file's length and frames
+/// through the app's decoder, the tools an agent chat has: a video sent to
+/// the Chief reaches its turn as the first frame and the saved file
+/// (`brain::images`, `brain::files`), and these show the rest (Aziz,
+/// 2026-12-06, videos in the iPhone's Chief). They only read.
+pub const CHIEF_CMUX_TOOLS: [&str; 45] = [
     "agents_snapshot",
     "agents_workspace_create",
     "agents_workspace_select",
@@ -304,6 +311,10 @@ pub const CHIEF_CMUX_TOOLS: [&str; 39] = [
     "agents_chat_send",
     "agents_chat_read",
     "agents_chat_state",
+    "agents_chat_set_model",
+    "agents_chat_set_mode",
+    "agents_chat_set_effort",
+    "agents_chat_set_config",
     "acpmux_send",
     "acpmux_send_status",
     "acpmux_ls",
@@ -327,6 +338,8 @@ pub const CHIEF_CMUX_TOOLS: [&str; 39] = [
     "workspace_group_list",
     "workspace_group_create",
     "workspace_group_update",
+    "video_info",
+    "video_frames",
 ];
 
 /// The turn presets' env that keeps `cmux` and its folded `acpmux` server

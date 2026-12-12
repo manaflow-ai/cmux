@@ -23,11 +23,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_code_mode_packed.py"
 
 [[test]]
-path = "tests/test_cmux_config_ring.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_config_ring.py"
-
-[[test]]
 path = "tests/test_cmux_duress_workflow.py"
 lane = "linux-guard"
 
@@ -45,9 +40,8 @@ path = "tests/test_cmux_machine_channel_lane.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_machine_channel_pr_head.py"
-lane = "manual"
-reason = "Checks scripts/ci/cmux_machine_channel_pr_head.py find (PR_HEAD_FAST_LANE): the merge takes its PR head's thin build only for a same-repo squash into feat-cmux-next with the same v2 tree key and both artifacts, waits a bounded time for a build still running, and otherwise builds; run python3 tests/test_cmux_machine_channel_pr_head.py yourself after changing it (no network)."
+path = "tests/test_cmux_machine_channel_no_run_cancel.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_machine_channel_roll_request.py"
@@ -57,11 +51,6 @@ lane = "linux-guard"
 path = "tests/test_cmux_machine_channel_router_plan.py"
 lane = "manual"
 reason = "Checks that pr-router.yml's route job answers the machine channel's pull request plan (scripts/ci/cmux-machine-channel-pr-plan.sh) and cmux-machine-channel.yml takes it with no plan runner, and runs the plan and the finder's tree key on a fixture repo; run python3 tests/test_cmux_machine_channel_router_plan.py yourself after changing them (under 1 s, no network)."
-
-[[test]]
-path = "tests/test_cmux_machine_channel_twin.py"
-lane = "manual"
-reason = "Checks scripts/ci/cmux_machine_channel_twin.py (TWIN_BUILD): a push takes the newest same-v2-tree-key first-parent ancestor's live or passed x86_64 build, stops at the first other key, bounds its job reads, and its wait returns the run once every target's artifact is there and nothing when a build ended without one or the wait runs out; and cmux-machine-channel.yml wires twin_run into the twin waiters and the points. Run python3 tests/test_cmux_machine_channel_twin.py yourself after changing them (no network)."
 
 [[test]]
 path = "tests/test_cmux_next_app_ffi_pin_scope.py"
@@ -238,6 +227,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI gates (lifted 2026-11-18). guardrails.py's observation-onchange and observation-scope rules run only in the local pre-push hook; run python3 -I tests/test_cmux_next_guardrails_observation.py yourself after changing them (about 3 s, git only, no build)."
 
 [[test]]
+path = "tests/test_cmux_next_guardrails_perf_classes.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_guardrails_qos.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI gates (lifted 2026-11-18). The file says so itself: run python3 tests/test_cmux_next_guardrails_qos.py yourself after changing guardrails.py's task-priority rule (about 2 s, no build)."
@@ -272,6 +265,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_main_thread_large_session.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). A GUI regression test (plans/cmux-next/main-thread-scheduling.md 1.5): it builds the LARGE session in a bench app and types real keys, so it needs a quiet fleet mini with the input grant; each step's author runs scripts/measure/main-thread-large-session.sh --mode=test on the fleet before and after the step. --self-test checks its judge with no app."
+
+[[test]]
+path = "tests/test_cmux_next_main_thread_ratchet.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_media_base_build_keeps_afters.py"
@@ -366,6 +363,10 @@ path = "tests/test_cmux_next_pr_merge_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_pr_swift_suites.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_prepush_gate.py"
 lane = "linux-guard"
 
@@ -388,6 +389,10 @@ path = "tests/test_cmux_next_reel.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_reel_clip_count.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_release_build_retention.py"
 lane = "linux-guard"
 
@@ -405,6 +410,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_route_replay.py"
 
 [[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_same_tree_failed.py"
 lane = "linux-guard"
 
@@ -419,11 +428,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_next_static_capability_runtime_only.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_steps_after_checkout.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_steps_after_checkout.py"
 
 [[test]]
 path = "tests/test_cmux_next_tab_switch_gate.py"
@@ -529,13 +533,13 @@ path = "tests/test_cmux_tui_fallback_lost_leg.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_feat_publish_order.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_feat_run_to_completion.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_tui_feat_run_to_completion.py yourself after changing tree-preflight's concurrency group, the coalesce calls, base-coalesce.yml's queue_dispatch or next-feat-build."
-
-[[test]]
-path = "tests/test_cmux_tui_feat_publish_order.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_headless_debug_workflow.py"
@@ -543,6 +547,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_lane_daemon_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_linux_cross_clears.py"
 lane = "linux-guard"
 
 [[test]]

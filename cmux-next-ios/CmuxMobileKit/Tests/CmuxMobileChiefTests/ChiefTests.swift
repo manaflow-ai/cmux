@@ -162,10 +162,27 @@ final class FakeDaemon: @unchecked Sendable {
     private var messages: [[String: Any]] = []
     private var rev = 0
     private(set) var commands: [String] = []
-    /// `conversation-attachment-upload`: open uploads and stored bytes by hash.
-    private var uploads: [String: (hash: String, bytes: Data)] = [:]
+    /// `conversation-attachment-upload`: open uploads and stored bytes by hash. A video's upload
+    /// carries its poster as a second piece; the poster is kept under the video's hash.
+    private struct Upload {
+        var hash: String
+        var mimeType: String
+        var pieces: [String: Data]
+        var poster: [String: Any]?
+    }
+    private var uploads: [String: Upload] = [:]
     private(set) var stored: [String: Data] = [:]
+    private(set) var storedPosters: [String: Data] = [:]
+    /// The kept record of each hash (`StoredAttachment`): the first one wins.
+    private var records: [String: [String: Any]] = [:]
     private(set) var sentParts: [[[String: Any]]] = []
+    /// Every `begin`, and every read as (hash, variant), in order.
+    private(set) var begins: [[String: Any]] = []
+    private(set) var reads: [(hash: String, variant: String)] = []
+    /// The offset each `conversation-attachment-read` asked from, in order.
+    private(set) var readOffsets: [Int] = []
+    /// Chunks received, as (piece, byte count).
+    private(set) var chunks: [(piece: String, bytes: Int)] = []
 
     func line(_ object: [String: Any]) -> Data {
         var data = try! JSONSerialization.data(withJSONObject: object)
@@ -186,13 +203,27 @@ final class FakeDaemon: @unchecked Sendable {
     }
 
     /// A photo Chief sent earlier, stored by the owner (not by this client).
-    func seedChiefPhoto(_ bytes: Data) -> String {
+    func seedChiefPhoto(_ bytes: Data, hash: String = "chiefphoto") -> String {
         lock.withLock {
-            let hash = "chiefphoto"
             stored[hash] = bytes
             messages.append(message(author: "agent_mux", text: "", client: "seed-photo", parts: [[
                 "type": "attachment", "hash": hash, "name": "chart.png", "mime_type": "image/png",
                 "byte_count": bytes.count, "width": 4, "height": 3,
+            ]]))
+            return hash
+        }
+    }
+
+    /// A video Chief sent earlier (a screen recording), stored by the owner with its poster.
+    func seedChiefVideo(_ bytes: Data, poster: Data) -> String {
+        lock.withLock {
+            let hash = "chiefvideo"
+            stored[hash] = bytes
+            storedPosters[hash] = poster
+            messages.append(message(author: "agent_mux", text: "", client: "seed-video", parts: [[
+                "type": "attachment", "hash": hash, "name": "recording.mp4", "mime_type": "video/mp4",
+                "byte_count": bytes.count, "width": 1280, "height": 720, "duration_ms": 12_400,
+                "poster": ["hash": "chiefposter", "mime_type": "image/jpeg", "byte_count": poster.count],
             ]]))
             return hash
         }
@@ -292,28 +323,51 @@ final class FakeDaemon: @unchecked Sendable {
             case "conversation-attachment-upload":
                 switch object["op"] as! String {
                 case "begin":
-                    let upload = "up_\(uploads.count + 1)"
-                    uploads[upload] = (object["sha256"] as! String, Data())
-                    return [ok(["upload": upload, "needs": ["original"], "stored": NSNull()])]
+                    begins.append(object)
+                    let hash = object["sha256"] as! String
+                    // A hash the conversation holds: no upload, the kept record.
+                    if let record = records[hash] {
+                        return [ok(["upload": NSNull(), "needs": [], "stored": record])]
+                    }
+                    let upload = "up_\(uploads.count + begins.count)"
+                    let poster = object["poster"] as? [String: Any]
+                    uploads[upload] = Upload(hash: hash, mimeType: object["mime_type"] as? String ?? "image/png",
+                                             pieces: poster == nil ? ["original": Data()] : ["original": Data(), "poster": Data()],
+                                             poster: poster)
+                    return [ok(["upload": upload, "needs": poster == nil ? ["original"] : ["original", "poster"], "stored": NSNull()])]
                 case "chunk":
                     let upload = object["upload"] as! String
-                    guard object["offset"] as? Int == uploads[upload]?.bytes.count else {
+                    let piece = object["piece"] as? String ?? "original"
+                    guard object["offset"] as? Int == uploads[upload]?.pieces[piece]?.count else {
                         return [line(["id": id, "ok": false, "error": ["error_code": "attachment_rejected", "message": "bad_offset"]])]
                     }
-                    uploads[upload]!.bytes.append(Data(base64Encoded: object["data"] as! String)!)
-                    return [ok(["received": uploads[upload]!.bytes.count])]
+                    let bytes = Data(base64Encoded: object["data"] as! String)!
+                    chunks.append((piece, bytes.count))
+                    uploads[upload]!.pieces[piece]!.append(bytes)
+                    return [ok(["received": uploads[upload]!.pieces[piece]!.count])]
                 default:
                     let upload = uploads.removeValue(forKey: object["upload"] as! String)!
-                    stored[upload.hash] = upload.bytes
-                    return [ok(["stored": ["hash": upload.hash, "mime_type": "image/png", "byte_count": upload.bytes.count]])]
+                    let original = upload.pieces["original"] ?? Data()
+                    stored[upload.hash] = original
+                    var record: [String: Any] = ["hash": upload.hash, "mime_type": upload.mimeType, "byte_count": original.count]
+                    if let poster = upload.pieces["poster"], let declared = upload.poster {
+                        storedPosters[upload.hash] = poster
+                        record["poster"] = ["hash": declared["sha256"]!, "mime_type": declared["mime_type"]!, "byte_count": poster.count]
+                    }
+                    records[upload.hash] = record
+                    return [ok(["stored": record])]
                 }
             case "conversation-attachment-read":
-                let bytes = stored[object["hash"] as! String] ?? Data()
+                let hash = object["hash"] as! String
+                let variant = object["variant"] as? String ?? "original"
+                reads.append((hash, variant))
+                let bytes = (variant == "poster" ? storedPosters[hash] : stored[hash]) ?? Data()
                 let offset = object["offset"] as? Int ?? 0
+                readOffsets.append(offset)
                 let length = object["length"] as? Int ?? bytes.count
                 let piece = bytes.subdata(in: min(offset, bytes.count)..<min(bytes.count, offset + length))
-                return [ok(["hash": object["hash"]!, "mime_type": "image/png", "byte_count": bytes.count, "offset": offset,
-                            "data": piece.base64EncodedString(), "eof": offset + piece.count >= bytes.count])]
+                return [ok(["hash": hash, "mime_type": variant == "poster" ? "image/jpeg" : "image/png", "byte_count": bytes.count,
+                            "offset": offset, "data": piece.base64EncodedString(), "eof": offset + piece.count >= bytes.count])]
             case "conversation-op":
                 let op = object["op"] as! [String: Any]
                 ops.append(op)
@@ -721,7 +775,7 @@ private final class StalledSendBackend: ConversationBackend, @unchecked Sendable
 }
 
 /// A 4 x 3 PNG.
-private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
+let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
 
 @Suite struct ChiefAttachmentTests {
     /// User feedback: a photo sent to Chief came back "Not Delivered".
@@ -777,7 +831,14 @@ private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAA
         let page = try await backend.history(beforeSeq: nil, limit: 50)
         let incoming = try #require(page.messages.first { $0.senderID == "agent_mux" && !$0.attachments.isEmpty })
         #expect(incoming.attachments.first?.id == "att:\(photo)")
-        #expect(incoming.attachments.first?.localData == tinyPNG)
+        // The message shows at once; its bytes are read behind it and it is drawn again with them.
+        var drawn: ConversationMessage?
+        while drawn == nil, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == incoming.id, message.attachments.first?.localData != nil {
+                drawn = message
+            }
+        }
+        #expect(drawn?.attachments.first?.localData == tinyPNG)
         #expect(daemon.commands.contains("conversation-attachment-read"))
         backend.close()
     }

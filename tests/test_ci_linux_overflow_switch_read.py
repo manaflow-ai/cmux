@@ -22,7 +22,7 @@ fails; a count that drops, or a workflow that is deleted, needs no edit here. Th
 
 - a label list with a capability (`fromJSON('["cmux-linux","cmux-has-netem"]')`): the job needs a host with
   netem or Docker set up, which the overflow label does not promise;
-- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-gcp-nightly-jit-x64' || ... || 'cmux-linux'`) and a
+- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-need-secret-nightly' || ... || 'cmux-linux'`) and a
   conditioned `&& 'cmux-linux'` arm: a placement, each with its own reason next to it;
 - a bare `runs-on: cmux-linux` and a matrix value: no owner guard to put the switch behind yet;
 - language-boundaries.yml, which changes only with its own approval (.github/language-boundaries.toml);
@@ -67,8 +67,7 @@ REMAINING: dict[str, int] = {
     "ci-macos.yml": 3,
     "ci-queue-janitor.yml": 1,
     "ci-web.yml": 5,
-    "ci.yml": 1,
-    "classic-migration-staging.yml": 1,
+    "ci.yml": 2,
     "cloud-capture-provision.yml": 1,
     "cloud-chat-proof.yml": 4,
     "cloud-chief-machine.yml": 1,
@@ -85,7 +84,6 @@ REMAINING: dict[str, int] = {
     "cloud-vm-image-bake.yml": 2,
     "cloud-vm-image-graduate.yml": 1,
     "cloud-vm-image-promote.yml": 2,
-    "cloud-vm-image-roll.yml": 2,
     "cloud-vm-migrate.yml": 3,
     "cloudflare-relay.yml": 7,
     "cmux-api-prod-logs.yml": 1,
@@ -95,7 +93,7 @@ REMAINING: dict[str, int] = {
     "cmux-duress.yml": 1,
     "cmux-machine-channel.yml": 4,
     "cmux-mobile-ffi-release.yml": 2,
-    "cmux-mobile-link-stats.yml": 1,
+    "cmux-next-agent-conn-chaos.yml": 1,
     "cmux-next-base-autofix.yml": 5,
     "cmux-next-base-linux.yml": 2,
     "cmux-next-base-tier-kick.yml": 1,
@@ -166,7 +164,6 @@ REMAINING: dict[str, int] = {
     "ghosttykit-release-check.yml": 1,
     "git-mirror-bundle.yml": 2,
     "head-fail-fast.yml": 1,
-    "internal-token-staging.yml": 1,
     "ios-app-store.yml": 1,
     "ios-appstore-upload.yml": 1,
     "ios-asc-subscription-records.yml": 1,
@@ -198,7 +195,6 @@ REMAINING: dict[str, int] = {
     "nightly-next-tick.yml": 1,
     "nightly-next-train.yml": 1,
     "nightly-next-verdict.yml": 1,
-    "nightly-pr-build-record.yml": 1,
     "nightly-pr-build.yml": 2,
     "nightly-speed.yml": 1,
     "pair-machine-join-check.yml": 1,

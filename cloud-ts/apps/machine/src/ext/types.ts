@@ -32,5 +32,9 @@ export interface MachineExt {
   mcpServers?(cwd: string, api: MachineApi): McpServerEntry[];
   /** A binary frame for this namespace (see protocol/src/ext/bin.ts). */
   handleBin?(payload: Uint8Array, api: MachineApi): void;
-  shutdown?(): void;
+  /** Called when the agent parks before a provider pause (abort outbound traffic so replies do not wake a paused VM). */
+  park?(): void;
+  /** Called when the agent redials after a pause or parked timeout. */
+  unpark?(): void;
+  shutdown?(): void | Promise<void>;
 }
