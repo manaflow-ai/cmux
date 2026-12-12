@@ -8,7 +8,8 @@ import Testing
 /// workspace's sidebar row. Its record build (`currentRecords`) and the record mirror's diff (`WindowRecordPatch`)
 /// showed in the main-thread samples of the first Cmd-N after launch at about 1,500 workspaces. A save asked for in a
 /// turn now starts after that turn's commit (or a short deadline when the window commits nothing). Counted, not timed:
-/// the drains a save started (`WindowRecordSaves.started`).
+/// whether the asking turn queued the save to run (`WindowRecordSaves.scheduled`), and the drains a save started
+/// (`WindowRecordSaves.started`).
 @MainActor @Suite(.serialized)
 struct WindowRecordSaveAfterCommitTests {
     @Test func aSaveAskedForInATurnStartsOnlyAfterThatTurn() async throws {
@@ -18,10 +19,15 @@ struct WindowRecordSaveAfterCommitTests {
         await saver.saves.drain?.value
         let before = saver.saves.started
 
+        #expect(!saver.saves.scheduled, "a save was already queued before this turn asked for one")
+
         saver.requestSave()
-        // The main-actor jobs this turn queued run now, as the press's turn runs its own before the commit.
-        for _ in 0..<3 { await Task.yield() }
-        #expect(saver.saves.started == before, "the save started in the turn that asked for it, before its commit")
+        // Checked in the asking turn itself, not after yields: each yield can end a run-loop pass, commit included,
+        // so a save after the commit and one queued ahead of it both start within a few yields. A save queued as a
+        // main-actor task here runs when the run loop drains the main queue, which an event's turn does before its
+        // commit.
+        #expect(!saver.saves.scheduled, "the save was queued to run in the turn that asked for it, ahead of its commit")
+        #expect(saver.saves.started == before, "the save started in the turn that asked for it")
 
         // It still runs: after the commit, or the deadline.
         for _ in 0..<400 where saver.saves.started == before { try await Task.sleep(for: .milliseconds(5)) }
