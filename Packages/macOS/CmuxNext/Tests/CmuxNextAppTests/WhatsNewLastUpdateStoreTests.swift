@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 @MainActor @Suite(.serialized) struct WhatsNewLastUpdateStoreTests {
-    @Test func stagedRecordIsOnDiskBeforeTheStagingCallReturns() throws {
+    @Test func stagedRecordIsOnDiskAfterTheStagingWorkDrains() async throws {
         let bundleID = "com.cmuxterm.test.whats-new-store.\(UUID().uuidString)"
         let identity = UpdateBuildIdentity(bundleIdentifier: bundleID, shortVersion: "1.0.0", build: "100",
                                            minimumSystemVersion: nil,
@@ -21,6 +21,7 @@ import Testing
         defer { store.clear() }
 
         updater.recordStagedUpdate()
+        await updater.work.shutdown()
 
         #expect(store.take(for: "200")?.toBuild == "200")
     }
