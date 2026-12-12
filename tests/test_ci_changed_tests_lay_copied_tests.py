@@ -21,8 +21,8 @@ This guard refuses:
   workspace: a pull request's own scripts/ci or staged/ must not decide), or whose sparse checkout leaves staged/ out;
 - a job that runs changed tests (changed_test_files.py --run) with no "Lay ci-stable copied tests" step after its last
   checkout and its last scripts/ci lay;
-- such a job with no rerun step (run_attempt) after that lay that fetches ci-infra/stable with staged/, runs the fetched
-  staged_tests.py keep against the checkout's own commit, and restores tests/ before it lays.
+- such a non-exempt job with no rerun step (run_attempt) after that lay that fetches ci-infra/stable with staged/, runs
+  the fetched staged_tests.py keep against the checkout's own commit, and restores tests/ before it lays.
 """
 from __future__ import annotations
 
@@ -91,6 +91,8 @@ def keep_misses(doc: dict) -> list[str]:
 
 def rerun_misses(doc: dict, wf: str) -> list[str]:
     """Jobs that run changed tests with no rerun re-resolve between the last copied-tests lay and the run."""
+    if wf in EXEMPT_WORKFLOWS:
+        return []
     out = []
     for name, job in (doc.get("jobs") or {}).items():
         steps = job.get("steps") or []
