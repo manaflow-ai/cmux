@@ -3289,6 +3289,43 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
     return None if res["ok"] else f"WindowServer: {res['detail']}"
 
 
+LOOP_REPO_PATH = "scripts/cmux-next/loop.py"
+
+
+def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | None = None) -> str | None:
+    """Make ~/.cache/cmux-loop/loop.py, the copy the keep-warm agent runs, the feat-cmux-next copy a slot checkout
+    has already fetched. Only `loop setup` (install_keep_warm) wrote it, and `remote` ships each caller's copy as
+    loop-HASH.py beside it, so the agent kept running the setup-day code (2026-12-12: two slot Macs kept a 39 GiB slot
+    because their loop.py predated #81579's trim, until it was copied by hand). A copy that does not compile is
+    never installed (a broken tip would stop the very agent that installs its fix). Takes effect on the next tick."""
+    stable = stable or Path.home() / ".cache/cmux-loop/loop.py"
+    if checkouts is None:
+        checkouts = sorted((Path.home() / "Projects/cmux-warm").glob("slot-*"))
+    for co in checkouts:
+        try:
+            got = subprocess.run(["git", "-C", str(co), "show", f"refs/remotes/origin/{BASE_BRANCH}:{LOOP_REPO_PATH}"],
+                                 capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if got.returncode != 0 or not got.stdout:
+            continue
+        try:
+            compile(got.stdout, str(stable), "exec")
+        except (SyntaxError, ValueError):
+            continue
+        try:
+            if stable.is_file() and stable.read_bytes() == got.stdout:
+                return None
+            stable.parent.mkdir(parents=True, exist_ok=True)
+            tmp = stable.with_name(stable.name + ".tmp")
+            tmp.write_bytes(got.stdout)
+            os.replace(tmp, stable)
+        except OSError:
+            continue
+        return f"{stable.name} refreshed from {co.name} origin/{BASE_BRANCH}"
+    return None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3300,6 +3337,9 @@ def remote_keep_warm(args) -> int:
         pass  # launchd already made it a session leader
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
+    refreshed = refresh_stable_script()
+    if refreshed:
+        report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
     cpu = host_capacity()["cpu"]
