@@ -209,7 +209,8 @@ impl PressureClock {
     /// the last measurement as a wall-clock time, and the stuck count.
     pub(super) fn saved(&self, now: std::time::Instant, now_ms: u64) -> Value {
         let last_ms = self.last.map(|at| {
-            let ago = u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
+            let ago =
+                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
             now_ms.saturating_sub(ago)
         });
         json!({"lastMs": last_ms, "stillOver": self.still_over, "stuck": self.stuck})

@@ -147,7 +147,11 @@ fn the_pass_clock_survives_a_restart() {
     assert!(PressureClock::restored(&Value::Null, later, later_ms).due(later));
     assert!(PressureClock::restored(&json!({"lastMs": "x"}), later, later_ms).due(later));
     // A saved time in the future (the clock set back) counts as now.
-    let ahead = PressureClock::restored(&json!({"lastMs": later_ms + 3_600_000, "stillOver": true, "stuck": 1}), later, later_ms);
+    let ahead = PressureClock::restored(
+        &json!({"lastMs": later_ms + 3_600_000, "stillOver": true, "stuck": 1}),
+        later,
+        later_ms,
+    );
     assert!(!ahead.due(later) && ahead.due(later + CHECK_EVERY));
 }
 
