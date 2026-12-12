@@ -6494,7 +6494,30 @@ def test_the_helper_walk_widens_a_narrow_sparse_checkout_before_it_searches() ->
     module._tree_is_complete.cache_clear()
 
 
+def _share_the_tree_index() -> None:
+    """Builds this repository's name index once, before the tests fork, and answers every classification of
+    this tree from it. The detector keeps an index only for a clean worktree; the fleet and CI lay cmux-infra's
+    scripts/ci over the checkout, so the tree reads dirty and each of ~100 tests that classify real paths
+    rebuilt it (661 test-seconds a run, mostly these reads, in forked workers that start cold). The tree does
+    not change during the run; a test's own fixture repository still builds its own."""
+    build = getattr(module, "_build_name_index", None)
+    if build is None:
+        return
+    index = build(str(ROOT))
+    if index is None:
+        return
+    unshared = module._name_index
+
+    def shared(root: str):
+        if root == str(ROOT) and module._naming_cache is not None:
+            return index
+        return unshared(root)
+
+    module._name_index = shared
+
+
 def _main() -> int:
+    _share_the_tree_index()
     names = sorted(name for name, value in globals().items() if name.startswith("test_") and callable(value))
     # Most of these tests wait on git and the router in subprocesses, so they
     # overlap well. Each runs in its own forked worker: a test that patches
@@ -6581,13 +6604,6 @@ def test_helper_walk_reads_asserted_paths_comments_and_same_named_functions_as_n
     assert re.search(r"_shell_runner_names\(root, \w+, test\) is False", source)
 
 
-if __name__ == "__main__":
-    if _main() == 0:
-        print("PASS: CI change area filter")
-    else:
-        sys.exit(1)
-
-
 def test_helper_walk_reads_registry_reasons_and_base_red_excuse_strings_as_prose() -> None:
     # tests/test-execution.d/ci.toml named base_red_excuse only in a manual entry's
     # `reason`; base_red_excuse.py named app-store-shelf-check only in GUARD_WORKFLOWS'
@@ -6635,3 +6651,11 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
         (root / "real.sh").write_text("#!/bin/sh\npython3 helper.py\n")
         assert module._shell_runner_names(root, "run.sh", "helper.py") is False
         assert module._shell_runner_names(root, "real.sh", "helper.py") is True
+
+
+# Last: _main() collects only the tests defined above it (two below it never ran until this moved here).
+if __name__ == "__main__":
+    if _main() == 0:
+        print("PASS: CI change area filter")
+    else:
+        sys.exit(1)
