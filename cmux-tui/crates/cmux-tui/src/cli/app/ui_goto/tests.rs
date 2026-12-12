@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Command, Goto, Step, Where, parse, parse_size, plan, routes_report, screen_holds, sidecar_path,
-    table,
+    Command, Goto, Step, Where, parse, parse_size, plan, routes_report, screen_holds,
+    selected_terminal_pane, sidecar_path, table,
 };
 
 fn args(words: &[&str]) -> Vec<String> {
@@ -123,12 +123,56 @@ fn table_is_well_formed() {
                     Step::Rpc { method, .. } => {
                         assert!(!method.is_empty(), "{wanted}: rpc with no method")
                     }
+                    Step::TerminalWorkspace { workspace, .. } => {
+                        assert!(!workspace.name.is_empty(), "{wanted}: terminal with no name")
+                    }
                 }
             }
             reachable += 1;
         }
     }
     assert!(reachable >= 25, "{reachable} route/variant ids");
+}
+
+#[test]
+fn terminal_routes_plan_public_workspace_steps() {
+    let table = table();
+    for (route, name, splits) in [
+        ("terminal", "Shell", &[][..]),
+        ("split", "Split", &["right"][..]),
+        ("split/right", "Split", &["right"][..]),
+        ("split/grid", "Split", &["right", "down"][..]),
+    ] {
+        let plan = plan(&table, &goto(route)).unwrap();
+        let step = plan.steps.last().unwrap();
+        assert!(!step.is_debug(), "{route}");
+        assert_eq!(step.json()["terminal_workspace"], json!({ "name": name, "splits": splits }));
+    }
+}
+
+#[test]
+fn terminal_route_requires_the_created_workspace_and_terminal_panes() {
+    let terminal = json!({
+        "id": "pane_shell", "selected_tab": "tab_shell",
+        "tabs": [{ "id": "tab_shell", "kind": "terminal", "terminal": "term_shell" }]
+    });
+    let mut topology = json!({
+        "focus": { "workspace": "ws_shell", "pane": "pane_shell" },
+        "workspaces": [{ "id": "ws_shell", "screens": [{ "panes": [terminal] }] }]
+    });
+    assert_eq!(selected_terminal_pane(&topology, "ws_shell", 1), Some("pane_shell"));
+    assert_eq!(selected_terminal_pane(&topology, "ws_shell", 2), None);
+    assert_eq!(selected_terminal_pane(&topology, "ws_other", 1), None);
+
+    let pane =
+        topology.pointer_mut("/workspaces/0/screens/0/panes/0").unwrap().as_object_mut().unwrap();
+    pane.insert("selected_tab".into(), json!("tab_chat"));
+    pane.get_mut("tabs")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "tab_chat", "kind": "conversation" }));
+    assert_eq!(selected_terminal_pane(&topology, "ws_shell", 1), None);
 }
 
 #[test]
@@ -181,7 +225,7 @@ fn counted_variant_repeats_its_step() {
         .iter()
         .filter_map(|step| match step {
             Step::Cmux { words, .. } => words.last().cloned(),
-            Step::Rpc { .. } => None,
+            Step::Rpc { .. } | Step::TerminalWorkspace { .. } => None,
         })
         .collect();
     assert_eq!(names.len(), 12);

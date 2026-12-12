@@ -110,7 +110,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux') || (github.event_name != 'schedule' && github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/nightly-next' || github.event_name == 'push' || inputs.mode == 'dry-run')) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: stable-next

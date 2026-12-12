@@ -32,7 +32,6 @@ concurrency:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: seed-swiftpm-manifests

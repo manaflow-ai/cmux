@@ -6721,7 +6721,7 @@ jobs:
   # point-mac-live-channel keeps this per-commit file and still moves the channel (cmux-machine-channel-point.sh).
   publish-try-mac-live:
     name: publish the Mac live update (try build)
-    needs: [ci-infra-overlay, tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
+    needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') }}
     environment:
       name: artifacts
