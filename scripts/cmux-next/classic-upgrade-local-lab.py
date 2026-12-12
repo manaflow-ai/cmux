@@ -290,7 +290,7 @@ def build_local_appcast_xml(
     return xml_text
 
 
-def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_session_id: str | None = None) -> dict[str, Any]:
+def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
     """Create a Classic v1 snapshot with split terminals, browser tabs and a Dock."""
     api_dir = fixture_root / "api"
     worker_dir = fixture_root / "worker"
@@ -323,12 +323,14 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_se
             # agent terminal into a generic GUI/chat surface.
             term["agent"] = agent
             session_id = agent["sessionId"]
+            codex = agent["kind"] == "codex"
+            command = "codex resume" if codex else "agy --conversation"
             term["wasAgentRunning"] = True
             term["resumeBinding"] = {
-                "kind": "codex", "source": "agent-hook", "checkpointId": session_id,
-                "command": f"codex resume {session_id}", "cwd": str(folder),
+                "kind": agent["kind"], "source": "agent-hook", "checkpointId": session_id,
+                "command": f"{command} {session_id}", "cwd": str(folder),
                 "launchFlavor": {"kind": "local"}, "autoResume": True,
-                "environment": {"CODEX_HOME": str(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve())},
+                "environment": {"CODEX_HOME": str(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve())} if codex else {},
                 "updatedAt": time.time() if now is None else now,
             }
         return {
@@ -453,7 +455,11 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_se
             },
         },
         "panels": [
-            term_panel(p_web, web_dir, "web-dev"),
+            term_panel(
+                p_web, web_dir, "web-dev",
+                agent=({"kind": "antigravity", "sessionId": str(uuid.UUID(agy_conversation_id)),
+                        "workingDirectory": str(web_dir)} if agy_conversation_id else None),
+            ),
             browser_panel(p_b3, "https://docs.github.com/"),
         ],
     }
@@ -1320,12 +1326,12 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
     return manifest
 
 
-def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_session_id: str | None = None) -> dict[str, Any]:
+def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
     lab_dir.mkdir(parents=True, exist_ok=True)
     backup_real_state(lab_dir, backup_session=True, backup_migration=fresh_next_state)
 
     fixture_root = lab_dir / "fixture-dirs"
-    session = build_seed_session(fixture_root, codex_session_id=codex_session_id)
+    session = build_seed_session(fixture_root, codex_session_id=codex_session_id, agy_conversation_id=agy_conversation_id)
     sess_path = classic_session_path()
     sess_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = sess_path.with_suffix(".json.tmp")
@@ -1484,7 +1490,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     state = prepare_lab(args)
 
     if args.seed:
-        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id)
+        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
     elif not args.keep_next_state:
         backup_real_state(lab_dir, backup_session=True, backup_migration=True)
         mig = next_migration_dir()
@@ -2059,6 +2065,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("--seed", action="store_true", help="Back up real classic session and seed sample terminals & browser tabs")
     sp_run.add_argument("--keep-next-state", action="store_true", help="Do not clear/back up existing com.cmuxterm.app NEXT migration ledger")
     sp_run.add_argument("--json", action="store_true", help="Print verification report as JSON")
+    sp_run.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
     sp_run.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal; omit to test plain terminals")
 
     sp_sw_c = sub.add_parser("switch-classic", help="Stop stable cmux, swap lab app to Classic 0.65.2, and launch")
@@ -2087,6 +2094,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_seed = sub.add_parser("seed", help="Back up real classic session and write sample terminals + browser tabs")
     sp_seed.add_argument("--keep-next-state", action="store_true", help="Keep existing NEXT migration ledger")
+    sp_seed.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
     sp_seed.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal")
 
     sp_ver = sub.add_parser("verify", help="Verify migrated terminals & browser tabs in live cmux NEXT daemon")
@@ -2139,7 +2147,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_menubar(args)
     if args.command == "seed":
         stop_stable_cmux_instances()
-        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id)
+        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
         return 0
     if args.command == "run":
         return cmd_run(args)

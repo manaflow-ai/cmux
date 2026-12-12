@@ -488,3 +488,26 @@ fn classic_terminal_resume_preserves_only_matching_accounts_and_local_liveness()
     assert!(!serde_json::to_string(first).unwrap().contains("ignored"));
     assert!(tabs[1..].iter().all(|tab| !tab.agent.as_ref().unwrap().auto_resume));
 }
+
+#[test]
+fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_terminal() {
+    let binding = json!({
+        "source": "agent-hook", "kind": "antigravity", "checkpointId": "saved-id",
+        "launchFlavor": {"kind": "local"}, "environment": {"CLAUDE_CONFIG_DIR": "/ignored"}
+    });
+    let agent = json!({"kind": "antigravity", "sessionId": "saved-id"});
+    let snapshot = decode_one(json!({"panels": [
+        terminal("live", json!({"agent": agent, "resumeBinding": binding, "wasAgentRunning": true})),
+        terminal("ended", json!({"resumeBinding": binding})),
+        terminal("remote", json!({"agent": agent, "isRemoteTerminal": true})),
+    ]}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 3);
+    for (index, tab) in tabs.iter().enumerate() {
+        let saved = tab.agent.as_ref().unwrap();
+        assert_eq!(saved.harness, "antigravity");
+        assert_eq!(saved.session_id, "saved-id");
+        assert_eq!(saved.auto_resume, index == 0);
+        assert_eq!(saved.account_directory, None);
+    }
+}

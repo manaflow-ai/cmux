@@ -195,6 +195,15 @@ class MigrationVerificationTests(unittest.TestCase):
             self.assertEqual({c["check"].split(":")[0] for c in report["checks"] if not c["ok"]},
                              {"title", "group", "agent_resume"})
 
+    def test_agy_fixture_preserves_its_own_local_conversation(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            sid = str(uuid.uuid4())
+            seed = mod.build_seed_session(Path(tmp), agy_conversation_id=sid)
+            agents = [a for w in mod.extract_expected_from_classic_session(seed) for a in w["agents"]]
+            self.assertEqual(agents, [{"kind": "antigravity", "session_id": sid,
+                                      "working_directory": str(Path(tmp) / "web")}])
+
     def test_missing_browser_url_fails(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as tmp:
