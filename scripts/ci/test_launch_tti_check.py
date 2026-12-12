@@ -6,6 +6,7 @@ of the bundle on a remote mini, every cold round failed, and the three launch-to
 No Mac: `ditto` is replaced by a copy. So this proves where the copy goes and what is removed, NOT how macOS treats a
 launched bundle's path.
 Run: python3 -I scripts/ci/test_launch_tti_check.py"""
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -217,6 +219,35 @@ class RecoverApp(unittest.TestCase):
             got, why = M.recover_app(self.inst, self.app, {"HOME": str(self.root)}, self.root)
         self.assertIsNone(got)
         self.assertIn("exec format error", why)
+
+
+class RoundMarks(unittest.TestCase):
+    def test_marks_omitted_from_the_round_log_are_in_the_artifact(self):
+        marks = {f"cef.step.s{i:03d}": i for i in range(M.KEPT_MARKS_MAX + 1)}
+        marks.update(first_terminal_frame=210, terminal_echo=220)
+        marks["terminal.attach_end"] = 218
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stream = out / "marks.txt"
+            stream.write_text("".join(f"{name} {ms}\n" for name, ms in marks.items()), encoding="utf-8")
+            process = mock.Mock(pid=123)
+            process.poll.return_value = None
+            args = SimpleNamespace(input="in_app", load="none", launch="open", launch_delay_ms=0,
+                                   settle=1, load_runner=mock.Mock(), max_load_per_core=0.5, load_wait=0, out=tmp)
+            with mock.patch.multiple(
+                M, put_front=mock.Mock(return_value=None), quit_app=mock.Mock(return_value=None),
+                ls_launch=mock.Mock(return_value=(process, os.open(stream, os.O_RDONLY))),
+                activate=mock.Mock(), process_start_uptime_ns=mock.Mock(return_value=None),
+                launch_row_binders=mock.Mock(return_value=None),
+            ), mock.patch.object(M.rr, "safe_print") as log:
+                row, _, _ = M.round_once(7, "warm", "terminal", process, None, out / "cmux.app", out,
+                                         {"HOME": tmp}, {}, SimpleNamespace(access=False), args, out)
+            self.assertEqual([], row["failures"])
+            logged = json.loads(log.call_args.args[0].removeprefix("TTI-ROUND "))
+            self.assertEqual(M.KEPT_MARKS_MAX, len(logged["marks"]))
+            self.assertNotIn("terminal.attach_end", logged["marks"])
+            self.assertEqual(logged, row)
+            self.assertEqual(marks, json.loads((out / "marks-round7.json").read_text(encoding="utf-8")))
 
 
 class RoundFits(unittest.TestCase):
