@@ -13,6 +13,9 @@ public final class SidebarRowEdits {
     /// The pending folds, kept by the `sidebar_rules` op's `fold_*` rules (cmux-layout-reducer sidebar_rules.rs).
     private var folds = RustSidebarRules.Folds()
     private var foldFollow: Task<Void, Never>?
+    /// The closes the press showed (`closeAtPress`): each one's pending edit and the workspaces it closes, until a
+    /// rows pass runs with none of them closing any more (`settlePressedCloses`).
+    public private(set) var pressedCloses: [(edit: SidebarPendingEdits.Token, ids: Set<String>)] = []
 
     /// Creates state for one sidebar, with callbacks that redraw its rows and update its live fold cache.
     public init(model: SidebarModel, redraw: @escaping @MainActor () -> Void,
@@ -137,6 +140,46 @@ public final class SidebarRowEdits {
         let edit = pending.add(intent)
         redraw()
         return edit
+    }
+
+    /// Cmd-W's own turn (option 2a): `ids` leave the rows shown now as one pending `.close` edit over `live`, the rows
+    /// the owner's last rows pass showed, the way a group's close leaves (`SidebarIntent.closeGroup`), instead of a rows
+    /// pass that walks every workspace of the window in the press's turn. That pass runs on its own hop (what it reads
+    /// changed) and confirms; the edit leaves at the first pass after the close ended (`settlePressedCloses`).
+    ///
+    /// False, and nothing shown, unless every one of `ids` is listed in `live` and only in a machine's list: a closed
+    /// workspace stays in Pinned and custom sections (the document keeps it there), and a create's stand-in row is not
+    /// in `live`; only the rows pass knows those, so the caller runs it.
+    public func closeAtPress(_ ids: [String], over live: [SidebarSection]) -> Bool {
+        let wanted = Set(ids.map(WorkspaceID.init))
+        guard !wanted.isEmpty else { return false }
+        var found: Set<WorkspaceID> = []
+        for section in live {
+            for node in section.nodes {
+                let listed: [WorkspaceID] = switch node {
+                case let .workspace(ws): wanted.contains(ws.id) ? [ws.id] : []
+                case let .group(group): group.workspaces.map(\.id).filter(wanted.contains)
+                case .item: []
+                }
+                guard !listed.isEmpty else { continue }
+                guard case .machine = section.kind else { return false }
+                found.formUnion(listed)
+            }
+        }
+        guard found == wanted else { return false }
+        pressedCloses.append((add(.close(ids.map(WorkspaceID.init))), Set(ids)))
+        return true
+    }
+
+    /// Drops, with no redraw (the owner's show draws next), the press edits of closes no longer in `closing` (the
+    /// store holds them, or they were refused and their rows list again); true when one left.
+    public func settlePressedCloses(closing: Set<String>) -> Bool {
+        guard !pressedCloses.isEmpty else { return false }
+        let ended = pressedCloses.filter { $0.ids.isDisjoint(with: closing) }
+        guard !ended.isEmpty else { return false }
+        pressedCloses.removeAll { $0.ids.isDisjoint(with: closing) }
+        for close in ended { pending.settle(close.edit) }
+        return true
     }
 
     /// Releases an edit and redraws the owner's current state.
