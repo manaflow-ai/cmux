@@ -79,12 +79,12 @@ extension WindowManager {
             func members() -> [String] { registry.value.window(window.id)?.workspaceIDs ?? window.workspaceIDs }
             // Its room was deleted (here or by another client); cached rooms can lag.
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
-                state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
+                state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines, skipping: services.remoteSpaces.coordinator.hostForgotten) ?? .defaultProfile)
             }
             var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil); if services.remoteSpaces.coordinator.hostForgotten(state.profileID) { visible = [] } // D3: a removed host's Space shows no workspace, not even one of This Mac moved there (R16 W3)
             // A window waiting for the workspace it just created in a new or empty room keeps that room (asked only when it shows nothing); so does one in an SSH host's Space until the host listed (D3).
             if visible.isEmpty, !claims.pending.values.contains(window.id), !services.remoteSpaces.coordinator.waitsForHost(in: state.profileID),
-               let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
+               let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines, skipping: services.remoteSpaces.coordinator.hostForgotten) {
                 state.enterProfile(fallback); visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
             } else if visible.isEmpty, !claims.pending.values.contains(window.id), services.remoteSpaces.coordinator.spaceAway(from: state.profileID, instance: spaceInstances.instance(of:)) != nil { leaving.append(state) }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).

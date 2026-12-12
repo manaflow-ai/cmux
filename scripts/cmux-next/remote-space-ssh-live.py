@@ -431,6 +431,7 @@ def capture_cli_env():
     path = os.path.join(SCRATCH, "terminal-env.txt")
     if os.path.exists(path):  # an earlier call's file (R16 takes a new credential): never read in place of the new one
         os.remove(path)
+    CLI_ENV.clear()  # nor its environment: with no new one the CLI reaches no daemon, never an ended terminal's
     before = set(workspaces())
     # The tag keeps windows of earlier runs, and the focused one can show a host workspace: a plain Cmd-N would start
     # there. A new workspace of the Default Space (This Mac's) starts on This Mac's daemon; newTab takes no machine.
@@ -441,13 +442,12 @@ def capture_cli_env():
     # the host's own earlier workspaces, listed once its daemon linked after `before`, were taken for This Mac's).
     def local_made(before):
         ws = workspaces()
-        new = [m for m in sorted(set(ws) - before) if (ws.get(m) or {}).get("machine") is None]
+        new = [m for m in sorted(set(ws) - before) if not (ws.get(m) or {}).get("machine")]
         with_term = [m for m in new if any(t.get("kind") in ("terminal", "pty") for t in tabs(ws.get(m)))]
         return with_term + [m for m in new if m not in with_term] if with_term else None
     act("space.newWorkspace", {"space": "default"}, focus=False)
     made = wait(lambda: local_made(before), "a local workspace", 30) or []
-    # A workspace of This Mac names no machine (a host's names its ssh machine).
-    if not made or workspaces().get(made[0], {}).get("machine") is not None:
+    if not made:
         note("space.newWorkspace of the Default Space gave no workspace on This Mac; trying Cmd-N",
              made={m: workspaces().get(m) for m in made}, home=home)
         # Cmd-N makes a workspace in the active window's Space: the Default Space first.
@@ -460,7 +460,7 @@ def capture_cli_env():
         note("no workspace of This Mac for the CLI environment: the checks that need one are UNVERIFIED")
         return None, None
     # The workspace can reach the topology before its terminal tab does (run 19): wait for the tab.
-    term = wait(lambda: next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
+    term = wait(lambda: next((t["id"] for t in tabs(workspaces().get(made[0]))
                               if t.get("kind") in ("terminal", "pty") and str(t.get("id")).startswith("tab_")), None),
                 "This Mac's terminal tab", 30)
     if term:
@@ -470,11 +470,14 @@ def capture_cli_env():
     if os.path.exists(path):
         with open(path) as f:
             CLI_ENV.update(dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line))
-    return (made or [None])[0], term
+    return made[0], term
 
 
 def cli(args):
     binary = os.path.join(opts.app, "Contents/Resources/bin/cmux")
+    if not CLI_ENV:  # no terminal of this app gave its daemon: the CLI would reach another daemon of this Mac
+        safe_print(f"cmux {' '.join(args)}: not run, no CLI environment", flush=True)
+        return 1, "", "no CLI environment of this app (capture_cli_env)"
     env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", **CLI_ENV}
     done = subprocess.run([binary, *args], capture_output=True, text=True, env=env, timeout=60)
     safe_print(f"cmux {' '.join(args)}: {done.returncode} {done.stdout.strip()[:300]} {done.stderr.strip()[:300]}", flush=True)
@@ -2194,8 +2197,8 @@ def removed_host():
     of its instance, bound to the host, holding a host workspace and its workspace of This Mac moved into C (so it has no
     Space to fall back to and does not close). After the Forget, within 30 s, W1 leaves for a Space of This Mac that
     shows a workspace, W2 does the same or closes with its last workspace, and W3 leaves for its own instance's first
-    Space (W3 closing: UNVERIFIED); no window selects or draws one of This Mac in A, B or C; a switch into A is
-    refused. Then the
+    Space (W3 closing: UNVERIFIED); no window selects or draws one of This Mac in A, B or C; a switch into A, and W3's
+    into C (which holds its workspace of This Mac), is refused. Then the
     app quits keeping its sessions and launches: no open window is in A, B or C, W1 (W2 and W3 unless closed) is back, and a
     switch into A is still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
     hand edit of keys or known hosts. The CLI's credential is a local terminal's: an earlier relaunch can end that
@@ -2323,6 +2326,10 @@ def removed_host():
     refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     entered = drawn_samples(a, 5.0, windows=[w1])
     evidence.update(refusal=str(refused)[:300], refused=removed_text in json.dumps(refused), entered_after_refusal=[x for x in entered if x["space"] == a][:3])
+    if not w3_closed:  # C still holds W3's workspace of This Mac, and shows none: W3's switch into C is refused as well
+        refused_c = act("space.switch", {"space": c}, target={"kind": "window", "id": w3})
+        evidence.update(refusal_c=str(refused_c)[:300], refused_c=removed_text in json.dumps(refused_c),
+                        entered_c=[x for x in drawn_samples(c, 5.0, windows=[w3]) if x["space"] == c][:3])
     why = relaunch("app-relaunch-removed.log", [w1, w2, w3])
     if why:
         evidence["relaunch"] = why
@@ -2346,6 +2353,7 @@ def removed_host():
     if not evidence["restored"]:
         note("R16: the host did not come back through remote.connect; the next run's T1 adds it again", machine=machine())
     ok = (gone is not None and left and landed and not bad and evidence["refused"] and not evidence["entered_after_refusal"] and not why
+          and evidence.get("refused_c", True) and not evidence.get("entered_c")
           and not evidence["launch_in_removed"] and not evidence["launch_windows_missing"] and evidence["launch_refused"]
           and not evidence["launch_entered"])
     for made_here in (w2, w3):  # the run's window stays; W2 and W3 were made here

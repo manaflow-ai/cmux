@@ -51,10 +51,10 @@ enum WindowProfiles {
     /// The room a window falls back to when its current one has no
     /// workspace left there: the most recent it showed that still has one,
     /// else any room with one (room order). Nil when none has one.
-    static func fallback(for state: WindowState, members: [String], machines: MachineRegistry) -> ProfileID? {
+    static func fallback(for state: WindowState, members: [String], machines: MachineRegistry, skipping: @MainActor (ProfileID) -> Bool = { _ in false }) -> ProfileID? { // `skipping`: a removed host's Space, which shows nothing (D3)
         let order = state.profileRecency + machines.local.store.profileIDs
         return order.first { profile in
-            profile != state.profileID && !visible(members, profile: profile, machines: machines).isEmpty
+            profile != state.profileID && !skipping(profile) && !visible(members, profile: profile, machines: machines).isEmpty
         }
     }
 
