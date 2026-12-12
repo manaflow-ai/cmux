@@ -192,7 +192,14 @@ extension SidebarListViewComponents {
         if SidebarListPinDrop.finish(self, drag) { return }
         if let windowPoint, finishDragOut(drag, at: windowPoint) { return } // the release decides; none: a programmatic end
         // A group dropped where it came from, or where nothing takes it, moves nothing: it goes back as for a cancel.
-        if let group = drag.group, group.slot == group.slots.origin || group.slots.drop(at: group.slot) == nil { return cancelDrag() }
+        // One place it came from is another place too: the first group under an empty section stands in the slot
+        // right under that section's drop row, and with the row open (`SidebarEmptyZones`) that slot's drop goes
+        // into the section. Taken for the group's own place, the release under the open row put the group back.
+        if let group = drag.group {
+            let drop = group.slots.drop(at: group.slot)
+            let intoOpenZone = drag.openZone != nil && drop?.doc?.section == drag.openZone
+            if drop == nil || (group.slot == group.slots.origin && !intoOpenZone) { return cancelDrag() }
+        }
         if let move = drag.chatMove, case let .workspaces(ids) = drag.payload {
             // A lone chat dropped on another machine: its Move to… takes the drop (`ChatMoveDrop`), and the row
             // travels there with the move's step (`SidebarChatMove`).
