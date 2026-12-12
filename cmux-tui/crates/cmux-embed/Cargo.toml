@@ -13,3 +13,6 @@ workspace = true
 [dependencies]
 cmux-embed-macros = { path = "../cmux-embed-macros" }
 zstd.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

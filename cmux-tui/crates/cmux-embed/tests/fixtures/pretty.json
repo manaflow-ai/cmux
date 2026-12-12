@@ -1,0 +1,10 @@
+{
+  "name": "a catalog\twith  spaces",
+  "quoted": "say \"hi\" \\",
+  "list": [
+    1,
+    2.5,
+    { "nested": "x y" }
+  ],
+  "empty": {}
+}
