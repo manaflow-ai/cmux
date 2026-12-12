@@ -8291,7 +8291,9 @@ jobs:
           elif [[ "$PUBLISH_RESULT" == success ]]; then
             detail='The successful `publish-nightly` result belongs to a different or unknown attempt.'
           elif [[ "$PUBLISH_RESULT" == skipped && "$PREREQUISITE_FAILED" == false ]]; then
-            if [[ "$BUILD_SUCCEEDED" == true ]]; then
+            if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
+              detail='`publish-nightly` was skipped.'
+            elif [[ "$BUILD_SUCCEEDED" == true ]]; then
               verdict='Build only'
               detail='Build succeeded. `publish-nightly` was skipped.'
             elif [[ "$PROMOTION" == true ]]; then

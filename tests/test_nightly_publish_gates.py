@@ -118,7 +118,9 @@ class ShippingSummaryTest(unittest.TestCase):
             ({"DECIDE_RESULT": "skipped"}, "Shipping check incomplete", False),
             ({"BUILD_SUCCEEDED": "true", "PREREQUISITE_FAILED": "true"}, "Shipping check incomplete", False),
             ({"BUILD_SUCCEEDED": "true"}, "Build succeeded", False),
-            ({"BUILD_SUCCEEDED": "true", "ONE_JOB_FEED_WRITTEN": "true"}, "`nightly-next-one` reports a feed write", False),
+            ({"BUILD_SUCCEEDED": "true", "ONE_JOB_FEED_WRITTEN": "true"},
+             "Shipping check incomplete (attempt 2)\n\n`publish-nightly` was skipped.\n\n"
+             "`nightly-next-one` reports a feed write", False),
             ({"PUBLISH_RESULT": "failure"}, "Shipping check failed", False),
         )
         with tempfile.TemporaryDirectory() as directory:
