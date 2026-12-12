@@ -1193,7 +1193,7 @@ fieldset.acpmux-question[hidden]{display:none}
 .ui-btn.acpmux-ask-expand{color:var(--ds-color-muted);font-size:var(--text-caption)}
 .ui-btn.acpmux-ask-expand:hover{color:var(--ds-color-fg)}
 .ui-surface-inset.acpmux-ask-well{position:relative;padding:0;overflow:hidden;box-shadow:inset 0 0 0 var(--cmux-hairline,.5px) var(--ds-surface-card-line)}
-.acpmux-ask-well-scroll{box-sizing:border-box;max-height:136px;padding:var(--ds-space-2) var(--ds-space-3);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
+.acpmux-ask-well-scroll{box-sizing:border-box;max-height:136px;padding:var(--ds-space-2) var(--ds-space-3);overflow:hidden auto;overscroll-behavior:contain}
 .acpmux-ask-well[data-kind="diff"] .acpmux-ask-well-scroll{max-height:204px;padding:0}
 .acpmux-ask-well[data-expanded] .acpmux-ask-well-scroll{max-height:300px}
 /* In the grouped panel, which scrolls itself, the well hands the wheel on to the panel at its end. */
