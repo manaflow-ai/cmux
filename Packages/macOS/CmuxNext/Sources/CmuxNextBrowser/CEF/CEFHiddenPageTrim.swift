@@ -10,6 +10,7 @@ import os
 /// memory-pressure notice (`Memory.simulatePressureNotification`, ``level``) through one hidden page's DevTools
 /// session, at most once per ``minimumGap``. A hide inside the wait moves it to 10 s after that hide, so a burst of
 /// switches costs one round. Nothing is reloaded: every page keeps its DOM, scroll and state.
+/// A hidden page's window buffers go at its hide (`CEFSwitches.hiddenWindowCompositor`).
 ///
 /// Chromium answers the notice in the browser process (content/browser/devtools/protocol/memory_handler.cc returns
 /// Success, so no renderer gets the message; Blink has no handler, and RenderProcessHostImpl passes browser pressure
