@@ -511,6 +511,8 @@ cmux agent chats roots                         # which folders the index reads, 
 cmux agent board                               # this machine's branches, read-only (`--json` for scripts)
 cmux agent resolve 'https://cmux.com/deeplink/agent?harness=claude&session=…'   # the session a link, id or name names
 cmux agent who-else src/lib.rs --topic "resize lag" # live and recent sessions here and on peers on these files or topic
+cmux agent who --workspace current               # every agent in this cmux workspace: harness, host, state, goal, agent and tab links
+cmux agent who --tab cmux-nightly://tab/tab_…      # the agent resident in a tab (any build's link), or "no agent in this tab"
 cmux agent history NAME                            # what a session did, one turn per line
 cmux agent ledger --since 30d --by pr          # what turns cost, per repo, pull request, day, model or account
 cmux agent bead ls cx-cus7j.230                # the sessions working on a tracker bead
