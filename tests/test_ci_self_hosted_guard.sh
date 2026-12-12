@@ -73,10 +73,8 @@ check_cla_guard_runner() {
   hosted="    runs-on: ubuntu-24.04"
   selector="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
   gate_jit="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}"
-  # The gate's old name until the reviewed CLA policy PR moves the guard (validate-cla-policy.rb pins it).
-  gate_jit_old="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}"
   runs_on="$(grep -E '^    runs-on:' "$CLA_GUARD_FILE" || true)"
-  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" && "$runs_on" != "$gate_jit" && "$runs_on" != "$gate_jit_old" ]]; then
+  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" && "$runs_on" != "$gate_jit" ]]; then
     echo "FAIL: cla-policy-guard.yml must use ubuntu-24.04, the CI_TRUSTED_RUNNER ephemeral selector or the gate JIT label"
     exit 1
   fi
