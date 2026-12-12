@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -305,12 +306,23 @@ class TestPinAndInstallerUniversalSupplement(unittest.TestCase):
                 "GIT_CONFIG_NOSYSTEM": "1",
             }
             subprocess.run(["git", "init", "-q", "-b", "rc/v2.0.0"], cwd=repo, env=git_env, check=True)
-            for rel in (
+            rels = [
                 "scripts/cmux-next/pin-cmux-tui.sh",
                 "scripts/cmux-next/cmux-tui-build-profiles.json",
                 "scripts/ci/cmux_tui_tree_key.py",
                 "scripts/ci/cmux-tui-darwin-builder",
-            ):
+            ]
+            # The key script may import sibling scripts/ci modules (the ci-stable
+            # overlay's copy imports ci_process_tree): copy every one it reaches.
+            pending = ["scripts/ci/cmux_tui_tree_key.py"]
+            while pending:
+                text = (ROOT / pending.pop()).read_text(encoding="utf-8")
+                for mod in re.findall(r"^\s*(?:from\s+(\w+)\s+import|import\s+(\w+))", text, re.M):
+                    rel = f"scripts/ci/{mod[0] or mod[1]}.py"
+                    if rel not in rels and (ROOT / rel).is_file():
+                        rels.append(rel)
+                        pending.append(rel)
+            for rel in rels:
                 dst = repo / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / rel, dst)

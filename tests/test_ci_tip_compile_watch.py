@@ -57,6 +57,35 @@ class Classify(unittest.TestCase):
         self.assertIn("steps.seed.outcome != 'success'", block)
         self.assertIn('rm -rf -- "$CARGO_TARGET_DIR"', block)
 
+    def test_the_copy_kept_outside_the_tree_runs_with_its_siblings(self):
+        # The compile step copies the watch script to $RUNNER_TEMP and runs it there with `python3 -I`, so a
+        # sibling it imports (ci_process_tree, gh_pages) must be copied too. On 2026-12-12 the ci-infra overlay's
+        # copy began importing ci_process_tree, only the script was copied, and every tip compile died with
+        # ModuleNotFoundError before it compiled anything (run 48972147704).
+        text = (ROOT / ".github/workflows/cmux-next-tip-compile.yml").read_text()
+        start = text.index("- name: Compile the tip, and on a red find the first red merge")
+        end = text.index("- name:", start + 1)
+        block = text[start:end]
+        run = block[block.index("run: |"):]
+        copies = [line.strip() for line in run.splitlines() if line.strip().startswith(("cp ", "mkdir "))]
+        launch = [line.strip() for line in run.splitlines() if line.strip().startswith("python3 -I ")]
+        self.assertTrue(copies, run)
+        self.assertEqual(len(launch), 1, run)
+        script = launch[0].split()[2]
+        with tempfile.TemporaryDirectory() as temp:
+            env = {**os.environ, "RUNNER_TEMP": temp}
+            subprocess.run(["bash", "-ec", "\n".join(copies)], cwd=ROOT, env=env, check=True)
+            path = subprocess.run(["bash", "-ec", f"printf %s {script}"], env=env, check=True,
+                                  capture_output=True, text=True).stdout
+            self.assertTrue(path.startswith(temp), path)
+            proc = subprocess.run([sys.executable, "-I", path, "--help"], cwd=temp, env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            source = Path(path).read_text()
+            for module in ("ci_process_tree", "gh_pages"):
+                if f"import {module}" in source or f"from {module} import" in source:
+                    self.assertTrue((Path(path).parent / f"{module}.py").is_file(), module)
+
     def test_first_errors_keep_the_message_and_its_place_once(self):
         self.assertEqual(watch.first_errors(E0433 + E0433), [
             "error[E0433]: cannot find module or crate `contract` in this scope\n"
