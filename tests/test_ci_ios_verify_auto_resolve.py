@@ -114,6 +114,12 @@ class ResolveTest(unittest.TestCase):
         self.assertIn("format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha)", DOC["run-name"])
         self.assertTrue(DOC["run-name"].rstrip().endswith("}}"), DOC["run-name"])  # never cut by a YAML comment
 
+    def test_read_spare_token_is_first_and_uses_the_runner_proxy(self):
+        tokens = STEP["env"]["TOKENS"]
+        self.assertLess(tokens.index("steps.read-spare-token.outputs.token"), tokens.index("github.token"))
+        spare = next(s for s in DOC["jobs"]["verify-fleet"]["steps"] if s.get("id") == "read-spare-token")
+        self.assertEqual(spare["env"]["NODE_USE_ENV_PROXY"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()

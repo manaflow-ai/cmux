@@ -329,6 +329,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        # mac-gateway runners carry an HTTPS proxy in their environment. Node 24 needs this switch for the
+        # action to use that proxy, as the post-token mint below does.
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -350,9 +354,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
-          # The job token's pool is the repository's one installation hour, shared by every workflow; the pool App
-          # tokens are hours of their own. Read with each until one answers.
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.read-spare-token.outputs.token }}
+          # The read-only cmux-bot App was minted above and has its own hour. Try it before the repository job
+          # token, then keep the job and CI pool tokens as fallbacks.
+          TOKENS: ${{ steps.read-spare-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           IOS_VERIFY_READ_TRIES: '3'
         run: |
           set -uo pipefail
