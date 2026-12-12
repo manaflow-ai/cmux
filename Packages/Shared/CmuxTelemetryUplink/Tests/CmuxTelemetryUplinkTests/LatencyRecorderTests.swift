@@ -346,9 +346,10 @@ import Testing
         #expect(sink.records.first?.flag("app_foreground") == false)
     }
 
-    /// Recording must not allocate once a key exists: the malloc zone's live block count after
-    /// 200,000 samples is within a few hundred of before (other test threads add noise), where one
-    /// block per call would add 200,000.
+    /// Recording must not allocate once a key exists: one block per call would add 200,000 to the
+    /// malloc zone's live block count over 200,000 samples. The count is the whole process's, and
+    /// Swift Testing runs the other suites on other threads meanwhile: they added 6,551 blocks on a
+    /// fleet Mac (cmux31, 2026-12-09), so the bound is a tenth of one per call, not a few thousand.
     @Test func recordDoesNotAllocatePerCallAfterWarmup() {
         let context = LatencyRecorder.Context(transport: .wireguard, path: .direct, network: .wifi)
         for _ in 0..<100 { recorder.record(surface: .linkRTT, op: "probe", ms: 12, context: context) }
@@ -357,7 +358,7 @@ import Testing
             recorder.record(surface: .linkRTT, op: "probe", ms: Double(index % 700), context: context)
         }
         let after = Self.liveBlocks()
-        #expect(after - before < 5_000, "blocks grew by \(after - before)")
+        #expect(after - before < 20_000, "blocks grew by \(after - before)")
     }
 
     static func liveBlocks() -> Int {

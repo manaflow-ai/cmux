@@ -446,32 +446,58 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       const w = window as unknown as {
         cmuxFlowCls: number;
         cmuxFlowClsLive: boolean;
+        cmuxFlowClsSources: string[];
       };
       w.cmuxFlowCls = 0;
       w.cmuxFlowClsLive = false;
+      w.cmuxFlowClsSources = [];
+      // Each shifted node, named like the box tracker names a stray, so a score over budget says what moved.
+      const name = (node: Node | null | undefined) => {
+        const el = node instanceof Element ? node : node?.parentElement;
+        if (!el) return "?";
+        const row = el.closest<HTMLElement>("[data-row-id], [data-index]");
+        const tag = `${el.tagName.toLowerCase()}${el.classList[0] ? `.${el.classList[0]}` : ""}`;
+        const id = row?.dataset.rowId ?? (row?.dataset.index !== undefined ? `#${row.dataset.index}` : "");
+        return id && row !== el ? `${tag} in ${id}` : `${tag}${id ? `[${id}]` : ""}`;
+      };
       try {
         new PerformanceObserver((list) => {
           for (const entry of list.getEntries() as unknown as {
             value: number;
             hadRecentInput: boolean;
+            sources?: { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
           }[])
-            if (!entry.hadRecentInput) w.cmuxFlowCls += entry.value;
+            if (!entry.hadRecentInput) {
+              w.cmuxFlowCls += entry.value;
+              for (const source of entry.sources ?? [])
+                w.cmuxFlowClsSources.push(
+                  `${name(source.node)} ${Math.round(source.currentRect.top - source.previousRect.top)}px (${Math.round(entry.value * 10000) / 10000})`,
+                );
+            }
         }).observe({ type: "layout-shift", buffered: true });
         w.cmuxFlowClsLive = true;
       } catch {
         // WebKit: no layout-shift entries.
       }
     });
-  const takeCls = (page: Page) =>
+  const takeClsEntry = (page: Page) =>
     page.evaluate(() => {
       const w = window as unknown as {
         cmuxFlowCls: number;
         cmuxFlowClsLive: boolean;
+        cmuxFlowClsSources: string[];
       };
       const value = w.cmuxFlowClsLive ? Math.round(w.cmuxFlowCls * 10000) / 10000 : null;
+      const sources = w.cmuxFlowClsSources.slice(0, 4);
       w.cmuxFlowCls = 0;
-      return value;
+      w.cmuxFlowClsSources = [];
+      return { value, sources };
     });
+  const takeCls = async (page: Page) => (await takeClsEntry(page)).value;
+  const clsOf = async (page: Page) => {
+    const { value, sources } = await takeClsEntry(page);
+    return { cls: value, ...(sources.length > 0 ? { clsSources: sources } : {}) };
+  };
 
   /// The planted shift: once a row is drawn and `frames` more frames painted, a rested row in view and
   /// the composer move SEED_PX, with nothing else moving (a stray the judge must name).
@@ -552,7 +578,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         frame,
       })),
       composer: Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10,
-      cls: await takeCls(page),
+      ...(await clsOf(page)),
     } satisfies StepReport;
   };
 
@@ -562,6 +588,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     const turn = `${engine}-${flow}-${++serial}`;
     const page = await pane!.open({ width: 900, height: 760 }, async (page) => {
       await installClsRecorder(page);
+      // DIAG (removed before landing): the list before TanStack Virtual, for a comparison.
+      if (process.env.CMUX_FLOW_SHIFT_LIST === "anchored")
+        await page.addInitScript(() => localStorage.setItem("cmux.acpmux.tanstackVirtual", "0"));
       if (flow === "reload") {
         await installBoxTrackerOnLoad(page);
         if (seeded)
@@ -644,7 +673,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           `flow-shift ${engine} ${flow}${seeded ? " (seeded)" : ""} ${entry.step}: stray ${entry.stray}px composer ${entry.composer}px cls ${entry.cls} ${entry.strays
             .slice(0, 2)
             .map((stray) => `${stray.label} ${stray.dy}px`)
-            .join("; ")}`.slice(0, 380),
+            .join("; ")}${entry.clsSources ? ` shifted: ${entry.clsSources.join("; ")}` : ""}`.slice(0, 600),
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
       return report;
