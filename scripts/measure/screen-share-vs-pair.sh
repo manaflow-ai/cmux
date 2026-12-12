@@ -181,7 +181,8 @@ partner_short=${partner%.local}
 # host dialed "Connection refused" until it gave up). partner_ip is the first until one answers, then that one.
 partner_ips=()
 if [[ -n "$partner_ip" ]]; then
-  IFS=, read -r -a partner_ips <<<"$partner_ip"
+  rest="$partner_ip,"
+  while [[ -n "$rest" ]]; do partner_ips+=("${rest%%,*}"); rest="${rest#*,}"; done
   [[ "${#partner_ips[@]}" -le 4 && "$partner_ip" != *, ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
   for ip in "${partner_ips[@]}"; do
     [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
