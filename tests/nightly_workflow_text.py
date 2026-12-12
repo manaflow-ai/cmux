@@ -23,11 +23,14 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 STEP_CALL = re.compile(
-    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
-    r"|s=(?P<signing_path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh); "
-    r'(?:\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; (?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?'
-    r'|for r in \.nightly-signing-control \.publish-tooling; do \[ ! -f "\$r/\$s" \] \|\| \{ s=\$r/\$s; break; \}; done; )'
-    r'bash (?:-e )?"\$s")[ \t]*$',
+    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
+    # #80506: `s=scripts/nightly/<step>.sh; for r in .nightly-signing-control .publish-tooling; do [ ! -f "$r/$s" ] ||
+    # { s=$r/$s; break; }; done; bash -e "$s"` (the signing tree's copy first, then the publish tooling's).
+    r'|s=(?P<loop_path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh); '
+    r'for r in [A-Za-z0-9_. -]+; do \[ ! -f "\$r/\$s" \] \|\| \{ s=\$r/\$s; break; \}; done; bash (?:-e )?"\$s"'
+    r"|s=(?P<signing_path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh); "
+    r'\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; '
+    r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
     re.MULTILINE,
 )
 
@@ -57,7 +60,7 @@ def step_body(path: str) -> str:
 
 def expand(text: str) -> str:
     def inline(match: re.Match[str]) -> str:
-        path = match.group("path") or match.group("signing_path")
+        path = match.group("path") or match.group("loop_path") or match.group("signing_path")
         if not (ROOT / path).is_file():
             return match.group(0)
         indent = match.group("indent")
