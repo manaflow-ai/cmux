@@ -91,7 +91,7 @@ impl fmt::Display for AgentRef {
 }
 
 /// `name` in lowercase ASCII words joined by `-`, at most [`MAX_SLUG`] characters (cut at a word
-/// where one ends past half of it). "Restore lane capacity (cmux34)" is `restore-lane-capacity-cmux34`.
+/// where one ends past half of it). "Restore lane capacity (host 2)" is `restore-lane-capacity-host-2`.
 #[must_use]
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn slugs_read_as_words() {
-        assert_eq!(slug("Restore lane capacity (cmux34)"), "restore-lane-capacity-cmux34");
+        assert_eq!(slug("Restore lane capacity (host 2)"), "restore-lane-capacity-host-2");
         assert_eq!(slug("  --Fix: CI/routing red!! "), "fix-ci-routing-red");
         assert_eq!(slug("日本語"), "");
         let long = slug(&"word ".repeat(30));
