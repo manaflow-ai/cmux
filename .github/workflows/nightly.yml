@@ -7695,6 +7695,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 60
           filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
       - *ci-infra-scripts
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
