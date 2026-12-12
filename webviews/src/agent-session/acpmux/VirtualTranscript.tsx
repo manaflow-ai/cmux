@@ -4942,7 +4942,24 @@ function TranscriptView({
       }
     }
   }
-  const tabStopId = activeVisible ? effectiveActiveRowId : rows[range.first]?.id;
+  // With no active row in view, the roving tab stop (one row the Tab key reaches) is any mounted row. It
+  // stays on the row it was on while that one is still mounted: the mounted window's first row moved
+  // back and forth by a few rows under a streamed reply (a reply growing scrolls it, the warm window
+  // steps), so the stop followed it and drew each row it left and each it reached again (a streamed
+  // token drew 0.2 more frames for it). It moves on only when its row leaves the window.
+  const keptTabStop = useRef<string | undefined>(undefined);
+  let tabStopId = activeVisible ? effectiveActiveRowId : rows[range.first]?.id;
+  if (!activeVisible && keptTabStop.current !== undefined && keptTabStop.current !== tabStopId) {
+    for (let index = range.first; index < range.last; index += 1) {
+      if (rows[index]?.id === keptTabStop.current) {
+        tabStopId = keptTabStop.current;
+        break;
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    keptTabStop.current = tabStopId;
+  }, [tabStopId]);
   useLayoutEffect(() => {
     const spans = mountedRanges.map(({ first, last }): MountedSpan => [
       layout.geometry.topAt(first),
