@@ -14,7 +14,7 @@ public enum ChatPrefetchHold: String, Sendable, Equatable {
     case chatList = "chat_list"
     /// The reader asked for an older page that is not on this phone: theirs goes alone.
     case userRead = "user_read"
-    /// The open chat's turn is running: its words share the channel a page would fill.
+    /// The open chat's turn is running and its records are coming: they share the channel a page would fill.
     case streaming
     /// Low Power Mode.
     case lowPower = "low_power"
@@ -33,7 +33,10 @@ public struct ChatPrefetchConditions: Sendable, Equatable {
     public var workspacesListRead = false
     public var chatListRead = false
     public var userRead = false
+    /// The open chat's turn runs and a record of it came within ``quietAfter``.
     public var streaming = false
+    /// The open chat's turn runs (quiet or not): pages are then the smallest (``ChatPrefetchPace/minBytes``).
+    public var turnRunning = false
     public var lowPower = false
     public var lowData = false
     /// The link's round trip now and its median (`LinkReading`), nil when it cannot say.
@@ -42,6 +45,9 @@ public struct ChatPrefetchConditions: Sendable, Equatable {
 
     public init() {}
 
+    /// A running turn with no record for this long is quiet (a tool call, the agent thinking): a
+    /// small page may go.
+    public static let quietAfter: Duration = .seconds(3)
     /// A round trip past this holds the read-ahead: a page then costs the open chat seconds.
     public static let slowRTTMillis: UInt32 = 800
 

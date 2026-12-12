@@ -79,7 +79,7 @@ final class ChatPagePrefetcher {
 
     init(cache: AgentChatPageCache, readerBytes: Int, request: @escaping Request,
          conditions: @escaping @MainActor () -> ChatPrefetchConditions,
-         rest: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+         rest: @escaping @MainActor (Duration) async -> Void = ChatPagePrefetcher.sleep,
          now: @escaping @MainActor () -> Duration = { ContinuousClock.now - ChatPagePrefetcher.epoch }) {
         self.cache = cache
         self.readerBytes = readerBytes
@@ -89,7 +89,13 @@ final class ChatPagePrefetcher {
         self.now = now
     }
 
-    private static let epoch = ContinuousClock.now
+    static let epoch = ContinuousClock.now
+
+    /// The rest between pages, and the wait of a held read-ahead before it looks again: pacing of
+    /// a background read, not a synchronization.
+    static let sleep: @MainActor (Duration) async -> Void = { duration in
+        _ = try? await Task.sleep(for: duration)
+    }
 
     // MARK: The chat's life
 
@@ -102,7 +108,7 @@ final class ChatPagePrefetcher {
         } else if reset || self.anchor == nil {
             self.anchor = anchor
         }
-        if open { Task { await cache.use(chat.key) } }
+        if open { inOrder { await $0.use(chat.key) } }
         start()
     }
 
@@ -110,7 +116,7 @@ final class ChatPagePrefetcher {
     func readerCame() {
         guard !open else { return }
         open = true
-        if let chat { Task { await cache.use(chat.key) } }
+        if let chat { inOrder { await $0.use(chat.key) } }
         start()
     }
 
@@ -125,12 +131,11 @@ final class ChatPagePrefetcher {
             for flight in flights.values { flight.cancel() }
         }
         if let chat {
-            let cache = cache
             let landing = Array(flights.values)
-            Task {
+            inOrder {
                 // After the page on its way, so the trim counts it.
                 for flight in landing { _ = await flight.value }
-                await cache.release(chat.key)
+                await $0.release(chat.key)
             }
         }
     }
@@ -141,10 +146,23 @@ final class ChatPagePrefetcher {
         task?.cancel()
         task = nil
         for flight in flights.values { flight.cancel() }
-        if let chat, open { Task { [cache] in await cache.release(chat.key) } }
+        if let chat, open { inOrder { await $0.release(chat.key) } }
         chat = nil
         anchor = nil
         state = .idle
+    }
+
+    /// The cache's word of which chat is open, in the order it was said: a chat closed right
+    /// after it opened is released after it was taken, never before.
+    private var said: Task<Void, Never>?
+
+    private func inOrder(_ word: @escaping @Sendable (AgentChatPageCache) async -> Void) {
+        let before = said
+        let cache = cache
+        said = Task {
+            await before?.value
+            await word(cache)
+        }
     }
 
     // MARK: The reader's read
@@ -227,7 +245,7 @@ final class ChatPagePrefetcher {
             if self.hold != nil { continue }
             state = .reading(before: before)
             let asked = now()
-            let size = pace.pageBytes
+            let size = conditions().turnRunning ? ChatPrefetchPace.minBytes : pace.pageBytes
             let flight = Task { [weak self] () -> Int? in
                 guard let self, let reply = try? await self.request(before, size) else { return nil }
                 // Given up (the chat closed on a constrained link, or went away): its reply is not kept.

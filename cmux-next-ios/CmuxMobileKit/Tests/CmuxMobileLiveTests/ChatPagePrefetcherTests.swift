@@ -234,6 +234,20 @@ import Testing
         #expect(!rig.asked.isEmpty)
     }
 
+    /// A turn that runs but is quiet (a long tool call): pages go, each the smallest, so the first
+    /// word after the quiet waits behind 32 KB at most.
+    @Test func aQuietRunningTurnGetsOnlyTheSmallestPages() async {
+        let rig = Rig(turns: 300)
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        rig.conditions.turnRunning = true
+        let ahead = rig.prefetcher()
+        ahead.readerCame()
+        ahead.attached(rig.chat, anchor: rig.lastSeq - 5, reset: true)
+        await Self.waitUntil { ahead.state == .whole }
+        #expect(rig.asked.count > 4)
+        #expect(rig.asked.allSatisfy { $0.maxBytes == ChatPrefetchPace.minBytes })
+    }
+
     /// The reader scrolls to a page that is not on the phone: theirs is asked for at once, at the
     /// reader's size, and nothing is read ahead until it lands.
     @Test func theReadersOwnPageGoesFirst() async throws {

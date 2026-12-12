@@ -154,7 +154,7 @@ import Testing
         let directory = Self.folder()
         defer { try? FileManager.default.removeItem(at: directory) }
         let probe = AgentChatPageCache(directory: Self.folder())
-        let page = await probe.write("probe", version: Self.version, before: 100, records: Self.records(80...99, bytes: 1000), hasMore: true)
+        let page = await probe.write("probe", version: Self.version, before: 1000, records: Self.records(980...999, bytes: 1000), hasMore: true)
         let cache = AgentChatPageCache(directory: directory, totalBytes: page * 2, openChatBytes: page * 5, freeBytes: { _ in nil })
         await cache.use("open")
         var before = 1000
@@ -205,7 +205,8 @@ import Testing
 
     /// The standard cache is in Caches (data the Mac sends again), not Application Support.
     @Test func theStandardCacheIsInCaches() {
-        #expect(AgentChatPageCache.standard.directory.path.contains("/Caches/"))
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #expect(AgentChatPageCache.standard.directory.path.hasPrefix(caches.path))
         #expect(AgentChatPageCache.standard.totalBytes == 512 << 20)
         #expect(AgentChatPageCache.standard.openChatBytes == 4 << 30)
     }

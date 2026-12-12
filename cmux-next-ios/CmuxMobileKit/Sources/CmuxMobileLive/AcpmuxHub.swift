@@ -2854,6 +2854,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Reads this chat's older pages ahead to disk and answers older reads from it; nil until an
     /// attach on a Mac that says its log's stamp (`keepPagesAhead`).
     private var pagesAhead: ChatPagePrefetcher?
+    /// When the last live record of this chat came (nil: none yet on this run).
+    private var lastLiveAt: ContinuousClock.Instant?
 
     /// Nothing waits for older history any more: the read on the wire stops (its requests are
     /// cancelled) and the page held ahead goes. The next ask reads again.
@@ -3052,11 +3054,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// What the read-ahead waits for, now: this chat's own state with the link's (`prefetchSignals`).
     private var prefetchConditions: ChatPrefetchConditions {
         var now = hub?.prefetchSignals?() ?? ChatPrefetchConditions()
-        let mode = DevSwitch.chatPagesAhead.current()
-        now.switchOn = mode != "off"
+        now.switchOn = DevSwitch.chatPagesAhead.current() != "off"
         now.ready = hub?.isReady == true && attached
         now.chatListRead = hub?.readingRest == true
-        now.streaming = mode != "streaming" && turnOpen
+        // A running turn's records share the channel a page would fill: no page while they come,
+        // and only the smallest while the turn is quiet (a long tool call, the agent thinking).
+        now.turnRunning = turnOpen
+        now.streaming = now.turnRunning && lastLiveAt.map { ContinuousClock.now - $0 < ChatPrefetchConditions.quietAfter } ?? false
         if let device = hub?.prefetchDevice() {
             now.lowPower = device.lowPower
             now.lowData = device.lowData
@@ -3125,6 +3129,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             if attaching { held.append(record) }
             return
         }
+        lastLiveAt = ContinuousClock.now
         apply(record: record)
         // A turn's start and end are where the kept transcript is saved (not every streamed chunk).
         if let kind = record["kind"]?.stringValue, kind == "user_message" || kind == "turn_result" { saveKept() }

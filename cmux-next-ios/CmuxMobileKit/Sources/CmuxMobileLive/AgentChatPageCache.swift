@@ -81,6 +81,8 @@ public actor AgentChatPageCache {
     private var manifests: [String: ChatPagesManifest] = [:]
     /// The chats open now, by folder name, and when each was opened.
     private var inUse: [String: Date] = [:]
+    /// Sign-out deleted everything and no chat was opened since: nothing is written.
+    private var signedOut = false
     /// How far down each chat was found whole from an anchor, so the next ask does not walk again.
     private var walked: [String: (anchor: Int, cursor: Int)] = [:]
 
@@ -101,9 +103,9 @@ public actor AgentChatPageCache {
 
     /// What the volume of `url` can still take, nil when it does not say.
     public static let volumeFreeBytes: @Sendable (URL) -> Int64? = { url in
-        let folder = url.deletingLastPathComponent()
-        return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
+        let folder = url.deletingLastPathComponent().path
+        let free = (try? FileManager.default.attributesOfFileSystem(forPath: folder))?[.systemFreeSize] as? NSNumber
+        return free?.int64Value
     }
 
     /// A page off disk: its records oldest first, and whether older ones exist.
@@ -126,10 +128,14 @@ public actor AgentChatPageCache {
     public func use(_ key: String, now: Date = Date()) {
         let name = Self.safeName(key)
         inUse[name] = now
-        guard var manifest = manifest(name) else { return }
-        manifest.openedAt = now
-        manifests[name] = manifest
-        save(name)
+        signedOut = false
+        if var manifest = manifest(name) {
+            manifest.openedAt = now
+            manifests[name] = manifest
+            save(name)
+        }
+        // What an earlier run left over the cap (it ended with a chat open) goes now.
+        trim()
     }
 
     /// The chat closed: its pages may go like any other's, and the folder is trimmed to `totalBytes`.
@@ -197,6 +203,8 @@ public actor AgentChatPageCache {
     @discardableResult
     public func write(_ key: String, version: ChatPagesVersion, before: Int, records: [JSONValue], hasMore: Bool,
                       createdAt: Double? = nil, now: Date = Date()) -> Int {
+        // A page that lands after sign-out deleted everything is not written back.
+        guard !signedOut else { return 0 }
         let name = Self.safeName(key)
         var manifest = ensure(name, version, now: now)
         if let createdAt {
@@ -237,6 +245,8 @@ public actor AgentChatPageCache {
     public func removeAll() {
         manifests = [:]
         walked = [:]
+        inUse = [:]
+        signedOut = true
         try? FileManager.default.removeItem(at: directory)
     }
 
