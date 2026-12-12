@@ -27,7 +27,8 @@ import Testing
         let (settings, home) = try await Self.settings(json, .channel(downloadsAutomatically: true))
         defer { try? FileManager.default.removeItem(at: home) }
         #expect(settings.snapshot.homeFeedInChief == (value ?? false))
-        #expect(CmuxConfigSnapshot().homeFeedInChief == false)
+        let emptySnapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])
+        #expect(emptySnapshot.homeFeedInChief == false)
         let descriptor = try #require(SettingsSchema.descriptor(for: ["home", "feedInChief"]))
         #expect(descriptor.defaultValue == .bool(false))
     }
