@@ -16534,6 +16534,399 @@
           }
         }
       }
+    },
+    "control.accessMode.ignored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored socket mode “%1$@” in %2$@; the control socket uses %3$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم تجاهل وضع المقبس “%1$@” في %2$@؛ يستخدم مقبس التحكم %3$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zanemaren je način soketa “%1$@” u %2$@; kontrolni soket koristi %3$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Socket-tilstanden “%1$@” i %2$@ blev ignoreret; kontrolsocketten bruger %3$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Socket-Modus „%1$@“ in %2$@ ignoriert; der Steuer-Socket verwendet %3$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se ignoró el modo de socket “%1$@” en %2$@; el socket de control usa %3$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mode de socket « %1$@ » ignoré dans %2$@ ; le socket de contrôle utilise %3$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Modalità socket “%1$@” in %2$@ ignorata; il socket di controllo usa %3$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%2$@ のソケットモード「%1$@」は無視されました。コントロールソケットは %3$@ を使用します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានមិនអើពើរបៀបសុកខិត “%1$@” នៅក្នុង %2$@; សុកខិតបញ្ជាប្រើ %3$@។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%2$@의 소켓 모드 “%1$@”을(를) 무시했습니다. 제어 소켓은 %3$@을(를) 사용합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Socket-modusen «%1$@» i %2$@ ble ignorert; kontrollsocketen bruker %3$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zignorowano tryb gniazda „%1$@” w %2$@; gniazdo sterujące używa %3$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O modo de socket “%1$@” em %2$@ foi ignorado; o socket de controle usa %3$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Режим сокета «%1$@» в %2$@ проигнорирован; управляющий сокет использует %3$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ละเว้นโหมดซ็อกเก็ต “%1$@” ใน %2$@ แล้ว ซ็อกเก็ตควบคุมใช้ %3$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%2$@ içindeki “%1$@” soket modu yok sayıldı; denetim soketi %3$@ kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Режим сокета «%1$@» у %2$@ проігноровано; керувальний сокет використовує %3$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã bỏ qua chế độ socket “%1$@” trong %2$@; socket điều khiển dùng %3$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已忽略 %2$@ 中的套接字模式“%1$@”；控制套接字使用 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已忽略 %2$@ 中的通訊端模式「%1$@」；控制通訊端使用 %3$@。"
+          }
+        }
+      }
+    },
+    "control.accessMode.ignoredDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set automation.socketControlMode in cmux.json to off, cmuxOnly or automation."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "اضبط automation.socketControlMode في cmux.json على off أو cmuxOnly أو automation."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Postavite automation.socketControlMode u cmux.json na off, cmuxOnly ili automation."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sæt automation.socketControlMode i cmux.json til off, cmuxOnly eller automation."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Setzen Sie automation.socketControlMode in cmux.json auf off, cmuxOnly oder automation."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Establece automation.socketControlMode en cmux.json en off, cmuxOnly o automation."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Définissez automation.socketControlMode dans cmux.json sur off, cmuxOnly ou automation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Imposta automation.socketControlMode in cmux.json su off, cmuxOnly o automation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux.json の automation.socketControlMode を off、cmuxOnly、automation のいずれかに設定してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំណត់ automation.socketControlMode នៅក្នុង cmux.json ទៅ off, cmuxOnly ឬ automation។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux.json의 automation.socketControlMode를 off, cmuxOnly 또는 automation으로 설정하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sett automation.socketControlMode i cmux.json til off, cmuxOnly eller automation."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ustaw automation.socketControlMode w cmux.json na off, cmuxOnly lub automation."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Defina automation.socketControlMode no cmux.json como off, cmuxOnly ou automation."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Задайте automation.socketControlMode в cmux.json: off, cmuxOnly или automation."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตั้งค่า automation.socketControlMode ใน cmux.json เป็น off, cmuxOnly หรือ automation"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux.json içindeki automation.socketControlMode değerini off, cmuxOnly veya automation yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Задайте automation.socketControlMode у cmux.json: off, cmuxOnly або automation."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đặt automation.socketControlMode trong cmux.json thành off, cmuxOnly hoặc automation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "将 cmux.json 中的 automation.socketControlMode 设为 off、cmuxOnly 或 automation。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "將 cmux.json 中的 automation.socketControlMode 設為 off、cmuxOnly 或 automation。"
+          }
+        }
+      }
+    },
+    "control.accessMode.openSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "فتح الإعدادات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvori postavke"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbn indstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einstellungen öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir ajustes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvrir les réglages"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri impostazioni"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定を開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើកការកំណត់"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "설정 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpne innstillinger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwórz ustawienia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir ajustes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыть настройки"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดการตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayarları Aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрити налаштування"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở cài đặt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打开设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打開設定"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
