@@ -128,6 +128,10 @@ public final class DaemonConnectingView: NSView {
             copyDetailsButton.isHidden = false
             recoveryControls?.isOffered = true
         }
+        if let notice, !state.isUnavailable {
+            titleLabel.stringValue = notice
+            titleLabel.alphaValue = 1
+        }
         if state.isUnavailable, let restoring = recovery?.restoring {
             // After the failure deadline, explain a restore that still needs recovery.
             titleLabel.stringValue = RefusalStrings.restoringSessions(waitedMs: restoring.waitedMs)
@@ -137,6 +141,9 @@ public final class DaemonConnectingView: NSView {
     }
 
     var titleText: String { titleLabel.stringValue }
+
+    /// A text-only state in place of the connecting one (the window of a Space whose computer was removed); nil: the daemon's own state.
+    public var notice: String? { didSet { if notice != oldValue { apply(state) } } }
 
     /// What the user can expect, in plain words, or nil when no advice would be true (another
     /// app serves the socket, a bad launch tag): Copy Details carries the specifics.

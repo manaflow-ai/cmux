@@ -241,7 +241,7 @@ final class SSHService {
     func disconnect(_ session: SSHMachineSession) -> ActionWork { // at once; the work ends when home holds `connect=false` (registry record, saved host), so a quit right after keeps it (R13)
         session.disconnect(); let saved = updateSavedHost(session), machineID = session.machineID, recorded = recorded, logger = logger
         logger.info("disconnected \(session.host.destination.description, privacy: .public)")
-        return Task { await saved?.value; if await !recorded(machineID) { logger.error("disconnect of \(machineID, privacy: .public): home did not record connect=false") }; return nil } // home's answers to the saved hosts write and the put-session
+        let label = session.host.label; return Task { await saved?.value; guard await recorded(machineID) else { logger.error("disconnect of \(machineID, privacy: .public): home did not record connect=false"); return ActionWorkFailure(RemoteStrings.disconnectNotSaved(label)) }; return nil } // home's answers to the saved hosts write and the put-session: a failure says so (the launch could connect again)
     }
 
     /// Disconnects and removes the machine from the saved list, with its

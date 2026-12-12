@@ -2100,11 +2100,16 @@ def removed_host():
         peers = json.loads(out).get("peers") or [] if code == 0 else None
     except (ValueError, AttributeError):
         peers = None
-    host_of = lambda url: (re.match(r"ssh://(?:[^@/]*@)?([^:/]+)", str(url or "")) or [None, None])[1]  # noqa: E731
-    reaching = [p for p in peers or [] if str(host_of(p.get("url"))).lower() == opts.host.lower()]
+    # The names the host goes by: the --host text without user@ and :port, and the host name ssh resolves it to.
+    bare = re.sub(r":\d+$", "", opts.host.split("@")[-1]).lower()
+    resolved = subprocess.run(["ssh", "-G", opts.host], capture_output=True, text=True, timeout=20).stdout
+    names = {bare} | {l.split(None, 1)[1].strip().lower() for l in resolved.splitlines() if l.startswith("hostname ")}
+    hosts = [(p, re.match(r"ssh://(?:[^@/]*@)?([^:/]+)", str(p.get("url") or ""))) for p in peers or []]
+    reaching = [p for p, m in hosts if not m or m[1].lower() in names]  # a URL that does not parse counts as reaching
     if peers is None or reaching:
-        return record("reconnect", "R16", "UNVERIFIED", why="the GUI Mac's acpmux peers could not be read, or one reaches the host: a "
-                      "Forget removes it and only the person's Add (enroll) adds it back, so R16 does not forget", peers=out[:400], err=err[:200])
+        return record("reconnect", "R16", "UNVERIFIED", why="the GUI Mac's acpmux peers could not be read, or one reaches the host (or "
+                      "its URL does not parse): a Forget removes it and only the person's Add (enroll) adds it back, so R16 does "
+                      "not forget", peers=out[:400], names=sorted(names), err=err[:200])
     w1 = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0] or next(iter(window_ids()), None)
     evidence = {"session": real, "w1": w1, "peers_before": len(peers)}
     if not w1:
@@ -2149,9 +2154,10 @@ def removed_host():
     landed = all(last.get(w, {}).get("selected") in keys_here for w in (w1, w2))
     evidence.update(left=left, landed_on_this_mac=landed, this_mac_in_removed=bad[:4], last=list(last.values()),
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"))
+    removed_text = "computer was removed"  # RemoteStrings.spaceComputerRemoved (the app runs in English here)
     refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     entered = drawn_samples(a, 5.0, windows=[w1])
-    evidence.update(refusal=str(refused)[:300], entered_after_refusal=[x for x in entered if x["space"] == a][:3])
+    evidence.update(refusal=str(refused)[:300], refused=removed_text in json.dumps(refused), entered_after_refusal=[x for x in entered if x["space"] == a][:3])
     why = relaunch("app-relaunch-removed.log", [w1, w2])
     if why:
         evidence["relaunch"] = why
@@ -2162,7 +2168,8 @@ def removed_host():
                         launch_this_mac_in_removed=[x for x in after if x["space"] in (a, b) and (x["selected"] in keys_here or x["drawn"] in keys_here)][:4],
                         launch_last={x["window"]: x for x in after})
         refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
-        evidence.update(launch_refusal=str(refused)[:300], launch_entered=[x for x in drawn_samples(a, 5.0, windows=[w1]) if x["space"] == a][:3])
+        evidence.update(launch_refusal=str(refused)[:300], launch_refused=removed_text in json.dumps(refused),
+                        launch_entered=[x for x in drawn_samples(a, 5.0, windows=[w1]) if x["space"] == a][:3])
     capture_cli_env()  # the relaunch ended the CLI's terminal
     act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
     back = wait(linked, "the host back through remote.connect", 120) or {}
@@ -2170,8 +2177,8 @@ def removed_host():
                     peers_after=(lambda r: r[1][:200])(cli(["acp", "host", "ls", "--json"])))
     if not evidence["restored"]:
         note("R16: the host did not come back through remote.connect; the next run's T1 adds it again", machine=machine())
-    ok = (gone is not None and left and landed and not bad and not evidence["entered_after_refusal"] and not why
-          and not evidence.get("launch_this_mac_in_removed") and not evidence.get("launch_entered"))
+    ok = (gone is not None and left and landed and not bad and evidence["refused"] and not evidence["entered_after_refusal"] and not why
+          and not evidence["launch_in_removed"] and evidence["launch_refused"] and not evidence["launch_entered"])
     check("reconnect", "R16", ok, **evidence)
 
 

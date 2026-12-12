@@ -3411,6 +3411,138 @@
         }
       }
     },
+    "remote.failed.disconnectNotSaved": {
+      "extractionState": "manual",
+      "comment": "Failure of a person's Disconnect when the home service did not save the setting. %@ is the computer's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is disconnected, but cmux could not save that. It may connect again the next time cmux opens."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم قطع اتصال %@، لكن تعذّر على cmux حفظ ذلك. قد يتصل مرة أخرى عند فتح cmux في المرة القادمة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ je isključen, ali cmux to nije mogao sačuvati. Može se ponovo povezati kada se cmux sljedeći put otvori."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ er afbrudt, men cmux kunne ikke gemme det. Den kan oprette forbindelse igen, næste gang cmux åbnes."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ist getrennt, aber cmux konnte das nicht speichern. Beim nächsten Öffnen von cmux kann die Verbindung erneut hergestellt werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ está desconectado, pero cmux no pudo guardarlo. Puede volver a conectarse la próxima vez que se abra cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ est déconnecté, mais cmux n'a pas pu l'enregistrer. Il pourrait se reconnecter à la prochaine ouverture de cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ è disconnesso, ma cmux non è riuscito a salvarlo. Potrebbe riconnettersi alla prossima apertura di cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ は切断されましたが、cmux はその状態を保存できませんでした。次に cmux を開いたときに再接続される可能性があります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ត្រូវបានផ្ដាច់ ប៉ុន្តែ cmux មិនអាចរក្សាទុកវាបានទេ។ វាអាចភ្ជាប់ម្ដងទៀតនៅពេលបើក cmux លើកក្រោយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@의 연결이 끊어졌지만 cmux가 이를 저장하지 못했습니다. 다음에 cmux를 열 때 다시 연결될 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ er frakoblet, men cmux kunne ikke lagre det. Den kan koble til igjen neste gang cmux åpnes."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ jest rozłączony, ale cmux nie mógł tego zapisać. Może połączyć się ponownie przy następnym otwarciu cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ está desconectado, mas o cmux não conseguiu salvar isso. Ele pode se conectar novamente na próxima vez que o cmux abrir."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ отключен, но cmux не удалось это сохранить. Подключение может восстановиться при следующем запуске cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ถูกตัดการเชื่อมต่อแล้ว แต่ cmux บันทึกสิ่งนี้ไม่ได้ อาจเชื่อมต่ออีกครั้งเมื่อเปิด cmux ครั้งถัดไป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ bağlantısı kesildi, ancak cmux bunu kaydedemedi. cmux bir sonraki açılışında yeniden bağlanabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ від’єднано, але cmux не вдалося це зберегти. Під час наступного запуску cmux з’єднання може відновитися."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ đã ngắt kết nối, nhưng cmux không thể lưu điều đó. Nó có thể kết nối lại vào lần mở cmux tiếp theo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 已断开连接，但 cmux 无法保存此状态。下次打开 cmux 时它可能会重新连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 已中斷連線，但 cmux 無法儲存此狀態。下次開啟 cmux 時它可能會重新連線。"
+          }
+        }
+      }
+    },
     "remote.failed.computerUnknown": {
       "extractionState": "manual",
       "localizations": {

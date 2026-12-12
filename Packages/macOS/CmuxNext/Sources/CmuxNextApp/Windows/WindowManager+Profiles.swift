@@ -20,7 +20,7 @@ extension WindowManager {
     /// workspaces no open window showing that profile holds, else a new
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
     func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction()) {
-        guard profile != state.profileID else { return }; if services.remoteSpaces.coordinator.hostForgotten(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its host was removed: never entered (no wait would end)
+        guard profile != state.profileID else { return }; if removedHostSpace(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its host was removed and it shows nothing: never entered (no wait would end)
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
         if incognitoSpaces[state.id] != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
@@ -92,11 +92,11 @@ extension WindowManager {
         return landed
     }
 
-    /// Next (+1) or previous (-1) profile of the local daemon that the window lists (its instance's), clamped at
-    /// the ends. Returns false when there is none that way.
-    @discardableResult
-    func stepProfile(by delta: Int, in state: WindowState) -> Bool {
-        let order = listedSpaces(for: state.id)
+    func removedHostSpace(_ profile: ProfileID) -> Bool { services.remoteSpaces.coordinator.hostForgotten(profile) && services.machines.daemons.allSatisfy { WindowProfiles.workspaces(of: $0, in: profile, machines: services.machines).isEmpty } } // a forgotten host's Space that shows no workspace (the window repair's rule, `spaceAway(from:)`): never entered, stepped over
+
+    /// Next (+1) or previous (-1) profile of the local daemon that the window lists (its instance's), clamped at the ends; false when there is none that way.
+    @discardableResult func stepProfile(by delta: Int, in state: WindowState) -> Bool {
+        let order = listedSpaces(for: state.id).filter { $0 == state.profileID || !removedHostSpace($0) }
         guard let index = order.firstIndex(of: state.profileID) ?? order.indices.first else { return false }
         let target = min(max(index + delta, 0), order.count - 1)
         guard target != index else { return false }

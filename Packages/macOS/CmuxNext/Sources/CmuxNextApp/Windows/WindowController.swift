@@ -290,7 +290,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private func showConnecting() {
         let view = connectingView ?? DaemonConnectingView(frame: .zero, recovery: services.daemon.recovery)
         if connectingView == nil { DebugTimings.markLaunch("connecting_view_shown") }
-        connectingView = view
+        connectingView = view; view.notice = services.remoteSpaces.coordinator.hostForgotten(state.profileID) ? RemoteStrings.spaceComputerRemoved : nil // a forgotten host's Space with no Space of This Mac to leave for (D3: never This Mac's workspace there)
         root.show(view)
         themeScope.show(nil)
         guard startupObservation == nil else { return }
