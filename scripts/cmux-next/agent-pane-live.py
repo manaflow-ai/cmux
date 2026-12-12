@@ -72,9 +72,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown, pty_count
 from state_wait import wait_until, wait_stable, StateWaitTimeout
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
-HOME_ACP = os.path.join(OUT, "acpmux-home")
+# Fleet step homes can inherit writable ACLs. acpmux checks every ancestor of
+# its state directory, so put the private home beside the short socket path.
+acpmux_directory = tempfile.TemporaryDirectory(prefix="hqnt-", dir=os.path.realpath("/tmp"))
+HOME_ACP = acpmux_directory.name
 DAEMON_LOG = os.path.join(HOME_ACP, "daemon.log")
-ACP_SOCKET = os.path.join(tempfile.mkdtemp(prefix="hqnt-", dir="/tmp"), "acp.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
+ACP_SOCKET = os.path.join(HOME_ACP, "acp.sock")
 
 def rpc(method, params=None, timeout=60):
     try:
@@ -166,8 +169,6 @@ for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
         aside_state.move_aside(TAG_STATE)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-os.makedirs(HOME_ACP, exist_ok=True)
-daemon_log_start = os.path.getsize(DAEMON_LOG) if os.path.isfile(DAEMON_LOG) else 0
 config = os.path.join(OUT, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
@@ -276,7 +277,7 @@ try:
         "pid": status.get("pid") if status else None,
         "open_to_status_ms": open_to_status_ms,
         "daemon_log_exists": os.path.isfile(DAEMON_LOG),
-        "daemon_log_diagnostics": daemon_log_diagnostics(DAEMON_LOG, daemon_log_start) if not connected else [],
+        "daemon_log_diagnostics": daemon_log_diagnostics(DAEMON_LOG, 0) if not connected else [],
     }
     say("DAEMON STARTUP", json.dumps(report["daemon_startup"]))
     if not home_matches or not socket_matches:
