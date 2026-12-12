@@ -441,7 +441,7 @@ pub(super) fn watch_app_events(
 /// true})` was empty, `tabs.use(<a tab the person linked>)` said "No open tab
 /// with id" and `engine: "cef"` said "the cmux app is not connected"
 /// (2026-12-12, the Slack app-settings session). When this `cmux` belongs to
-/// an app whose own host runs, that host wins over such a pin.
+/// an app whose app host runs, that host wins over such a pin.
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
@@ -469,7 +469,7 @@ pub(super) fn choose_browser_host(
             std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
                 && !exists(&host::daemon_target(daemon))
         }
-        // A per-user default pin (acpmux's), never a harness's own host.
+        // A per-user default pin (acpmux's), never a harness's app host.
         host::Source::Named => host::is_default_shaped_current(&resolved),
         host::Source::Default => true,
     };
