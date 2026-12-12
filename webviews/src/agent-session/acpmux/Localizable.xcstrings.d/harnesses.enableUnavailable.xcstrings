@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذّر على cmux تفعيل هذه الأداة. حاول مرة أخرى."
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على cmux تفعيل هذا الوكيل. حاول مرة أخرى."
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux nije mogao omogućiti ovaj harness. Pokušajte ponovo."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nije mogao omogućiti ovog agenta. Pokušajte ponovo."
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux kunne ikke aktivere denne harness. Prøv igen."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux kunne ikke aktivere denne agent. Prøv igen."
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux konnte diesen Harness nicht aktivieren. Versuche es erneut."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux konnte diesen Agenten nicht aktivieren. Versuche es erneut."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux couldn't enable this harness. Try again."
+            "value" : "cmux couldn't enable this agent. Try again."
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux no pudo activar este harness. Inténtalo de nuevo."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux no pudo activar este agente. Inténtalo de nuevo."
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux n’a pas pu activer ce harness. Réessayez."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux n’a pas pu activer cet agent. Réessayez."
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux non è riuscito ad attivare questo harness. Riprova."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux non è riuscito ad attivare questo agente. Riprova."
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux はこのハーネスを有効にできませんでした。もう一度お試しください。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux はこのエージェントを有効にできませんでした。もう一度お試しください。"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux មិនអាចបើក harness នេះបានទេ។ សូមព្យាយាមម្តងទៀត។"
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux មិនអាចបើកភ្នាក់ងារនេះបានទេ។ សូមព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux가 이 하네스를 켜지 못했습니다. 다시 시도하세요."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 이 에이전트를 켜지 못했습니다. 다시 시도하세요."
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux kunne ikke aktivere denne harnessen. Prøv igjen."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux kunne ikke aktivere denne agenten. Prøv igjen."
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux nie mógł włączyć tego harnessu. Spróbuj ponownie."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nie mógł włączyć tego agenta. Spróbuj ponownie."
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O cmux não conseguiu ativar este harness. Tente novamente."
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux não conseguiu ativar este agente. Tente novamente."
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux не удалось включить этот harness. Попробуйте ещё раз."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не удалось включить этого агента. Попробуйте ещё раз."
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux เปิดใช้ harness นี้ไม่ได้ ลองอีกครั้ง"
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux เปิดใช้เอเจนต์นี้ไม่ได้ ลองอีกครั้ง"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux bu harness'ı etkinleştiremedi. Yeniden deneyin."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux bu ajanı etkinleştiremedi. Yeniden deneyin."
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux не вдалося ввімкнути цей harness. Спробуйте ще раз."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не вдалося ввімкнути цього агента. Спробуйте ще раз."
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux không thể bật harness này. Hãy thử lại."
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux không thể bật tác tử này. Hãy thử lại."
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux 无法启用此 harness。请重试。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 无法启用此代理。请重试。"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "cmux 無法啟用此 harness。請再試一次。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 無法啟用此代理。請再試一次。"
           }
         }
       }

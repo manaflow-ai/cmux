@@ -1343,18 +1343,18 @@ test("the inline accounts view keeps harnesses apart from accounts; a harness pi
   const panel = accountsPanel()!;
   const captions = () => [...panel.querySelectorAll(".acpmux-cols-caption")].map((node) => node.textContent);
   const harnessRows = () =>
-    [...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')].map((node) => ({
+    [...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Agent"] [role=button]')].map((node) => ({
       name: node.querySelector(".acpmux-cols-name")?.textContent,
       current: node.getAttribute("aria-current") === "true",
     }));
   const addRow = () => panel.querySelector(".acpmux-cols-add .acpmux-cols-name")?.textContent;
-  expect(captions()).toEqual(["Harness", "Accounts on Claude Code (sr2 internal)"]);
+  expect(captions()).toEqual(["Agent", "Accounts on Claude Code (sr2 internal)"]);
   expect(harnessRows()).toEqual([
     { name: "Claude Code", current: false },
     { name: "Claude Code (sr2 internal)", current: true },
   ]);
   expect(addRow()).toBe("Add account to Claude Code (sr2 internal)…");
-  await click([...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][0]!);
+  await click([...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Agent"] [role=button]')][0]!);
   expect(accountsPanel()).not.toBeNull();
   expect(harnessRows()).toEqual([
     { name: "Claude Code", current: true },
@@ -1718,7 +1718,7 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   expect(authRow()).toBeNull();
   // Default Claude Code stays visible in the Harness section with its Signed out detail.
   const harnessRows = [
-    ...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]'),
+    ...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Agent"] [role=button]'),
   ].map((node) => ({
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     detail: node.querySelector(".acpmux-cols-detail")?.textContent,
@@ -1729,7 +1729,7 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   ]);
   // Clicking the signed-out Claude Code harness switches the inline view to offer its sign-in CTA.
   await click(
-    [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+    [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Agent"] [role=button]')][1]!,
   );
   expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
 });
@@ -2410,7 +2410,7 @@ test("Codex accounts view hides internal acp and app-server transports and the H
   expect(foot.hasAttribute("data-split")).toBe(true);
   await openCard();
   const panel = accountsPanel()!;
-  expect(panel.querySelector('[role="group"][aria-label="Harness"]')).toBeNull();
+  expect(panel.querySelector('[role="group"][aria-label="Agent"]')).toBeNull();
   expect(panel.textContent).not.toContain("Codex (acp)");
   expect(panel.textContent).not.toContain("Codex (app-server)");
   expect(panel.textContent).not.toContain("Accounts on Codex");
