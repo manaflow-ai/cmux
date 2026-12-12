@@ -1704,7 +1704,8 @@ def shown_before_press(on_host, got):
     """Whether the window showed the Space's first workspace before the press reached the app: the list read at the
     switch can be older than the press (the CLI starts as a process; an action waits for the app's turn). The app's log
     orders the window's reveals: another new workspace revealed before the press's own workspace's claim was shown at
-    its press."""
+    its press. The press's own workspace shows by its claim, or by the repair when its claim had ended before it was
+    listed (rs-int-15: `via reconcile-repair`); the first of those lines places it."""
     made = press_made(got)
     keys = {wid: (w or {}).get("key") for wid, w in on_host.items()}
     own = next((keys[w] for w in made if keys.get(w)), None)
@@ -1713,7 +1714,7 @@ def shown_before_press(on_host, got):
         lines = open(os.path.join(opts.out, "app.log"), errors="replace").read().splitlines()
     except OSError:
         return None
-    claim = next((i for i, l in enumerate(lines) if own and f"-> {own} via claim" in l), None)
+    claim = next((i for i, l in enumerate(lines) if own and (f"-> {own} via claim" in l or f"-> {own} via reconcile-repair" in l)), None)
     return None if claim is None else any(f"-> {k} " in l for l in lines[:claim] for k in others)
 
 
@@ -1959,7 +1960,12 @@ def relaunch_offline():
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
     if not wait(lambda: not linked(), "offline before the quit", 30):
         return record("reconnect", "R13", "UNVERIFIED", why="the host stayed connected after remote.disconnect")
+    # rs-int-14 and -15: the host connected again after the relaunch. Its saved connect flag says why (the app's own
+    # flag before the quit, and the one the relaunched app restored).
+    at_quit = {k: (machine() or {}).get(k) for k in ("connect_at_launch", "link", "status")}
     why = relaunch("app-relaunch.log", windows)
+    note("R13: the host's connect at launch around the relaunch", at_quit=at_quit,
+         after_relaunch={k: (machine() or {}).get(k) for k in ("connect_at_launch", "link", "status")})
     if why:
         return record("reconnect", "R13", "UNVERIFIED", why=why)
     # The same windows, in any Space: one that leaves the host's Space fails too.
