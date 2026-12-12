@@ -100,8 +100,12 @@ def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
                 patterns = [line.strip() for line in str(sparse).splitlines()
                             if line.strip() and not line.strip().startswith("#")]
                 cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
-                # A gallery job's other checkouts (the base branch's status scripts) build no page.
-                if not builds and not any(p.strip("/") == "webviews" for p in patterns):
+                # A job's side checkouts (a gallery job's base-branch status scripts, cmux-scheme-compile's
+                # .ci-pool-mint token scripts under its own `path:`) build no page: only a checkout of webviews/,
+                # or a bundle build's workspace-root checkout, needs the crate.
+                web = any(p.strip("/") == "webviews" for p in patterns)
+                side = str(w.get("path") or "").strip("./") != ""
+                if not web and (side or not builds):
                     continue
                 found.append((str(doc.relative_to(ROOT)), name, patterns, cone))
     return found
