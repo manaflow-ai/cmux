@@ -282,7 +282,12 @@ async function expandHoldsAbove(opener: Opener, live: boolean) {
     }
     const el = scroller();
     const toggle = opener.toggle(el);
-    expect(toggle).toBeTruthy();
+    if (!toggle)
+      throw new Error(
+        `no toggle for ${opener.name}: rows ${[...el.querySelectorAll<HTMLElement>(".acpmux-row")]
+          .map((r) => `${r.dataset.rowId}[${[...r.querySelectorAll("[aria-expanded]")].map((t) => `${t.tagName}.${t.className}=${t.getAttribute("aria-expanded")}`).join(",")}]`)
+          .join(" ")}`,
+      );
     const target = toggle!.closest<HTMLElement>(".acpmux-row")!;
     const above = () =>
       [...el.querySelectorAll<HTMLElement>(".acpmux-row")].filter(
