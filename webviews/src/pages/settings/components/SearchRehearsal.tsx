@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { preparedSearchOptions } from "../preparedSearch";
 import { useStore } from "../context";
 import { SearchField } from "./SearchField";
-import { buildSidebarSearch, SidebarSearchResults } from "./SidebarSearchResults";
+import { buildSidebarSearch } from "./sidebarSearch";
+import { SidebarSearchResults } from "./SidebarSearchResults";
 
 /** The rehearsed letter: one that finds many settings, so most of the result code runs. */
 const SAMPLE = "s";

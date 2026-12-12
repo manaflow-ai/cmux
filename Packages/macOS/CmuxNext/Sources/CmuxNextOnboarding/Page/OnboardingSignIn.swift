@@ -1,4 +1,5 @@
 public import CmuxNextSettings
+import CmuxNextPages
 
 /// The Agents step's in-place sign-in (logins done right; Leo: "great ui/ux for onboarding them"), as
 /// the App hands it to the page: the two state keys (`signInAccounts`, `signInReadiness`, both null
@@ -25,4 +26,12 @@ public struct OnboardingSignIn {
     /// The gestures that only follow a started sign-in (its wait, a pasted code, its Cancel): they
     /// run without a click of their own; a start, switch, sign-out or remove needs one.
     nonisolated static let followUps: Set<String> = ["signInFinish", "signInCancel"]
+
+    /// One `cmux.onboarding.accounts.run {action, ...}` call: the forwarder's answer, unchanged. The card
+    /// and the immersive Agents stage both answer it here.
+    func forward(_ params: JSONValue) async throws -> JSONValue {
+        guard let action = params["action"]?.stringValue, !action.isEmpty else { throw PageError.invalidParams("action is required") }
+        guard let reply = try await run(action, params) else { throw PageError.invalidParams("unknown action") }
+        return reply
+    }
 }

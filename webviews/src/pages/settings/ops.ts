@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -1166,7 +1166,7 @@ export type AccountsRun = {
   /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
 };
 
 /** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
@@ -1277,6 +1277,9 @@ export type HarnessRow = {
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
+  /** Older than the oldest version cmux runs (acpmux `harness_health/minimum.rs` `updateNeeded`): the
+   * one record every Update prompt reads. `outdated` (a newer release exists) is no reason to ask. */
+  updateNeeded?: boolean;
   /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
@@ -1322,6 +1325,8 @@ export type HarnessesState = {
   harnesses: HarnessRow[];
   /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
+  /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
+  nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;

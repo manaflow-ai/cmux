@@ -165,6 +165,8 @@ jobs:
     # other ref skip this job, so its outputs are empty and the caller's jobs run as before.
     if: ${{ !inputs.mark_failed && !inputs.mark_ended && (github.event_name == 'push' || (inputs.queue_dispatch && github.event_name == 'workflow_dispatch')) && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 5
     # actions: read lists this workflow's runs in the window (the failed-run retry); the caller's coalesce job grants it.
     permissions:
@@ -263,11 +265,14 @@ jobs:
             exit 0
           fi
           wf=${WORKFLOW_REF%%@*}; wf=${wf##*/}
-          # A window holds about 25 runs an hour per workflow, most coalesced successes: ask for the failing states only.
-          runs=$(for state in in_progress failure timed_out cancelled; do
-            timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?branch=feat-cmux-next&event=push&status=$state&created=%3E%3D$START&per_page=20" \
-              --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | \"\\(.run_started_at) \\(.id)\""
-          done | sort -r | awk '{print $2}')
+          # One read of the window's push runs, filtered here to the states a failed run can be in: in progress, or
+          # ended failure, timed_out or cancelled. A window holds about 25 runs an hour per workflow, so one page of
+          # 100 holds it. It was one read per state, four GITHUB_TOKEN calls on every coalesced push of each of about
+          # 17 callers: the largest spender of the repository's 5,000-call hour on 2026-12-11 (gh-call lines of runs
+          # 05:40-06:10Z; the hour ran dry 33 min in). tests/test_base_coalesce_failed_lookup.py counts the reads.
+          runs=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?branch=feat-cmux-next&event=push&created=%3E%3D$START&per_page=100" \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | select(.status == \"in_progress\" or (.status == \"completed\" and (.conclusion == \"failure\" or .conclusion == \"timed_out\" or .conclusion == \"cancelled\"))) | \"\\(.run_started_at) \\(.id)\"" \
+            | sort -r | awk '{print $2}')
           n=0
           for id in $runs; do  # newest first
             [[ "$id" =~ ^[0-9]+$ ]] || continue
@@ -276,12 +281,14 @@ jobs:
             [ "$ran" -gt 0 ] || continue
             n=$((n + 1))
             [ -n "${retry:-}" ] || retry=$id
+            # Past RETRIES failed runs the window holds whatever the older runs did: read no more of their jobs.
+            [ "$n" -le "$RETRIES" ] || break
           done
           if [ -n "${retry:-}" ] && [ "$n" -le "$RETRIES" ]; then
             echo "run $retry of this window failed: this push runs again unless another push already did"
             printf 'retry=%s\nround=%s\n' "$retry" "$n" >> "$GITHUB_OUTPUT"
           elif [ -n "${retry:-}" ]; then
-            echo "$n runs of this window failed (more than $RETRIES): the window holds until the next one"
+            echo "more than $RETRIES runs of this window failed: the window holds until the next one"
           fi
 
       - name: Has a push already re-run that failed run?
@@ -457,6 +464,8 @@ jobs:
     name: mark this window's run failed
     if: ${{ (inputs.mark_failed || inputs.mark_ended) && (github.event_name == 'push' || (inputs.queue_dispatch && github.event_name == 'workflow_dispatch')) && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 5
     env:
       WINDOW: ${{ inputs.window }}

@@ -442,7 +442,7 @@ async fn copilot_refusal_does_not_erase_a_newer_sign_in() {
 }
 
 #[tokio::test]
-async fn subscription_disconnect_reports_keychain_delete_failure_and_can_retry() {
+async fn subscription_disconnect_reports_keychain_lock_and_allows_other_build_local_remove() {
     for provider in [Provider::Kimi, Provider::Grok, Provider::Copilot] {
         let (service, fake, _root, places) = fixture(provider, 30, vec![], true).await;
         let id = provider.name();
@@ -459,12 +459,12 @@ async fn subscription_disconnect_reports_keychain_delete_failure_and_can_retry()
         };
         super::save(provider, &places, id, false, &record).unwrap();
         let store = provider.store(&places.home);
-        store.refuse_test_delete(id, crate::subscription_store::Error::KeychainOtherBuild);
+        store.refuse_test_delete(id, crate::subscription_store::Error::KeychainLocked);
         let instance =
             routes::find(places.routes.as_deref(), id).unwrap().file.credential_instance.unwrap();
         assert_eq!(
             service.remove(provider, places.clone(), id.into(), instance.clone()).await,
-            Err("keychain_other_build")
+            Err("keychain_locked")
         );
         assert!(provider.path(&places.home, id).unwrap().exists());
         assert!(routes::find(places.routes.as_deref(), id).is_ok());
@@ -473,17 +473,18 @@ async fn subscription_disconnect_reports_keychain_delete_failure_and_can_retry()
         store.allow_test_item(id);
         if provider == Provider::Grok {
             assert!(fake.calls.lock().unwrap()[0].contains("token=fixture-refresh"));
-            store.refuse_test_item(id, crate::subscription_store::Error::KeychainOtherBuild);
+            store.refuse_test_item(id, crate::subscription_store::Error::KeychainLocked);
             assert_eq!(
                 service.remove(provider, places.clone(), id.into(), instance.clone()).await,
-                Err("keychain_other_build")
+                Err("keychain_locked")
             );
             assert_eq!(fake.calls.lock().unwrap().len(), 1);
             assert!(routes::find(places.routes.as_deref(), id).is_ok());
             store.allow_test_item(id);
         }
+        // Another build's Keychain ACL allows best-effort local disconnect of the index and route.
+        store.refuse_test_delete(id, crate::subscription_store::Error::KeychainOtherBuild);
         service.remove(provider, places.clone(), id.into(), instance).await.unwrap();
-        assert!(!store.has_test_item(id));
         assert!(!provider.path(&places.home, id).unwrap().exists());
         assert!(routes::find(places.routes.as_deref(), id).is_err());
         if provider == Provider::Grok {
@@ -572,9 +573,11 @@ async fn disconnect_removes_retired_grok_and_copilot_grants_after_access_is_rest
 
         let instance =
             routes::find(places.routes.as_deref(), id).unwrap().file.credential_instance.unwrap();
+        store.allow_test_item(&retired);
+        store.refuse_test_item(&retired, Error::KeychainLocked);
         assert_eq!(
             service.remove(provider, places.clone(), id.into(), instance.clone()).await,
-            Err("keychain_other_build")
+            Err("keychain_locked")
         );
         assert!(store.has_test_item(&active));
         assert!(routes::find(places.routes.as_deref(), id).is_ok());
@@ -592,6 +595,56 @@ async fn disconnect_removes_retired_grok_and_copilot_grants_after_access_is_rest
             assert_eq!(calls.len(), 2);
             assert!(calls[0].contains("token=fixture-active-refresh"));
             assert!(calls[1].contains("token=fixture-retired-refresh"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn disconnect_skips_other_build_retired_grok_and_copilot_grants_and_keeps_foreign() {
+    use crate::subscription_store::Error;
+
+    for provider in [Provider::Grok, Provider::Copilot] {
+        let (service, fake, _root, places) = fixture(provider, 30, vec![], true).await;
+        let id = provider.name();
+        let mut record = super::Record {
+            access_token: "fixture-retired-access".into(),
+            refresh_token: if provider == Provider::Grok { "fixture-retired-refresh" } else { "" }
+                .into(),
+            expires_at: if provider == Provider::Grok { 1 } else { 0 },
+            region: None,
+            device_id: None,
+            sub: None,
+            login: None,
+            email: None,
+        };
+        super::save(provider, &places, id, false, &record).unwrap();
+        let store = provider.store(&places.home);
+        let retired = store.test_account(id);
+        store.refuse_test_item(id, Error::KeychainOtherBuild);
+        record.access_token = "fixture-active-access".into();
+        if provider == Provider::Grok {
+            record.refresh_token = "fixture-active-refresh".into();
+        }
+        super::save(provider, &places, id, true, &record).unwrap();
+        let active = store.test_account(id);
+        assert_ne!(active, retired);
+        let foreign = Provider::Kimi.store(&places.home);
+        let mut kimi = record.clone();
+        kimi.region = Some(KimiRegion::Global);
+        foreign.write(id, &kimi).unwrap();
+        let foreign_account = foreign.test_account(id);
+
+        let instance =
+            routes::find(places.routes.as_deref(), id).unwrap().file.credential_instance.unwrap();
+        service.remove(provider, places.clone(), id.into(), instance).await.unwrap();
+        assert!(!store.has_test_item(&active));
+        assert!(store.has_test_item(&retired));
+        assert!(foreign.has_test_item(&foreign_account));
+        assert!(routes::find(places.routes.as_deref(), id).is_err());
+        if provider == Provider::Grok {
+            let calls = fake.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].contains("token=fixture-active-refresh"));
         }
     }
 }

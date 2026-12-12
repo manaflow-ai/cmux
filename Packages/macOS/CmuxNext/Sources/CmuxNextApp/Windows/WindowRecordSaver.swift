@@ -199,8 +199,7 @@ final class WindowRecordSaver {
                     document.lastDisplay = front.display
                 }
             }
-            await mirror(records)
-            return nil
+            return await mirror(records) // a record the daemon refused fails the save (`WindowRecordMirror`)
         } catch {
             services.daemon.logger.error("window state save failed: \(String(describing: error), privacy: .public)")
             return error
@@ -208,12 +207,13 @@ final class WindowRecordSaver {
     }
 
     /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`).
-    private func mirror(_ records: [WindowRecord]) async {
-        guard let services else { return }
+    private func mirror(_ records: [WindowRecord]) async -> (any Error)? {
+        guard let services else { return nil }
         let daemon = services.daemon
         guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return }
-        await recordMirror.sync(records, installID: install, client: connection.state) { message in
+              let install = try? await services.cloud.installID() else { return nil }
+        let patches = daemon.supports(DaemonCapability.windowRecordPatch.rawValue)
+        return await recordMirror.sync(records, installID: install, client: connection.state, patches: patches) { message in
             daemon.logger.error("\(message, privacy: .public)")
         }
     }
@@ -277,14 +277,7 @@ extension AppServices {
 
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
         let ordered = orderedNormalControllers()
-        let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
-        var seen = Set<String>()
-        let sidebars = ordered.flatMap { controller in
-            let model = controller.sidebar.model
-            let sidebar = SidebarSnapshot(model)
-            return sidebar.sections.flatMap(\.nodes).flatMap { $0.workspace.map { [$0] } ?? $0.group?.workspaces ?? [] }
-        }.filter { !shown.contains($0.id) && seen.insert($0.id).inserted }
-            .map { LaunchRecordSidebarSnapshot(id: $0.id, title: $0.title, iconKey: $0.icon ?? "") }
+        // The windows only, no row of any sidebar: the record's size follows the windows on screen (`LaunchRecordSnapshot`).
         let windows = ordered.compactMap { controller -> LaunchRecordWindowSnapshot? in
             guard let window = controller.window else { return nil }
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
@@ -293,7 +286,7 @@ extension AppServices {
             return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
                 image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
         }
-        return LaunchRecordSnapshot(windows: windows, sidebarRows: sidebars, sessionSocketPath: socketPath)
+        return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }
 
     /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.

@@ -105,6 +105,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .copyText: "copyText"
         case .tabRowToolsSet: "tabRowToolsSet"
         case .tabRowToolsOpenMenu: "tabRowToolsOpenMenu"
+        case .tabRowToolsPopupClosed: "tabRowToolsPopupClosed"
         case .customizationsMenu: "customizationsMenu"
         case .newTabToolbarMenu: "newTabToolbarMenu"
         case .btwInline: "btwInline"

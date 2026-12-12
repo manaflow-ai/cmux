@@ -282,7 +282,7 @@ fieldset.ce-grant > legend.ce-label {
   gap: var(--ds-space-4);
   min-height: var(--ds-space-fixed-44, 44px);
   padding: var(--ds-space-3) var(--ds-space-4);
-  transition: opacity var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
+  transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 .ce-setting-row + .ce-setting-row,
 .ce-setting-row + .ce-backend-extras {
@@ -529,10 +529,10 @@ fieldset.ce-grant > legend.ce-label {
   -webkit-user-select: none;
   user-select: none;
   transition:
-    background-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    border-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
+    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    border-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 .ce-chip-input {
   position: absolute;
@@ -578,8 +578,8 @@ fieldset.ce-grant > legend.ce-label {
   background: transparent;
   color: var(--ce-on-text);
   transition:
-    background-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    border-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
+    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    border-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .ce-chip:not([data-checked]):hover .ce-chip-mark {

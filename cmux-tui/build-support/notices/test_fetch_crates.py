@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -126,6 +127,48 @@ class CrateSources(unittest.TestCase):
         fetch_crates.fetch_crate(self.cache, self.package)  # fails the check: read again from the store
         self.assertEqual((fetch_crates.SOURCES["cas_read"], fetch_crates.SOURCES["local_verified"]), (2, 1))
 
+    def test_pruned_directory_recovers_from_verified_local_archive(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(self.data)
+        before = kept.stat()
+        dest = fetch_crates.crate_dir(self.cache, self.package)
+        partial = dest.with_name(dest.name + ".partial")
+        partial.mkdir(parents=True)
+        (partial / "stale").touch()
+        with mock.patch.object(fetch_crates, "read_source_cache", side_effect=AssertionError("CAS was read")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((dest / "LICENSE").read_text(), "mit\n")
+        self.assertFalse(partial.exists())
+        after = kept.stat()
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 1)
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 0)
+
+    def test_pruned_directory_rejects_corrupt_local_archive(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(crate_bytes("dep", "1.0.0", "wrong\n"))
+        self.put(self.data)
+        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual(kept.read_bytes(), self.data)
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 0)
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+
+    def test_unreadable_archive_falls_back_to_source_cache(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(self.data)
+        self.put(self.data)
+        with mock.patch.object(Path, "read_bytes", side_effect=OSError("unreadable")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+
     def test_legacy_directory_without_a_store_is_not_counted(self):
         fetch_crates.crate_dir(self.cache, self.package).mkdir(parents=True)
         with mock.patch.dict(os.environ, {"CMUX_SOURCE_CACHE_URL": ""}):
@@ -137,6 +180,14 @@ class CrateSources(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CMUX_CARGO_REGISTRY_DIR": "index.crates.io-cargo"}):
             self.assertEqual(fetch_crates.crate_dir(self.cache, self.package).parent.name, "index.crates.io-cargo")
             self.assertEqual(fetch_crates.kept_crate(self.cache, self.package).parent.name, "index.crates.io-cargo")
+
+    def test_cargo_zigbuild_lock_is_a_verified_crates_io_input(self):
+        lock = Path(__file__).with_name("cargo-zigbuild-0.20.0.Cargo.lock")
+        packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+        zigbuild = next(package for package in packages if package["name"] == "cargo-zigbuild")
+        self.assertEqual(zigbuild["version"], "0.20.0")
+        self.assertEqual(zigbuild["source"], fetch_crates.CRATES_IO)
+        self.assertRegex(zigbuild["checksum"], r"^[0-9a-f]{64}$")
 
 
 class GitSources(unittest.TestCase):
@@ -200,9 +251,49 @@ class GitSources(unittest.TestCase):
         self.assertEqual((fetch_crates.SOURCES["git_fetch"], fetch_crates.SOURCES["local_verified"]), (1, 1))
         dest, _, _ = fetch_crates.git_dir(self.cache, self.source)
         (dest / "LICENSE").write_text("two\n")  # same size, same second: only a re-hash sees it
-        fetch_crates.fetch_git(self.cache, self.source)
-        self.assertEqual((fetch_crates.SOURCES["git_fetch"], fetch_crates.SOURCES["local_verified"]), (2, 1))
+        with mock.patch.object(fetch_crates, "read_git_source_cache", side_effect=AssertionError("CAS was read")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("upstream was read")):
+            fetch_crates.fetch_git(self.cache, self.source)
+        self.assertEqual((fetch_crates.SOURCES["git_fetch"], fetch_crates.SOURCES["local_verified"]), (1, 2))
         self.assertEqual((dest / "LICENSE").read_text(), "one\n")
+
+    def test_pruned_checkout_recovers_from_cargo_bare_db(self):
+        dest, _, _ = fetch_crates.git_dir(self.cache, self.source)
+        db = self.cache / "git/db/dep-cargo-hash"
+        db.parent.mkdir(parents=True)
+        git("clone", "-q", "--bare", str(self.repo), str(db))
+        with mock.patch.object(fetch_crates, "read_git_source_cache", side_effect=AssertionError("CAS was read")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("upstream was read")):
+            fetch_crates.fetch_git(self.cache, self.source)
+        self.assertEqual((dest / "LICENSE").read_text(), "one\n")
+        self.assertTrue(fetch_crates.kept_checkout_verified(dest, self.rev))
+        self.assertEqual((fetch_crates.SOURCES["local_verified"], fetch_crates.SOURCES["git_fetch"]), (1, 0))
+
+    def test_interrupted_checkout_with_complete_objects_is_recovered(self):
+        dest, _, _ = fetch_crates.git_dir(self.cache, self.source)
+        partial = dest.with_name(dest.name + ".partial")
+        partial.parent.mkdir(parents=True)
+        git("clone", "-q", "--depth", "1", self.repo.as_uri(), str(partial))
+        (partial / ".git/index.lock").touch()
+        with mock.patch.object(fetch_crates, "read_git_source_cache", side_effect=AssertionError("CAS was read")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("upstream was read")):
+            fetch_crates.fetch_git(self.cache, self.source)
+        self.assertFalse(partial.exists())
+        self.assertTrue(fetch_crates.kept_checkout_verified(dest, self.rev))
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 1)
+
+    def test_incomplete_local_db_falls_back_to_verified_pack(self):
+        db = self.cache / "git/db/dep-cargo-hash"
+        db.parent.mkdir(parents=True)
+        git("clone", "-q", "--bare", str(self.repo), str(db))
+        blob = git("-C", str(self.repo), "rev-parse", f"{self.rev}:LICENSE")
+        (db / "objects" / blob[:2] / blob[2:]).unlink()
+        self.put_pack(self.all_objects())
+        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("upstream was read")):
+            fetch_crates.fetch_git(self.cache, self.source)
+        dest, _, _ = fetch_crates.git_dir(self.cache, self.source)
+        self.assertTrue(fetch_crates.kept_checkout_verified(dest, self.rev))
+        self.assertEqual((fetch_crates.SOURCES["local_verified"], fetch_crates.SOURCES["cas_read"]), (0, 1))
 
 
 if __name__ == "__main__":

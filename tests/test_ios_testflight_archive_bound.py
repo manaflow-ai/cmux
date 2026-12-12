@@ -53,7 +53,7 @@ def run(body: str, timeout: float = 60) -> tuple[int, str, float]:
         )
         started = time.monotonic()
         proc = subprocess.run(
-            ["bash", str(script)], cwd=tmp, capture_output=True, text=True, timeout=timeout
+            ["bash", str(script)], cwd=tmp, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
         )
         return proc.returncode, proc.stdout + proc.stderr, time.monotonic() - started
 

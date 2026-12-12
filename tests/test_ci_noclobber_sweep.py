@@ -573,11 +573,11 @@ class NoclobberSweep(unittest.TestCase):
     def test_the_corpus_is_shell(self):
         self.assertTrue(shutil.which("bash"), "bash is needed to read the corpus; a host without it fails, never skips")
         bad = [line for line, _ in shell_tree.corpus() if line not in shell_tree.NOT_SHELL
-               and subprocess.run(["bash", "-n", "-c", line], capture_output=True).returncode != 0]
+               and subprocess.run(["bash", "-n", "-c", line], capture_output=True, stdin=subprocess.DEVNULL).returncode != 0]
         # -O extglob: bash -n runs no shopt, and a FILES case turns extglob on (the upstream's extglob rows).
         bad += [path for path, text, _ in shell_tree.FILES if not path.endswith(".yml")
                 and subprocess.run(["bash", "-O", "extglob", "-n"], input=text, capture_output=True,
-                                   text=True).returncode != 0]
+                                   text=True, timeout=60).returncode != 0]
         self.assertEqual(bad, [])
 
     def test_a_whole_file_is_read_in_context(self):

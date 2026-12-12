@@ -1,7 +1,9 @@
 public import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextBrowserImport
+public import CmuxNextDaemon
 public import Foundation
+import LocalAuthentication
 
 /// What the tool window (Import from Browser, Computer Use setup) needs
 /// from the app. The App implements it over the importer and the helper
@@ -78,6 +80,53 @@ public extension OnboardingServices {
     func importPasswordsFromCSV(into profile: String?) {}
     func importTargets() async -> [ImportTargetChoice] { [] }
     func earlierImportTargets() async -> [String: String] { [:] }
+    /// Touch ID, or the Mac's password where there is none. Only a Mac with no login password at all goes on without it;
+    /// any other failure stops the import, since an "Always Allow" on the Keychain prompt means no prompt follows.
+    func authorizePasswordRead(reason: String) async -> Bool {
+        let context = LAContext()
+        var unavailable: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else {
+            return unavailable?.domain == LAErrorDomain && unavailable?.code == LAError.Code.passcodeNotSet.rawValue
+        }
+        // keychain-prompt: consent
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+}
+
+/// Deduplicated local project folders discovered at launch or accepted from cmux Classic migration.
+@MainActor
+public struct ClassicProjectFolders {
+    private static let classicFoldersKey = "classicImportedProjectFolders"
+    public var defaults: UserDefaults?
+    public private(set) var folders: [String] = []
+
+    public init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+    }
+
+    public mutating func addScanned(_ scanned: [String]) {
+        add(scanned + (defaults?.stringArray(forKey: Self.classicFoldersKey) ?? []))
+    }
+
+    public mutating func remember(in plan: ClassicMigrationPlan) {
+        let paths = plan.workspaces.filter { $0.remote == nil && $0.cloudVM == nil }.flatMap { workspace in
+            [workspace.workingDirectory] + workspace.layout.tabs.compactMap(\.workingDirectory)
+        }
+        guard !paths.isEmpty else { return }
+        var seen = Set<String>()
+        let saved = defaults?.stringArray(forKey: Self.classicFoldersKey) ?? []
+        let combined = (saved + paths).filter { seen.insert($0).inserted }
+        defaults?.set(combined, forKey: Self.classicFoldersKey)
+        add(combined)
+    }
+
+    public mutating func add(_ paths: [String]) {
+        var seen = Set(folders)
+        folders += paths.compactMap { path in
+            let normalized = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+            return seen.insert(normalized).inserted ? normalized : nil
+        }
+    }
 }
 
 /// A cmux browser profile an import row can go into.

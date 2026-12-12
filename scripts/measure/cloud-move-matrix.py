@@ -24,6 +24,7 @@ an unmerged daemon or acpmux build, and for the auth and onboarding cases.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import plistlib
@@ -32,7 +33,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
@@ -66,8 +70,14 @@ def persons_app(app: Path, info: dict) -> str:
         return f"its bundle id {info.get('CFBundleIdentifier')} is the shipped app's, not a side copy's"
     return ""
 PROMPT = "Reply with exactly: ok"
+PAUSED_REPLY = "paused-chat-resumed"
+PAUSED_PROMPT = f"Reply with exactly: {PAUSED_REPLY}"
 LONG_PROMPT = ("Run `sleep 45` in the shell, then reply with exactly: slept. Do nothing else.")
 SEND_S = 300
+IDLE_PAUSE_S = 360
+IDLE_READ_S = 10
+# A lap's reply here: the stub answers in under a second, so a turn past this is stuck, not slow (run 48251194150).
+LAP_SEND_S = int(os.environ.get("CMM_LAP_SEND_S", "90"))
 MOVE_S = 1500
 LARGE_MIB = int(os.environ.get("CMM_LARGE_MIB", "360"))  # under the 384 MiB carry cap
 
@@ -89,13 +99,20 @@ class Cli:
         env = {k: v for k, v in os.environ.items() if not foreign(k)}
         lsenv = {k: str(v) for k, v in (self.info.get("LSEnvironment") or {}).items()}
         env.update({k: v for k, v in lsenv.items() if not foreign(k)})
-        env["CMUX_BUNDLE_ID"] = self.info["CFBundleIdentifier"]
+        bundle_id = self.info["CFBundleIdentifier"]
+        env["CMUX_BUNDLE_ID"] = bundle_id
+        # side-instance.sh cli-env pairs the copy's acpmux home with its bundle ID.
+        # Restore that home only for the selected copy so replies reach its daemon.
+        copy_home = os.environ.get("ACPMUX_HOME")
+        if copy_home and os.environ.get("CMUX_BUNDLE_ID") == bundle_id:
+            env["ACPMUX_HOME"] = copy_home
         self.socket = control_socket or lsenv.get("CMUX_NEXT_SOCKET_PATH", "")
         if self.socket:
             env["CMUX_SOCKET_PATH"] = self.socket
         self.env = env
         self.log_dir = log_dir
         self.n = 0
+        self.cloud_url = ""  # Cloud v2 of this app's backend (main: `cloud env get`'s api_origin)
 
     def __call__(self, words: list, timeout: float, tag: str = "") -> tuple[int, dict, str]:
         """Runs `cmux WORDS`: exit, parsed JSON answer (its result/data body), and stdout+stderr text."""
@@ -110,6 +127,85 @@ class Cli:
             (self.log_dir / f"{self.n:02d}-{tag}.txt").write_text(
                 f"$ cmux {' '.join(words)}\nexit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
         return code, body_of(parsed(so)), (so + "\n" + se).strip()
+
+    def bridge(self, words: list, timeout: float, tag: str = "") -> tuple[int, dict, str]:
+        """Runs the bundled `cmux-cloud-v2-bridge WORDS` on this app's Cloud v2 (`cloud_url`), its token from this
+        app's `cmux --json auth token`, as `cmux move` runs it (agent_move_v2.rs `bridge_env`)."""
+        env = dict(self.env)
+        if self.cloud_url and "CMUX_CLOUD_V2_URL" not in env:
+            env["CMUX_CLOUD_V2_URL"] = self.cloud_url
+        env["CMUX_CLI"] = str(self.bin)
+        self.n += 1
+        try:
+            done = subprocess.run([str(self.bin.with_name("cmux-cloud-v2-bridge")), *words], env=env, capture_output=True,
+                                  text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            code, so, se = done.returncode, done.stdout.strip(), done.stderr.strip()
+        except (subprocess.TimeoutExpired, OSError) as e:
+            code, so, se = 124, "", str(e)
+        if tag:
+            (self.log_dir / f"{self.n:02d}-{tag}.txt").write_text(
+                f"$ cmux-cloud-v2-bridge {' '.join(words[:6])} ...\nexit {code}\n{so[-4000:]}\n--- stderr\n{se[-4000:]}\n")
+        return code, body_of(parsed(so)), (so + "\n" + se).strip()
+
+    def wait_for_idle_pause(self, machine: str) -> tuple[dict, str]:
+        """Read the moved chat's machine without waking it or changing its policy, from the Cloud v2 machine list
+        (`cmux-cloud-v2-bridge cloud machines list`, signed in as the app is). A move makes a v2 machine (m_...), which
+        the v1 `/v1/read cloud.machine.get` never holds: run 48643657323 failed every paused-then-back lap on
+        "cloud.machine.get answered HTTP 400 (cloud.machine.not_found)" seconds after the machine was found. v2 pauses an
+        idle machine itself (cmux-platform idlePause.ts) unless it is kept or still pooled, so either fails at once."""
+        deadline = time.monotonic() + IDLE_PAUSE_S
+        observed: dict = {}
+        read_error = ""
+        touches: list = []  # each new last_active_at the list showed: what kept the machine awake, and when
+        while deadline - time.monotonic() > 0:
+            code, listed, text = self.bridge(["cloud", "machines", "list", "--json"], 60)
+            rows = listed.get("machines") if isinstance(listed, dict) else None
+            if code != 0 or not isinstance(rows, list):
+                read_error = f"the Cloud v2 machine list failed (exit {code}): {why(listed, text)[-200:]}"
+            else:
+                row = next((r for r in rows if isinstance(r, dict) and r.get("machine_id") == machine), None)
+                if row is None:
+                    return observed, "the Cloud v2 machine list has no row for the moved chat's machine (still pooled?)"
+                observed = {"id": machine, "status": row.get("state"), "pause_reason": None,
+                            "pause_policy": {"keep": row.get("keep"), "idle_pause_ms": row.get("idle_pause_ms")}}
+                read_error = ""
+                active = row.get("last_active_at")
+                if active and (not touches or touches[-1] != active):
+                    touches.append(active)
+                observed["last_active_at"] = touches[-12:]
+                if row.get("keep") is True:
+                    return observed, "the moved chat's machine is kept: Cloud never pauses it for inactivity"
+                if row.get("pooled") is True:
+                    return observed, "the moved chat's machine is still a pooled standby: Cloud never pauses it"
+                if observed["status"] == "paused":
+                    observed["pause_reason"] = "idle"
+                    return observed, ""
+                if observed["status"] in ("failed", "deleted", "error"):
+                    return observed, f"machine reached {observed['status']} before it paused for inactivity"
+            time.sleep(max(0, min(IDLE_READ_S, deadline - time.monotonic())))
+        # Why it stayed up, from Cloud v2's own idle sweep (cmux-platform workers/cmux-cloud-v2/src/idlePause.ts
+        # `GET /v1/edge/idle`: idle time, the window in force, busy, and the platform's last hold reason). Run
+        # 48716557019 failed here with the machine "ready" and nothing else to go on.
+        observed["idle_sweep"] = self.idle_sweep_row(machine)
+        return observed, f"no inactivity pause within {IDLE_PAUSE_S}s" + (f" ({read_error})" if read_error else "")
+
+    def idle_sweep_row(self, machine: str) -> dict:
+        if not self.cloud_url:
+            return {"read": "no Cloud v2 url"}
+        code, ans, text = self(["--json", "auth", "token"], 35)
+        token = ans.get("access_token") if isinstance(ans, dict) else None
+        if not token:
+            return {"read": f"no token (exit {code})"}
+        req = urllib.request.Request(self.cloud_url + "/v1/edge/idle", headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            return {"read": f"HTTP {e.code}"}
+        except (OSError, ValueError) as e:
+            return {"read": f"failed: {str(e)[:120]}"}
+        row = next((m for m in body.get("machines") or [] if isinstance(m, dict) and m.get("id") == machine), None)
+        return {"read": "ok", "default_idle_ms": body.get("defaultIdleMs"), "machine": row}
 
     def place(self, session: str) -> dict | None:
         got = socket_call(self.socket, "cloud.place.get", {"session": session}) if self.socket else None
@@ -164,6 +260,45 @@ def parsed(text: str) -> dict:
         err = error_of(text)
         value = {"error": err} if err else {}
     return value if isinstance(value, dict) else {}
+
+
+def cloud_sign_in(cli: Cli, out: Path, backend: str | None) -> dict:
+    """Read the side copy's auth state and exercise the same token mint as a Cloud move."""
+    deadline = time.monotonic() + 30
+    while True:
+        status = socket_call(cli.socket, "auth.status", {}, timeout=3) if cli.socket else None
+        if not cli.socket or (status and status.get("signed_in")) or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+
+    # No tag here: the CLI answer contains a credential. Only the result below goes into the receipt.
+    code, answer, text = cli(["--json", "auth", "token"], 35)
+    minted = code == 0 and bool(answer.get("access_token"))
+    # JSON errors go to stderr, which Cli includes only in the combined text.
+    refusal = error_of(text).get("code") if code else None
+    if refusal not in ("not_signed_in", "no_team", "method_not_found", "app.transport",
+                       "app.unreachable", "app.not_found", "app.invalid_response", "socket.unreachable",
+                       "socket.wrong_kind", "socket.no_app", "credential.mint_failed"):
+        refusal = None
+    origin = answer.get("api_origin")
+    evidence = {
+        "auth_status_answered": status is not None,
+        "signed_in": (status or {}).get("signed_in") is True,
+        "restoring": (status or {}).get("restoring") is True,
+        "minted": minted,
+        "mint_exit": code,
+        "refusal": refusal,
+        "mint_matches_backend": origin.rstrip("/") == backend.rstrip("/")
+        if minted and isinstance(origin, str) and isinstance(backend, str) else None,
+    }
+    path_file = out / "token-store-path"
+    if path_file.is_file():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+        from cmux_next_pair_e2e import mac_session_refreshed
+
+        # A keychain-backed session can sign in without writing an access token into this file.
+        evidence["file_session_refreshed"] = mac_session_refreshed(path_file.read_text().strip())
+    return evidence
 
 
 def why(answer: dict, text: str) -> str:
@@ -224,6 +359,15 @@ SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's
 
 # The harness id the claude rows start on (--claude-profile); empty: claude itself.
 CLAUDE_PROFILE = ""
+# --claude-stub: Cloud machine -> "port N" once its Claude Code answers from the model stub (or why it does not); None: off.
+CLAUDE_STUB: dict[str, str] | None = None
+CODEX_STUB: dict[str, str] = {}  # --codex-stub: the same per machine for the codex rows
+MACHINE_ARG = ""  # --machine: where a move lands when its dry run names no machine
+# Every Cloud machine a move of this run landed on. Cloud v2 picks (makes, or takes from the pool) the machine a move
+# lands on and a Bring Back keeps it, so the run deletes them at its end (teardown): run 48865458812 was refused
+# `cloud_machine_limit` (80 of 80, paused ones included) on five of six rows with the account full of machines earlier
+# runs left.
+MOVED_TO: set[str] = set()
 
 
 class Scenario:
@@ -258,23 +402,114 @@ class Scenario:
         return self.step("start here", bool(self.session) and code == 0, ms,
                          **({} if code == 0 else {"why": why(ans, text)}))
 
-    def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
+    def stub_claude_on_cloud(self, thread: str) -> None:
+        """--claude-stub: the model stub and /home/cmux/.claude/settings.json on the Cloud machine of the chat's thread
+        (codex-stub-home.py claude-remote), so the moved Claude's model calls reach the stub, not the team model plane
+        (run 48225688660: "could not set model stub-sonnet: API error: 403 verify this Mac ..."). --codex-stub: the same
+        for a codex chat (codex-stub-home.py remote). Cloud v2 picks the machine when the move lands, so this runs
+        right after the first move of each thread, through the bundled bridge's `cloud exec --chat` (Cloud v2): the
+        Cloud v1 `vm exec` it used answered `cloudListMachines unavailable` on every v2 run (runs 48239098361,
+        48251194150), so no Cloud chat ever had the stub."""
+        if self.harness == "claude" and CLAUDE_STUB is not None:
+            stubs, which = CLAUDE_STUB, "claude-remote"
+        elif self.harness == "codex" and CODEX_STUBBED:
+            stubs, which = CODEX_STUB, "remote"
+        else:
+            return
+        if thread in stubs:  # once per thread, done or refused
+            return
+        what = f"{self.harness} stub on"
         t0 = time.monotonic()
-        code, ans, text = self.cli(["--json", "move", self.session, "--to", to, "--timings", *flags], MOVE_S,
-                                   f"move-{to if to == 'here' else 'cloud'}")
+        stubs[thread] = codex_stub_remote(self.cli, thread, which)
+        ok = stubs[thread].startswith("port ")
+        if ok:
+            self.step(f"{what} {thread}", ok, round((time.monotonic() - t0) * 1000))
+        else:
+            # A note, not a failed row: the move itself needs no model call (the profile's models are aliases,
+            # cloud-move-matrix.sh) and the laps run no turn in Cloud.
+            self.row.setdefault("notes", []).append(f"{what} {thread}: {stubs[thread]}")
+            print(f"CMM {self.harness}/{self.name} note: {what} {thread}: {stubs[thread]}", flush=True)
+
+    def move(self, to: str, *flags: str, expect_ok: bool = True, expect_error: str | None = None,
+             label: str = "") -> dict:
+        t0 = time.monotonic()
+        # Cloud v2 has no machine argument: `--to cloud` and `--to here` run the bridge's move, which times each stage.
+        code, ans, text = self.cli(["--json", "move", self.session, "--to", "here" if to == "here" else "cloud", "--timings", *flags],
+                                   MOVE_S, f"move-{to if to == 'here' else 'cloud'}")
         ms = round((time.monotonic() - t0) * 1000)
         moves = ans.get("moves") if isinstance(ans.get("moves"), list) else []
         first = moves[0] if moves and isinstance(moves[0], dict) else {}
-        view = self.cli.place(self.session) or {}
-        steps = {s["step"]: s["ms"] for s in view.get("steps") or []
-                 if isinstance(s, dict) and isinstance(s.get("step"), str) and isinstance(s.get("ms"), int)}
+        timed = first.get("timings") if isinstance(first.get("timings"), dict) else {}
+        steps = {st["step"]: st["ms"] for st in timed.get("steps") or []
+                 if isinstance(st, dict) and isinstance(st.get("step"), str) and isinstance(st.get("ms"), int)}
         ok = code == 0 and bool(moves)
         name = label or ("move to cloud" if to != "here" else "bring back")
-        self.step(name, ok == expect_ok, ms, app_steps_ms=steps, path=first.get("path"),
-                  **({"why": why(ans, text)} if not ok else {}), **({"expected_refusal": True} if not expect_ok else {}))
+        answer = first["answer"] if isinstance(first.get("answer"), dict) else {}
+        error = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
+        error_code = error.get("code") if code != 0 else None
+        matched = error_code == expect_error if expect_error is not None else ok == expect_ok
+        self.step(name, matched, ms, app_steps_ms=steps, bridge_ms=timed.get("bridge_ms"),
+                  status=answer.get("status"), path=first.get("path"),
+                  **({"why": why(ans, text), "error_code": error_code} if not ok else {}),
+                  **({"expected_refusal": True} if not expect_ok or expect_error is not None else {}))
+        thread = answer.get("threadId")
+        if to != "here" and isinstance(first.get("machine_id"), str) and first["machine_id"]:
+            MOVED_TO.add(first["machine_id"])
+        elif ok and to != "here":
+            # The move's answer names no machine (run 48874002873: teardown deleted 2 of the run's machines and left
+            # claude/twice's m_ac2fa4bb14e3a2d8fbca ready): ask where the chat sits now, before a bring-back forgets it.
+            on = self.where()
+            if on:
+                MOVED_TO.add(on)
+        if ok and to != "here" and isinstance(thread, str) and thread:
+            self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
-        return {"ok": ok, "machine": first.get("machine_id"), "ms": ms, "text": text}
+        return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text,
+                "error_code": error_code, "backup_ref": answer.get("backupRef")}
+
+    def wait_for_cloud_thread_idle_pause(self, thread: str | None) -> str | None:
+        t0 = time.monotonic()
+        if not thread:
+            self.step("find the moved chat's machine", False, why="the move returned no Cloud thread id")
+            return None
+        code, ans, text = self.cli.bridge(["cloud", "status", thread, "--json"], 60, "cloud-status")
+        machine = ans.get("machine_id")
+        if isinstance(machine, str) and machine:
+            MOVED_TO.add(machine)
+        found = code == 0 and ans.get("thread_id") == thread and isinstance(machine, str) and bool(machine)
+        self.step("find the moved chat's machine", found, round((time.monotonic() - t0) * 1000),
+                  thread=thread, machine=machine, why="" if found else why(ans, text))
+        if not found:
+            return None
+
+        t0 = time.monotonic()
+        observed, failure = self.cli.wait_for_idle_pause(machine)
+        self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
+                  machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
+                  pause_policy=observed.get("pause_policy"), last_active_at=observed.get("last_active_at"),
+                  # Why it stayed up (GET /v1/edge/idle: idle ms, window, busy, retry_at, the platform's last hold):
+                  # run 48778368226 read it and then dropped it here, so its row said only "ready".
+                  idle_sweep=observed.get("idle_sweep"), why=failure)
+        return machine if not failure else None
+
+    def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
+                             expect_reply: str = "ok", machine: str | None = None,
+                             label: str = "first reply on cloud", tag: str = "cloud-send") -> bool:
+        if not thread:
+            return self.step(label, False, why="the move returned no Cloud thread id")
+        t0 = time.monotonic()
+        code, ans, text = self.cli.bridge(["cloud", "send", thread, prompt, "--wait", "--timeout",
+                                          str(SEND_S), "--json"], SEND_S + 60, tag)
+        actual_machine = ans.get("machine_id")
+        reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
+        ok = (code == 0 and ans.get("thread_id") == thread and isinstance(actual_machine, str)
+              and bool(actual_machine) and (machine is None or actual_machine == machine)
+              and ans.get("sent") is True and ans.get("state") == "ended" and ans.get("timed_out") is False
+              and reply.strip() == expect_reply)
+        return self.step(label, ok, round((time.monotonic() - t0) * 1000),
+                         thread=thread, machine=actual_machine, state=ans.get("state"),
+                         reply=reply[:160], why="" if ok else why(ans, text))
 
     def probe_acpmux(self, machine: str) -> None:
         """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
@@ -287,12 +522,13 @@ class Scenario:
             probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
         self.row.setdefault("acpmux_probe", []).append(probe)
 
-    def send(self, on: str, prompt: str = PROMPT, label: str = "") -> dict:
+    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S,
+             expect_reply: str | None = None) -> dict:
         t0 = time.monotonic()
-        code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{SEND_S}s",
-                                    "--json", prompt], SEND_S + 60, f"send-{'cloud' if on != 'here' else 'here'}")
+        code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{wait_s}s",
+                                    "--json", prompt], wait_s + 60, f"send-{'cloud' if on != 'here' else 'here'}")
         ms = round((time.monotonic() - t0) * 1000)
-        if code != 0:
+        if code != 0 and expect_reply is None:
             err = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
             if (err or {}).get("code") == "chat.turn_failed" and isinstance(err.get("details"), dict):
                 ans = err["details"]  # the turn ran and failed: its words are the reply (a refused login, a limit)
@@ -300,10 +536,73 @@ class Scenario:
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
-        ok = code == 0 and isinstance(first, int)
+        if on == "here" and not isinstance(first, int) and code == 0 and reply:
+            # A chat here answers `--wait` at its turn's end with no turn_ms (agents/turn.rs; only Cloud's start-chat
+            # has one), so its first reply is the send's own time (run 48730878700: reply "ok" in 2.1 s, failed as
+            # "no turn_ms.first_output").
+            first = ms
+        ok = code == 0 and isinstance(first, int) and (expect_reply is None or reply.strip() == expect_reply)
+        problem = "no turn_ms.first_output" if not isinstance(first, int) else "unexpected reply"
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
-                  reply=reply[:160], **({} if ok else {"why": why(ans, text) or "no turn_ms.first_output"}))
+                  reply=reply[:160], **({} if ok else {"why": (why(ans, text) if code != 0 else "") or problem}))
+        if not ok:
+            # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
+            # Bring Back): its own transcript, kept beside the send's answer.
+            self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
+            # Where the sent message waits (runs 48298783972, 48315826475: receipt sent:true, no session/prompt in
+            # the acpmux log, the chat log without it): the daemon's delivery state for this chat, and how acpmux
+            # answers for the session (the pump hands a message over only to a session `_acpmux/info` names).
+            self.cli(["agent", "inbox", f"acp:{self.session}", "--limit", "5", "--json"], 60, "inbox-after-failed-send")
+            self.cli(["acp", "--json", "session", "info", self.session], 60, "acp-info-after-failed-send")
+            if on == "here":
+                self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
+
+    def hang_evidence(self, label: str) -> None:
+        """A reply here that never came after a Bring Back (runs 48251194150, 48298783972: 10 of 10 Claude laps, no
+        request at the stub and no user item in the chat log). What the run kept said nothing about the harness, so
+        keep it: the agent processes on this Mac with their working folder, the Claude project folders and Codex
+        sessions that hold this chat's files under both homes (the step's and the account's), and the daemon's status."""
+        lines: list[str] = []
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+            lines.append("## agent processes (program name only: an argument may carry a secret)")
+            for ln in ps.splitlines():
+                cols = ln.split(None, 4)
+                if len(cols) < 5:
+                    continue
+                prog = os.path.basename(cols[4].split()[0])
+                if re.search(r"claude|codex|acpmux", prog):
+                    resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
+                    lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if self.session in cols[4] else ''}")
+        except (OSError, subprocess.SubprocessError) as e:
+            lines.append(f"ps: {e}")
+        homes = {os.path.expanduser("~")}
+        try:
+            import pwd
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        for home in sorted(homes):
+            projects = Path(home) / ".claude" / "projects"
+            lines.append(f"## {projects}")
+            if projects.is_dir():
+                for d in sorted(projects.iterdir()):
+                    for f in sorted(d.glob(f"{self.session}*")):
+                        st = f.stat()
+                        lines.append(f"{d.name}/{f.name} {st.st_size} B mtime {int(st.st_mtime)}")
+                    if d.name.endswith(self.folder.name):
+                        lines.append(f"{d.name}/ ({len(list(d.glob('*.jsonl')))} transcripts)")
+            sessions = Path(home) / ".codex" / "sessions"
+            if sessions.is_dir():
+                hits = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime)[-5:]
+                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {f.stat().st_size} B" for f in hits]
+        try:
+            lines.append(f"## realpath of the folder: {os.path.realpath(self.folder)}")
+        except OSError:
+            pass
+        (self.out / f"hang-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')}.txt").write_text("\n".join(lines) + "\n")
+        self.cli(["acp", "--json", "daemon", "status"], 30, "daemon-after-failed-send")
 
     def send_nowait(self, prompt: str) -> None:
         self.cli(["chat", "send", self.session, "--json", prompt], 120, "send-nowait")
@@ -324,9 +623,12 @@ class Scenario:
         return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
-        if self.session and self.where():
+        if self.session:
+            on = self.where()  # a move that failed after its machine was placed names none: the dry run does
+            if on:
+                MOVED_TO.add(on)
             code, _, _ = self.cli(["--json", "move", self.session, "--to", "here"], 900, "cleanup-bring-back")
-            self.row["cleanup"] = "brought back" if code == 0 else f"left on Cloud (exit {code})"
+            self.row["cleanup"] = "local" if code == 0 else f"left on Cloud (exit {code})"
 
 
 # ---------------------------------------------------------------- scenarios
@@ -335,8 +637,7 @@ def round_trip(s: Scenario, *flags: str) -> bool:
     went = s.move(s.machine, *flags)
     if not went["ok"]:
         return False
-    on = f"vm:{went['machine'] or s.machine}"
-    s.send(on)
+    s.send_on_cloud_thread(went["thread"])
     back = s.move("here")
     if back["ok"]:
         s.send("here")
@@ -370,15 +671,25 @@ def sc_dirty_refused(s):
 
 
 def laps(s, n: int) -> None:
-    """N round trips of one chat: move to Cloud, a reply there, Bring Back Local, a reply here."""
+    """N round trips of one chat: move to Cloud, Bring Back Local, a stub reply here. Lap 1 moves a chat Cloud has
+    never held (no agent home there); later laps move one it holds. The folder is a small clean repo, counted in the
+    move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
+    A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
+    here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
+    # One reply before any move: tells a send that never works on this rig from one a Bring Back breaks (runs
+    # 48298783972, 48315826475: every reply after a Bring Back hung 90 s). Not a lap row: the tables count moves.
+    stuck = not s.send("here", label="first reply here before any move", wait_s=LAP_SEND_S)["ok"]
     for k in range(1, n + 1):
-        went = s.move(s.machine, label=f"move to cloud #{k}")
+        went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:
+            # Where a failed move left the chat is not always said (a Cloud v2 dry run names no machine): a Bring Back
+            # answers `already` for a chat that stayed here. Labelled apart, so the Bring Back rows do not count it.
+            if not s.move("here", label=f"recover after failed move #{k}")["ok"]:
+                return
+            continue
+        if not s.move("here", label=f"bring back #{k}")["ok"] and not s.move("here", label=f"bring back #{k} again")["ok"]:
             return
-        s.send(f"vm:{went['machine'] or s.machine}", label=f"first reply on cloud #{k}")
-        if not s.move("here", label=f"bring back #{k}")["ok"]:
-            return
-        s.send("here", label=f"first reply here #{k}")
+        stuck = not s.send("here", label=f"first reply here #{k}", wait_s=LAP_SEND_S)["ok"]
 
 
 def sc_twice(s): laps(s, 2)
@@ -446,7 +757,7 @@ def sc_mid_turn_interrupt(s):
     time.sleep(8)
     went = s.move(s.machine, "--interrupt", label="move --interrupt during a turn")
     if went["ok"]:
-        s.send(f"vm:{went['machine'] or s.machine}")
+        s.send_on_cloud_thread(went["thread"])
         s.move("here")
 
 
@@ -454,23 +765,20 @@ def sc_paused_vm(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    t0 = time.monotonic()
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, round((time.monotonic() - t0) * 1000), why="" if code == 0 else text[-300:])
-    s.send(f"vm:{m}", label="first reply on a paused machine (it should resume)")
-    s.move("here", label="bring back from a resumed machine")
+    thread = went["thread"]
+    machine = s.wait_for_cloud_thread_idle_pause(thread)
+    if machine:
+        s.send_on_cloud_thread(thread, PAUSED_PROMPT, expect_reply=PAUSED_REPLY, machine=machine,
+                               label="first reply on cloud after pause", tag="cloud-send-after-pause")
+        s.move("here", label="bring back after sending on a paused machine")
 
 
 def sc_paused_then_back(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, why="" if code == 0 else text[-300:])
-    if s.move("here", label="bring back from a paused machine")["ok"]:
-        s.send("here")
+    if s.wait_for_cloud_thread_idle_pause(went["thread"]) and s.move("here", label="bring back from a paused machine")["ok"]:
+        s.send("here", PAUSED_PROMPT, expect_reply=PAUSED_REPLY)
 
 
 def sc_net_drop(s):
@@ -480,7 +788,8 @@ def sc_net_drop(s):
     if not went["ok"]:
         return
     m = went["machine"] or s.machine
-    s.send(f"vm:{m}")
+    thread = went["thread"]
+    s.send_on_cloud_thread(thread)
     bin_, env = str(s.cli.bin), s.cli.env
     proc = subprocess.Popen([bin_, "--json", "move", s.session, "--to", "here", "--timings"], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
@@ -497,23 +806,44 @@ def sc_net_drop(s):
     where = s.where()
     s.step("bring back across a dropped link ends in one place", True, result=f"exit {proc.returncode}",
            now_on=where or "here", why=why(parsed(text), text) if proc.returncode else "")
-    s.send(f"vm:{where}" if where else "here", label="first reply after the drop")
+    if where:
+        s.send_on_cloud_thread(thread, label="first reply after the drop")
+    else:
+        s.send("here", label="first reply after the drop")
 
 
 def sc_both_edit(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    s.send(f"vm:{m}", "Append the line `cloud side` to README.md, then reply with exactly: ok",
-           label="the Cloud agent edits README.md")
-    with open(s.folder / "README.md", "a") as fh:
-        fh.write("mac side\n")
-    back = s.move("here", label="bring back with edits on both sides")
-    readme = (s.folder / "README.md").read_text()
-    s.step("what README.md holds after", True, has_cloud="cloud side" in readme, has_mac="mac side" in readme,
-           conflict_files=sorted(p.name for p in s.folder.glob("*.orig")) or None,
-           why="" if back["ok"] else back["text"][-300:])
+    if not s.send_on_cloud_thread(went["thread"], "Append the line `cloud side` to README.md, then reply with exactly: ok",
+                                  label="the Cloud agent edits README.md"):
+        return
+    readme = s.folder / "README.md"
+    original = readme.read_text()
+    mac_edit = original + "mac side\n"
+    readme.write_text(mac_edit)
+    refused = s.move("here", expect_error="conflict", label="bring back refuses to overwrite the Mac edit")
+    if refused["error_code"] != "conflict":
+        return
+    if not s.step("conflict leaves the Mac edit in place", readme.read_text() == mac_edit):
+        return
+
+    # The fixture owns this folder and explicitly opts in to replacing its edit.
+    back = s.move("here", "--force", label="bring back with the Mac edit backed up")
+    if not back["ok"]:
+        return
+    s.step("the returned README.md holds the Cloud edit", readme.read_text() == original + "cloud side\n")
+
+    backup_ref = back["backup_ref"]
+    backup_matches = False
+    if isinstance(backup_ref, str) and backup_ref.startswith("refs/cmux/move/before/"):
+        try:
+            backup_matches = git(s.folder, "show", f"{backup_ref}:README.md") == mac_edit.strip()
+        except subprocess.CalledProcessError:
+            pass
+    s.step("the returned backup holds the Mac edit", backup_matches, backup_ref=backup_ref,
+           why="" if backup_matches else "the move did not return a readable backup of the Mac edit")
 
 
 def sc_mac_off(s):
@@ -582,19 +912,97 @@ def new_machine(cli: Cli, out: Path) -> str:
     return made
 
 
-def codex_stub_remote(cli: Cli, machine: str, which: str = "remote") -> str:
-    """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
-    there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
+def codex_stub_remote(cli: Cli, thread: str, which: str = "remote") -> str:
+    """cloud-journey's --model stub setup on the Cloud machine of THREAD: the moved chat's harness starts there on
+    /home/cmux, so its config already points at a model stub on that machine (no real login). Runs through the
+    bundled `cmux-cloud-v2-bridge cloud exec --chat THREAD` (Cloud v2), signed in as the app is."""
     prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), which],
                           capture_output=True, text=True)
     if prog.returncode != 0:
         return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
-    code, ans, text = cli(["vm", "exec", machine, "--json", "--", "sh", "-c", prog.stdout],
-                          180, "codex-stub")
-    port = re.search(r"@@port (\d+)", text or json.dumps(ans))
+    code, ans, text = cli.bridge(["cloud", "exec", "--chat", thread, "--json", "--", "sh", "-c", prog.stdout],
+                                 180, "cloud-stub")
+    port = re.search(r"@@port (\d+)", str(ans.get("stdout") or "") + (text or ""))
     if code != 0 or not port:
         return f"failed: exit {code}: {why(ans, text)[-300:]}"
     return f"port {port.group(1)}"
+
+
+def _epoch_s(v) -> float | None:
+    if isinstance(v, (int, float)):
+        return v / 1000 if v > 1e11 else float(v)
+    if isinstance(v, str) and v:
+        try:
+            return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def census(cli: Cli, out: Path, tag: str) -> dict:
+    """The account's Cloud v2 machines by state, age and what holds them (chats, pool, keep), printed and kept in
+    OUT/census-TAG.json, so a `cloud_machine_limit` refusal names what fills the account. `ours`: the machines every
+    chat of which this rig started (titles `cmm-`), or that the rig named `cmm-` itself: earlier runs' leftovers."""
+    code, listed, text = cli.bridge(["cloud", "machines", "list", "--json"], 90, f"census-{tag}")
+    rows = listed.get("machines") if isinstance(listed, dict) else None
+    if code != 0 or not isinstance(rows, list):
+        print(f"CMM census {tag}: the machine list failed (exit {code}): {why(listed, text)[-200:]}", flush=True)
+        return {"read": False}
+    _, chats_ans, _ = cli.bridge(["cloud", "chats", "--limit", "2000", "--json"], 90, f"census-chats-{tag}")
+    chats = chats_ans.get("chats") if isinstance(chats_ans, dict) and isinstance(chats_ans.get("chats"), list) else None
+    titles: dict[str, list[str]] = {}
+    for c in chats or []:
+        if isinstance(c, dict) and isinstance(c.get("machine_id"), str):
+            titles.setdefault(c["machine_id"], []).append(str(c.get("title") or ""))
+    now = time.time()
+    states: dict[str, int] = {}
+    ages = {"<1h": 0, "1-24h": 0, "1-3d": 0, ">3d": 0}
+    ours: list[str] = []
+    view = []
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("machine_id"), str):
+            continue
+        mid, name = r["machine_id"], str(r.get("name") or "")
+        states[str(r.get("state"))] = states.get(str(r.get("state")), 0) + 1
+        made = _epoch_s(r.get("created_at"))
+        age_h = round((now - made) / 3600, 1) if made else None
+        if age_h is not None:
+            ages["<1h" if age_h < 1 else "1-24h" if age_h < 24 else "1-3d" if age_h < 72 else ">3d"] += 1
+        on = titles.get(mid, [])
+        mine = not r.get("keep") and (name.startswith("cmm-") or (chats is not None and bool(on)
+                                                                    and all(t.startswith("cmm-") for t in on)))
+        if mine:
+            ours.append(mid)
+        view.append({"id": mid, "name": name, "state": r.get("state"), "pooled": r.get("pooled"),
+                     "keep": r.get("keep"), "age_h": age_h, "chats": len(on), "titles": sorted(set(on))[:3],
+                     "ours": mine})
+    view.sort(key=lambda v: -(v["age_h"] or 0))
+    got = {"read": True, "count": len(view), "states": states, "ages": ages,
+           "pooled": sum(1 for v in view if v["pooled"]), "no_chat": sum(1 for v in view if not v["chats"]),
+           "chats_read": chats is not None, "ours": ours, "machines": view}
+    (out / f"census-{tag}.json").write_text(json.dumps(got, indent=2) + "\n")
+    print(f"CMM census {tag}: {len(view)} machines, states {states}, ages {ages}, pooled {got['pooled']}, "
+          f"no chat {got['no_chat']}, the rig's own leftovers {len(ours)}", flush=True)
+    for v in view[:12]:
+        print(f"CMM census {tag}:   {v['id']} {v['state']} age {v['age_h']} h pooled {v['pooled']} keep {v['keep']} "
+              f"chats {v['chats']} {v['titles']}", flush=True)
+    return got
+
+
+def delete_machines(cli: Cli, ids, tag: str) -> dict:
+    """Deletes each machine of IDS (`cloud machines delete`); {id: ok}."""
+    done = {}
+    for mid in sorted(ids):
+        for wait in (120, 300):
+            code, ans, text = cli.bridge(["cloud", "machines", "delete", "--machine", mid, "--json"], wait, f"delete-{tag}")
+            done[mid] = code == 0 or code == 5  # 5: gone already
+            # 124: the bridge's delete outlived its wait (run 48874002873, m_de72797aac0232a7c53c at 120 s): once more, longer.
+            if code != 124:
+                break
+        if not done[mid]:
+            print(f"CMM {tag}: {mid} not deleted (exit {code}): {why(ans, text)[-160:]}", flush=True)
+    print(f"CMM {tag}: deleted {sum(done.values())} of {len(done)} machines", flush=True)
+    return done
 
 
 def kill_machine(cli: Cli, made: str) -> bool:
@@ -604,17 +1012,17 @@ def kill_machine(cli: Cli, made: str) -> bool:
 
 def table(rows: list, receipt: dict) -> str:
     lines = [f"# Cloud move matrix: app {receipt['build']} ({receipt['commit']}), {receipt.get('backend')}", "",
-             "| harness | scenario | result | failed at | move L->C | first reply Cloud | move C->L | error |",
+             "| harness | scenario | result | failed at | move L->C | Cloud send and reply | move C->L | error |",
              "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        def ms_of(prefix, key="ms"):
+        def ms_of(prefix):
             for st in r["steps"]:
-                if st["step"].startswith(prefix) and isinstance(st.get(key), int):
-                    return f"{st[key] / 1000:.1f} s"
+                if st["step"].startswith(prefix) and isinstance(st.get("ms"), int):
+                    return f"{st['ms'] / 1000:.1f} s"
             return "-"
         err = (r.get("why") or "").replace("|", "/").replace("\n", " ")[:160]
         lines.append(f"| {r['harness']} | {r['scenario']} | {r['result']} | {r.get('fail_step') or '-'} | "
-                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud', 'first_output_ms')} | "
+                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud')} | "
                      f"{ms_of('bring back')} | {err or '-'} |")
     return "\n".join(lines) + "\n" + timings(rows)
 
@@ -627,6 +1035,36 @@ def pct(sorted_ms: list, q: float) -> str:
     return f"{sorted_ms[int(k)] / 1000:.1f} s"
 
 
+def step_tables(rows: list) -> str:
+    """The moves' total time exploded into its stages: per harness and direction, each stage's p50/p95/n, the first
+    move (Cloud holds no home for the chat) apart from the repeats (it does)."""
+    out = ["", "Each stage is a span of the move itself (the CLI's `--timings`); the folder stages carry this lap's repo.",
+           "A stage's p50s need not add to the total's p50."]
+    for harness in dict.fromkeys(r["harness"] for r in rows):
+        for direction, prefix in (("Local -> Cloud", "move to cloud"), ("Bring Back", "bring back")):
+            for kind, want in (("first move, Cloud holds no home for the chat", 1), ("repeat moves, Cloud holds the chat", 2)):
+                moves = []
+                for r in rows:
+                    if r["harness"] != harness:
+                        continue
+                    n = 0
+                    for st in r["steps"]:
+                        if st["step"].startswith(prefix) and not st.get("expected_refusal"):
+                            n += 1
+                            if st["ok"] and ((n == 1) == (want == 1)) and st.get("app_steps_ms"):
+                                moves.append(st)
+                if not moves:
+                    continue
+                names = list(dict.fromkeys(k for st in moves for k in st["app_steps_ms"]))
+                out += ["", f"{harness}, {direction}, {kind} (n={len(moves)})", "", "| stage | n | p50 | p95 |", "|---|---|---|---|"]
+                for name in names:
+                    xs = sorted(st["app_steps_ms"][name] for st in moves if name in st["app_steps_ms"])
+                    out.append(f"| {name} | {len(xs)} | {pct(xs, 0.5)} | {pct(xs, 0.95)} |")
+                tot = sorted(st["ms"] for st in moves)
+                out.append(f"| total (CLI, wall) | {len(tot)} | {pct(tot, 0.5)} | {pct(tot, 0.95)} |")
+    return "\n".join(out) + "\n"
+
+
 def timings(rows: list) -> str:
     """p50/p95 of every Move to Cloud and Bring Back Local per harness, with n and the failed moves."""
     lines = ["", "| harness | direction | n | p50 | p95 | failed |", "|---|---|---|---|---|---|"]
@@ -637,7 +1075,7 @@ def timings(rows: list) -> str:
             ok = sorted(st["ms"] for st in steps if st["ok"] and isinstance(st.get("ms"), int))
             lines.append(f"| {harness} | {direction} | {len(ok)} | {pct(ok, 0.5)} | {pct(ok, 0.95)} | "
                          f"{len(steps) - len(ok)} |")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + step_tables(rows)
 
 
 def main() -> int:
@@ -675,7 +1113,7 @@ def main() -> int:
     if unknown:
         print(f"unknown scenario {unknown}; --list names them", file=sys.stderr)
         return 3
-    work = Path(args.work or f"/tmp/cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}")
+    work = Path(args.work or tempfile.mkdtemp(prefix=f"cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}-"))
     out = Path(args.out) if args.out else work / "out"
     out.mkdir(parents=True, exist_ok=True)
     if not args.app:
@@ -695,29 +1133,37 @@ def main() -> int:
     receipt: dict = {"build": cli.info.get("CFBundleVersion"), "commit": cli.info.get("CMUXCommit"), "rows": []}
     _, env_ans, _ = cli(["--json", "cloud", "env", "get", "--cache-first"], 60)
     receipt["backend"] = env_ans.get("api_origin")
+    if isinstance(receipt["backend"], str) and receipt["backend"]:
+        cli.cloud_url = receipt["backend"].rstrip("/") + "/v1/cloud/v2"
     print(f"CMM app {receipt['build']} {receipt['commit']} backend {receipt['backend']} work {work}", flush=True)
+    receipt["sign_in"] = cloud_sign_in(cli, out, receipt["backend"])
+    print(f"CMM sign-in: {json.dumps(receipt['sign_in'])}", flush=True)
+    if not receipt["sign_in"]["minted"]:
+        receipt["rig"] = "the side copy could not mint a Cloud token"
+        (out / "matrix.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        print(f"CMM FAIL rig: {receipt['rig']}", flush=True)
+        return 3
     made = ""
     tui = str(cli.bin.parent / "cmux-tui")
     if args.projection != "as-is":
         subprocess.run([tui, "link", "project", "moves", args.projection], env=cli.env, capture_output=True)
     receipt["projection"] = args.projection
     try:
-        machine = args.machine
-        if not machine:
-            t0 = time.monotonic()
-            machine = made = new_machine(cli, out)
-            receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
-            print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
-        # On a named machine too (a dedicated test machine): the setup is repeatable, an earlier stub is replaced.
+        # Cloud v2 picks the machine itself: a move names none, and the rig makes none. It deletes every machine its
+        # moves landed on at the end (MOVED_TO), and first the leftovers of earlier runs (census `ours`).
+        machine = args.machine or "cloud"
+        before = census(cli, out, "before")
+        receipt["census_before"] = {k: v for k, v in before.items() if k != "machines"}
+        if before.get("ours"):
+            receipt["leftovers_deleted"] = delete_machines(cli, set(before["ours"]) - {args.machine}, "leftovers")
         if args.codex_stub and "codex" in args.harness.split(","):
             CODEX_STUBBED = True
-            receipt["codex_stub"] = codex_stub_remote(cli, machine)
-            print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
-        if args.claude_stub and "claude" in args.harness.split(","):
-            receipt["claude_stub"] = codex_stub_remote(cli, machine, "claude-remote")
-            print(f"CMM claude stub on {machine}: {receipt['claude_stub']}", flush=True)
-        global CLAUDE_PROFILE
+        receipt["stub"] = {"codex": bool(args.codex_stub), "claude": bool(args.claude_stub)}
+        global CLAUDE_PROFILE, CLAUDE_STUB, MACHINE_ARG
         CLAUDE_PROFILE = args.claude_profile
+        MACHINE_ARG = args.machine
+        if args.claude_stub and "claude" in args.harness.split(","):
+            CLAUDE_STUB = {}
         signed_out: dict[str, str] = {}  # harness -> why its later rows are not started
         for down in args.harness_down:  # the rig's preflight (cloud-move-matrix.sh): the agent answered no prompt
             h, _, why = down.partition("=")
@@ -777,6 +1223,9 @@ def main() -> int:
         if made:
             receipt["machine_deleted"] = kill_machine(cli, made)
             print(f"CMM machine {made} deleted: {receipt['machine_deleted']}", flush=True)
+        if MOVED_TO - {args.machine}:
+            receipt["teardown"] = delete_machines(cli, MOVED_TO - {args.machine}, "teardown")
+        receipt["census_after"] = {k: v for k, v in census(cli, out, "after").items() if k != "machines"}
     md = table(receipt["rows"], receipt)
     (out / "matrix.md").write_text(md)
     (out / "matrix.json").write_text(json.dumps(receipt, indent=2) + "\n")

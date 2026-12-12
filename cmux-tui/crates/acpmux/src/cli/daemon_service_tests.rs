@@ -76,9 +76,9 @@ impl Machine for Fake {
         let argv = if program == "sh" {
             let script = args.last().copied().unwrap_or_default();
             self.scripts.borrow_mut().push(script.to_owned());
-            if script == crate::cli::host_enroll::guarded_install_script() {
+            if script == crate::host_enroll::guarded_install_script() {
                 TIMER.to_owned()
-            } else if script == crate::cli::host_enroll::update_probe_script() {
+            } else if script == crate::host_enroll::update_probe_script() {
                 PROBE.to_owned()
             } else {
                 "sh -c SCRIPT".to_owned()
@@ -294,10 +294,7 @@ fn linux_install_ends_with_the_update_timer_and_a_rerun_is_the_same() {
     assert_eq!(&calls[start + 1..], [TIMER, PROBE], "the timer once the service runs, then read");
     assert_eq!(
         *m.scripts.borrow(),
-        [
-            crate::cli::host_enroll::guarded_install_script(),
-            crate::cli::host_enroll::update_probe_script()
-        ],
+        [crate::host_enroll::guarded_install_script(), crate::host_enroll::update_probe_script()],
         "machine enroll --fix's own install"
     );
     assert!(m.scripts.borrow()[0].contains(&hosts::install_script()), "setup's unit text");

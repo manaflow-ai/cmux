@@ -4,8 +4,14 @@
 set -euo pipefail
 cd nightly-out
 ls -l
-# All nightly.yml tracks (nightly, nightly-next, rc) are arm64 only (decide.cjs):
-# no Intel or universal names to assemble.
-[ -f "${CHANNEL_DMG_PREFIX}-arm64.dmg" ] || { echo "missing ${CHANNEL_DMG_PREFIX}-arm64.dmg" >&2; exit 1; }
-[ -f appcast-arm64.xml ] || { echo "missing appcast-arm64.xml" >&2; exit 1; }
+read -ra variants < <(printf '%s\n' "${NIGHTLY_PUBLISH_VARIANTS:-arm64}")
+for variant in "${variants[@]}"; do
+  [ -f "${CHANNEL_DMG_PREFIX}-${variant}.dmg" ] || { echo "missing ${CHANNEL_DMG_PREFIX}-${variant}.dmg" >&2; exit 1; }
+done
+if [[ " ${variants[*]} " == *" universal "* ]]; then
+  cp -f "${CHANNEL_DMG_PREFIX}-universal.dmg" "${CHANNEL_DMG_PREFIX}.dmg"
+fi
+for feed in $NIGHTLY_FEEDS; do
+  [ -f "$feed" ] || { echo "missing $feed" >&2; exit 1; }
+done
 exit 0
