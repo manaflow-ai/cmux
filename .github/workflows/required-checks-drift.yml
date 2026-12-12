@@ -64,6 +64,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     needs: ci-infra-overlay
+    # A read waiting out a rate limit (scripts/ci/gh_http.py) gives up named, "rate limited until HH:MMZ",
+    # before the runner's kill, never in it.
+    env:
+      GH_HTTP_DEADLINE_S: "540"
     steps:
       - name: Check out the reconciliation
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -76,6 +80,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # github.token, not a minted App token: on this branch the file serves only pull requests and dispatches
+      # (a schedule runs main's twin, which mints its own), and a mint would move every one of them onto the
+      # one-job secret label. A spent budget is waited out by scripts/ci/gh_http.py (cmux-infra#6382), and one
+      # that outlasts GH_HTTP_DEADLINE_S fails named "rate limited until HH:MMZ" (run 48988833293).
       - name: Reconcile the required status checks on main
         env:
           GH_TOKEN: ${{ github.token }}
