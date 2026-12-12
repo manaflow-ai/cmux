@@ -6,7 +6,8 @@
 //!   `refresh`, `request`, `open_settings`, `restart`, `screen.share`,
 //!   `screen.access`, `screen.stop_session`, `computer_use.session`,
 //!   `computer_use.iphone_mirroring`, `computer_use.iphone_bluetooth` (the
-//!   verified app only),
+//!   verified app only; iPhone Mirroring goes to the daemon's own Computer
+//!   Use worker where it runs one, as `computer_use.session` does),
 //!   `computer_use.preview`: where a live preview card sits and whether it
 //!   shows, kept by the daemon and never sent to the host;
 //!   `restart {worker: computer-use}` restarts the daemon's own Computer Use
@@ -230,7 +231,14 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
                     });
             }
         }
-        "computer_use.iphone_mirroring" => computer_use_iphone_mirroring(&caller, &params)?,
+        "computer_use.iphone_mirroring" => {
+            computer_use_iphone_mirroring(&caller, &params)?;
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote:
+            // the Screen Sharing helper's `__computer-use-worker`): it serves the request.
+            if let Some(answer) = own_iphone_mirroring(&mux.computer_use, params.clone()) {
+                return answer;
+            }
+        }
         "computer_use.iphone_bluetooth" => computer_use_iphone_bluetooth(&caller, &params)?,
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
@@ -354,6 +362,23 @@ fn computer_use_iphone_mirroring(caller: &Caller, params: &Value) -> Result<(), 
         return Err(forbidden("drives iPhone Mirroring for the cmux app only"));
     }
     Ok(())
+}
+
+/// `computer_use.iphone_mirroring` in the daemon's own Computer Use worker; None where this
+/// daemon runs none (a build with cmux Remote, whose worker serves it). A refusal reads as cmux
+/// Remote's does (`remote_host_unavailable`, "<code>: <message>"), so the app's driver parses
+/// both the same way.
+fn own_iphone_mirroring(
+    own: &crate::computer_use_host::ComputerUseHost,
+    params: Value,
+) -> Option<anyhow::Result<Value>> {
+    if !own.configured() {
+        return None;
+    }
+    Some(
+        own.iphone_mirroring(params, crate::computer_use_host::IPHONE_MIRRORING_WAIT)
+            .map_err(|(code, message)| unavailable(format!("{code}: {message}"))),
+    )
 }
 
 /// `computer_use.iphone_bluetooth {op, ...}`: iPhone Use's bluetooth driver, whose Bluetooth

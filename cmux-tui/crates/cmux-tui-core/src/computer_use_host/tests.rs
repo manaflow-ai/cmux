@@ -16,6 +16,7 @@ fn fake() -> Result<Platform, String> {
         desktop: Arc::new(FakeDesktop::standard()),
         cursor: Arc::new(cmux_computer_use::cursor::NoCursor),
         takeover: Arc::new(cmux_computer_use::engine::NoTakeover),
+        iphone_mirroring: None,
     })
 }
 
@@ -27,6 +28,8 @@ struct InProcess {
     executable: Option<PathBuf>,
     /// Where its workers draw the agent cursor (None: no cursor).
     cursor: Option<Arc<dyn cmux_computer_use::cursor::CursorSink>>,
+    /// Its workers' iPhone Mirroring (None: a machine without one).
+    mirroring: Option<Arc<dyn cmux_computer_use::iphone_mirroring::Backend>>,
 }
 
 impl Launcher for InProcess {
@@ -39,11 +42,13 @@ impl Launcher for InProcess {
         let (out_r, out_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let executable = self.executable.clone();
         let cursor = self.cursor.clone();
+        let mirroring = self.mirroring.clone();
         let platform = move || {
             let mut platform = fake()?;
             if let Some(cursor) = cursor {
                 platform.cursor = cursor;
             }
+            platform.iphone_mirroring = mirroring;
             Ok(platform)
         };
         let worker = std::thread::spawn(move || {
@@ -502,4 +507,117 @@ fn revoke_sessions_and_restart_clear_stopped_activity_and_idle_sessions_auto_exp
     until("s3 active", &|e| e["sessions"][0]["session"] == "s3");
     until("s3 auto-expires", &|e| e["sessions"] == json!([]));
     assert_eq!(f.host.activity(), json!([]));
+}
+
+/// A stand-in iPhone Mirroring for the daemon's path: running or not, one window.
+struct Mirroring {
+    running: bool,
+}
+
+impl cmux_computer_use::iphone_mirroring::Backend for Mirroring {
+    fn running_pid(&self) -> Option<i32> {
+        self.running.then_some(77)
+    }
+    fn windows(&self) -> Vec<cmux_computer_use::iphone_mirroring::WindowEntry> {
+        let frame =
+            cmux_computer_use::desktop::Rect { x: 10.0, y: 20.0, width: 300.0, height: 650.0 };
+        vec![cmux_computer_use::iphone_mirroring::WindowEntry {
+            id: 5,
+            pid: 77,
+            layer: 0,
+            frame,
+            on_screen: false,
+        }]
+    }
+    fn ax_main_window(&self, _pid: i32) -> Option<cmux_computer_use::iphone_mirroring::AxWindow> {
+        None
+    }
+    fn screen_capture_granted(&self) -> bool {
+        true
+    }
+    fn accessibility_granted(&self) -> bool {
+        true
+    }
+    fn capture(&self, _window: u32) -> Result<cmux_computer_use::desktop::RawFrame, String> {
+        Err("no capture here".into())
+    }
+    fn post(
+        &self,
+        _pid: i32,
+        _window: u32,
+        _event: &cmux_computer_use::iphone_mirroring::Event,
+    ) -> Result<(), cmux_computer_use::iphone_mirroring::Failure> {
+        Ok(())
+    }
+    fn press_menu(
+        &self,
+        _pid: i32,
+        _key: &str,
+        _modifiers: i64,
+    ) -> Result<(), cmux_computer_use::iphone_mirroring::Failure> {
+        Ok(())
+    }
+    fn launch(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// iPhone Use's mirroring requests reach the daemon's own worker (a Mac build with no cmux
+/// Remote), which starts for them, answers with the window, and refuses with the Swift
+/// handler's codes.
+#[test]
+fn iphone_mirroring_requests_reach_the_workers_mirroring() {
+    let running = InProcess {
+        mirroring: Some(Arc::new(Mirroring { running: true })),
+        ..InProcess::default()
+    };
+    let f = fixture("mirror", Mode::FullAccess, running);
+    let window = f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap();
+    assert_eq!(window["pid"], 77, "{window}");
+    assert_eq!(window["window"], 5);
+    assert_eq!(window["frame"]["height"], 650.0);
+    assert_eq!(window["connected"], false);
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    let posted = f
+        .host
+        .iphone_mirroring(
+            json!({"op": "perform", "steps": [{"kind": "down", "x": 1, "y": 2}, {"kind": "up", "x": 1, "y": 2}]}),
+            IPHONE_MIRRORING_WAIT,
+        )
+        .unwrap();
+    assert_eq!(posted, json!({"posted": 2, "pid": 77}));
+    let refused = f
+        .host
+        .iphone_mirroring(
+            json!({"op": "screenshot", "path": "relative.png"}),
+            IPHONE_MIRRORING_WAIT,
+        )
+        .unwrap_err();
+    assert_eq!(refused.0, "bad_request");
+
+    let stopped = InProcess {
+        mirroring: Some(Arc::new(Mirroring { running: false })),
+        ..InProcess::default()
+    };
+    let f = fixture("mirroff", Mode::FullAccess, stopped);
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused, ("mirroring_not_running".into(), "iPhone Mirroring is not running".into()));
+    let launched = f.host.iphone_mirroring(json!({"op": "launch"}), IPHONE_MIRRORING_WAIT).unwrap();
+    assert_eq!(launched, json!({"launched": true}));
+}
+
+/// A worker with no iPhone Mirroring (Linux, Windows) refuses rather than leaving the app waiting;
+/// Computer Use off starts no worker for it.
+#[test]
+fn iphone_mirroring_without_mirroring_or_with_computer_use_off_is_refused() {
+    let f = fixture("nomirror", Mode::FullAccess, InProcess::default());
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused.0, "failed", "{refused:?}");
+    let f = fixture("mirroroff", Mode::Off, InProcess::default());
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
 }

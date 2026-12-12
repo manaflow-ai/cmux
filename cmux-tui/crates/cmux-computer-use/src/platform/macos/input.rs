@@ -74,6 +74,7 @@ const FIELD_WINDOW_UNDER_POINTER: u32 = 91;
 const FIELD_WINDOW_THAT_CAN_HANDLE: u32 = 92;
 
 const SCROLL_UNIT_LINE: u32 = 1;
+const SCROLL_UNIT_PIXEL: u32 = 0;
 
 /// Between a pid-routed mouse-down and its up.
 const PRESS_GAP: std::time::Duration = std::time::Duration::from_millis(15);
@@ -364,6 +365,56 @@ pub fn type_text(p: &Posting, text: &str) -> DResult<()> {
         let units: &[u16] = typed.encode_utf16(&mut buf);
         post(route, &key_event(&src, code, true, flags, Some(units))?);
         post(route, &key_event(&src, code, false, flags, Some(units))?);
+    }
+    Ok(())
+}
+
+/// One of iPhone Use's iPhone Mirroring events (`crate::iphone_mirroring`), posted to the
+/// mirroring app's process. Unlike an agent's click, every mouse event names the window
+/// (field 51 and its point inside it, as well as fields 91 and 92): a press posted to a background
+/// process reaches iPhone Mirroring's window only addressed, and iPhone Mirroring orders nothing
+/// front for it (measured 2026-12-10 by cmux Remote's Swift handler, the same events). Scrolls are
+/// in pixels. The person's pointer never moves and the app is never activated.
+pub fn mirroring_event(p: &Posting, event: &crate::iphone_mirroring::Event) -> DResult<()> {
+    use crate::iphone_mirroring::{Event, MouseKind};
+    let route = p.route();
+    let Route::Pid { window, .. } = route else {
+        return Err(DesktopError::Failed("iPhone Mirroring input goes to its process only".into()));
+    };
+    let src = source()?;
+    let aim_at = |global: &Point, local: &Point| Aim {
+        window,
+        origin: Some(Point { x: global.x - local.x, y: global.y - local.y }),
+    };
+    match event {
+        Event::Mouse { kind, global, local, clicks } => {
+            let ty = match kind {
+                MouseKind::Moved => MOUSE_MOVED,
+                MouseKind::Down => LEFT_DOWN,
+                MouseKind::Dragged => LEFT_DRAGGED,
+                MouseKind::Up => LEFT_UP,
+            };
+            let e = mouse_event(&src, ty, *global, Button::Left, 0)?;
+            if *clicks > 0 {
+                // SAFETY: e is a live mouse event.
+                unsafe { CGEventSetIntegerValueField(e.ptr(), FIELD_CLICK_STATE, *clicks) };
+            }
+            post_mouse(route, Some(aim_at(global, local)), &e, *global);
+        }
+        Event::Scroll { global, local, dx, dy } => {
+            // SAFETY: src is live; the event is +1.
+            let e = Cf::created(unsafe {
+                CGEventCreateScrollWheelEvent2(src.ptr(), SCROLL_UNIT_PIXEL, 2, *dy, *dx, 0)
+            })
+            .ok_or_else(|| DesktopError::Failed("could not create a scroll event".into()))?;
+            // SAFETY: e is a live scroll event.
+            unsafe { CGEventSetLocation(e.ptr(), CGPoint { x: global.x, y: global.y }) };
+            post_mouse(route, Some(aim_at(global, local)), &e, *global);
+        }
+        Event::Key { code, down, flags, text } => {
+            let units = (!text.is_empty()).then_some(text.as_slice());
+            post(route, &key_event(&src, *code, *down, *flags, units)?);
+        }
     }
     Ok(())
 }
