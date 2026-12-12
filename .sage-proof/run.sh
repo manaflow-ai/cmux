@@ -25,6 +25,34 @@ open(p, "w").write("\n".join(lines))
 print("patched", p)
 PY
 fi
+if [[ "$name" == peel:* ]]; then
+  # Register as manual each unregistered test the walk stops on, until it stops on none; list them.
+  for i in $(seq 1 80); do
+    t="$(python3 - "${name#peel:}" <<'PY'
+import re, sys, tomllib, glob
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+reg = set()
+for f in glob.glob("tests/test-execution.d/*.toml"):
+    reg |= {e.get("path") for e in tomllib.load(open(f, "rb")).get("test", [])}
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for p in sys.argv[1].split(","):
+    why = []
+    r = d.ci_helper_areas(p, root, refs, base_root=root, why=why)
+    m = re.match(r"(tests/\S+\.py) names \S+ and runs outside the Linux guards$", why[0]) if why else None
+    if m and m.group(1) not in reg:
+        print(m.group(1)); break
+    print("ROUTE", p, r, why, file=sys.stderr)
+PY
+)"
+    [[ -z "$t" ]] && break
+    echo "PEELED $t"
+    printf '\n[[test]]\npath = "%s"\nlane = "manual"\n' "$t" >> tests/test-execution.d/ci.toml
+  done
+  exit 0
+fi
 if [[ "$name" == why:* ]]; then
   python3 - "${name#why:}" <<'PY'
 import sys
