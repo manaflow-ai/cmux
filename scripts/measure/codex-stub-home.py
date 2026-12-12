@@ -18,13 +18,16 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
   codex-stub-home.py cloud-login APP     the same made-up sign-in, imported as a Cloud-serving `chatgpt-plan` connection
                                          into the acpmux home in ACPMUX_HOME (routes beside CMUX_NEXT_CONFIG_FILE), before
                                          the app starts; prints "cloud-login ok {...}" or "cloud-login refused CODE: WHY"
+  codex-stub-home.py bridge-login        emit the synthetic Codex credential for the standalone Cloud bridge command
 """
 import base64
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,6 +79,18 @@ def pick_home(home: Path, work: Path) -> Path:
     return work / "codex-home"
 
 
+def own_sqlite_home(config: Path) -> Path:
+    """Codex keeps its state database in `sqlite_home` (default: CODEX_HOME). The stub's CODEX_HOME is $HOME/.codex,
+    which persists across runs and is the home every other Codex on the Mac opens too, so a database a newer Codex
+    migrated stops this run's: run 48716557019's codex 0.156.1 never answered initialize ("failed to initialize sqlite
+    state runtime under ..."), and every codex row failed before it started. This run's Codex gets a database of its
+    own, made new."""
+    fresh = Path(tempfile.mkdtemp(prefix="cmm-codex-sqlite-"))
+    lines = [line for line in config.read_text().splitlines() if not re.match(r"\s*sqlite_home\s*=", line)]
+    config.write_text("\n".join([f"sqlite_home = {json.dumps(str(fresh))}", *lines]) + "\n")
+    return fresh
+
+
 def local(home: Path, logdir: Path) -> int:
     home.mkdir(parents=True, exist_ok=True)
     logdir.mkdir(parents=True, exist_ok=True)
@@ -105,6 +120,7 @@ def local(home: Path, logdir: Path) -> int:
         print(f"config: {r.stdout[-200:]} {r.stderr[-200:]}", file=sys.stderr)
         p.kill()
         return 1
+    own_sqlite_home(home / "config.toml")
     print(f"port {port} pid {p.pid}")
     return 0
 
@@ -219,6 +235,13 @@ def main(argv: list) -> int:
         return local(Path(argv[1]), Path(argv[2]))
     if len(argv) == 2 and argv[0] == "cloud-login":
         return cloud_login(Path(argv[1]))
+    if argv == ["bridge-login"]:
+        if os.environ.get("CMUX_CLOUD_V2_AGENT") != "codex":
+            return 1
+        tokens = json.loads(auth_json())["tokens"]
+        print(json.dumps({"env": {"CMUX_CHATGPT_ACCESS_TOKEN": tokens["access_token"],
+                                  "CMUX_CHATGPT_ACCOUNT_ID": tokens["account_id"]}}))
+        return 0
     if argv == ["remote"]:
         sys.stdout.write(remote())
         return 0

@@ -15,6 +15,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
@@ -175,6 +176,7 @@ import {
   harnessFamilyMenu,
   harnessModeMenu,
   highestMode,
+  OPENCODE_ACCESS_ROWS,
   remoteStartMode,
   shownModes,
 } from "./harnessModes";
@@ -198,6 +200,7 @@ import {
   sessionDroppedModel,
   hintIsKey,
 } from "./composerPickerModel";
+import { openCodePolicy } from "./openCodePolicy";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
 type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "recommended" | "icon">;
 
@@ -1417,6 +1420,7 @@ export function ComposerPickers({
     !asksStart &&
       onThisMac &&
       (modes.some((choice) => unrestricted(choice.id)) ||
+        (summary?.harness === "opencode" && summary.openCodeAccess === true) ||
         extraOptions.some((option) => option.options.some((choice) => unrestricted(choice.value)))),
   );
   // Full access managed off bounds only chats this Mac's daemon runs (review 37).
@@ -1567,8 +1571,13 @@ export function ComposerPickers({
   // the start mode acpmux answered (never the last chat's mode), named as acpmux named it. With no
   // start mode it checks none and says "Mode", still a pick (Lucas 2026-10-24: a New Tab's "Mode"
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
-  // Listed modes: this session's, except a Cloud start's own (pendingAccessModes).
-  const accessModes = cloudAsking ? [] : modes;
+  // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
+  const openCodeCurrent =
+    !startsChat && !switching && !cloudAsking && onThisMac && summary?.sessionId &&
+    summary.harness === "opencode" && summary.openCodeAccess === true
+      ? OPENCODE_ACCESS_ROWS.find((row) => openCodePolicy(row.id) === summary.enforcement?.policy)?.id
+      : undefined;
+  const accessModes = openCodeCurrent ? [...OPENCODE_ACCESS_ROWS] : cloudAsking ? [] : modes;
   const pendingAccessModes: ModeChoice[] = (() => {
     // A New Tab with no snapshot harness still names one on its chips (the picker's face) and its pick
     // starts that one, so the chip is a live menu, never the inert placeholder (probe
@@ -1696,17 +1705,30 @@ export function ComposerPickers({
             ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
           }
         : undefined;
-  // Accounts are this Mac's acpmux routes: another machine's chat has none here.
+  // Accounts are this Mac's acpmux routes: another machine's chat or a Cloud chat has none here.
+  // Before a session starts (New Tab / fresh chat), `listFamily` / `add` still let the picker list,
+  // switch, and add family accounts without colliding on existing route ids.
+  const quickAccountFamily =
+    chipFamily ??
+    chipEntry?.family ??
+    snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
+    (chipHarness ? agentKey(chipHarness) : undefined);
   const quickAccount: QuickMenuExtras["account"] =
     menuAccountRow &&
     chatAccounts &&
-    summary?.sessionId &&
-    !summary.host &&
-    summary.hostKind !== "cloud" &&
+    !summary?.host &&
+    summary?.hostKind !== "cloud" &&
     !onCloud &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer" &&
     // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary)
-      ? { sessionId: summary.sessionId, accounts: chatAccounts }
+    !isCloudV2Chat(summary) &&
+    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
+      ? {
+          ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
+          ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
+          accounts: chatAccounts,
+        }
       : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
@@ -1894,7 +1916,12 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          {...(signIn ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn } : {})}
+          {...(signIn
+            ? {
+                signedOut: pickableSignedOut(signIn.signedOut, summary, signIn.activeFamilyRoutes, pickerEntries),
+                onLogIn: signIn.logIn,
+              }
+            : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }
@@ -1985,7 +2012,7 @@ export function ComposerPickers({
               label={t(PICKER_LABELS.mode)}
               modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
               current={
-                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
+                (openCodeCurrent ?? (cloudAsking ? undefined : planFace ? planFace.id : mode?.id)) ??
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
@@ -1997,9 +2024,11 @@ export function ComposerPickers({
               refusedReason={t(PICKER_LABELS.modeRefused)}
               approvesAll={summary?.enforcement?.policy === "approve-all"}
               onMode={(modeId) => onMode(modeId, chipHarness)}
-              {...(pendingMenu
-                ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
-                : {})}
+              {...(openCodeCurrent
+                ? { numbered: false }
+                : pendingMenu
+                  ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
+                  : {})}
             />
           )}
         </>
@@ -3170,15 +3199,30 @@ export const SlashIcon = () => (
 );
 
 /// Level names the pane writes itself ("Xhigh" reads Extra High).
-/// Signed-out harnesses the picker blocks, never a started chat's own: its session already signed in, and a stale health row must not lock the person out.
+/// Signed-out harnesses the picker blocks, never a started chat's own or any harness whose family
+/// already has an enabled bound route (`activeFamilyRoutes`): a signed-out built-in CLI must not
+/// lock out models served by an added account route.
 function pickableSignedOut(
   signedOut: Readonly<Record<string, string>>,
   summary: AcpmuxSnapshot["summary"],
+  activeFamilyRoutes?: ReadonlySet<string>,
+  catalog?: readonly { id: string; family?: string; acpmuxHarness?: string }[],
 ): Readonly<Record<string, string>> {
   const running = summary?.sessionId ? summary.harness : undefined;
-  if (!running || !(running in signedOut)) return signedOut;
-  const { [running]: _running, ...rest } = signedOut;
-  return rest;
+  let next: Record<string, string> | undefined;
+  for (const harnessId of Object.keys(signedOut)) {
+    const entry = catalog?.find((item) => item.id === harnessId || item.acpmuxHarness === harnessId);
+    const family = entry?.family ?? agentKey(harnessId);
+    const cleared =
+      harnessId === running ||
+      Boolean(activeFamilyRoutes?.has(harnessId)) ||
+      Boolean(family && activeFamilyRoutes?.has(family));
+    if (cleared) {
+      if (!next) next = { ...signedOut };
+      delete next[harnessId];
+    }
+  }
+  return next ?? signedOut;
 }
 
 /// A level's short name in a narrow row: "Med" for Medium.

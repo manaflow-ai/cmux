@@ -138,7 +138,9 @@ impl Hub {
         let own = self.subrouter_priority(session, &meta, for_person);
         let priority = self.inherit_priority(session, own);
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        let profile = &crate::subrouter_priority::profile_with(profile, priority);
+        let mut launch = crate::subrouter_priority::profile_with(profile, priority);
+        super::muse_effort::at_spawn(&mut launch.argv, &meta);
+        let profile = &launch;
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
@@ -853,6 +855,7 @@ impl Hub {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
+                    .filter(|o| !super::muse_effort::synthetic(o))
                     .filter_map(|o| {
                         Some((o.get("id")?.as_str()?.to_owned(), o.get("currentValue")?.clone()))
                     })
@@ -928,6 +931,20 @@ impl Hub {
                 }
                 Err(e) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
             }
+        }
+        // The harness may announce its defaults on a model set, then only acknowledge
+        // the restored options in RPC replies. Send the final options to attached clients.
+        if let Some(options) = session.read_meta(|m| m.config_options.clone()) {
+            let update = json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options,
+            });
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": method::SESSION_UPDATE,
+                "params": {"sessionId": sid, "update": update},
+            });
+            self.append(session, "in", "config_option_update", msg);
         }
         self.append(session, "mux", "config", json!({"replayed": true}));
         super::held_mode::started_without_models(saved, &session.meta(), model_refused)

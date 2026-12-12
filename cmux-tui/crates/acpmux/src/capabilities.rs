@@ -40,6 +40,9 @@ pub const CHAT_PRESENCE: &str = "chat-presence-v1";
 /// `_acpmux/connections.changed`, pushed to a local watcher when a model connection changes
 /// (`server/connections.rs`).
 pub const CONNECTIONS_EVENTS: &str = "connections-events-v1";
+/// Accounts with their lifecycle state, one account's models, and each account change pushed
+/// (`account_lifecycle.rs`, `server/account_sign_in/state.rs`).
+pub const ACCOUNTS_EVENTS: &str = "accounts-events-v1";
 /// The machine's fill on an attached chat (`_acpmux/fill`, `server/fill.rs`): only to a client
 /// that listed it, so nothing changes for any other.
 pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
@@ -535,6 +538,16 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     // A model connection's change, pushed to a local watcher (`server/connections.rs`).
     Capability { id: CONNECTIONS_EVENTS, wire: &[method::MUX_CONNECTIONS_CHANGED] },
+    // Accounts' lifecycle state for every surface that signs in (`account_lifecycle.rs`).
+    Capability {
+        id: ACCOUNTS_EVENTS,
+        wire: &[
+            method::MUX_ACCOUNTS_STATE,
+            method::MUX_ACCOUNTS_MODELS,
+            method::MUX_ACCOUNTS_CHANGED,
+            method::MUX_CHAT_SELECT,
+        ],
+    },
     // How full a Cloud seed's checkout is, pushed on an attached chat (`server/fill.rs`).
     Capability { id: AUTOCLOUD_FILL, wire: &[method::MUX_FILL] },
     // A peer link's state, pushed on each change (`protocol/peer_state.rs`).

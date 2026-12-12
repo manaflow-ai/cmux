@@ -14,7 +14,8 @@ label's own switch variable; `=1` puts the job back on the Blacksmith selector a
 
 Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` reads a variable), the job names one
 one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-need-secret for a
-token or key, cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
+token or key (cmux-need-secret-repair for a heavy one, so the owned hosts never book its memory for the light
+cmux-need-secret jobs: cmux-next-base-autofix.yml's autofix, 22.4 GiB), cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
 only. A literal is never a persistent-pool label.
 
 A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control'`)
@@ -52,7 +53,7 @@ SWITCHES = {
 # A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
 LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
-                          r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
+                          r"'(cmux-need-(?:secret-repair|secret|gate-control|gate-queue|gate))' }}")
 QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS: frozenset[str] = frozenset()
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
@@ -75,6 +76,15 @@ EXCEPTIONS = {
 }
 
 
+# cmux#79871: a secret-holding job's re-run stays owned (`run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux'`),
+# never a vendor label. Attempt 1 still leads with the one-job JIT label; read it as that label, as unrung() does.
+OWNED_RERUN = re.compile(r"\(?github\.run_attempt == 1 && ('cmux-need-[a-z-]+') \|\| 'cmux-linux'\)?")
+
+
+def owned_unrung(runs_on: str) -> str:
+    return OWNED_RERUN.sub(lambda match: match.group(1), unrung(runs_on))
+
+
 def after_fork_branches(runs_on: str) -> str | None:
     if not runs_on.startswith(FORK_BRANCH):
         return None
@@ -89,7 +99,7 @@ def marked_jobs() -> list[tuple[str, int, str]]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith("runs-on:") and "# ephemeral-required" in stripped:
-                found.append((path.name, number, unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
+                found.append((path.name, number, owned_unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
     return found
 
 
@@ -137,6 +147,9 @@ class WriteTokenJitLabelTests(unittest.TestCase):
 
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
+        owned = after_fork_branches(owned_unrung(FORK_BRANCH + "github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }}"))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(owned or ""))
+        self.assertIsNone(LITERAL_LEAD.fullmatch(owned_unrung("'cmux-linux' }}")))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-need-secret' }}") or ""))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }}"))
         # The secret label never takes the overflow switch.
