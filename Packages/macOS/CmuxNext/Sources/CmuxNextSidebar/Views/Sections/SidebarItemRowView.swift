@@ -408,9 +408,9 @@ class SidebarItemRowView: NSView {
             : info.workspace != nil ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.kindGlyphSize
         // A bare glyph beside a title is fitted to the one optical size (`rowGlyphOptics`): it is drawn at 4/3 of it, as
         // a favicon's bitmap is, so the fit only scales it down (Lucas 2026-11-13: drawn at the title's size and scaled
-        // up, Home's house looked uneven at Spacious).
-        let glyphSide = style == .builtIn && !isRailButton && info.workspace == nil
-            ? (SidebarStyle.rowGlyphOpticalSide * 4 / 3).rounded(.up) : baseSide
+        // up, Home's house looked uneven at Spacious). A favicon beside a title is its list row's picture (Lawrence 2026-12-04).
+        let glyphSide = style == .builtIn && !isRailButton && info.favicon != nil ? SidebarIconView.pageSide
+            : style == .builtIn && !isRailButton && info.workspace == nil ? (SidebarStyle.rowGlyphOpticalSide * 4 / 3).rounded(.up) : baseSide
         if bare {
             icon.image = nil
             shownGlyph = nil

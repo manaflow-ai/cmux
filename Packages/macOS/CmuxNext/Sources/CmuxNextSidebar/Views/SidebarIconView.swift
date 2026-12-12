@@ -238,8 +238,10 @@ final class SidebarIconView: NSView {
                                ground: SidebarFaviconRenditions.groundLuminance(SidebarStyle.ground))
         }
         faviconDrawing = drawing
-        inkKey = "favicon|\(UInt(bitPattern: ObjectIdentifier(favicon.image).hashValue))|\(drawing.treatment)"
-        if imageView.image !== drawing.image {
+        // Keyed by the drawing shown, not the source image's address: a freed favicon's address comes back for the next
+        // one, and its ink box with it (a 0.7 pt smaller mono mark on the light sidebar in the fleet suites, 2026-12-04).
+        if imageView.image !== drawing.image || !inkKey.hasPrefix("favicon|") {
+            inkKey = "favicon|\(UUID().uuidString)"
             imageView.image = drawing.image
             needsLayout = true
         }
