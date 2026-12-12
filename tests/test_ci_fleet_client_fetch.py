@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json
+import os
 import re
 import socket
 import subprocess
@@ -66,8 +67,62 @@ def closed_port() -> int:
     return port
 
 
-def run(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-I", str(HELPER), *args], capture_output=True, text=True, timeout=60)
+# A job with `id-token: write` has these: the helper would then try the real public route. Tests set their own.
+REACH_ENV = ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "CMUX_CI_REACH", "CMUX_CI_PUBLIC_URL")
+
+
+def run(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    base = {k: v for k, v in os.environ.items() if k not in REACH_ENV}
+    return subprocess.run([sys.executable, "-I", str(HELPER), *args], capture_output=True, text=True, timeout=60,
+                          env={**base, **(env or {})})
+
+
+def serve_public(files: dict[str, bytes], unrouted: tuple[str, ...] = ()):
+    """The controller's public route (RFD 0253): POST {"op":"call",...} with the run's OIDC token, which this
+    server mints at GET /token for the runner secret, audience cmux-fleet-client."""
+    manifest = {"files": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}
+    seen: list[dict] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def _send(self, code: int, body: bytes):
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802
+            if (self.path.startswith("/token?") and "audience=cmux-fleet-client" in self.path
+                    and self.headers.get("Authorization") == "bearer runner-secret"):
+                self._send(200, b'{"value":"oidc"}')
+            else:
+                self._send(401, b"no")
+
+        def do_POST(self):  # noqa: N802
+            envelope = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(envelope)
+            path = envelope.get("path", "")
+            if self.path != "/github/ci" or self.headers.get("Authorization") != "Bearer oidc":
+                self._send(401, b"unauthorized")
+            elif envelope.get("op") != "call" or envelope.get("method") != "GET":
+                self._send(400, b"bad op")
+            elif path in unrouted:
+                self._send(404, json.dumps({"error": "not on the public route: " + path}).encode())
+            elif path == "/v1/client/manifest":
+                self._send(200, json.dumps(manifest).encode())
+            elif path.startswith("/v1/client/files/") and path.rsplit("/", 1)[1] in files:
+                self._send(200, files[path.rsplit("/", 1)[1]])
+            else:
+                self._send(404, b"no such file")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    env = {"ACTIONS_ID_TOKEN_REQUEST_URL": base + "/token?api-version=2.0",
+           "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "runner-secret", "CMUX_CI_PUBLIC_URL": base + "/github/ci"}
+    return srv, env, seen
 
 
 class Fetch(unittest.TestCase):
@@ -170,6 +225,82 @@ class ActionFailsFastWithNoRoute(unittest.TestCase):
         finally:
             srv.shutdown()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class PublicReach(unittest.TestCase):
+    """RFD 0253: a runner off the tailnet reads the client through the controller's public route by its OIDC token."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.files = {"ci-client.py": b"print('hi')\n", "fleet_client.py": b"X = 1\n"}
+
+    def test_public_reach_fetches_every_file_through_the_route(self):
+        srv, env, seen = serve_public(self.files)
+        try:
+            r = run("fetch", str(self.tmp / "c"), "", "--reach", "public", env=env)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.tmp / "c/fleet_client.py").read_bytes(), b"X = 1\n")
+        self.assertEqual({e["path"] for e in seen},
+                         {"/v1/client/manifest", "/v1/client/files/ci-client.py", "/v1/client/files/fleet_client.py"})
+
+    def test_auto_takes_the_public_route_when_the_tailnet_gives_no_route(self):
+        srv, env, _ = serve_public(self.files)
+        dead = f"http://127.0.0.1:{closed_port()}"
+        try:
+            probe = run("probe", dead, "--sleep", "0", env=env)
+            fetch = run("fetch", str(self.tmp / "c"), dead, "--sleep", "0", env=env)
+        finally:
+            srv.shutdown()
+        self.assertEqual((probe.returncode, probe.stdout.strip()), (0, "reach=public"), probe.stderr)
+        self.assertNotIn("::error", probe.stderr, "a public answer is no tailnet error")
+        self.assertEqual(fetch.returncode, 0, fetch.stderr)
+        self.assertTrue((self.tmp / "c/ci-client.py").is_file())
+
+    def test_a_tailnet_answer_is_reach_yes_and_never_mints_a_token(self):
+        srv, url = serve({"ci-client.py": b"a"})
+        pub, env, seen = serve_public(self.files)
+        try:
+            r = run("probe", url, env=env)
+        finally:
+            srv.shutdown()
+            pub.shutdown()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "reach=yes"))
+        self.assertEqual(seen, [])
+
+    def test_tailnet_reach_never_goes_public(self):
+        pub, env, seen = serve_public(self.files)
+        try:
+            r = run("probe", f"http://127.0.0.1:{closed_port()}", "--reach", "tailnet", "--sleep", "0", env=env)
+        finally:
+            pub.shutdown()
+        self.assertEqual((r.returncode, r.stdout.strip()), (7, "reach=no"))
+        self.assertEqual(seen, [])
+
+    def test_neither_route_is_exit_7_naming_both(self):
+        env = {"ACTIONS_ID_TOKEN_REQUEST_URL": f"http://127.0.0.1:{closed_port()}/token",
+               "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "runner-secret",
+               "CMUX_CI_PUBLIC_URL": f"http://127.0.0.1:{closed_port()}/github/ci"}
+        r = run("probe", f"http://127.0.0.1:{closed_port()}", "--sleep", "0", env=env)
+        self.assertEqual((r.returncode, r.stdout.strip()), (7, "reach=no"), r.stderr)
+        self.assertIn("no route to the controller", r.stderr)
+        self.assertIn("public route", r.stderr)
+        self.assertNotIn("127.0.0.1", r.stderr)
+
+    def test_public_reach_without_id_token_permission_says_so(self):
+        r = run("probe", "", "--reach", "public", "--sleep", "0")
+        self.assertEqual(r.returncode, 7)
+        self.assertIn("id-token: write", r.stderr)
+
+    def test_an_unrouted_path_fails_loudly(self):
+        srv, env, _ = serve_public(self.files, unrouted=("/v1/client/files/fleet_client.py",))
+        try:
+            r = run("fetch", str(self.tmp / "c"), "", "--reach", "public", "--sleep", "0", env=env)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not on the public route", r.stderr)
 
 
 class NoCopies(unittest.TestCase):
