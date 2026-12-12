@@ -1,4 +1,5 @@
 #if os(iOS)
+import enum CmuxMobileDesign.CmuxMobileDevice
 import CmuxMobileAuth
 import CmuxMobileLive
 import CmuxMobileModel
@@ -489,7 +490,7 @@ public final class PushReplies {
         switch reason {
         case "expired": String(localized: "Your reply arrived too late.")
         case "not_pending": String(localized: "This was already answered.")
-        case "not_paired": String(localized: "This iPhone isn't paired with that Mac any more.")
+        case "not_paired": String(localized: "This \(CmuxMobileDevice.name) isn't paired with that Mac any more.")
         default: String(localized: "Your Mac didn't accept the reply.")
         }
     }

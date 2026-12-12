@@ -102,15 +102,15 @@
     "mobile.devices.phonesFooter": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Remove this iPhone with the button below."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Entferne dieses iPhone mit der Schaltfläche unten."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Supprimez cet iPhone avec le bouton ci-dessous."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "أزل هذا الـ iPhone باستخدام الزر أدناه."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Elimina este iPhone con el botón de abajo."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用下方按鈕移除此 iPhone。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用下方按钮移除此 iPhone。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "아래 버튼으로 이 iPhone을 제거하세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "下のボタンでこの iPhone を削除してください。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Remove this iPad with the button below."}}, "other": {"stringUnit": {"state": "translated", "value": "Remove this iPhone with the button below."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Entferne dieses iPad mit der Schaltfläche unten."}}, "other": {"stringUnit": {"state": "translated", "value": "Entferne dieses iPhone mit der Schaltfläche unten."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Supprimez cet iPad avec le bouton ci-dessous."}}, "other": {"stringUnit": {"state": "translated", "value": "Supprimez cet iPhone avec le bouton ci-dessous."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "أزل هذا الـ iPad باستخدام الزر أدناه."}}, "other": {"stringUnit": {"state": "translated", "value": "أزل هذا الـ iPhone باستخدام الزر أدناه."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Elimina este iPad con el botón de abajo."}}, "other": {"stringUnit": {"state": "translated", "value": "Elimina este iPhone con el botón de abajo."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "使用下方按鈕移除此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "使用下方按鈕移除此 iPhone。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "使用下方按钮移除此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "使用下方按钮移除此 iPhone。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "아래 버튼으로 이 iPad을 제거하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "아래 버튼으로 이 iPhone을 제거하세요."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "下のボタンでこの iPad を削除してください。"}}, "other": {"stringUnit": {"state": "translated", "value": "下のボタンでこの iPhone を削除してください。"}}}}}
       }
     },
     "mobile.devices.approvalFooter": {
@@ -130,15 +130,15 @@
     "mobile.devices.phoneRemoval": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Your Macs must approve this iPhone again; you stay signed in."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Deine Macs müssen dieses iPhone erneut genehmigen; du bleibst angemeldet."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Vos Mac doivent à nouveau autoriser cet iPhone ; vous restez connecté."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يجب أن توافق أجهزة Mac على هذا الـ iPhone مرة أخرى؛ ستبقى مسجّلًا للدخول."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Tus Mac deben volver a aprobar este iPhone; seguirás conectado."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 必須再次核准此 iPhone；你會保持登入。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 必须再次批准此 iPhone；你会保持登录。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Mac에서 이 iPhone을 다시 승인해야 하며 로그인 상태는 유지됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac でこの iPhone を再承認する必要がありますが、サインイン状態は維持されます。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Your Macs must approve this iPad again; you stay signed in."}}, "other": {"stringUnit": {"state": "translated", "value": "Your Macs must approve this iPhone again; you stay signed in."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Deine Macs müssen dieses iPad erneut genehmigen; du bleibst angemeldet."}}, "other": {"stringUnit": {"state": "translated", "value": "Deine Macs müssen dieses iPhone erneut genehmigen; du bleibst angemeldet."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Vos Mac doivent à nouveau autoriser cet iPad ; vous restez connecté."}}, "other": {"stringUnit": {"state": "translated", "value": "Vos Mac doivent à nouveau autoriser cet iPhone ; vous restez connecté."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "يجب أن توافق أجهزة Mac على هذا الـ iPad مرة أخرى؛ ستبقى مسجّلًا للدخول."}}, "other": {"stringUnit": {"state": "translated", "value": "يجب أن توافق أجهزة Mac على هذا الـ iPhone مرة أخرى؛ ستبقى مسجّلًا للدخول."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tus Mac deben volver a aprobar este iPad; seguirás conectado."}}, "other": {"stringUnit": {"state": "translated", "value": "Tus Mac deben volver a aprobar este iPhone; seguirás conectado."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 必須再次核准此 iPad；你會保持登入。"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 必須再次核准此 iPhone；你會保持登入。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 必须再次批准此 iPad；你会保持登录。"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 必须再次批准此 iPhone；你会保持登录。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac에서 이 iPad을 다시 승인해야 하며 로그인 상태는 유지됩니다."}}, "other": {"stringUnit": {"state": "translated", "value": "Mac에서 이 iPhone을 다시 승인해야 하며 로그인 상태는 유지됩니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac でこの iPad を再承認する必要がありますが、サインイン状態は維持されます。"}}, "other": {"stringUnit": {"state": "translated", "value": "Mac でこの iPhone を再承認する必要がありますが、サインイン状態は維持されます。"}}}}}
       }
     },
     "mobile.devices.otherPhoneRemoval": {
@@ -158,29 +158,29 @@
     "mobile.devices.macRemoval": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Removes this Mac from your devices and clears this iPhone’s saved workspaces."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Entfernt diesen Mac aus deinen Geräten und löscht die gespeicherten Arbeitsbereiche dieses iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Supprime ce Mac de vos appareils et efface les espaces de travail enregistrés sur cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يزيل جهاز Mac هذا من أجهزتك ويمسح مساحات العمل المحفوظة على هذا الـ iPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Elimina este Mac de tus dispositivos y borra los espacios de trabajo guardados en este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "從你的裝置中移除此 Mac，並清除此 iPhone 儲存的工作區。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从你的设备中移除此 Mac，并清除此 iPhone 保存的工作区。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac을 기기에서 제거하고 이 iPhone에 저장된 작업 공간을 삭제합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この Mac をデバイスから削除し、この iPhone に保存されているワークスペースを消去します。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Removes this Mac from your devices and clears this iPad’s saved workspaces."}}, "other": {"stringUnit": {"state": "translated", "value": "Removes this Mac from your devices and clears this iPhone’s saved workspaces."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Entfernt diesen Mac aus deinen Geräten und löscht die gespeicherten Arbeitsbereiche dieses iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Entfernt diesen Mac aus deinen Geräten und löscht die gespeicherten Arbeitsbereiche dieses iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Supprime ce Mac de vos appareils et efface les espaces de travail enregistrés sur cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Supprime ce Mac de vos appareils et efface les espaces de travail enregistrés sur cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "يزيل جهاز Mac هذا من أجهزتك ويمسح مساحات العمل المحفوظة على هذا الـ iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "يزيل جهاز Mac هذا من أجهزتك ويمسح مساحات العمل المحفوظة على هذا الـ iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Elimina este Mac de tus dispositivos y borra los espacios de trabajo guardados en este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Elimina este Mac de tus dispositivos y borra los espacios de trabajo guardados en este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "從你的裝置中移除此 Mac，並清除此 iPad 儲存的工作區。"}}, "other": {"stringUnit": {"state": "translated", "value": "從你的裝置中移除此 Mac，並清除此 iPhone 儲存的工作區。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "从你的设备中移除此 Mac，并清除此 iPad 保存的工作区。"}}, "other": {"stringUnit": {"state": "translated", "value": "从你的设备中移除此 Mac，并清除此 iPhone 保存的工作区。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 Mac을 기기에서 제거하고 이 iPad에 저장된 작업 공간을 삭제합니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 Mac을 기기에서 제거하고 이 iPhone에 저장된 작업 공간을 삭제합니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "この Mac をデバイスから削除し、この iPad に保存されているワークスペースを消去します。"}}, "other": {"stringUnit": {"state": "translated", "value": "この Mac をデバイスから削除し、この iPhone に保存されているワークスペースを消去します。"}}}}}
       }
     },
     "mobile.devices.disconnect": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Disconnects this iPhone."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Trennt dieses iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Déconnecte cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يفصل هذا الـ iPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Desconecta este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "中斷此 iPhone 的連線。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "断开此 iPhone 的连接。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone의 연결을 해제합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone を接続解除します。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Disconnects this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Disconnects this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Trennt dieses iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Trennt dieses iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Déconnecte cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Déconnecte cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "يفصل هذا الـ iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "يفصل هذا الـ iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Desconecta este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Desconecta este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "中斷此 iPad 的連線。"}}, "other": {"stringUnit": {"state": "translated", "value": "中斷此 iPhone 的連線。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "断开此 iPad 的连接。"}}, "other": {"stringUnit": {"state": "translated", "value": "断开此 iPhone 的连接。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad의 연결을 해제합니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone의 연결을 해제합니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "この iPad を接続解除します。"}}, "other": {"stringUnit": {"state": "translated", "value": "この iPhone を接続解除します。"}}}}}
       }
     },
     "mobile.devices.reconnect": {
@@ -480,15 +480,15 @@
     "mobile.transport.tailscale.footerDown": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Verbinde Tailscale auf diesem iPhone, um deine Macs zu erreichen. Bis dahin werden sie als offline angezeigt, außer „Auf integrierte Verbindung ausweichen“ ist an."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Connectez Tailscale sur cet iPhone pour joindre vos Mac. D’ici là, ils apparaissent hors ligne, sauf si « Revenir à la connexion intégrée » est activé."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "اتصل بـ Tailscale على هذا الـ iPhone للوصول إلى أجهزة Mac الخاصة بك. حتى ذلك الحين ستظهر غير متصلة، ما لم يكن «الرجوع إلى الاتصال المدمج» قيد التشغيل."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Conecta Tailscale en este iPhone para llegar a tus Mac. Hasta entonces aparecen sin conexión, salvo que «Recurrir a la conexión integrada» esté activado."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在這部 iPhone 上連線 Tailscale 才能連到你的 Mac。在此之前它們會顯示為離線，除非已開啟「退回使用內建連線」。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在这台 iPhone 上连接 Tailscale 才能连到你的 Mac。在此之前它们会显示为离线，除非已打开“回退到内置连接”。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPhone で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Connect Tailscale on this iPad to reach your Macs. Until then they show as offline, unless Fall back to built-in is on."}}, "other": {"stringUnit": {"state": "translated", "value": "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Verbinde Tailscale auf diesem iPad, um deine Macs zu erreichen. Bis dahin werden sie als offline angezeigt, außer „Auf integrierte Verbindung ausweichen“ ist an."}}, "other": {"stringUnit": {"state": "translated", "value": "Verbinde Tailscale auf diesem iPhone, um deine Macs zu erreichen. Bis dahin werden sie als offline angezeigt, außer „Auf integrierte Verbindung ausweichen“ ist an."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Connectez Tailscale sur cet iPad pour joindre vos Mac. D’ici là, ils apparaissent hors ligne, sauf si « Revenir à la connexion intégrée » est activé."}}, "other": {"stringUnit": {"state": "translated", "value": "Connectez Tailscale sur cet iPhone pour joindre vos Mac. D’ici là, ils apparaissent hors ligne, sauf si « Revenir à la connexion intégrée » est activé."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "اتصل بـ Tailscale على هذا الـ iPad للوصول إلى أجهزة Mac الخاصة بك. حتى ذلك الحين ستظهر غير متصلة، ما لم يكن «الرجوع إلى الاتصال المدمج» قيد التشغيل."}}, "other": {"stringUnit": {"state": "translated", "value": "اتصل بـ Tailscale على هذا الـ iPhone للوصول إلى أجهزة Mac الخاصة بك. حتى ذلك الحين ستظهر غير متصلة، ما لم يكن «الرجوع إلى الاتصال المدمج» قيد التشغيل."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Conecta Tailscale en este iPad para llegar a tus Mac. Hasta entonces aparecen sin conexión, salvo que «Recurrir a la conexión integrada» esté activado."}}, "other": {"stringUnit": {"state": "translated", "value": "Conecta Tailscale en este iPhone para llegar a tus Mac. Hasta entonces aparecen sin conexión, salvo que «Recurrir a la conexión integrada» esté activado."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在這部 iPad 上連線 Tailscale 才能連到你的 Mac。在此之前它們會顯示為離線，除非已開啟「退回使用內建連線」。"}}, "other": {"stringUnit": {"state": "translated", "value": "在這部 iPhone 上連線 Tailscale 才能連到你的 Mac。在此之前它們會顯示為離線，除非已開啟「退回使用內建連線」。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在这台 iPad 上连接 Tailscale 才能连到你的 Mac。在此之前它们会显示为离线，除非已打开“回退到内置连接”。"}}, "other": {"stringUnit": {"state": "translated", "value": "在这台 iPhone 上连接 Tailscale 才能连到你的 Mac。在此之前它们会显示为离线，除非已打开“回退到内置连接”。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPad で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}, "other": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPhone で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}}}}
       }
     },
     "mobile.internal.title": {

@@ -47,7 +47,7 @@ struct NativeBrowserPage: View {
                 .padding(.bottom, insets.bottom)
                 .padding(.trailing, insets.trailing)
                 .accessibilityLabel(Text("Mirror from \(macName)"))
-                .accessibilityHint(Text("This page is open on this iPhone. Shows \(macName)'s page instead."))
+                .accessibilityHint(Text("This page is open on this \(CmuxMobileDevice.name). Shows \(macName)'s page instead."))
                 .accessibilityIdentifier("browser.mirror")
             }
         }
@@ -85,14 +85,14 @@ struct NativeBrowserPage: View {
     /// The alert's message: the site, what comes over and for how long, and that the remembered
     /// answers cover the whole Mac (Aziz, 2026-12-04: per machine).
     static func signInMessage(site: String) -> String {
-        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this iPhone until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.")
+        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this \(CmuxMobileDevice.name) until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.")
     }
 
     static func title(_ problem: BrowserTabModel.Problem, label: String, macName: String) -> String {
         if problem.macRefused { return String(localized: "Server Not Running") }
         if problem.isMacOnly { return String(localized: "\(label) is on \(macName)") }
-        if problem.isInsecure { return String(localized: "This iPhone can't open \(label)") }
-        return String(localized: "This iPhone can't reach \(label)")
+        if problem.isInsecure { return String(localized: "This \(CmuxMobileDevice.name) can't open \(label)") }
+        return String(localized: "This \(CmuxMobileDevice.name) can't reach \(label)")
     }
 
     static func detail(_ problem: BrowserTabModel.Problem, macName: String) -> String {
@@ -175,7 +175,7 @@ struct NativeBrowserProblem: View {
             if canMirror {
                 Button("Mirror from Mac", action: mirror)
                     .accessibilityLabel(Text("Mirror from \(macName)"))
-                    .accessibilityHint(Text("Shows \(macName)'s page instead of this iPhone's."))
+                    .accessibilityHint(Text("Shows \(macName)'s page instead of this \(CmuxMobileDevice.name)'s."))
                     .accessibilityIdentifier("browser.native.mirror")
             }
         }

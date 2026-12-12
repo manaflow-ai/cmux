@@ -305,10 +305,18 @@ public struct SetupFlow: View {
     }
 }
 
+/// Keep short pages centered. Allow more room for the same instructions at
+/// accessibility sizes without imposing a minimum width in a narrow window.
+@MainActor private func setupColumnWidth(_ size: DynamicTypeSize) -> CGFloat? {
+    guard CmuxMobileDevice.isPad else { return nil }
+    return size.isAccessibilitySize ? 620 : 480
+}
+
 /// A setup page (design spec, section 8): a 40 pt symbol or the welcome's art,
 /// a `title2` semibold title, the content, then the actions 24 pt above the
 /// account footer.
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: LocalizedStringKey
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
@@ -338,6 +346,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 .padding(.bottom, 24)
         }
         .padding(.horizontal, theme.metrics.sideMargin)
+        // Keep the footer buttons with the setup text, even in a full-screen iPad window.
+        .frame(maxWidth: setupColumnWidth(typeSize))
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 }
@@ -365,6 +375,7 @@ struct SetupSymbol: View {
 /// An empty list before the answer is "not loaded", never "no teams", so
 /// "Create a team" never shows as a placeholder.
 private struct TeamStep: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let auth: CmuxMobileAuthModel
     let store: AppStore
     let picked: (String) -> Void
@@ -442,7 +453,9 @@ private struct TeamStep: View {
                 }
                 .animation(theme.motion.smooth.animation.unlessReduceMotion, value: phase)
             }
+            .frame(maxWidth: setupColumnWidth(typeSize))
         }
+        .defaultScrollAnchor(CmuxMobileDevice.isPad ? .center : nil, for: .alignment)
         .onChange(of: phase, initial: true) { _, phase in
             guard phase == .loaded else {
                 showsCreate = false

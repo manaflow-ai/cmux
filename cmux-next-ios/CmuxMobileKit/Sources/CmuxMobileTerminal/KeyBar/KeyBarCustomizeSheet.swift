@@ -34,7 +34,7 @@ struct KeyBarCustomizeSheet: View {
                 } header: {
                     Text("In the Row")
                 } footer: {
-                    Text("Drag to reorder. The row keeps these keys on this iPhone only.")
+                    Text("Drag to reorder. The row keeps these keys on this \(CmuxMobileDevice.name) only.")
                 }
 
                 Section {

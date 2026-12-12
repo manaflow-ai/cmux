@@ -65,7 +65,7 @@ struct ChiefScreen: View {
 /// - `phone` layout (every iPhone screen, iPhone Duo's cover display, a half of its inner display
 ///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
 ///   screen, the tab bar hidden.
-/// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
+/// - `wide` layout (regular width and height on iPad or iPhone Duo’s inner display): a split view, the list
 ///   in a sidebar beside the open workspace as on the Mac. The tab bar (Chief,
 ///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
 ///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
@@ -121,7 +121,12 @@ struct WorkspacesScreen: View {
 
     @ViewBuilder private var container: some View {
         if layoutClass == .wide {
-            split
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // Keep the list beside the detail in portrait as well as landscape.
+                split.navigationSplitViewStyle(.balanced)
+            } else {
+                split
+            }
         } else {
             stack
         }
@@ -209,6 +214,12 @@ struct WorkspacesScreen: View {
                 // Another workspace is a new page (its own source), as a push is; so is the same one
                 // shown again by code (`navigate`, `.workspaces`).
                 .id("\(open.id)#\(page)")
+            } else if UIDevice.current.userInterfaceIdiom == .pad && !shell.store.hasActiveWorkspaces {
+                // The list owns connection, loading and retry. Wait for a selectable
+                // row before asking someone to choose a workspace.
+                EmptyState(symbol: "square.stack.3d.up", title: "Workspaces",
+                           message: "Workspace tabs will appear here.")
+                    .background(theme.colors.bg.color.ignoresSafeArea())
             } else {
                 EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
                            message: "Choose a workspace in the list.")
@@ -222,8 +233,8 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
-        // A workspace that closes leaves no page, and so no toggle: the list shows.
-        .onChange(of: open == nil) { _, empty in
+        // A workspace can also close in a narrow iPad stack while this split is unmounted.
+        .onChange(of: open == nil, initial: UIDevice.current.userInterfaceIdiom == .pad) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
         }
     }

@@ -45,6 +45,18 @@ import Testing
         #expect(rows.map(\.setsSize) == [false, true, false, false])
     }
 
+    @Test func tabletNamesItselfEvenBeforeTheMacEchoesItsKind() throws {
+        var tablet = try presentation()
+        tablet.thisDeviceIsPad = true
+        #expect(tablet.rows.map(\.title) == ["This Mac", "This iPad", "Test iPhone", "Another Mac"])
+        #expect(tablet.rows[1].symbol == "ipad")
+        #expect(tablet.reasonText == "Fits the smallest viewer: This iPad")
+        tablet.state = nil
+        let order = tablet.orderRows([])
+        #expect(order.map(\.title) == ["This Mac", "This iPad"])
+        #expect(order.last?.symbol == "ipad")
+    }
+
     @Test func saysWhyTheGridHasItsSize() throws {
         let presentation = try presentation()
         #expect(presentation.gridTitle == "53 × 39")

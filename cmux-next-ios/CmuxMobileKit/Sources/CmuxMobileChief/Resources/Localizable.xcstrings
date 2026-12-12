@@ -480,15 +480,15 @@
     "mobile.chief.colors.footer": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPhone."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPhone 上。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPhone 上。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 이 채팅만 바뀝니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このiPhoneのこのチャットだけが変わります。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPad."}}, "other": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPad 上。"}}, "other": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPhone 上。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPad 上。"}}, "other": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPhone 上。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 이 채팅만 바뀝니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 이 채팅만 바뀝니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadのこのチャットだけが変わります。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneのこのチャットだけが変わります。"}}}}}
       }
     },
     "mobile.chief.menu.more": {
@@ -802,15 +802,15 @@
     "mobile.chief.notificationsFooter": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPhone."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPhone。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPhone。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPhone에 적용됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPhone に適用されます。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPhone。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPhone。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPad에 적용됩니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPhone에 적용됩니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPad に適用されます。"}}, "other": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPhone に適用されます。"}}}}}
       }
     },
     "mobile.chief.busy": {

@@ -141,7 +141,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Terminal", symbol: "apple.terminal", value: "\(settings.terminalFontSize) pt")
                     }
                     NavigationLink(value: SettingsRoute.browser) {
-                        SettingsLabel("Browser", symbol: "globe", value: settings.browserOpenDefault.shortTitle)
+                        SettingsLabel("Browser", symbol: "globe",
+                                      value: settings.browserOpenDefault == .phone && CmuxMobileDevice.isPad
+                                        ? String(localized: "On iPad") : settings.browserOpenDefault.shortTitle)
                     }
                     .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
@@ -255,6 +257,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

@@ -111,6 +111,8 @@ public struct ChiefConversationScreen: View {
             // Focus carries only to a screen rebuilt in place; one that never
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
+            // Keep long messages and their composer in one readable column on a landscape iPad.
+            .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 840 : nil)
             .ignoresSafeArea()
             // The root's top toast (the link to the Mac, Chief not there, no Mac yet) just under
             // the header and any bar under it: it covers neither the header's buttons nor the
@@ -945,15 +947,18 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// between the header's own circles.
     private func liftOverBar() {
         guard conversation.isViewLoaded, let window = view.window else { return }
-        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
+        // The iPad's floating tab bar can sit between the status bar and this navigation bar.
+        // Convert into the conversation's coordinates, including during a resize or a push.
+        let bar = navigationController?.navigationBar
+        let navigationTop = traitCollection.userInterfaceIdiom == .pad
+            ? bar.flatMap { $0.window === window && !$0.isHidden ? $0.convert($0.bounds, to: view).minY : nil }
+            : nil
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top,
+                                              navigationTop: navigationTop)
     }
 
-    /// The bar's height over the header: this container's top safe area past the window's (the
-    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
-    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
-    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
-    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
-        max(0, shownTop - windowTop)
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat, navigationTop: CGFloat? = nil) -> CGFloat {
+        max(0, shownTop - max(windowTop, navigationTop ?? windowTop))
     }
 
     public override func viewDidLayoutSubviews() {

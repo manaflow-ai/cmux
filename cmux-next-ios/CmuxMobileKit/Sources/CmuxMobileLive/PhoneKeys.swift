@@ -1,3 +1,4 @@
+import enum CmuxMobileDesign.CmuxMobileDevice
 import CryptoKit
 import Foundation
 import Security
@@ -26,8 +27,8 @@ public final class PhoneKeys: @unchecked Sendable { // crash-allow: immutable af
         /// What the phone says (never the raw error).
         public var message: String {
             switch self {
-            case .unavailable: "this iPhone can't make approval keys."
-            case .keychain: "this iPhone couldn't read its approval key. Try again."
+            case .unavailable: "this \(CmuxMobileDevice.name) can't make approval keys."
+            case .keychain: "this \(CmuxMobileDevice.name) couldn't read its approval key. Try again."
             }
         }
     }

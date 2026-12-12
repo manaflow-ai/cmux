@@ -6,7 +6,7 @@
 ## The public app (com.cmux.app) uses review-notes-asc.txt. Billing is off in every build
 ## (BillingGate.billingEnabled = false), so these notes promise no plan or purchase
 ## (app_review_gate.py iap.review-notes, lane internal-submission).
-cmux for iPhone is a client for cmux on the user's own Macs, signed in to the same cmux account (4.2.7), not a remote desktop, screen mirror or cloud thin client. The app draws workspaces, terminals and agent chats itself from the Mac's data; commands and agents run on the Mac. Only a browser or simulator tab shows what the Mac renders, as video. It connects directly when it can, else through a relay that forwards the encrypted traffic without reading it. Screen sharing is not in this version. The demo account is already paired with a demo Mac named MacBook Pro, so the review needs no Mac, VPN or setup. On iPad it runs in iPhone compatibility mode; the steps are the same.
+cmux for iPhone and iPad connects to the user's own Macs on the same cmux account (4.2.7). It is not a remote desktop or cloud thin client. The app draws workspaces, terminals and chats on the device. Commands and agents run on the Mac. Only browser and simulator tabs stream video. Screen sharing is unavailable. Connections are direct when possible, otherwise encrypted through a relay. The demo account is already paired with a demo Mac named MacBook Pro. No Mac, VPN or setup is required. On iPad, the workspace list appears beside the selected workspace in wide windows.
 
 What changed for submission a334b604-3956-4911-bd57-ee9eba14753b:
 - 2.1(b) and 3.1.2(c): this version sells nothing. The in-app purchases are removed from the app and from the submission: no plan, price or purchase screen, and no StoreKit call. Every description links the Terms of Use and the Privacy Policy.
@@ -34,7 +34,7 @@ Review path (no Mac needed):
 4. Go back and open the "Chief" tab. Send it a message, such as "How do I open a browser tab?". It answers.
 ## REVIEW DEMO STEPS: END
 
-Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration: it answers on the iPhone and sends nothing to any server or AI model, so it asks no consent. For every other account, the first message to Chief shows "Chief Uses AI", naming the third-party AI Chief uses (Anthropic by default); nothing is sent until the user taps "Agree and Send". Chief's info page (tap its name atop the chat) has "Share Messages with AI" and "Report a Response…".
+Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration: it answers on this device and sends nothing to any server or AI model, so it asks no consent. For every other account, the first message to Chief shows "Chief Uses AI", naming the third-party AI Chief uses (Anthropic by default); nothing is sent until the user taps "Agree and Send". Chief's info page (tap its name atop the chat) has "Share Messages with AI" and "Report a Response…".
 
 Account deletion (please try it last; it deletes the demo account): in "Settings", tap the account row at the top to open "Account", then "Delete Account", then "Delete Account" again on "Delete your cmux account?". It deletes the account and its data and signs out; signing in again with the demo email makes a new account with the same demo.
 

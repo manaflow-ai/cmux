@@ -616,7 +616,7 @@ public struct WorkspacesList: View {
                 .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
-                       message: offline ? "This iPhone is offline. Workspaces load when it's back online."
+                       message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
                            : "cmux couldn't reach the service. It tries again on its own.",
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
@@ -1435,7 +1435,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "bolt.horizontal.circle",
                 title: "Can't connect to \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but this iPhone can't reach it.",
+                message: "\(displayName(mac)) is online, but this \(CmuxMobileDevice.name) can't reach it.",
                 primaryTitle: reconnect == nil ? nil : "Retry",
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )

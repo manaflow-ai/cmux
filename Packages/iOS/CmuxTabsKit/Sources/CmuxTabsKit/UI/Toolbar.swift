@@ -119,7 +119,7 @@ struct ToolbarLayout: Equatable {
 
     /// The top bar's row: just under the status bar (20 pt where a screen reports none).
     static func topBarY(metrics m: TabsKitTheme.Metrics, safeTop: CGFloat) -> CGFloat {
-        max(safeTop, 20) + m.topBarGap
+        max(safeTop, m.minimumTopInset) + m.topBarGap
     }
 
     /// Where a top row's first control starts (`TabsKitTheme.Metrics.topLeading`).
@@ -288,7 +288,8 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
-                              frame: frame, centerX: safeLeading + bandWidth / 2,
+                              frame: frame, centerX: layout.stripCenterX(idiom: UIDevice.current.userInterfaceIdiom,
+                                                                       bandCenter: safeLeading + bandWidth / 2),
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
@@ -882,6 +883,11 @@ struct ToolbarStrip {
 }
 
 extension ToolbarLayout {
+    /// The leading window controls can leave the iPad strip with asymmetric margins.
+    func stripCenterX(idiom: UIUserInterfaceIdiom, bandCenter: CGFloat) -> CGFloat {
+        idiom == .pad ? (back.maxX + right.minX) / 2 : bandCenter
+    }
+
     /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
     /// side buttons' edge).
     func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {

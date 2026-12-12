@@ -1,3 +1,4 @@
+import enum CmuxMobileDesign.CmuxMobileDevice
 import CmuxMobileAgentChat
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileNotifications
@@ -58,7 +59,7 @@ public struct LinkPairing: Sendable {
 
     /// What the phone says when a paired Mac's identity changed.
     public static let identityChanged = String(localized: """
-        This Mac's identity changed, so this iPhone won't connect: it may not be your Mac. \
+        This Mac's identity changed, so this \(CmuxMobileDevice.name) won't connect: it may not be your Mac. \
         If you reinstalled cmux or replaced the Mac, remove it in Settings → Devices, then let it add itself again.
         """)
 
@@ -100,9 +101,9 @@ public struct LinkPairing: Sendable {
     /// What the phone says for a refusal `code` from the Mac's `auth`.
     public static func refusalText(_ error: LinkError) -> String {
         switch error.code {
-        case "timeout": "nobody answered the Mac's prompt. Retry, then allow this iPhone on the Mac"
-        case "rate_limited": "the Mac asked about this iPhone recently: \(error.message)"
-        case "busy": "the Mac is already pairing this iPhone"
+        case "timeout": "nobody answered the Mac's prompt. Retry, then allow this \(CmuxMobileDevice.name) on the Mac"
+        case "rate_limited": "the Mac asked about this \(CmuxMobileDevice.name) recently: \(error.message)"
+        case "busy": "the Mac is already pairing this \(CmuxMobileDevice.name)"
         case "mac_identity_changed": identityChanged
         case "unavailable": "the Mac isn't ready to pair. Retry in a moment"
         // Never a raw code or an unreadable message (LinkError's display mapping).
@@ -111,7 +112,7 @@ public struct LinkPairing: Sendable {
     }
 
     /// Said when pairing fails with an error that has no sentence of its own.
-    static let pairingFailed = "The Mac couldn't pair with this iPhone. Try again."
+    static let pairingFailed = "The Mac couldn't pair with this \(CmuxMobileDevice.name). Try again."
 
     /// When the phone asks the Mac again by itself after `auth` refused it on a live link.
     ///

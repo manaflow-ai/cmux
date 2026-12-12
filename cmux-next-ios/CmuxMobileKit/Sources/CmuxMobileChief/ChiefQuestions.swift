@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
 import CmuxMobileAgentChat
+import CmuxMobileDesign
 import Foundation
 
 /// Chief's questions in its conversation (cmux-tui `question` parts) and the
@@ -175,11 +176,11 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
     /// What the sheet says for a failure.
     public static func text(_ error: any Error) -> String {
         switch error {
-        case is ChiefApprovalUnavailable: return String(localized: "Not sent: this iPhone isn't paired with the Mac yet.")
+        case is ChiefApprovalUnavailable: return String(localized: "Not sent: this \(CmuxMobileDevice.name) isn't paired with the Mac yet.")
         case let refused as ConversationBackendError where refused.message.contains("question_closed"):
             return String(localized: "Chief no longer needs this answer.")
         case let refused as ConversationBackendError where refused.message.contains("forbidden"):
-            return String(localized: "Not sent: your Mac didn't accept this iPhone's approval.")
+            return String(localized: "Not sent: your Mac didn't accept this \(CmuxMobileDevice.name)'s approval.")
         case let refused as ConversationBackendError where refused.message.contains("invalid_answer"):
             return String(localized: "Not sent: the answer doesn't fit the question.")
         default: return String(localized: "Not sent: Chief on your Mac didn't take the answer. Try again.")

@@ -8,8 +8,8 @@ import UIKit
 ///
 /// - `phone`: one column, pages pushed over their list. Every iPhone screen in either
 ///   orientation (regular × compact at most), iPhone Duo's cover display (compact × regular, or
-///   compact × compact turned), and a half of its inner display in Split View.
-/// - `wide`: regular width and regular height, iPhone Duo's inner display in either orientation.
+///   compact × compact turned), a half of its inner display in Split View and compact iPad windows.
+/// - `wide`: regular width and regular height on iPad or iPhone Duo's inner display in either orientation.
 ///   A list sits beside its detail, as the Mac's sidebar does, and the app turns freely.
 ///
 /// An iPhone turned to landscape never gets `wide`, so the iPhone layout does not change when a

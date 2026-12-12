@@ -65,7 +65,7 @@ struct SessionTimelinePage: View {
             }
             if status.isOn {
                 Section {
-                    row("Events on this iPhone", "\(status.ringEvents)", id: "settings.timeline.events")
+                    row("Events on this \(CmuxMobileDevice.name)", "\(status.ringEvents)", id: "settings.timeline.events")
                     row("Sent today", "\(Self.kilobytes(status.uploadedBytesToday)) of \(Self.kilobytes(status.dailyUploadBytes))", id: "settings.timeline.sent")
                     if status.withheldToday > 0 {
                         row("Kept but not sent today", "\(status.withheldToday)", id: "settings.timeline.withheld")
@@ -81,9 +81,9 @@ struct SessionTimelinePage: View {
                     }
                     .accessibilityIdentifier("settings.timeline.copy")
                 } header: {
-                    Text(verbatim: "On This iPhone")
+                    Text(verbatim: "On This \(CmuxMobileDevice.name)")
                 } footer: {
-                    Text(verbatim: "The newest events stay on this iPhone, sent or not. Copy Timeline puts them on the clipboard as JSON lines.")
+                    Text(verbatim: "The newest events stay on this \(CmuxMobileDevice.name), sent or not. Copy Timeline puts them on the clipboard as JSON lines.")
                 }
             }
         }
@@ -115,7 +115,7 @@ struct SessionTimelinePage: View {
     static func explanation(_ grant: SessionTimeline.Grant) -> String {
         switch grant {
         case .granted:
-            "On for cmux team accounts with a verified manaflow.ai email. It records how this app's connections behave: timings, sizes, counts and states of the link to your Macs, each request, the Workspaces list and calls to the cmux service. It never records workspace names, paths, chat or terminal content, keys or tokens. Turning it off stops it and deletes what this iPhone kept."
+            "On for cmux team accounts with a verified manaflow.ai email. It records how this app's connections behave: timings, sizes, counts and states of the link to your Macs, each request, the Workspaces list and calls to the cmux service. It never records workspace names, paths, chat or terminal content, keys or tokens. Turning it off stops it and deletes what this \(CmuxMobileDevice.name) kept."
         case .denied:
             "Only for cmux team accounts with a verified manaflow.ai email. Nothing is recorded for this account."
         case .unknown:

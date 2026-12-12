@@ -181,7 +181,7 @@ public struct ScreenSharingPage: View {
         } header: {
             Text("Your Macs")
         } footer: {
-            Text("A Mac asks before it shares the first time. You can change what this iPhone may do on the Mac in its Settings › Devices.")
+            Text("A Mac asks before it shares the first time. You can change what this \(CmuxMobileDevice.name) may do on the Mac in its Settings › Devices.")
         }
     }
 }
@@ -231,7 +231,7 @@ struct ScreenSharingMacRow: View {
         guard mac.online else { return String(localized: "Offline") }
         guard mac.macScreenShared else { return String(localized: "Not shared") }
         switch access {
-        case .none: return String(localized: "Blocked for this iPhone")
+        case .none: return String(localized: "Blocked for this \(CmuxMobileDevice.name)")
         case .view: return String(localized: "Sharing · View Only")
         case .full: return String(localized: "Sharing · Full Control")
         case .ask: return String(localized: "Sharing · Asks first")
@@ -314,7 +314,7 @@ struct ScreenSharingViewerScreen: View {
                        secondaryTitle: "Cancel", secondary: close)
         case .waitingForApproval:
             EmptyState(symbol: "hand.raised", title: "Waiting for \(viewer.hostName)",
-                       message: "Allow this iPhone on the Mac to start sharing.", secondaryTitle: "Cancel", secondary: close)
+                       message: "Allow this \(CmuxMobileDevice.name) on the Mac to start sharing.", secondaryTitle: "Cancel", secondary: close)
         case .streaming:
             EmptyState(symbol: "desktopcomputer", title: "Starting the screen…", secondaryTitle: "Close", secondary: close)
         case .reconnecting:
@@ -339,7 +339,7 @@ struct ScreenSharingViewerScreen: View {
 extension ScreenSharingRefusal {
     func title(_ host: String) -> LocalizedStringKey {
         switch self {
-        case .permissionNone: "\(host) doesn't allow this iPhone"
+        case .permissionNone: "\(host) doesn't allow this \(CmuxMobileDevice.name)"
         case .viewOnly: "\(host) allows View Only"
         case .hostOffline: "\(host) is offline"
         case .notShared: "\(host) isn't sharing its screen"
@@ -350,7 +350,7 @@ extension ScreenSharingRefusal {
 
     var message: LocalizedStringKey? {
         switch self {
-        case .permissionNone: "Change this iPhone's access on the Mac, in Settings › Devices."
+        case .permissionNone: "Change this \(CmuxMobileDevice.name)'s access on the Mac, in Settings › Devices."
         case .viewOnly: "Connect View Only, or allow Full Control on the Mac."
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
         case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
@@ -367,10 +367,10 @@ enum ScreenSharingEndCopy {
         switch reason {
         case "host_stopped": String(localized: "\(host) stopped sharing.")
         case "sharing_off": String(localized: "\(host) turned off Share This Mac.")
-        case "permission_revoked": String(localized: "\(host) changed this iPhone's access.")
+        case "permission_revoked": String(localized: "\(host) changed this \(CmuxMobileDevice.name)'s access.")
         case "peer_offline": String(localized: "\(host) went offline.")
         case "signed_out", "device_removed:host": String(localized: "\(host) signed out.")
-        case "device_removed:viewer": String(localized: "This iPhone was removed from your devices.")
+        case "device_removed:viewer": String(localized: "This \(CmuxMobileDevice.name) was removed from your devices.")
         case "expired": String(localized: "Nobody answered on \(host).")
         case "failed": String(localized: "The connection to \(host) dropped.")
         default: String(localized: "The session with \(host) is over.")

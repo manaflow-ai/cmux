@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileBrowserStream
 import CmuxMobileModel
 import Foundation
@@ -260,7 +261,7 @@ public final class NativeBrowserTabs {
         // Not known yet (a page restored at launch, before the Mac's link answered): it tries,
         // and the Mac's host answers for itself.
         guard macForwardsLocalhost(macID) != false else {
-            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this iPhone. The mirrored page can show it now."))
+            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this \(CmuxMobileDevice.name). The mirrored page can show it now."))
         }
         // One port, one Mac: the port forwards to another Mac whose tab on this iPhone
         // still shows it (a tab that was refused the port never holds it).
@@ -270,7 +271,7 @@ public final class NativeBrowserTabs {
                 && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
         }
         if owner && shownThere {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone shows localhost:\(port). Mirror this one, or close that tab first."))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first."))
         }
         return .forwarded
     }
@@ -290,7 +291,7 @@ public final class NativeBrowserTabs {
             tabPorts[key, default: []].insert(port)
             return .forwarded
         } catch .portInUse {
-            return .macOnly(detail: String(localized: "Another app on this iPhone uses port \(port), so the mirrored page has to show it."))
+            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(port), so the mirrored page has to show it."))
         } catch {
             return .macOnly(detail: nil)
         }

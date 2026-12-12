@@ -431,7 +431,7 @@ extension LiveCoordinator {
     func pairedLink(_ session: MacSession) async throws -> any MacLink {
         guard let link = session.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
         if let gate = session.pairingGate, gate.link === link, !(await gate.passed.value) {
-            throw LinkError(code: "unpaired", message: "This iPhone is not paired with the Mac")
+            throw LinkError(code: "unpaired", message: "This \(CmuxMobileDevice.name) is not paired with the Mac")
         }
         guard let current = session.servedLink, current === link else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
@@ -1239,7 +1239,7 @@ extension LiveCoordinator {
         guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID] else { return nil }
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
         let program = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty ? "terminal" : programName
-        let info = ["name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": identity.link]
+        let info = ["name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": identity.link]
         let terminalID = owner.tree?.terminals[tabID].map { $0.resourceID ?? $0.id }
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
@@ -1548,7 +1548,7 @@ extension LiveCoordinator {
     static func chiefRefusal(_ reason: String, macName: String?) -> String {
         let mac = macName ?? String(localized: "your Mac")
         if reason.contains("unknown_service") || reason.contains("no service chief") {
-            return String(localized: "This Mac's cmux is too old for Chief on iPhone. Update cmux on the Mac.")
+            return String(localized: "This Mac's cmux is too old for Chief on \(CmuxMobileDevice.name). Update cmux on the Mac.")
         }
         // hostd closes the channel when the owner's socket is missing ("daemon channel closed").
         if reason.contains("No such file") || reason.contains("not set up") || reason.contains("Connection refused")

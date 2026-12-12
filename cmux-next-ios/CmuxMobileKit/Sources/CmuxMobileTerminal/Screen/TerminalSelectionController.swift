@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import UIKit
 
 /// Text selection over the terminal's rows, scrollback included (G-14,
@@ -314,7 +315,7 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
                 self?.openLink?(link, .openOnMac)
             }]
         case .openOnPhone?:
-            [UIAction(title: String(localized: "Open on iPhone"), image: UIImage(systemName: "iphone")) { [weak self] _ in
+            [UIAction(title: String(localized: "Open on \(CmuxMobileDevice.name)"), image: UIImage(systemName: CmuxMobileDevice.symbol)) { [weak self] _ in
                 self?.clear()
                 self?.openLink?(link, .openOnPhone)
             }]

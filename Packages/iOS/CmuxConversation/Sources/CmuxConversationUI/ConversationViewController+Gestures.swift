@@ -256,7 +256,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             return
         }
         if let failed = cell.cellLayout?.failedBadgeFrame, failed.insetBy(dx: -10, dy: -10).contains(local) {
-            presentRetry(for: model)
+            presentRetry(for: model, sourceView: cell, sourceRect: failed)
             return
         }
         if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
@@ -329,7 +329,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         return text.attribute(key, at: index, effectiveRange: nil) as? Value
     }
 
-    private func presentRetry(for model: MessageRowModel) {
+    private func presentRetry(for model: MessageRowModel, sourceView: UIView, sourceRect: CGRect) {
         let sheet = UIAlertController(
             title: model.message.isScheduled
                 ? String(localized: "conversation.sendLater.failedTryAgain", defaultValue: "Your scheduled message was not sent. Tap “Try Again” to schedule this message.", bundle: .module)
@@ -344,6 +344,8 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             self?.store.discardFailed(rowID: model.rowID)
         })
         sheet.addAction(UIAlertAction(title: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = sourceView
+        sheet.popoverPresentationController?.sourceRect = sourceRect
         present(sheet, animated: true)
     }
 

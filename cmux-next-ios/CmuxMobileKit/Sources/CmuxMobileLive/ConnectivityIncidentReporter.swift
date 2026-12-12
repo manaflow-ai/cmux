@@ -45,16 +45,11 @@ public struct ConnectivityIncidentApp: Sendable, Equatable, Codable {
     public static func current(bundle: Bundle = .main) -> ConnectivityIncidentApp {
         let info = bundle.infoDictionary ?? [:]
         let config = Self.config(bundleIdentifier: bundle.bundleIdentifier ?? "")
+        let model = DeviceInstanceName.modelIdentifier
         #if targetEnvironment(simulator)
         let simulator = true
-        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "Simulator"
         #else
         let simulator = false
-        var system = utsname()
-        uname(&system)
-        let model = withUnsafeBytes(of: &system.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
         #endif
         let os = ProcessInfo.processInfo.operatingSystemVersion
         return ConnectivityIncidentApp(

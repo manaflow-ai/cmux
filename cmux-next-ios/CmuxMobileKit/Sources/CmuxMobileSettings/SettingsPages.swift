@@ -12,10 +12,21 @@ import UserNotifications
 private let theme = CmuxMobileTheme.standard
 
 extension View {
+    /// Keep each setting and its value within one glance, while the navigation
+    /// bar and grouped background still follow the full window on iPad.
+    @ViewBuilder func settingsListWidth() -> some View {
+        if CmuxMobileDevice.isPad {
+            frame(maxWidth: 760).frame(maxWidth: .infinity)
+        } else {
+            self
+        }
+    }
+
     func settingsPage(_ title: LocalizedStringKey) -> some View {
         listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -139,7 +150,11 @@ struct AccountPage: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete Account", role: .destructive) { Task { await delete() } }
         } message: {
-            Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.")
+            if CmuxMobileDevice.isPad {
+                Text("Your cmux account is used by every cmux app (Mac, iPhone, iPad and web). Deleting it signs you out everywhere, removes your devices from the cmux service and permanently deletes your account. This can't be undone.")
+            } else {
+                Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.")
+            }
         }
         // Deleting the account does not cancel an App Store subscription
         // (Guideline 5.1.1(v)): Apple keeps charging until it is cancelled in

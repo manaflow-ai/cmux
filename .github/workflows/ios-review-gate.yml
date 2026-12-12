@@ -5,7 +5,7 @@ run-name: >-
 # "Would Apple accept this build right now?" for the NEXT iOS app
 # (cmux-next-ios, CmuxMobileApp). One run, one ranked list of everything a
 # machine can find that App Review would reject: the reviewer's path walked on
-# iPhone, iPad (the iPhone app in compatibility mode) and iPhone Duo, the
+# iPhone, native iPad and iPhone Duo, the
 # dead-control walk, the guideline lint on the source, metadata, URLs and the
 # exact binary, the rejection-history check and `asc validate --strict`.
 # Every check is deterministic: no model judges the build (an agent reviewer
@@ -358,38 +358,6 @@ jobs:
             --devices gate/.github/ios-review-gate-devices.json --pins gate/scripts/ci/xcode-pins.txt \
             --trust "$TRUST" --out-dir "$RUNNER_TEMP/planned" \
             > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/devices.txt" || code=$?
-          # A pull request does not walk the iPad leg while the app is iPhone-only (every shipped
-          # TARGETED_DEVICE_FAMILY in cmux-next-ios/project.yml is "1"; the gate's `families` reader
-          # leaves out the Debug config, which also targets iPad so the foldable harness runs on an
-          # iPad mini simulator, cmuxterm-hq docs/design/ios-foldable.md). On iPad such an app runs
-          # in compatibility mode: the iPhone layout in a phone-sized window, the same screens the
-          # iPhone leg walks. Leo, 2026-11-21: "for connection and ci, we can simply
-          # move. and go." The leg took a second Mac for 24 min (p50) on every app pull request.
-          # feat-cmux-next pushes, dispatches and the production pipeline's call still walk it,
-          # so an iPad-only break still shows before an upload. The report reads the skip
-          # marker written here (--expect-device-or-skipped ipad on a pull request).
-          # The device decision (`devices`) is unchanged, so every leg's image check is too.
-          if [ "$code" = 0 ] && [ "$EVENT" = pull_request ] \
-            && [ "$(python3 -I gate/cmux-next-ios/scripts/app_review_gate.py families --source-root gate)" = 1 ]; then
-            reason="pull request: the app is iPhone-only (TARGETED_DEVICE_FAMILY 1); feat-cmux-next pushes and the production pipeline walk the iPad leg"
-            python3 -I -c '
-          import json, sys
-          path, reason, marker = sys.argv[1], sys.argv[2], sys.argv[3]
-          lines = open(path).read().splitlines()
-          out = []
-          for line in lines:
-              key, _, value = line.partition("=")
-              if key in ("families", "skipped"):
-                  items = json.loads(value)
-                  items = [f for f in items if f != "ipad"] if key == "families" else sorted(set(items) | {"ipad"})
-                  line = f"{key}={json.dumps(items)}"
-              out.append(line)
-          open(path, "w").write("\n".join(out) + "\n")
-          with open(marker, "w") as f:
-              f.write(json.dumps({"family": "ipad", "skipped": True, "planned": True, "reason": reason}) + "\n")
-          ' "$RUNNER_TEMP/plan.out" "$reason" "$RUNNER_TEMP/planned/ipad.skipped.json"
-            echo "- ipad: not walked on this pull request ($reason)" >> "$RUNNER_TEMP/devices.txt"
-          fi
           cat "$RUNNER_TEMP/plan.out" >> "$GITHUB_OUTPUT"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/devices.txt"
           exit "$code"
@@ -592,7 +560,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
   # The app and the gate for testing, built once on the build fleet (Linux) as each leg's Mac built them
-  # (Debug, arm64, CMUX_MOBILE_APPLE_SIGN_IN=YES, TARGETED_DEVICE_FAMILY=1: `cmux-ci ios-build --what
+  # (Debug, arm64, CMUX_MOBILE_APPLE_SIGN_IN=YES: `cmux-ci ios-build --what
   # gate-products`), so a leg's Mac only walks. Only when the gate's UI tests and rejection history at gate_sha are
   # the app's own at sha: the fleet builds the app's commit as it is, with no overlay. Anything else (another gate
   # commit, a red or unanswered build, a fork, outside manaflow-ai) leaves `use` empty and every leg builds on its
@@ -979,16 +947,13 @@ jobs:
           # Debug: the mock account the walk signs in with is DEBUG only.
           # CMUX_MOBILE_APPLE_SIGN_IN=YES shows Sign in with Apple, as the
           # App Store configurations do (Debug hides it).
-          # TARGETED_DEVICE_FAMILY=1: every build App Review gets is iPhone-only, so on iPad it
-          # runs in compatibility mode (the iPhone layout in a phone-sized window). Debug alone
-          # also targets iPad (project.yml, for the foldable harness on an iPad mini), and walked
-          # as is, the iPad leg judged a two-pane layout no reviewer sees: run 45334322455 failed
-          # 8 iPad tests that wait for the tab bar ("the shell must show") on that layout.
+          # Every build uses TARGETED_DEVICE_FAMILY=1,2, so the iPad leg exercises the native
+          # regular-width layout and the same shipping target family as App Review.
           xcodebuild -project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration Debug \
             -destination "$dest,arch=arm64" -derivedDataPath "$DERIVED" -enableCodeCoverage NO \
             -skipPackageUpdates \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            CMUX_MOBILE_APPLE_SIGN_IN=YES TARGETED_DEVICE_FAMILY=1 \
+            CMUX_MOBILE_APPLE_SIGN_IN=YES \
             build-for-testing 2>&1 | tee "$RESULTS/build.log" | { grep -E 'error:|BUILD' || true; }
           # xcodebuild's own status: `|| true` on the pipeline would replace it.
           test "${PIPESTATUS[0]}" -eq 0
@@ -1019,7 +984,10 @@ jobs:
           # rejected 1.0.0 on (2026-12-03; app_review_pick_simulator.py picks it first). A walk
           # finding fails the test, which the report reads as a blocker for this family.
           walk=()
-          if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi
+          if [ "$family" = ipad ]; then
+            walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests
+                  -only-testing:CmuxMobileAppUITests/AdaptiveWorkspaceUITests)
+          fi
           xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "id=$udid,arch=arm64" -resultBundlePath "$RESULTS/$family.xcresult" \
             -only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"} \
@@ -1506,9 +1474,8 @@ jobs:
           # download-artifact puts a lone artifact straight into in/, not
           # in/<name>/, so find the files by name wherever they landed.
           args+=(--expect-lint --expect-device iphone --expect-device-or-skipped duo)
-          # A pull request on the iPhone-only app leaves the plan's iPad skip marker instead
-          # (see "Which device legs take a Mac"); every other run must have the iPad result.
-          if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); else args+=(--expect-device ipad); fi
+          # Native iPad is a required reviewer-path result on every run.
+          args+=(--expect-device ipad)
           while IFS= read -r f; do args+=(--skipped "$f"); done < <(find in -name '*.skipped.json' -type f | sort)
           while IFS= read -r f; do args+=(--lint "$f"); done < <(find in -name 'lint-*.json' -type f | sort)
           for fam in iphone ipad duo; do

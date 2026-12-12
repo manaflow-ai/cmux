@@ -41,7 +41,7 @@ struct ChiefCallsPage: View {
             } header: {
                 Text("OpenAI API key")
             } footer: {
-                Text("Calls go from this iPhone straight to OpenAI with your key, and OpenAI bills your account. The key stays in this iPhone’s Keychain, for this cmux account only.")
+                Text("Calls go from this \(CmuxMobileDevice.name) straight to OpenAI with your key, and OpenAI bills your account. The key stays in this \(CmuxMobileDevice.name)’s Keychain, for this cmux account only.")
             }
 
             if keys.hasKey, !replacing, let callChief {
@@ -100,7 +100,7 @@ struct ChiefCallsPage: View {
             Button("Remove Key", role: .destructive) { keys.remove() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Chief calls stop working on this iPhone until you add a key again.")
+            Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.")
         }
         .accessibilityIdentifier("settings.chiefCalls")
     }

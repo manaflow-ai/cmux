@@ -6,6 +6,14 @@ import Testing
 /// phone's name alone, every other build with its label (Aziz, 2026-11-12: "INTERNAL vs App
 /// Store [app store should be naked with no decoration in its display name] vs BETA").
 @Suite struct DeviceInstanceNameTests {
+    @Test func theDaemonGetsTheKindOfHardwareIndependentOfWindowSize() {
+        #expect(DeviceInstanceName.deviceKind(for: "iPad16,5") == "ipad")
+        #expect(DeviceInstanceName.deviceKind(for: "iPhone19,4") == "iphone")
+        #expect(DeviceInstanceName.deviceKind(for: "iPhone17,4") == "iphone")
+        let info = WorkspaceSync.clientInfo(deviceID: "test", deviceName: "Test")
+        #expect(info["device_kind"] as? String == DeviceInstanceName.deviceKind)
+    }
+
     @Test func theAppStoreBuildIsTheBarePhoneName() {
         #expect(DeviceInstanceName(device: "Aziz's iPhone", label: "").value == "Aziz's iPhone")
         #expect(DeviceInstanceName(device: "Aziz's iPhone", label: nil).value == "Aziz's iPhone")

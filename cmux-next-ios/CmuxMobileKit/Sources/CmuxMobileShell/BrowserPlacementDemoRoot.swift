@@ -24,7 +24,9 @@ public struct BrowserPlacementDemoRoot: View {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-browser-placement")
     }
 
-    @State private var fixture: BrowserPlacementDemoFixture
+    // Construct the fixture lazily. Rebuilding this view during iPad layout
+    // would otherwise start a new WebKit process for every discarded fixture.
+    @StateObject private var fixture: BrowserPlacementDemoFixture
     @State private var showingOverview = false
     /// Settings › Horizontal tabs, as a workspace reads it (on by default).
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
@@ -51,7 +53,7 @@ public struct BrowserPlacementDemoRoot: View {
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-placement")
         let kind = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "html"
-        _fixture = State(initialValue: BrowserPlacementDemoFixture(kind: kind))
+        _fixture = StateObject(wrappedValue: BrowserPlacementDemoFixture(kind: kind))
     }
 
     public var body: some View {
@@ -107,7 +109,7 @@ public struct BrowserPlacementDemoRoot: View {
 }
 
 @MainActor
-private final class BrowserPlacementDemoFixture {
+private final class BrowserPlacementDemoFixture: ObservableObject {
     let kind: String
     let address: String
     let preference: BrowserOpenDefault

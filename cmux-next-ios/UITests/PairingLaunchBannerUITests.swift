@@ -36,7 +36,7 @@ final class PairingLaunchBannerUITests: XCTestCase {
             if approve(app).exists { flashed.append(frame) }
             pause(0.5)
         }
-        XCTAssertEqual(flashed, [], "\(look): a paired phone that reconnects said \"Approve this iPhone\" in frames \(flashed)")
+        XCTAssertEqual(flashed, [], "\(look): a paired phone that reconnects said \"Approve this \(app.expectedDeviceName)\" in frames \(flashed)")
         XCTAssertFalse(approve(app).exists, "\(look): nothing to approve once in")
     }
 
@@ -50,7 +50,7 @@ final class PairingLaunchBannerUITests: XCTestCase {
             pause(0.5)
         }
         let banner = approve(app)
-        XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(look): \(scene) says \"Approve this iPhone\"\n\(app.debugDescription)")
+        XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(look): \(scene) says \"Approve this \(app.expectedDeviceName)\"\n\(app.debugDescription)")
         pause(0.8) // the banner slides in
         shot(app, "\(scene)-\(look)-asked")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Look for cmux on your Mac"))
@@ -61,7 +61,7 @@ final class PairingLaunchBannerUITests: XCTestCase {
     }
 
     @MainActor private func approve(_ app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Approve this iPhone")).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Approve this \(app.expectedDeviceName)")).firstMatch
     }
 
     @MainActor private func launch(_ demo: String, dark: Bool) -> XCUIApplication {

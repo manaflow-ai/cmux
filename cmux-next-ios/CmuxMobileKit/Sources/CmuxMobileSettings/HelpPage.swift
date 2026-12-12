@@ -85,7 +85,7 @@ struct HelpPage: View {
                         EmptyView()
                     }
                     if !code.isEmpty {
-                        Text("Give the diagnostic code to cmux support so they can find this iPhone's connection report.")
+                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.")
                     }
                     Text("Copy Logs puts this app's recent log on the clipboard for a bug report.")
                 }

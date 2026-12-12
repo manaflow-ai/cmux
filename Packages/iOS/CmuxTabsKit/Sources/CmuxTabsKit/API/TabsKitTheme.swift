@@ -96,6 +96,9 @@ public struct TabsKitTheme: Sendable {
         public var hostBar: Bool = false
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
+        /// A full-screen bar reserves at least 20 pt. A bar inside a split column can start
+        /// directly below the system tab bar, which already cleared the status bar.
+        public var minimumTopInset: CGFloat = 20
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
         public var topSideInset: CGFloat = 20
         /// Toolbar side inset (34).

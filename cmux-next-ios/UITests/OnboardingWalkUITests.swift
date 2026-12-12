@@ -63,7 +63,7 @@ final class OnboardingWalkUITests: XCTestCase {
         XCTAssertTrue(cta.waitForExistence(timeout: 15), "Connect your Mac\n\(app.debugDescription)")
         XCTAssertEqual(cta.label, "Not now", "no Continue before a Mac allows the phone")
         shot("07-pair-connecting")
-        XCTAssertTrue(label(app, "Allow this iPhone on").waitForExistence(timeout: 10), "the Mac asks\n\(app.debugDescription)")
+        XCTAssertTrue(label(app, "Allow this \(app.expectedDeviceName) on").waitForExistence(timeout: 10), "the Mac asks\n\(app.debugDescription)")
         XCTAssertEqual(cta.label, "Not now", "no Continue while the Mac asks")
         pause(1.0)
         shot("08-pair-asking")
@@ -79,7 +79,7 @@ final class OnboardingWalkUITests: XCTestCase {
             shot("10-notifications")
             notNow.tap()
         }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)
         shot("11-home")

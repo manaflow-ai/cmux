@@ -31,6 +31,9 @@ import UIKit
         let sidebar = UIViewController()
         let content = UIViewController()
         let controller = SidebarContainerViewController(model: model, sidebar: sidebar, content: content)
+        // This suite measures the compact push. A 402 pt test window on iPad still inherits
+        // a regular size class from the simulator unless the fixture requests compact width.
+        controller.traitOverrides.horizontalSizeClass = .compact
         controller.reducesMotion = { reducesMotion }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller

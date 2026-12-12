@@ -49,6 +49,7 @@ public struct WelcomeView: View {
     @ScaledMetric(relativeTo: .headline) private var scaledIcon: CGFloat = 18
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// `playsLaunchIntro`: the welcome replaces the launch screen (cold launch);
     /// false after sign-out, where the root crossfades it in, settled.
@@ -110,6 +111,9 @@ public struct WelcomeView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
+            // Keep the sign-in rows near the wordmark on tall tablets. The launch
+            // mark still uses the whole window and accessibility sizes can scroll.
+            .frame(maxHeight: UIDevice.current.userInterfaceIdiom == .pad && !dynamicTypeSize.isAccessibilitySize ? 620 : nil)
             launchMark(t: rawT)
         }
         .onChange(of: scenePhase, initial: true) { _, _ in startIntroIfReady() }

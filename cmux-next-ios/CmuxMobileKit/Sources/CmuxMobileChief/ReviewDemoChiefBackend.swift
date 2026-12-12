@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import CmuxMobileDesign
 import Foundation
 
 /// The App Review demo account's Chief: the Chief of its simulated "MacBook Pro" (`AppStore.loadReviewDemo`),
@@ -70,7 +71,7 @@ public final class ReviewDemoChiefBackend: ConversationBackend, Sendable {
     enum Script {
         static let greeting = """
             Hi, I'm Chief on the demo MacBook Pro. This account is a demonstration: I answer with written \
-            replies, and nothing you send leaves this iPhone. On your own Mac, Chief keeps an eye on your \
+            replies, and nothing you send leaves this \(CmuxMobileDevice.name). On your own Mac, Chief keeps an eye on your \
             workspaces and runs tasks for you. Try the Workspaces tab: the website, api-server and notes \
             workspaces each have a terminal you can type in.
             """

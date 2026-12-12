@@ -17,7 +17,8 @@ python3 -I cmux-next-ios/FlowSuite/select_flows.py --base origin/feat-cmux-next 
 python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
-Each `--sim-args` line is the arguments for one simulator run. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
+Each `--sim-args` line gives the arguments for one simulator run. For large selections, the planner adds shards
+to keep each `only=` and `ui=` argument within the fleet limit of 2,048 bytes. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
 flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
 
 ```bash
@@ -87,6 +88,7 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 
 | Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
 | --- | --- | --- | --- | --- | --- | --- |
+| adaptive-workspaces | iPad opened a phone-sized window. A hidden workspace list could strand an empty detail after resizing. | iPhone-only target | this PR | adaptive-workspaces | AdaptiveWorkspaceUITests, WorkspacesSplitTests, DrawerWideLayoutTests, ScreenSharingOrientationTests | The full split walk requires an iPad. The phone walk checks the stack. |
 | 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
 | 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
 | 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970, then no fill at all once the finger is up (Aziz, 2026-12-03: no highlight after-effect) | workspace-row-selection-clears | WorkspaceRowNoHighlightUITests | yes |

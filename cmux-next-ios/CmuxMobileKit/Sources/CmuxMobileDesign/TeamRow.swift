@@ -7,6 +7,7 @@ private let theme = CmuxMobileTheme.standard
 /// dots (green online, gray offline) followed by "+N". 60 pt tall; the selected
 /// row gets a `fillSelected` rounded background.
 public struct SidebarTeamRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let colorHex: String?
     let emoji: String?
@@ -35,19 +36,21 @@ public struct SidebarTeamRow: View {
     }
 
     public var body: some View {
+        let expanded = CmuxMobileDevice.isPad && typeSize.isAccessibilitySize
         HStack(spacing: Self.avatarGap) {
             TeamAvatar(name: name, colorHex: colorHex, emoji: emoji, size: theme.metrics.teamAvatar, transparent: transparent)
             VStack(alignment: .leading, spacing: 5) {
                 Text(name)
                     .font(theme.type.rowTitle.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(theme.colors.label)
-                    .lineLimit(1)
+                    .lineLimit(expanded ? nil : 1)
                 MacPresenceDots(dots: dots, overflow: overflow)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, theme.metrics.sideMargin - theme.metrics.selectedRowInset)
-        .frame(height: theme.metrics.teamRowHeight)
+        .padding(.vertical, expanded ? 8 : 0)
+        .frame(minHeight: theme.metrics.teamRowHeight, maxHeight: expanded ? nil : theme.metrics.teamRowHeight)
         .background {
             RoundedRectangle(cornerRadius: theme.metrics.selectedRowRadius, style: .continuous)
                 .fill(theme.colors.fillSelected)
@@ -63,6 +66,7 @@ public struct SidebarTeamRow: View {
 
 /// Up to five 7 pt dots, 4 pt apart, then "+N"; "No Macs" when empty.
 public struct MacPresenceDots: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let dots: [Bool]
     let overflow: Int
 
@@ -89,7 +93,7 @@ public struct MacPresenceDots: View {
                     .padding(.leading, 2)
             }
         }
-        .frame(height: 16)
+        .frame(minHeight: 16, maxHeight: CmuxMobileDevice.isPad && typeSize.isAccessibilitySize ? nil : 16)
     }
 }
 #endif

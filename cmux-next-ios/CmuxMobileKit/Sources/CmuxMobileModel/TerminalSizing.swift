@@ -266,8 +266,13 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
     public var selfParticipant: String?
     public var macParticipants: Set<String>
     public var thisDeviceID: String?
+    public var thisDeviceIsPad: Bool
+    private var thisDeviceTitle: String { thisDeviceIsPad ? "This iPad" : "This iPhone" }
+    private var thisDeviceSymbol: String { thisDeviceIsPad ? "ipad" : "iphone" }
 
-    public init(state: TerminalSizeState?, selfParticipant: String?, macParticipants: Set<String>, thisDeviceID: String?) {
+    public init(state: TerminalSizeState?, selfParticipant: String?, macParticipants: Set<String>, thisDeviceID: String?,
+                thisDeviceIsPad: Bool = false) {
+        self.thisDeviceIsPad = thisDeviceIsPad
         self.state = state
         self.selfParticipant = selfParticipant
         self.macParticipants = macParticipants
@@ -278,13 +283,13 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         macParticipants.contains(participant.id)
     }
 
-    private func isThisPhone(_ participant: TerminalSizeParticipant) -> Bool {
+    private func isThisDevice(_ participant: TerminalSizeParticipant) -> Bool {
         participant.id == selfParticipant || (thisDeviceID != nil && participant.deviceID == thisDeviceID && !participant.isDesktop)
     }
 
     public func title(of participant: TerminalSizeParticipant) -> String {
         if isThisMac(participant) { return "This Mac" }
-        if isThisPhone(participant) { return "This iPhone" }
+        if isThisDevice(participant) { return thisDeviceTitle }
         if let name = participant.deviceName ?? participant.displayName { return name }
         switch participant.deviceKind {
         case "mac": return "Another Mac"
@@ -312,7 +317,7 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
             Row(id: participant.id, title: title(of: participant),
                 detail: participant.viewport?.label ?? "Not showing it",
                 setsSize: state.owners.contains(participant.id),
-                symbol: Self.symbol(kind: participant.deviceKind))
+                symbol: isThisDevice(participant) ? thisDeviceSymbol : Self.symbol(kind: participant.deviceKind))
         }
     }
 
@@ -374,14 +379,14 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
 
     private func orderTitle(_ token: String) -> String {
         if token == HostSizePolicy.macToken { return "This Mac" }
-        if let id = HostSizePolicy.deviceID(fromToken: token), id == thisDeviceID { return "This iPhone" }
+        if let id = HostSizePolicy.deviceID(fromToken: token), id == thisDeviceID { return thisDeviceTitle }
         if let participant = participant(for: token) { return title(of: participant) }
         return "Another device"
     }
 
     private func orderSymbol(_ token: String) -> String {
         if token == HostSizePolicy.macToken { return "laptopcomputer" }
-        if let id = HostSizePolicy.deviceID(fromToken: token), id == thisDeviceID { return "iphone" }
+        if let id = HostSizePolicy.deviceID(fromToken: token), id == thisDeviceID { return thisDeviceSymbol }
         return participant(for: token).map { Self.symbol(kind: $0.deviceKind) } ?? "display"
     }
 

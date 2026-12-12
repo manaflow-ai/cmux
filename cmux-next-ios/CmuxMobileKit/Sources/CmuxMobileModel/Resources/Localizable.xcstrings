@@ -287,15 +287,15 @@
       "comment": "Toast detail: this iPhone has no link to the Mac (its name) now.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "This iPhone isn't connected to %@ right now."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist gerade nicht mit %@ verbunden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Cet iPhone n’est pas connecté à %@ pour le moment."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بـ %@ الآن."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Este iPhone no está conectado a %@ en este momento."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 iPhone 目前未連線到 %@。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 目前未连接到 %@。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone은 지금 %@에 연결되어 있지 않습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone は現在 %@ に接続されていません。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This iPad isn't connected to %@ right now."}}, "other": {"stringUnit": {"state": "translated", "value": "This iPhone isn't connected to %@ right now."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieses iPad ist gerade nicht mit %@ verbunden."}}, "other": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist gerade nicht mit %@ verbunden."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Cet iPad n’est pas connecté à %@ pour le moment."}}, "other": {"stringUnit": {"state": "translated", "value": "Cet iPhone n’est pas connecté à %@ pour le moment."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "هذا الـ iPad غير متصل بـ %@ الآن."}}, "other": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بـ %@ الآن."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este iPad no está conectado a %@ en este momento."}}, "other": {"stringUnit": {"state": "translated", "value": "Este iPhone no está conectado a %@ en este momento."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這部 iPad 目前未連線到 %@。"}}, "other": {"stringUnit": {"state": "translated", "value": "這部 iPhone 目前未連線到 %@。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这台 iPad 目前未连接到 %@。"}}, "other": {"stringUnit": {"state": "translated", "value": "这台 iPhone 目前未连接到 %@。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad은 지금 %@에 연결되어 있지 않습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone은 지금 %@에 연결되어 있지 않습니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "この iPad は現在 %@ に接続されていません。"}}, "other": {"stringUnit": {"state": "translated", "value": "この iPhone は現在 %@ に接続されていません。"}}}}}
       }
     },
     "mobile.workspaceCreation.macBusy": {

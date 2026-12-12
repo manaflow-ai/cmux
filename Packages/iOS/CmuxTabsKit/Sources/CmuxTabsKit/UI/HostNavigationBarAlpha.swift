@@ -39,15 +39,8 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
         /// The navigation bar of the page this view is in.
         var navigationBar: UINavigationBar? {
             if let bar { return bar }
-            var responder: UIResponder? = self
-            while let current = responder {
-                if let controller = current as? UIViewController, let found = controller.navigationController?.navigationBar {
-                    bar = found
-                    return found
-                }
-                responder = current.next
-            }
-            return nil
+            bar = enclosingNavigationBar
+            return bar
         }
 
         override func didMoveToWindow() {
@@ -64,6 +57,20 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
         func restore() {
             bar?.alpha = 1
         }
+    }
+}
+
+extension UIView {
+    /// The navigation bar in this column, even when another stack is visible alongside it.
+    var enclosingNavigationBar: UINavigationBar? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let controller = current as? UIViewController, let bar = controller.navigationController?.navigationBar {
+                return bar
+            }
+            responder = current.next
+        }
+        return nil
     }
 }
 #endif

@@ -1,0 +1,53 @@
+{
+  "id": "adaptive-workspaces",
+  "title": "Open a workspace, hide and show the list, rotate with the same selection and aligned toolbars, select tabs and return to the page. Phones still push and pop.",
+  "source": [
+    "regression:adaptive-workspaces"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/DrawerWideLayoutTests",
+    "CmuxMobileShellTests/DrawerReduceMotionTests",
+    "CmuxMobileShellTests/WorkspacesSplitTests",
+    "CmuxMobileScreenSharingTests/ScreenSharingOrientationTests",
+    "CmuxMobileChiefTests/ChiefTabTests",
+    "CmuxMobileWorkspacesTests/WorkspaceHostBarTests",
+    "CmuxMobileTerminalTests/TerminalDockVisibilityTests",
+    "CmuxMobileLiveTests/DeviceInstanceNameTests",
+    "CmuxMobileModelTests/TerminalSizingPresentationTests"
+  ],
+  "ui": [
+    "AdaptiveWorkspaceUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SidebarContainer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/LayoutClass.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/MobileDevice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/ScreenSharingOrientation.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardInteraction.swift",
+    "cmux-next-ios/UITests/AdaptiveWorkspaceUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/WorkspacesSplitTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/DrawerWideLayoutTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileScreenSharingTests/ScreenSharingOrientationTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefTabTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/DrawerReduceMotionTests.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/HostNavigationBarAlpha.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/WindowTopInset.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspaceHostBarTests.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/KeyBarClipping.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DeviceInstanceName.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TerminalSizing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/DeviceInstanceNameTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/TerminalSizingPresentationTests.swift",
+    "cmux-next-ios/UITests/RootTabBar.swift"
+  ]
+}

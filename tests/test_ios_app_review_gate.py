@@ -107,12 +107,11 @@ class AppReviewGateTests(unittest.TestCase):
         shutil.rmtree(self.root / "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone")
         self.assertEqual(self.screenshot_findings("1"), {"no iphone screenshots"})
 
-    def test_the_real_app_is_iphone_only(self) -> None:
-        # Every shipping build in the real project.yml is TARGETED_DEVICE_FAMILY "1";
-        # only Debug also runs on an iPad mini simulator.
-        self.assertEqual(gate.app_device_families(ROOT), frozenset({"1"}))
+    def test_the_real_app_targets_iphone_and_ipad(self) -> None:
+        # Every shipping build in the real project.yml is native on both families.
+        self.assertEqual(gate.app_device_families(ROOT), frozenset({"1", "2"}))
 
-    def test_a_debug_only_ipad_family_ships_iphone_only(self) -> None:
+    def test_a_debug_only_family_does_not_change_the_shipping_family(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         project.write_text(project.read_text().replace(
             "        CMUX_MOBILE_APPLE_SIGN_IN: \"NO\"\n",
@@ -121,10 +120,10 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(gate.app_device_families(self.root), frozenset({"1"}))
 
     def test_families_prints_the_shipped_families(self) -> None:
-        # ios-review-gate.yml skips a pull request's iPad leg when this prints exactly "1".
+        # ios-review-gate.yml uses this output to require the native iPad leg.
         out = subprocess.run([sys.executable, "-I", str(ROOT / "cmux-next-ios/scripts/app_review_gate.py"), "families",
                               "--source-root", str(ROOT)], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(out.strip(), "1")
+        self.assertEqual(out.strip(), "1,2")
 
     def test_missing_account_deletion_blocks(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift", 'Text("Account")\n')
@@ -1285,9 +1284,9 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("needs: [plan, lint, reviewer-path, asc-validate]", report)
         self.assertIn("pattern: review-gate-*", report)
         self.assertIn("--expect-device iphone --expect-device-or-skipped duo", report)
-        # iPad: required on every run but a pull request on the iPhone-only app (the plan's skip marker).
-        self.assertIn('if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); '
-                      'else args+=(--expect-device ipad); fi', report)
+        # iPad is a required native reviewer-path result on every run.
+        self.assertIn('args+=(--expect-device ipad)', report)
+        self.assertNotIn('expect-device-or-skipped ipad', report)
         self.assertIn("find in -name '*.skipped.json'", report)
 
     def test_a_device_with_no_tests_is_never_a_pass(self) -> None:
@@ -1488,7 +1487,10 @@ class RealTreeTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         walk = (ROOT / "cmux-next-ios/UITests/ReviewerWalkUITests.swift").read_text()
         self.assertIn("final class ReviewerWalkUITests: XCTestCase", walk)
-        self.assertIn('if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi', workflow)
+        ipad = workflow.split('if [ "$family" = ipad ]; then\n            walk=(', 1)[1].split(")", 1)[0]
+        self.assertIn("-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests", ipad)
+        self.assertIn("-only-testing:CmuxMobileAppUITests/AdaptiveWorkspaceUITests", ipad)
+        self.assertNotIn("CMUX_MOBILE_APPLE_SIGN_IN=YES TARGETED_DEVICE_FAMILY=", workflow)
         self.assertIn('-only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"}', workflow)
 
     def test_every_known_blocker_names_something_that_still_exists(self) -> None:
@@ -1922,11 +1924,10 @@ class DevicePlanTests(unittest.TestCase):
         self.assertIn('--out "$RESULTS/device-plan-mismatch.json"', reviewer)
         self.assertIn("            .github/scripts\n", reviewer)
         self.assertIn("find in -name 'device-plan-mismatch.json'", report)
-        # The report's rules stay: iPhone required, Duo may skip, iPad may skip only on a pull request.
+        # The report's rules stay: iPhone and iPad are required, Duo may skip when unavailable.
         self.assertIn("--expect-device iphone --expect-device-or-skipped duo", report)
-        # iPad: required on every run but a pull request on the iPhone-only app (the plan's skip marker).
-        self.assertIn('if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); '
-                      'else args+=(--expect-device ipad); fi', report)
+        self.assertIn('args+=(--expect-device ipad)', report)
+        self.assertNotIn('expect-device-or-skipped ipad', report)
 
 
 class InternalSubmissionTests(unittest.TestCase):

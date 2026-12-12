@@ -40,6 +40,8 @@ struct OverviewLayout: Equatable, Sendable {
     /// row moves down by the overflow (`barOverflow`). On iPhone the bar ends within the row
     /// (54 pt below the window's top in portrait), so nothing moves.
     var barBottom: CGFloat = 0
+    /// On iPad the available detail width changes with the sidebar and the window.
+    var adaptiveColumns = false
     /// The top row below `safeTop`: the grid's own top controls, or a host's bar.
     static let topRow: CGFloat = 54
     /// How far a host's bar runs past the top row (0 when it fits).
@@ -113,8 +115,21 @@ struct OverviewLayout: Equatable, Sendable {
     var bandWidth: CGFloat { bandMaxX - bandMinX }
     var bandMidX: CGFloat { (bandMinX + bandMaxX) / 2 }
 
-    /// Two-column card width: 177 pt on a 402 pt screen, 196 pt on 440.
-    var columnWidth: CGFloat { ((bandWidth - 3 * Self.gridInset) / 2).rounded(.down) }
+    /// Keep cards at least 224 pt wide before adding a third or later column. The phone
+    /// and Duo keep two columns and their original edge rounding at every size.
+    var columns: Int {
+        adaptiveColumns ? max(2, Int((bandWidth - Self.gridInset) / (224 + Self.gridInset))) : 2
+    }
+    var columnWidth: CGFloat {
+        ((bandWidth - CGFloat(columns + 1) * Self.gridInset) / CGFloat(columns)).rounded(.down)
+    }
+
+    private func columnX(_ column: Int) -> CGFloat {
+        // Keep both outside margins exact and share any rounding among the gutters.
+        let travel = bandWidth - 2 * Self.gridInset - columnWidth
+        if column == columns - 1 { return bandMaxX - Self.gridInset - columnWidth }
+        return bandMinX + Self.gridInset + (travel * CGFloat(column) / CGFloat(columns - 1)).rounded()
+    }
     /// The card width: two thirds of the screen for a lone tab, else the
     /// column width.
     var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
@@ -135,29 +150,27 @@ struct OverviewLayout: Equatable, Sendable {
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
     var pinnedTop: CGFloat { safeTop + 60 + barOverflow }
-    var pinnedRows: Int { (pinned + 1) / 2 }
+    var pinnedRows: Int { (pinned + columns - 1) / columns }
     var barRect: CGRect {
         let bottom = size.height - max(safeBottom, 20) - 4
         return CGRect(x: 0, y: bottom - Self.control, width: size.width, height: Self.control)
     }
     var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
-    var rows: Int { (count - pinned + 1) / 2 }
+    var rows: Int { (count - pinned + columns - 1) / columns }
     var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
 
     /// Card frame in content coordinates.
     func card(_ index: Int) -> CGRect {
         if index < pinned {
-            let col = index % 2, row = index / 2
-            let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - columnWidth
+            let x = columnX(index % columns), row = index / columns
             return CGRect(x: x, y: pinnedTop + CGFloat(row) * (Self.pinnedHeight + Self.rowGap), width: columnWidth, height: Self.pinnedHeight)
         }
         let index = index - pinned
         if isLone, index == 0 {
             return CGRect(x: bandMinX + (bandWidth - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
         }
-        let col = index % 2, row = index / 2
-        let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - cardWidth
+        let x = columnX(index % columns), row = index / columns
         return CGRect(x: x, y: top + CGFloat(row) * pitch, width: cardWidth, height: cardHeight)
     }
 

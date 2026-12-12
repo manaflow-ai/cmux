@@ -26,7 +26,8 @@ struct BrowserSettingsPage: View {
         List {
             Section {
                 ForEach(BrowserOpenDefault.allCases) { choice in
-                    SettingsChoiceRow(choice.title, detail: Self.detail(choice), symbol: Self.symbol(choice),
+                    let title = choice == .phone && CmuxMobileDevice.isPad ? String(localized: "Always on iPad") : choice.title
+                    SettingsChoiceRow(title, detail: Self.detail(choice), symbol: Self.symbol(choice),
                                       selected: settings.browserOpenDefault == choice) {
                         settings.browserOpenDefault = choice
                     }
@@ -35,7 +36,7 @@ struct BrowserSettingsPage: View {
             } header: {
                 Text("Open New Pages")
             } footer: {
-                Text("For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on iPhone or Mirror from Mac.")
+                Text("For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on \(CmuxMobileDevice.name) or Mirror from Mac.")
             }
             if settings.browserOpenDefault == .automatic {
                 Section {
@@ -43,7 +44,7 @@ struct BrowserSettingsPage: View {
                         HStack(spacing: CmuxMobileListColumn.groupedGap) {
                             // The icon column every settings row uses: where the page opens, iPhone or Mac.
                             if !typeSize.isAccessibilitySize {
-                                SettingsIcon(rule.onPhone ? "iphone" : "play.display")
+                                SettingsIcon(rule.onPhone ? CmuxMobileDevice.symbol : "play.display")
                                     .foregroundStyle(theme.colors.label2)
                                     .accessibilityHidden(true)
                             }
@@ -73,7 +74,7 @@ struct BrowserSettingsPage: View {
                     Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
                         // On the button: from iOS 26 the dialog is a popover that points at what opened it.
-                        .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll,
+                        .confirmationDialog("Remove sign-ins from all your Macs on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemoveAll,
                                             titleVisibility: .visible) {
                             Button("Remove All Sign-ins", role: .destructive) {
                                 Task {
@@ -85,7 +86,7 @@ struct BrowserSettingsPage: View {
                             Button("Cancel", role: .cancel) {}
                         }
                 } footer: {
-                    Text("Removes the cookies and site data that pages from your Macs keep on this iPhone. Your Macs keep their own.")
+                    Text("Removes the cookies and site data that pages from your Macs keep on this \(CmuxMobileDevice.name). Your Macs keep their own.")
                 }
             }
         }
@@ -111,21 +112,21 @@ struct BrowserSettingsPage: View {
         } header: {
             Text("Sign-ins from Macs")
         } footer: {
-            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
+            Text("A Mac's page that opens on this \(CmuxMobileDevice.name) can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
         }
     }
 
     static func detail(_ choice: BrowserOpenDefault) -> String {
         switch choice {
-        case .automatic: String(localized: "Public pages and HTML files open on this iPhone; signed-in sites and private hosts stream from the Mac.")
-        case .phone: String(localized: "Every page this iPhone can load opens in its own browser. Pages only the Mac can open still stream.")
+        case .automatic: String(localized: "Public pages and HTML files open on this \(CmuxMobileDevice.name); signed-in sites and private hosts stream from the Mac.")
+        case .phone: String(localized: "Every page this \(CmuxMobileDevice.name) can load opens in its own browser. Pages only the Mac can open still stream.")
         case .stream: String(localized: "Every page shows the Mac's browser, streamed.")
         }
     }
 
     /// Where a kind of page opens: "iPhone" or "Stream", in a pill.
     private func placePill(_ onPhone: Bool) -> some View {
-        Text(onPhone ? "iPhone" : "Stream")
+        Text(onPhone ? CmuxMobileDevice.name : "Stream")
             .font(theme.type.meta.weight(.medium))
             .foregroundStyle(theme.colors.label2)
             .padding(.horizontal, 8)
@@ -137,7 +138,7 @@ struct BrowserSettingsPage: View {
     static func symbol(_ choice: BrowserOpenDefault) -> String {
         switch choice {
         case .automatic: "wand.and.sparkles"
-        case .phone: "iphone"
+        case .phone: CmuxMobileDevice.symbol
         case .stream: "play.display"
         }
     }
@@ -175,7 +176,7 @@ struct BrowserSignInsMacPage: View {
     private var macSwitch: String {
         let capabilities = store.macCapabilities[macID] ?? []
         if capabilities.contains("site-data-handoff-v1") {
-            return String(localized: "\(name) shares its sign-ins with this iPhone.")
+            return String(localized: "\(name) shares its sign-ins with this \(CmuxMobileDevice.name).")
         }
         if capabilities.contains("site-data-switch-v1") {
             return String(localized: "Share Cookies and Site Data on iPhone is off on \(name). Turn it on in cmux Settings > Mobile on that Mac.")
@@ -214,7 +215,7 @@ struct BrowserSignInsMacPage: View {
                     .accessibilityIdentifier("settings.browser.signIns.choice.\(choice.rawValue)")
                 }
             } header: {
-                Text("Bring Sign-ins to This iPhone")
+                Text("Bring Sign-ins to This \(CmuxMobileDevice.name)")
             } footer: {
                 Text(macSwitch)
             }
@@ -222,7 +223,7 @@ struct BrowserSignInsMacPage: View {
                 Button("Remove Sign-ins") { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
-                    .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+                    .confirmationDialog("Remove sign-ins from \(name) on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemove, titleVisibility: .visible) {
                         Button("Remove Sign-ins", role: .destructive) {
                             Task {
                                 await signIns.removeData(for: macID)
@@ -233,7 +234,7 @@ struct BrowserSignInsMacPage: View {
                         Button("Cancel", role: .cancel) {}
                     }
             } footer: {
-                Text("Removes the cookies and site data that pages from \(name) keep on this iPhone, including sign-ins it brought over.")
+                Text("Removes the cookies and site data that pages from \(name) keep on this \(CmuxMobileDevice.name), including sign-ins it brought over.")
             }
         }
         .settingsPage("\(name)")
