@@ -367,6 +367,10 @@ class RealMerger(unittest.TestCase):
             self.assertEqual(self.git("show", f"{made}:b.swift", cwd=work), "let b = 1\nlet c = 1")
             ref = f"refs/cmux-ci/merge-check/7/{made}"
             self.assertIn(ref, self.git("ls-remote", str(origin), cwd=work))
+            identity = "--format=%an <%ae>%n%cn <%ce>"
+            self.assertEqual(self.git("show", "-s", identity, ref, cwd=origin),
+                             self.git("show", "-s", identity, tip, cwd=work))
+            self.assertEqual(self.git("show", "-s", "--format=%at %ct", ref, cwd=origin), "1700000000 1700000000")
             self.assertEqual(merger.make(7, "feat-cmux-next", tip, head), made)  # same tip and head, same commit
             merger.drop(7, made)
             self.assertNotIn(ref, self.git("ls-remote", str(origin), cwd=work))

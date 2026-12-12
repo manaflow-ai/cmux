@@ -194,8 +194,8 @@ class NoCheckout(RuntimeError):
 class Merger:
     """Makes the merge commit of a head with the tip when GitHub's is old, and shares it with the build fleet: a
     custom ref (MERGE_REF, one per commit), which starts no workflow (workflows run on branch and tag pushes) and
-    needs no force push; `drop` deletes it after the compile. The commit has fixed dates, so the same tip and head
-    make the same commit, and a rerun finds the fleet's stored result for it."""
+    needs no force push; `drop` deletes it after the compile. Fixed dates let reruns with the same Git identity,
+    tip and head reuse the stored compile result."""
 
     def __init__(self, repo_dir: str, remote: str = "origin"):
         self.repo_dir, self.remote = repo_dir, remote
@@ -222,9 +222,7 @@ class Merger:
             raise Conflict(tree.stdout.strip().splitlines()[1:4] if tree.stdout else [])
         if tree.returncode:
             raise RuntimeError(f"git merge-tree: {tree.stderr.strip()[:300]}")
-        env = {**os.environ, "GIT_AUTHOR_NAME": "cmux merge check", "GIT_AUTHOR_EMAIL": "merge-check@cmux.invalid",
-               "GIT_COMMITTER_NAME": "cmux merge check", "GIT_COMMITTER_EMAIL": "merge-check@cmux.invalid",
-               "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+        env = {**os.environ, "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
         made = self.git("commit-tree", tree.stdout.split()[0], "-p", tip, "-p", head, "-m",
                         f"merge check: #{number} head {head[:12]} on {base} {tip[:12]}", env=env)
         commit = made.stdout.strip()
