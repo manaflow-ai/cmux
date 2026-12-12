@@ -171,6 +171,16 @@ pub(super) async fn capture(
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
+    {
+        let (running, _) = conn.in_flight.states();
+        crate::daemon::hgd(format_args!(
+            "cap fd{} idle owed={} running={:?} inbound={}",
+            movable.fd_dbg(),
+            conn.in_flight.owed(),
+            running,
+            inbound.len()
+        ));
+    }
     if frame(conn, movable).is_none() {
         crate::daemon::hgd(format_args!("cap no frame"));
         movable.refuse();

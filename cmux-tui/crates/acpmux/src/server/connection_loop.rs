@@ -384,6 +384,10 @@ pub(super) async fn serve_connection_from(
                     };
                     // Read after the daemon's stop drained this connection's requests
                     // (`shutdown_drain.rs`): not served, answered as the drained ones were.
+                    crate::daemon::hgd(format_args!(
+                        "req {m} {id} start refused={}",
+                        ticket.refused()
+                    ));
                     if ticket.refused() {
                         let answer = Err(shutdown_drain::restarting_error());
                         dual_requests::finish(first, Some(&answer));
@@ -420,6 +424,7 @@ pub(super) async fn serve_connection_from(
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);
                     let served = crate::request_cancel::until_either(cancel, also, serve).await;
+                    crate::daemon::hgd(format_args!("req {m} {id} served={}", served.is_some()));
                     crate::caller_stats::global().observe_handler(
                         &conn.stats_caller(),
                         &m,
@@ -432,6 +437,7 @@ pub(super) async fn serve_connection_from(
                     // that answer too (`dual_requests.rs`).
                     let Some((result, sent)) = served.filter(|_| conn.in_flight.finish(&ticket))
                     else {
+                        crate::daemon::hgd(format_args!("req {m} {id} not owned"));
                         // Stopped by a cancel of its copy on another connection: this copy's
                         // answer here is still owed, and is the cancel's.
                         if conn.in_flight.finish(&ticket) {
@@ -477,6 +483,7 @@ pub(super) async fn serve_connection_from(
                             e
                         });
                         dual_requests::finish(first, Some(&answer));
+                        crate::daemon::hgd(format_args!("req {m} {id} queue"));
                         conn.send_reply(&dual_requests::reply(id, answer), Some(&m), in_order);
                     } else {
                         dual_requests::finish(first, None);
