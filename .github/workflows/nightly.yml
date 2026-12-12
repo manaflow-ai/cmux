@@ -6282,7 +6282,8 @@ jobs:
           filter: blob:none
           ref: ${{ github.sha }}
           path: .publish-tooling
-          sparse-checkout: scripts
+          sparse-checkout: "/*\n!/*/\n/scripts/"
+          sparse-checkout-cone-mode: false
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
