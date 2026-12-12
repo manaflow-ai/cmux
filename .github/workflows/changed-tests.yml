@@ -186,6 +186,8 @@ jobs:
         if: ${{ !cancelled() && steps.route.outputs.changed_tests != '' }}
         env:
           CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+          # SDK tests import the checkout's Python package, as in cmux-tui-sdks.yml.
+          PYTHONPATH: ${{ github.workspace }}/cmux-tui/bindings/python
         run: |
           set -euo pipefail
           read -ra files <<< "$CHANGED_TESTS"
