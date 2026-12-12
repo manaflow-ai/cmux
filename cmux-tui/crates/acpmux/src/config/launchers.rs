@@ -343,7 +343,7 @@ const SYSTEM_INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 /// "shouldnt it maybe have detected it? ... or opencode or pi").
 fn native_install(bin: &str) -> Option<String> {
     let home = dirs::home_dir();
-    let account = crate::daemon::account_home();
+    let account = crate::daemon_parts::account_home::account_home();
     native_install_from(home.as_deref(), account.as_deref(), SYSTEM_INSTALL_DIRS, bin)
 }
 

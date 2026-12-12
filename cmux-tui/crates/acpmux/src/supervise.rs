@@ -131,7 +131,7 @@ pub(crate) fn panic_point(point: &str, text: &str) {
         fire
     };
     if fire {
-        crate::daemon::test_panic(&format!("test panic at {point}"));
+        crate::daemon_parts::test_panic(&format!("test panic at {point}"));
     }
 }
 

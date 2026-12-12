@@ -1844,21 +1844,11 @@ pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;
 
-/// Use the same home classification for initial launch and CLI restart.
-pub(crate) fn uses_shared_home() -> bool {
-    is_shared_home(&home())
-}
-
-/// Whether `home` is the shared daemon's home (`~/.acpmux`).
-pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
-}
-
-mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
-pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::{account_home, home_is_accounts};
+pub(crate) use crate::daemon_parts::account_home::TEST_ACCOUNT_HOME_ENV;
+pub(crate) use crate::daemon_parts::account_home::{account_home, home_is_accounts};
+pub(crate) use crate::daemon_parts::{is_shared_home, uses_shared_home};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;
