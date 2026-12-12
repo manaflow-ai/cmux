@@ -357,7 +357,7 @@ def param_call(s: Source, spans: dict[str, list[tuple[int, int]]], offset: int, 
 
 def _local_clean(s: Source, toks: dict[str, tuple], via: dict[str, str]) -> set[str]:
     """Names S declares whose every declaration in S makes no bridge call and calls nothing in VIA: an unqualified
-    call to one in S is that local declaration (HostsSidebar's pure `holdsConnect`, not CloudMachineRules')."""
+    call to one in S is that local declaration (a local pure `holdsConnect`, not CloudMachineRules')."""
     out: dict[str, bool] = {}
     spans = param_spans(s)
     for d in s.decls:

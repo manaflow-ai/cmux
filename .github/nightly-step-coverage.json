@@ -45,15 +45,14 @@
   "workflows": {
     "nightly.yml": {
       "check-nightly-app-store-shelf": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
         "Clear the half-made checkout before the retry": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Install Linux build dependencies": {
           "plumbing": true
@@ -124,10 +123,6 @@
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "runner-preflight": {
@@ -201,10 +196,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Rebuild the variant artifact from R2": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG",
           "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"
@@ -213,10 +204,6 @@
       "promote-nightly-next": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Decide the promotion": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly push throttle"
@@ -249,10 +236,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         },
@@ -279,10 +262,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Find an earlier helper with the same inputs": {
           "nightly_only": "reads earlier nightly runs' helper artifacts and job logs through the Actions API; the matching, provenance and Mach-O checks run on fixtures in tests/test_nightly_ghostty_helper_reuse.py"
         },
@@ -293,10 +272,6 @@
       "build-nightly-ghostty-cli-helper": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Reuse the original helper through build-nightly-app": {
           "plumbing": true
@@ -401,10 +376,6 @@
         },
         "Checkout build ref (warm nightly-next builder)": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Select Xcode": {
           "plumbing": true
@@ -592,12 +563,11 @@
         }
       },
       "build-nightly-remote-daemon": {
-        "Check out the build source from this run's pack": {
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        "Check out the build source from this run's pack": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -613,10 +583,6 @@
       "attest-nightly-remote-daemon": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Report a missing daemon attestation": {
           "plumbing": true
@@ -645,12 +611,11 @@
         "Drop the mirror-borrowing git store": {
           "plumbing": true
         },
-        "Check out the build source from this run's pack": {
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        "Check out the build source from this run's pack": {
+          "plumbing": true
         },
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {
           "plumbing": true,
@@ -688,12 +653,11 @@
         }
       },
       "check-nightly-webviews": {
-        "Check out the build source from this run's pack": {
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        "Check out the build source from this run's pack": {
+          "plumbing": true
         },
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {
           "plumbing": true,
@@ -735,10 +699,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Note the red webview checks as a stale part": {
           "nightly_only": "runs only when the nightly's own webview checks fail and writes the run's stale-part note (scripts/ci/nightly-steps/stale-part.sh); tests/test_nightly_component_fallbacks.py runs the script on fixtures"
         },
@@ -766,10 +726,6 @@
         "Drop the reused git store after a failed checkout": {
           "plumbing": true,
           "note": "removes a reused runner's broken .git so the fresh-store checkout after it can run; no product check"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -826,6 +782,9 @@
         }
       },
       "prepare-nightly-variant-primary": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -835,10 +794,6 @@
         "Add the workflow commit's new step scripts to an older build tree": {
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -895,6 +850,9 @@
         }
       },
       "prepare-nightly-variant": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -904,10 +862,6 @@
         "Add the workflow commit's new step scripts to an older build tree": {
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -964,15 +918,20 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Refuse stray processes before the manual signing reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
         "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Restore pinned Node 22 from the CI cache bucket": {
           "plumbing": true,
@@ -1081,12 +1040,11 @@
         }
       },
       "verify-signed-nightly": {
-        "Check out the build source from this run's pack": {
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        "Check out the build source from this run's pack": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1139,12 +1097,11 @@
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
-        "Check out the build source from this run's pack": {
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        "Check out the build source from this run's pack": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1176,10 +1133,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Fetch the source run's verified build": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation",
           "note": "tests/test_nightly_next_recovery.py runs scripts/ci/republish-verified-nightly.py's source, artifact and tested-digest checks on fixtures"
@@ -1188,10 +1141,6 @@
       "find-nightly-next-recovery": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Install gh if this runner lacks it": {
           "plumbing": true
@@ -1215,10 +1164,6 @@
       "recover-nightly-next-notarization": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -1264,10 +1209,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Initialize cmux-next notices submodule": {
           "plumbing": true
         },
@@ -1288,10 +1229,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait for the build commit's tree-commit marker": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         }
@@ -1299,10 +1236,6 @@
       "macos-matrix-due": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Has the macOS matrix run today": {
           "nightly_only": "decides from this workflow's run history whether the once-a-day macOS matrix is due; continue-on-error, and a pull request runs no matrix"
@@ -1327,10 +1260,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait for this run's signed DMG": {
           "plumbing": true,
           "note": "waits for the signed DMG artifact the matrix legs test; continue-on-error"
@@ -1339,10 +1268,6 @@
       "macos-matrix-retry-route": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Route the majors no host checked to their fallback": {
           "plumbing": true,
@@ -1371,10 +1296,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Every supported macOS passed on a host of the pool": {
           "nightly_only": "aggregates the macOS matrix legs' verdicts on this run's signed DMG; a pull request has no signed DMG or matrix legs"
         }
@@ -1382,6 +1303,12 @@
       "publish-nightly": {
         "Restore RC DMG aliases for publication": {
           "plumbing": true
+        },
+        "Refuse stray processes before the manual publication reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before publishing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
@@ -1400,10 +1327,6 @@
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Download nightly variant artifacts (parallel)": {
           "plumbing": true,
@@ -1526,10 +1449,6 @@
         "Read scripts/ci from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
@@ -1596,10 +1515,6 @@
         "Checkout publication tooling at the workflow commit (host git mirror)": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait for API budget before the dSYM download": {
           "plumbing": true
         },
@@ -1624,10 +1539,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Take the nightly-next publish lease": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
         },
@@ -1644,10 +1555,6 @@
         },
         "Read scripts/ci from the host's git mirror": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1715,10 +1622,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Cancel older queued nightly-next runs this commit contains": {
           "plumbing": true,
           "note": "cancels older queued nightly-next runs this commit supersedes; pull requests queue no nightly runs"
@@ -1727,10 +1630,6 @@
       "admit-nightly-next-source": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Reserve this Nightly build source and check its appcasts": {
           "nightly_only": "reserves the nightly build source against the live appcasts so one run builds it; a pull request publishes nothing"
@@ -1753,10 +1652,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Pick an idle signer Mac, else the one whose build ends soonest": {
           "nightly_only": "chooses the live nightly-next run's signer from the runner census and active jobs; tests/test_nightly_next_signer_pick.py exercises the same decision with fixtures"
         }
@@ -1764,10 +1659,6 @@
       "generate-nightly-deltas": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Download published variant (parallel)": {
           "plumbing": true,
@@ -1804,10 +1695,6 @@
       "republish-nightly-deltas": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Clean this job's workdir on an owned Mac": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
@@ -1850,10 +1737,6 @@
         "Checkout the CI scripts (host git mirror)": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Mint the CI pool's tokens": {
           "nightly_only": "mints the CI pool App tokens (scripts/ci/ci_pool_tokens.py) for the published-in dispatch"
         },
@@ -1887,10 +1770,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
         },
@@ -1904,10 +1783,6 @@
       "build-live-code-variant": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Select Xcode": {
           "plumbing": true
@@ -1925,10 +1800,6 @@
       "sign-live-code-variant": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -1983,10 +1854,6 @@
         "Read scripts/ci from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
         },
@@ -2007,10 +1874,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "plumbing": true,
           "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Isolate the downloaded artifact": {
           "plumbing": true,
@@ -2057,6 +1920,12 @@
         }
       },
       "nightly-next-hedge": {
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
@@ -2073,10 +1942,6 @@
         },
         "Checkout build ref (warm nightly-next builder)": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Point the signing steps at the build products": {
           "plumbing": true
@@ -2203,9 +2068,14 @@
         }
       },
       "nightly-next-build": {
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -2413,10 +2283,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Release the reservation if the signer did not adopt it": {
           "nightly_only": "releases a build source reservation no signer adopted; pull requests reserve no nightly source"
         },
@@ -2429,18 +2295,22 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Pick the release from git and the manifest store, write the shadow feed and the comparison row": {
           "nightly_only": "shadow-runs the release publisher on git and the manifest store, writing a shadow feed; pull requests publish no release"
+        },
+        "Use local cmux-infra scripts/ci (zero network)": {
+          "plumbing": true
         }
       },
       "nightly-next-prebuild": {
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -2648,10 +2518,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Place the hedge off nightly-next-one's Mac": {
           "nightly_only": "reads this run's jobs until nightly-next-one has a signer Mac, then pins the hedge elsewhere; pull requests run neither (tests/test_nightly_next_hedge_place.py exercises it with fixtures)"
         }
@@ -2660,15 +2526,44 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Write one row per signer and flag a split verdict": {
           "nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"
         }
       },
+      "admit-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Reserve this Nightly build source and check its appcasts": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        }
+      },
+      "release-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        },
+        "Release the manual build source after split publication": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        }
+      },
       "nightly-next-one": {
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
         "Claim the whole Mac for signing (before the publication tooling)": {
           "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
         },
@@ -2954,10 +2849,6 @@
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Inject universal Ghostty CLI helper": {
           "plumbing": true
         },
@@ -3013,6 +2904,9 @@
         },
         "Sign a copy on the fleet's sign workers (shadow)": {
           "nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"
+        },
+        "Finish signer shadow upload before secrets": {
+          "nightly_only": "joins the fleet sign-worker upload that the shadow step above started under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint; continue-on-error, so it never gates the publish"
         },
         "Refuse stray processes before the Sparkle key": {
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
@@ -3226,10 +3120,6 @@
         "Read scripts/ci from the host's git mirror": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
@@ -3274,6 +3164,9 @@
         },
         "Build the deltas without the key": {
           "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+        },
+        "Yield the signer Mac to the nightly-next build loop": {
+          "nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"
         }
       },
       "published-in": {
@@ -3282,10 +3175,6 @@
         },
         "Checkout the scripts at the build commit (host git mirror)": {
           "plumbing": true
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
@@ -3326,10 +3215,6 @@
         "Checkout the build commit (host git mirror)": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
         },
@@ -3367,10 +3252,6 @@
         "Checkout the gh token wrapper at the workflow commit (host git mirror)": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
@@ -3403,10 +3284,6 @@
         "Checkout the scripts and the media action at the workflow commit (host git mirror)": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Enable GitHub API retries for reel publication": {
           "plumbing": true
         },
@@ -3438,10 +3315,6 @@
         "Unpack this run's scripts/ci": {
           "plumbing": true
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "plumbing": true,
           "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
@@ -3456,10 +3329,6 @@
       "route-visual-gate-nightly": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Resolve the visual gate mode": {
           "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
@@ -3482,10 +3351,6 @@
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Clear stale git locks (self-hosted reused workspace)": {
           "plumbing": true
@@ -3537,10 +3402,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "Wait for the visual gate, at most 10 min past the signed build": {
           "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
         },
@@ -3562,10 +3423,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
-        },
         "File the lint-class reds in the fix-forward issue": {
           "nightly_only": "opens, updates or closes the nightly fix-forward issue with the run's token; its logic is unit-tested in tests/test_nightly_lint_fix_forward.py"
         }
@@ -3573,28 +3430,6 @@
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {
           "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
-        }
-      }
-    },
-    "ci-infra-overlay.yml": {
-      "fetch": {
-        "Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "fetches the overlay tree once per run for the jobs' overlay step; fail-soft, no check of its own"
-        },
-        "Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)": {
-          "plumbing": true,
-          "note": "keeps this commit's copy of a test cmux-infra staged (staged_tests.py keep); no check of its own"
-        }
-      },
-      "fetch-public": {
-        "Fetch cmux's public ci-infra/stable scripts/ci (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "fetches cmux's public ci-infra/stable scripts/ci for the overlay (RFD 0284); no check of its own"
-        },
-        "Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)": {
-          "plumbing": true,
-          "note": "keeps this commit's copy of a test cmux-infra staged (staged_tests.py keep); no check of its own"
         }
       }
     },

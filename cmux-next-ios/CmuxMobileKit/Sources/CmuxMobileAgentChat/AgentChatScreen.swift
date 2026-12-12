@@ -88,6 +88,28 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The transcript's page is mounted beside the tab on screen and no part of it shows
+    /// (`TabsKitContentContext.isOffScreen`): its list does not follow the stream change by change.
+    /// The list does nothing there (no reload, no cell, no measure); the store goes on taking the
+    /// stream and keeps its own window (`AgentChatStore.rests`). When this goes back to false (a
+    /// swipe starts toward it, the dock opens, or its tab becomes the active one) the list takes in
+    /// everything at once, in the same update, so the page's first frame is the chat as it is.
+    /// A streaming chat in a tab beside the one on screen reloaded its list 20 times a second,
+    /// drew its cells and measured its rows for nobody (Aziz's iPhone 16 Plus, 2026-12-08: 40 to
+    /// 50% of a core with another chat on screen, thermal state serious ten minutes in).
+    public var pageOffScreen = false {
+        didSet {
+            guard oldValue, !pageOffScreen else { return }
+            pageShownAt = CACurrentMediaTime()
+            // In this same update, before the page's next frame: it slides in as it is now.
+            onPageShown?()
+        }
+    }
+    /// When the page last came back from off screen: what its list takes in then is drawn where
+    /// it rests, not risen to (`ChatTranscriptController.follow`).
+    @ObservationIgnored private(set) var pageShownAt: CFTimeInterval = 0
+    /// The transcript's list takes in what it skipped while off screen.
+    @ObservationIgnored var onPageShown: (@MainActor () -> Void)?
     /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
     /// bottom inset follows that zoom (`TranscriptZoomHold`).
     @ObservationIgnored public var zoomCardScale: CGFloat?
