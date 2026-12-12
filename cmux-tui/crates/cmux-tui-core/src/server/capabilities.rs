@@ -529,6 +529,7 @@ pub(super) fn advertised_capabilities(
         STATE_RESOURCES_CAPABILITY,
         WINDOW_RECORDS_CAPABILITY,
         crate::state::window_record_route::WINDOW_RECORD_PATCH_CAPABILITY,
+        crate::state::window_record_route::WINDOW_RECORD_PAGED_PARTS_CAPABILITY,
         TERMINAL_STATE_CAPABILITY,
         FRONTEND_BROWSER_OWNER_CAPABILITY,
         crate::state::frontend_browser_keys::FRONTEND_BROWSER_TAB_KEYS_CAPABILITY,

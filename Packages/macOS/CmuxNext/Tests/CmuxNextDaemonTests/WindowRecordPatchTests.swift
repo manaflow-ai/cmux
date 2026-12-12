@@ -14,12 +14,25 @@ final class FakeWindowRecords: WindowRecordWriting, @unchecked Sendable {
     var refusal: DaemonError?
     /// The stored records are placeholders of an older build: no install lists them as its own.
     var placeholders = false
+    /// The daemon process and registry the writes reach (`WindowRecordWriting.daemonBoot`).
+    var boot: String? = "daemon-1"
+    /// The connection is lost once this many more patches are applied: the app stopped between two.
+    var patchesBeforeStop: Int?
+
+    func daemonBoot() async -> String? { boot }
 
     func windowRecordIDs(installID: String) async throws -> [String] { placeholders ? [] : Array(records.keys) }
 
-    func windowRecordImage(installID: String, windowID: String) async throws -> (image: WindowRecordImage, revision: String)? {
+    func windowRecordImage(installID: String, windowID: String, pagedParts: Bool) async throws -> (image: WindowRecordImage, revision: String)? {
         reads += 1
-        return records[windowID].map { ($0.image, String($0.revision)) }
+        return records[windowID].map { stored in
+            var image = stored.image
+            if !pagedParts {
+                image.focusedPanes = [:]
+                image.workspaceMachines = [:]
+            }
+            return (image, String(stored.revision))
+        }
     }
 
     func putWindowRecord(installID: String, windowID: String, record: JSONValue) async throws {
@@ -36,6 +49,10 @@ final class FakeWindowRecords: WindowRecordWriting, @unchecked Sendable {
 
     func patchWindowRecord(installID: String, windowID: String, patch: JSONValue, expectedRevision: String?) async throws -> String {
         if let refusal { throw refusal }
+        if let left = patchesBeforeStop {
+            if left == 0 { throw DaemonError.connectionClosed(reason: "the app stopped") }
+            patchesBeforeStop = left - 1
+        }
         let current = records[windowID]
         if let expectedRevision, expectedRevision != String(current?.revision ?? 0) {
             throw DaemonError.command(cmd: "window_record.put", message: "conflict", code: "revision.conflict")
@@ -46,6 +63,10 @@ final class FakeWindowRecords: WindowRecordWriting, @unchecked Sendable {
         for field in patch["unset"]?.arrayValue ?? [] { image.head[field.stringValue ?? ""] = nil }
         for pane in patch["selected_tabs"]?["remove"]?.arrayValue ?? [] { image.selectedTabs[pane.stringValue ?? ""] = nil }
         if case .object(let tabs)? = patch["selected_tabs"]?["set"] { for (pane, tab) in tabs { image.selectedTabs[pane] = tab.stringValue } }
+        for key in patch["focused_panes"]?["remove"]?.arrayValue ?? [] { image.focusedPanes[key.stringValue ?? ""] = nil }
+        if case .object(let panes)? = patch["focused_panes"]?["set"] { for (key, pane) in panes { image.focusedPanes[key] = pane.stringValue } }
+        for key in patch["workspace_machines"]?["remove"]?.arrayValue ?? [] { image.workspaceMachines[key.stringValue ?? ""] = nil }
+        if case .object(let machines)? = patch["workspace_machines"]?["set"] { for (key, machine) in machines { image.workspaceMachines[key] = machine.stringValue } }
         let removed = Set((patch["workspace_keys"]?["remove"]?.arrayValue ?? []).compactMap(\.stringValue))
         image.workspaceKeys.removeAll { removed.contains($0) }
         for insert in patch["workspace_keys"]?["insert"]?.arrayValue ?? [] {
@@ -221,6 +242,31 @@ struct WindowRecordPatchTests {
         #expect(store.records["w1"]?.image.workspaceKeys == Self.keys(0..<3))
         #expect(store.records["w1"]?.image.selectedTabs == ["pane-1": "tab-1"])
         #expect(store.records["w1"]?.image.head["frame"] == nil && store.records["w1"]?.image.head["focused_panes"] == nil)
+    }
+
+    @Test func thePlaceholdersEntriesThePatchDoesNotNameStay() async throws {
+        let store = FakeWindowRecords()
+        store.placeholders = true
+        // The copy of an older build's saved windows states the lists a record keeps since
+        // `window-record-patch-v2`; a page read answers them from there.
+        store.records["w1"] = (WindowRecordImage(head: ["id": .string("w1"), "frame": .object(["x": .number(1)])],
+                                                 workspaceKeys: Self.keys(0..<3), selectedTabs: ["pane-1": "tab-1"],
+                                                 focusedPanes: ["key-0": "pane-0", "key-1": "pane-1"],
+                                                 workspaceMachines: ["key-2": "machine-a"]), 1)
+        let mirror = WindowRecordMirror()
+        var window = Self.window(Self.keys(0..<3), tabs: ["pane-1": "tab-1"])
+        window.focusedPanes = ["key-0": "pane-0", "key-1": "pane-9"]
+        window.workspaceMachines = ["key-2": "machine-a"]
+        #expect(await mirror.sync([window], installID: "i", client: store, patches: true, pagedParts: true, log: { _ in }) == nil)
+        // One patch of what differs. The daemon keeps the entries it does not name: the patch that
+        // adopts a placeholder moves every list it states to parts (`split_record`, and
+        // `a_patch_that_adopts_a_placeholder_keeps_the_paged_entries_it_does_not_name` there).
+        #expect(store.patches.count == 1)
+        #expect(store.patches.first?["focused_panes"] == .object(["set": .object(["key-1": .string("pane-9")])]))
+        #expect(store.patches.first?["workspace_machines"] == nil)
+        #expect(store.records["w1"]?.image.focusedPanes == window.focusedPanes)
+        #expect(store.records["w1"]?.image.workspaceMachines == window.workspaceMachines)
+        #expect(mirror.storesEveryList && store.records["w1"]?.image.holdsEveryList == true)
     }
 
     @Test func theFieldsOfALongWriteGoWithItsLastPatchAndATwiceListedKeyCountsOnce() {

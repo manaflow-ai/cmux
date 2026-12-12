@@ -183,6 +183,8 @@ pub(crate) mod values;
 mod window_record_damaged_tests;
 #[cfg(test)]
 mod window_record_limit_tests;
+#[cfg(test)]
+mod window_record_paged_parts_tests;
 pub(crate) mod window_record_parts;
 #[cfg(test)]
 mod window_record_parts_format_tests;

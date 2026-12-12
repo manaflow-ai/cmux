@@ -141,20 +141,50 @@ extension StateResourceClient {
         return revision
     }
 
-    /// This install's stored record of window `windowID` with its revision, its lists read a page at a
-    /// time (`window_record.list {part}`); nil when the daemon has none. A window an older build left
-    /// has a placeholder record (`install_unadopted`) in its place: the patch from it adopts it, at its
-    /// revision, and drops what this window does not have.
-    public func windowRecordImage(installID: String, windowID: String) async throws -> (image: WindowRecordImage, revision: String)? {
-        let list = try await connection.resourceRequest({ id in
-            ResourceRequestEnvelope(id: id, operation: "window_record.list", params: [:], idempotencyKey: nil)
-        }, as: JSONValue.self)
-        let stored = (list.arrayValue ?? []).filter { $0["window_id"]?.stringValue == windowID }
+    /// This install's stored record of window `windowID` with its revision; nil when the daemon has
+    /// none. A window an older build left has a placeholder record (`install_unadopted`) in its place:
+    /// the patch from it adopts it, at its revision, and drops what this window does not have.
+    /// `pagedParts`: with the lists a whole record never carries (`window-record-patch-v2`).
+    public func windowRecordImage(installID: String, windowID: String, pagedParts: Bool) async throws -> (image: WindowRecordImage, revision: String)? {
+        let stored = try await windowRecordSnapshots().filter { $0["window_id"]?.stringValue == windowID }
         let owner = stored.contains { $0["install_id"]?.stringValue == installID } ? installID : "install_unadopted"
-        guard let snapshot = stored.first(where: { $0["install_id"]?.stringValue == owner }), let revision = snapshot["revision"]?.stringValue, case .object(var head)? = snapshot["record"] else { return nil }
+        guard let snapshot = stored.first(where: { $0["install_id"]?.stringValue == owner }) else { return nil }
+        return try await windowRecordImage(of: snapshot, owner: owner, windowID: windowID, pagedParts: pagedParts)
+    }
+
+    /// Every stored record of install `installID` itself (no placeholder), by window id, each with
+    /// every list (`window-record-patch-v2`): what the launch reads to open the saved windows again
+    /// (`WindowStateStore.load`).
+    public func windowRecordImages(installID: String) async throws -> [String: WindowRecordImage] {
+        var images: [String: WindowRecordImage] = [:]
+        for snapshot in try await windowRecordSnapshots() where snapshot["install_id"]?.stringValue == installID {
+            guard let windowID = snapshot["window_id"]?.stringValue,
+                  let stored = try await windowRecordImage(of: snapshot, owner: installID, windowID: windowID, pagedParts: true) else { continue }
+            images[windowID] = stored.image
+        }
+        return images
+    }
+
+    /// Every stored window record (`window_record.list`): each whole while it is at most 1 MiB.
+    private func windowRecordSnapshots() async throws -> [JSONValue] {
+        try await connection.resourceRequest({ id in
+            ResourceRequestEnvelope(id: id, operation: "window_record.list", params: [:], idempotencyKey: nil)
+        }, as: JSONValue.self).arrayValue ?? []
+    }
+
+    /// The record of one listed `snapshot`: its lists from the record when it was answered whole,
+    /// else (a record over 1 MiB, `parts_omitted`) read a page at a time (`window_record.list {part}`),
+    /// as the lists no whole record carries always are.
+    private func windowRecordImage(of snapshot: JSONValue, owner: String, windowID: String,
+                                   pagedParts: Bool) async throws -> (image: WindowRecordImage, revision: String)? {
+        guard let revision = snapshot["revision"]?.stringValue, case .object(var head)? = snapshot["record"] else { return nil }
+        var lists: [String: [String: String]] = [:]
+        var keys = (head["workspace_keys"]?.arrayValue ?? []).compactMap(\.stringValue)
+        if case .object(let tabs)? = head["selected_tabs"] { lists["selected_tabs"] = tabs.compactMapValues(\.stringValue) }
+        var paged = head["parts_omitted"] == nil ? [] : ["workspace_keys", "selected_tabs"]
+        if pagedParts { paged += ["focused_panes", "workspace_machines"] }
         for field in ["workspace_keys", "selected_tabs", "parts", "parts_omitted"] { head[field] = nil }
-        var image = WindowRecordImage(head: head)
-        for part in ["workspace_keys", "selected_tabs"] {
+        for part in paged {
             var after: String?
             // One page for each 1,024 entries; the bound ends a pager the daemon never ends.
             for turn in 0..<100_000 where turn == 0 || after != nil {
@@ -166,14 +196,21 @@ extension StateResourceClient {
                     ResourceRequestEnvelope(id: id, operation: "window_record.list", params: request, idempotencyKey: nil)
                 }, as: JSONValue.self)
                 let record = page.arrayValue?.first?["record"]
-                if case .array(let keys)? = record?[part] { image.workspaceKeys += keys.compactMap(\.stringValue) }
-                if case .object(let tabs)? = record?[part] {
-                    for (pane, tab) in tabs { image.selectedTabs[pane] = tab.stringValue }
+                if case .array(let more)? = record?[part] { keys += more.compactMap(\.stringValue) }
+                if case .object(let entries)? = record?[part] {
+                    lists[part, default: [:]].merge(entries.compactMapValues(\.stringValue)) { _, new in new }
                 }
                 after = record?["parts_next"]?.stringValue
             }
         }
-        return (image, revision)
+        return (WindowRecordImage(head: head, workspaceKeys: keys, selectedTabs: lists["selected_tabs"] ?? [:],
+                                  focusedPanes: lists["focused_panes"] ?? [:],
+                                  workspaceMachines: lists["workspace_machines"] ?? [:]), revision)
+    }
+
+    /// The daemon process and registry this connection reached last (`WindowRecordWriting`).
+    public func daemonBoot() async -> String? {
+        await connection.identity.map { "\($0.registryID ?? "")/\($0.pid)/\($0.generation.rawValue)" }
     }
 
     /// Deletes this install's record of window `windowID` (`window_record.delete`).

@@ -93,6 +93,14 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         }
     }
 
+    /// `windows` as a save keeps them (``prune(liveWorkspaces:)``): what the documents and the
+    /// window records both hold, so a launch reads the same windows from either.
+    public static func kept(_ windows: [WindowRecord], liveWorkspaces: Set<WorkspaceKey>) -> [WindowRecord] {
+        var document = WindowStateDocument(windows: windows)
+        document.prune(liveWorkspaces: liveWorkspaces)
+        return document.windows
+    }
+
     func jsonValue() throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
     }

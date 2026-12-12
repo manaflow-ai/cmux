@@ -16,6 +16,12 @@ use crate::state::{window_record_parts as parts, window_record_store};
 /// `window_record.list {part}`. A window record's lists are parts, written
 /// and read one entry at a time.
 pub const WINDOW_RECORD_PATCH_CAPABILITY: &str = "window-record-patch-v1";
+/// `window-record-patch-v2`: a patch and a page read also take the parts a
+/// whole record never carries (`window_record_parts::PAGED_PARTS`), the
+/// pane last focused in each workspace and the machine of each workspace
+/// that is not on this Mac. With them the app keeps a window's lists in its
+/// record alone and writes its saved windows without them.
+pub const WINDOW_RECORD_PAGED_PARTS_CAPABILITY: &str = "window-record-patch-v2";
 
 pub(super) fn dispatch(
     mux: &Arc<Mux>,
