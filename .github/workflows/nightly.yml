@@ -5071,6 +5071,7 @@ jobs:
             .node-version-22
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
+            scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
           sparse-checkout-cone-mode: false
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
@@ -6420,6 +6421,11 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/nightly-steps/inline-21-generate-deltas-and-revised-ap.sh
+            scripts/select-ci-xcode.sh
+            scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
+            scripts/ci/signing-keychain.sh
           sparse-checkout-cone-mode: false
 
       - &claim-publication-mac
@@ -6538,6 +6544,7 @@ jobs:
             scripts/ci/nightly-steps/republish-deltas-upload-appcasts.sh
             scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
             .gitmodules
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-write
@@ -7732,6 +7739,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/result_key.py
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
@@ -8925,6 +8933,7 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-read
