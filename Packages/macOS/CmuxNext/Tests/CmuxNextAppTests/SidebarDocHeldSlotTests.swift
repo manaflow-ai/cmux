@@ -65,6 +65,26 @@ import Testing
         }
     }
 
+    @Test func aSettledPassSkipsPersonalOrderAndStillRemembersTheCreateAnchor() {
+        let store = Self.store(["ws-1"] + Self.members + ["ws-3", "ws-4", "ws-new"])
+        let docSections = SidebarDocSections(document: { nil })
+        let projection = Self.projection(members: Self.members)
+        let settled = store.workspaces.filter { $0.resourceID?.rawValue != "ws-new" }
+        var ordered: [[String]] = []
+        let unplacedOrder: ([WorkspaceModel]) -> [WorkspaceModel] = { workspaces in
+            ordered.append(workspaces.compactMap(\.resourceID?.rawValue))
+            return workspaces
+        }
+        docSections.newRowsPlace = { .below(Self.id("ws-3", in: store)) }
+        _ = docSections.sections(projection, session: Self.session, workspaces: settled, unplacedOrder: unplacedOrder)
+        #expect(ordered.isEmpty)
+
+        docSections.newRowsPlace = { .below(Self.id("ws-new", in: store)) }
+        let sections = docSections.sections(projection, session: Self.session, workspaces: store.workspaces, unplacedOrder: unplacedOrder)
+        #expect(ordered == [["ws-new"]])
+        #expect(Self.layout(sections).last == "ws-3,ws-new,ws-4")
+    }
+
     /// The group lists its five members; then the document stops placing the three running ones while the selection
     /// moves to a loose row below the group: they stay in the group, in their order, on every pass.
     @Test func aMemberTheDocumentStopsPlacingKeepsItsSlot() {
