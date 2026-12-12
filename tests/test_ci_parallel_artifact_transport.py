@@ -704,6 +704,88 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
     test_unknown_kind_cannot_choose_a_destination = None
 
 
+class RateLimitWaitTests(unittest.TestCase):
+    """Run 47727630581: the job token's core quota read 0 of 5000, so the metadata call got a 403 and the step fell
+    back to the single-stream download, which failed after 5 retries. A spent quota now reads as such, and a step
+    with time to spare waits for the reset instead."""
+
+    @staticmethod
+    def refusal(code, remaining, reset="1796616115"):
+        headers = {"x-ratelimit-remaining": remaining, "x-ratelimit-reset": reset}
+        return transport.urllib.error.HTTPError("https://api.github.com/x", code, "Forbidden", headers, io.BytesIO())
+
+    def test_only_a_spent_quota_is_a_rate_limit(self):
+        self.assertEqual(transport._rate_limited(self.refusal(403, "0")), 1796616115)
+        self.assertEqual(transport._rate_limited(self.refusal(429, "0")), 1796616115)
+        self.assertIsNone(transport._rate_limited(self.refusal(403, "4999")))
+        self.assertIsNone(transport._rate_limited(self.refusal(404, "0")))
+        self.assertIsNone(transport._rate_limited(self.refusal(403, "0", reset="soon")))
+
+    def test_metadata_403_on_a_spent_quota_raises_rate_limited(self):
+        opener = mock.Mock()
+        opener.open.side_effect = self.refusal(403, "0")
+        with mock.patch.object(transport.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(transport.RateLimited) as caught:
+            transport.artifact_metadata("manaflow-ai/cmux", 7, token="t")
+        self.assertEqual(caught.exception.reset, 1796616115)
+        self.assertIn("rate limit", str(caught.exception))
+
+    def test_other_metadata_403s_still_raise_http_error(self):
+        opener = mock.Mock()
+        opener.open.side_effect = self.refusal(403, "12")
+        with mock.patch.object(transport.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(transport.urllib.error.HTTPError):
+            transport.artifact_metadata("manaflow-ai/cmux", 7, token="t")
+
+    def test_redirect_403_on_a_spent_quota_raises_rate_limited(self):
+        opener = mock.Mock()
+        opener.open.side_effect = self.refusal(403, "0")
+        with mock.patch.object(transport.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(transport.RateLimited):
+            transport.blob_url("manaflow-ai/cmux", 7, token="t")
+
+    def test_a_reset_within_the_budget_is_waited_out_once(self):
+        calls, slept = [], []
+
+        def restore():
+            calls.append(1)
+            if len(calls) == 1:
+                raise transport.RateLimited(1000)
+            return {"ok": True}
+
+        record = transport.restore_with_rate_limit_wait(restore, 600, now=lambda: 700, sleep=slept.append)
+        self.assertEqual(record, {"ok": True})
+        self.assertEqual(slept, [305])
+        self.assertEqual(len(calls), 2)
+
+    def test_no_budget_or_a_late_reset_falls_back_at_once(self):
+        for budget, reset in ((0, 701), (600, 2000)):
+            with self.subTest(budget=budget, reset=reset):
+                slept = []
+
+                def restore():
+                    raise transport.RateLimited(reset)
+
+                with self.assertRaises(transport.RateLimited):
+                    transport.restore_with_rate_limit_wait(restore, budget, now=lambda: 700, sleep=slept.append)
+                self.assertEqual(slept, [])
+
+    def test_a_second_refusal_after_the_wait_is_a_miss(self):
+        def restore():
+            raise transport.RateLimited(800)
+
+        with self.assertRaises(transport.RateLimited):
+            transport.restore_with_rate_limit_wait(restore, 600, now=lambda: 700, sleep=lambda _: None)
+
+    def test_the_wait_budget_defaults_to_zero(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(transport.rate_limit_wait_seconds(), 0)
+        with mock.patch.dict(os.environ, {"ARTIFACT_RATE_LIMIT_WAIT_SECONDS": "1500"}, clear=True):
+            self.assertEqual(transport.rate_limit_wait_seconds(), 1500)
+        with mock.patch.dict(os.environ, {"ARTIFACT_RATE_LIMIT_WAIT_SECONDS": "-1"}, clear=True):
+            self.assertEqual(transport.rate_limit_wait_seconds(), 0)
+
+
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
@@ -716,6 +798,9 @@ class LiveCodeOverlayWiringTests(unittest.TestCase):
         self.assertTrue(fast["continue-on-error"])
         self.assertEqual(fast["env"]["ARTIFACT_PRODUCT_KIND"], "live-code")
         self.assertIn("parallel_artifact_download.py", fast["run"])
+        # A spent REST quota is waited out (up to 25 min) inside the step's own bound, plus the 6 min transfer.
+        wait = int(fast["env"]["ARTIFACT_RATE_LIMIT_WAIT_SECONDS"])
+        self.assertGreater(fast["timeout-minutes"] * 60, wait + transport.DEADLINE_SECONDS)
         slow = steps["Download the live code overlay"]
         self.assertEqual(slow["if"], "steps.live-code-parallel.outputs.hit != 'true'")
         self.assertEqual(slow["with"]["path"], "${{ runner.temp }}/live-code")

@@ -8412,9 +8412,12 @@ jobs:
       - name: Download the live code overlay (parallel ranges)
         id: live-code-parallel
         continue-on-error: true
-        timeout-minutes: 8
+        # 25 min for a spent REST quota to reset, then the 6 min transfer: the single-stream fallback below stalls
+        # and fails after 5 retries on this overlay (runs 46576744096, 47727630581).
+        timeout-minutes: 33
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RATE_LIMIT_WAIT_SECONDS: "1500"
           ARTIFACT_PRODUCT_KIND: live-code
           ARTIFACT_ID: ${{ needs.build-live-code-variant.outputs.overlay_id }}
           ARTIFACT_PROVIDER_DIGEST: ${{ needs.build-live-code-variant.outputs.overlay_digest }}
