@@ -41,6 +41,8 @@ def decide(track: str, env: dict[str, str]) -> dict[str, str]:
         f"const track = {json.dumps(track)};\n"
         "const channel = track === 'rc' ? 'rc' : 'nightly';\n"
         "const isNextRef = track === 'nightly-next';\n"
+        # decide.cjs sets it before the identity block: a probe is a nightly-next dispatch without rc_dry, never a dry run.
+        "const isRcDryRun = false;\n"
         + identity_block()
         + "\nconsole.log(JSON.stringify(outputs));\n"
     )
