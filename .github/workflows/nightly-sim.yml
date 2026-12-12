@@ -11,6 +11,11 @@ on:
   # used to start it, every tier, drafts included), so the one plan job decides (tests/test_ci_pr_plan_shadow.py).
   workflow_call:
   workflow_dispatch:
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not answer 404
+  # (tests/test_ci_workflows_registered.py); that run simulates the base's own nightly.yml once.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/nightly-sim.yml]
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
