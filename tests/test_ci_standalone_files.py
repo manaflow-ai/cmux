@@ -145,34 +145,90 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
         for job_id, job in (jobs or {}).items():
             for step in (job or {}).get("steps") or []:
                 options = (step.get("with") or {}) if isinstance(step, dict) else {}
-                if (str(options.get("pattern") or "").startswith("ci-infra-overlay")
-                        # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
-                        and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)):
+                artifact_overlay = (
+                    str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                    # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
+                    and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)
+                )
+                run = str(step.get("run") or "") if isinstance(step, dict) else ""
+                inline_overlay = (
+                    ("ci-infra/stable" in run or "CI_INFRA_PIN" in run)
+                    and OVERLAY_DIR in run
+                    # Inline fallback steps fetch ci-stable and copy its scripts/ci into the workspace.
+                    and re.search(r"\bcp(?:\s|[-])", run) is not None
+                )
+                if artifact_overlay or inline_overlay:
                     found.add((path.name, str(job_id)))
     return found
 
 
 def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
-    """The files under scripts/ci the run scripts reach, as they sit on disk: the overlay ships them."""
-    return frozenset(dep for script in run if (root / script).is_file()
-                     for dep in static_refs(script, root)
-                     if dep.startswith(OVERLAY_DIR + "/") and (root / dep).is_file())
+    """The run scripts and same-overlay dependencies that ci-stable supplies."""
+    supplied: set[str] = set()
+    pending: list[tuple[str, str]] = []
+    marker = "/" + OVERLAY_DIR + "/"
+    for script in run:
+        if not (root / script).is_file():
+            continue
+        if script.startswith(OVERLAY_DIR + "/"):
+            overlay_dir = OVERLAY_DIR
+        else:
+            index = script.find(marker)
+            if index < 0:
+                continue
+            overlay_dir = script[:index] + "/" + OVERLAY_DIR
+        supplied.add(script)
+        pending.append((script, overlay_dir))
+    while pending:
+        script, overlay_dir = pending.pop()
+        for dep in static_refs(script, root):
+            if (dep in supplied or not dep.startswith(overlay_dir + "/")
+                    or not (root / dep).is_file()):
+                continue
+            supplied.add(dep)
+            pending.append((dep, overlay_dir))
+    return frozenset(supplied)
 
 
-def workflow_repo_cwd(raw: object) -> str:
+def workflow_repo_cwd(raw: object) -> str | None:
     """Resolve a literal workflow working-directory to a repository-relative prefix."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
     raw = raw.strip()
-    if "${{" in raw or "$" in raw:
+    if "${{" in raw:
+        suffix = raw.split("}}", 1)[-1].strip()
+        if suffix.startswith("/"):
+            raw = suffix[1:]
+        else:
+            return None
+    if "$" in raw:
+        return None
+    raw = posixpath.normpath(raw.strip("/"))
+    if raw in ("", "."):
         return ""
-    return raw.strip("/")
+    return None if raw == ".." or raw.startswith("../") else raw
 
 
-def workflow_repo_path(path: str, cwd: str) -> str | None:
+def workflow_checkout_path(step: dict) -> str | None:
+    """Resolve an actions/checkout `with.path`, or None when it is dynamic."""
+    raw = (step.get("with") or {}).get("path")
+    if raw is None or not str(raw).strip():
+        return ""
+    return workflow_repo_cwd(str(raw))
+
+
+def workflow_sparse_entries(step: dict) -> list[str]:
+    """Return a checkout step's literal sparse rules for retry attribution."""
+    raw = (step.get("with") or {}).get("sparse-checkout")
+    return sparse_imports.sparse_entries(raw) if raw is not None else []
+
+
+def workflow_repo_path(path: str, cwd: str | None) -> str | None:
     """Resolve a script path from a run step against its working directory."""
     rel = nightly_sim.repo_path(path)
     if not rel:
+        return None
+    if cwd is None:
         return None
     if path.startswith(("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/", ".publish-tooling/",
                         ".nightly-signing-control/", "$PUBLISH_TOOLING/", "${PUBLISH_TOOLING}/")):
@@ -180,31 +236,58 @@ def workflow_repo_path(path: str, cwd: str) -> str | None:
     return posixpath.normpath(posixpath.join(cwd, rel)) if cwd else rel
 
 
+def workflow_script_path(path: str, cwd: str | None, checkout_path: str | None,
+                         other_checkouts: tuple[str, ...], root: Path) -> str | None:
+    """Resolve a run script only when it belongs to this checkout's workspace path."""
+    rel = workflow_repo_path(path, cwd)
+    if rel is None or checkout_path is None:
+        return None
+    if checkout_path:
+        if rel == checkout_path or not rel.startswith(checkout_path + "/"):
+            return None
+    elif any(rel == path or rel.startswith(path + "/") for path in other_checkouts):
+        return None
+    return rel if (root / rel).is_file() else None
+
+
 def workflow_run_scripts(workflow: Path, job_name: str, checkout_name: str, entries: list[str],
                          root: Path = ROOT) -> list[str]:
     """The listed scripts plus repository scripts invoked after one sparse checkout in a job."""
-    files = materialized(tuple(entries), False, root)
-    run = [e.lstrip("/") for e in entries
-           if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
     workflow_data = sparse_imports._load_workflow(workflow)
     job = (workflow_data.get("jobs") or {}).get(job_name) or {}
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    start = next((index for index, step in enumerate(steps)
+                  if str(step.get("name") or f"step {index}") == checkout_name
+                  and str(step.get("uses") or "").startswith("actions/checkout@")), None)
+    if start is None:
+        return []
+    checkout_path = workflow_checkout_path(steps[start])
+    other_checkouts = tuple(sorted({path for index, step in enumerate(steps)
+                                    if index != start
+                                    and str(step.get("uses") or "").startswith("actions/checkout@")
+                                    for path in [workflow_checkout_path(step)] if path},
+                                   key=len, reverse=True))
+    if checkout_path is None:
+        return []
+    files = materialized(tuple(entries), False, root)
+    run = []
+    if checkout_path == "":
+        run = [e.lstrip("/") for e in entries
+               if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
     default_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
-    active = False
-    for index, step in enumerate(job.get("steps") or []):
-        if not isinstance(step, dict):
-            continue
-        name = str(step.get("name") or f"step {index}")
+    for step in steps[start + 1:]:
         uses = str(step.get("uses") or "")
-        if not active:
-            if name == checkout_name:
-                active = True
-            continue
         if uses.startswith("actions/checkout@"):
-            break
+            # Checkout retries repeat the same sparse rules. Keep scanning through those retries,
+            # while a different root sparse set starts a new workspace attribution.
+            if (workflow_checkout_path(step) == ""
+                    and workflow_sparse_entries(step) != entries):
+                break
+            continue
         cwd = workflow_repo_cwd(step.get("working-directory") or default_cwd)
         for path, _code, _guarded in nightly_sim.scripts_invoked(step.get("run") or ""):
-            rel = workflow_repo_path(path, cwd)
-            if rel and (root / rel).is_file() and rel not in run:
+            rel = workflow_script_path(path, cwd, checkout_path, other_checkouts, root)
+            if rel and rel not in run:
                 run.append(rel)
     return run
 
@@ -521,6 +604,17 @@ class DetectorSelfTests(unittest.TestCase):
         misses = find_misses([("job", files, ["s/run.py"])], root)
         self.assertEqual(misses, ["job: s/run.py imports s/helper.py, not in its set"])
 
+    def test_a_literal_sibling_loader_is_a_miss(self) -> None:
+        root = self._repo({"s/run.py":
+                           "import importlib.util\n"
+                           "def _load(name):\n"
+                           "    return importlib.util.spec_from_file_location(name, name)\n"
+                           "helper = _load('helper')\n",
+                           "s/helper.py": "VALUE = 1\n"})
+        files = materialized(("s/run.py",), False, root)
+        self.assertEqual(find_misses([("job", files, ["s/run.py"])], root),
+                         ["job: s/run.py imports s/helper.py, not in its set"])
+
     def test_a_sourced_shell_sibling_is_a_miss(self) -> None:
         root = self._repo({"s/run.sh": 'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\nsource "$here/lib.sh"\n',
                            "s/lib.sh": ""})
@@ -572,6 +666,67 @@ class FixTests(unittest.TestCase):
         self.assertEqual(find_misses(workflow_sets(root), root), [])
         self.assertEqual(fix_workflow_sets(root), [], "a second run changes nothing")
 
+    def test_overlay_run_script_is_supplied_by_ci_stable(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - uses: actions/checkout@v6\n        with:\n"
+            "          sparse-checkout: |\n            .github/workflows/w.yml\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - uses: actions/download-artifact@v7\n        with:\n"
+            "          pattern: ci-infra-overlay-test\n"
+            "          path: scripts/ci\n"
+            "      - run: bash scripts/ci/overlay.sh\n",
+            encoding="utf-8",
+        )
+        overlay = root / "scripts/ci/overlay.sh"
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        overlay.write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/first.sh"\n', encoding="utf-8")
+        (overlay.parent / "first.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/second.sh"\n', encoding="utf-8")
+        (overlay.parent / "second.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_inline_overlay_supplies_transitive_run_dependencies(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - uses: actions/checkout@v6\n        with:\n"
+            "          sparse-checkout: |\n            .github/workflows/w.yml\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Lay ci-infra/stable scripts/ci here\n"
+            "        env:\n"
+            "          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}\n"
+            "        run: |\n"
+            "          ref=ci-infra/stable\n"
+            "          src=\"$RUNNER_TEMP/scripts/ci\"\n"
+            "          mkdir -p scripts/ci\n"
+            "          cp -R \"$src/.\" scripts/ci/\n"
+            "      - run: bash scripts/ci/overlay.sh\n",
+            encoding="utf-8",
+        )
+        overlay = root / "scripts/ci/overlay.sh"
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        overlay.write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/first.sh"\n', encoding="utf-8")
+        (overlay.parent / "first.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/second.sh"\n', encoding="utf-8")
+        (overlay.parent / "second.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+
+        self.assertEqual(jobs_with_the_overlay(root), {("w.yml", "job")})
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+
     def test_fix_adds_a_run_script_from_a_nested_working_directory(self) -> None:
         root = self._repo()
         workflow = (root / ".github/workflows/w.yml")
@@ -600,6 +755,38 @@ class FixTests(unittest.TestCase):
         self.assertIn("            webviews/package.json\n            webviews/scripts/check.mjs\n"
                       "            webviews/scripts/helper.mjs\n", text)
         self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_path_checkout_does_not_capture_root_scripts(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - name: Root sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Retry root sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Root script before nested checkout\n"
+            "        run: python3 s/run.py\n"
+            "      - name: Floor sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          path: floor\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Root script after nested checkout\n"
+            "        run: python3 s/run.py\n",
+            encoding="utf-8",
+        )
+        sets = {label: run for label, _files, run in workflow_sets(root)}
+        self.assertEqual(sets["w.yml job Root sparse checkout"], ["s/run.py"])
+        self.assertEqual(sets["w.yml job Retry root sparse checkout"], ["s/run.py"])
+        self.assertEqual(sets["w.yml job Floor sparse checkout"], [])
 
 
 if __name__ == "__main__":
