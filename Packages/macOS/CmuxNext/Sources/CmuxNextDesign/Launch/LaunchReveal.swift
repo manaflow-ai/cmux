@@ -61,6 +61,12 @@ public final class LaunchReveal {
 
     public func isReady(_ region: LaunchRegion) -> Bool { ready.contains(region) }
 
+    /// Whether a view still waits on `region` (held and not ready): an update hand-off's new copy waits for it before it
+    /// says ready, so the swap never shows a region still empty.
+    public func isHeld(_ region: LaunchRegion) -> Bool {
+        !isReady(region) && !(held[region]?.allObjects.isEmpty ?? true)
+    }
+
     /// Tracks `view` as drawing `region` until the region is ready (a no-op once it is). The view
     /// stays visible: this arms the region's deadline, it never hides the view.
     public func hold(_ view: NSView, until region: LaunchRegion) {

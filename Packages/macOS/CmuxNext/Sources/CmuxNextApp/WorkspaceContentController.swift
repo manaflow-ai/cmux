@@ -10,6 +10,7 @@ import CmuxNextDesign
 import CmuxNextHomeEngine
 import CmuxNextLayout
 import CmuxNextPages
+import CmuxNextUpdater
 import CmuxNextWakeups
 import CmuxNextWorkspaceRepair
 import Observation
@@ -326,7 +327,9 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
                 isApplying = wasApplying; focus.send(.contentPresented(pane: focused.rawValue)); isApplying = true
             }
         }
-        if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
+        // An update hand-off's new copy keeps Home held until its first page drew (HomeHostView): its window swaps in
+        // over the old copy's only then, so the swap never shows Home's first-run panel still hidden (RFD 0082).
+        if UpdateHandoffArrival.current == nil, HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
     }
 
     /// Adopts `next`'s handles, updating existing controllers in place; returns whether focus topology may have changed.

@@ -216,7 +216,15 @@ final class WindowManager {
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
             if let arrival = UpdateHandoffArrival.current { // an update hand-off's new copy says it is ready
                 let phase = switch restorePhase { case .restoring: "restoring"; case .waitingLaunch: "waiting_launch"; case .restored: "restored"; case .gaveUp: "gave_up" }
-                arrival.restoreEnded(phase: phase, windows: controllers.count)
+                let windows = controllers.count, reveal = services.launchReveal
+                // A Home still drawing its first page holds the ready (at most its reveal deadline): the old copy's
+                // window stays until the new one shows Home's page, never an empty Home (RFD 0082).
+                if reveal.isHeld(.home) {
+                    DebugTimings.markLaunch("handoff.ready_waits_home")
+                    reveal.whenReady(.home, orAfter: .milliseconds(1500)) { arrival.restoreEnded(phase: phase, windows: windows) }
+                } else {
+                    arrival.restoreEnded(phase: phase, windows: windows)
+                }
             }
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).

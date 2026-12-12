@@ -23,8 +23,9 @@ Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians, and per ar
 `--shots` records every round as a video into DIR/shots-<arm>-<n>/ through CuaDriver: a fleet step's own
 screencapture holds no Screen Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac
 where CuaDriver cannot record prints `SHOTS-CANNOT reason` and the round still measures; one without ffprobe reads
-the luma from AVFoundation (blank-frames.swift) instead. Every round first brings workspace-1 (a New Tab page, a
-browser pane) to the front and records it as `scene`. Each round also keeps
+the luma from AVFoundation (blank-frames.swift) instead. Every round first brings its scene to the front, odd rounds
+workspace-1 (a New Tab page, a browser pane), even rounds Home, records it as `scene`, and the medians count blank
+rounds per scene (`browser_*`, `home_*`). Each round also keeps
 the relaunched copy's launch marks (`debug.timings`), so a blank pane names what drew late.
 """
 import argparse, json, os, signal, statistics, subprocess, sys, time
@@ -84,13 +85,15 @@ def blank_frames():
     return binary
 
 
-def show_browser_scene(bench):
-    """A fresh profile opens on Home or on workspace-1 (its New Tab, a Chromium page) by chance: every round relaunches
-    with workspace-1 in front, so each round pictures a browser pane. The scene the round had, from `debug.focus`."""
+def show_scene(bench, want):
+    """A fresh profile opens on Home or on workspace-1 (its New Tab, a Chromium page) by chance: each round brings
+    the scene it measures to the front, `browser` (workspace-1's New Tab) or `home` (Home's Chief page). The scene
+    the round had, from `debug.focus`."""
     listed = bench.rpc("workspace.list", timeout=10)
-    rows = (listed.get("workspaces") if isinstance(listed, dict) else listed) or []
-    target = next((w for w in rows if isinstance(w, dict) and w.get("kind") != "home"
-                   and not str(w.get("title") or w.get("name") or "").lower().startswith("chief")), None)
+    rows = [w for w in ((listed.get("workspaces") if isinstance(listed, dict) else listed) or []) if isinstance(w, dict)]
+    is_home = lambda w: w.get("kind") == "home"
+    target = next((w for w in rows if is_home(w) == (want == "home")
+                   and (want == "home" or not str(w.get("title") or w.get("name") or "").lower().startswith("chief"))), None)
     if target and target.get("id"):
         bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
                                  "target": f"workspace:{target['id']}", "args": {}}, timeout=30)
@@ -101,8 +104,9 @@ def show_browser_scene(bench):
         if not target or front == target.get("id") or time.time() > deadline:
             break
         time.sleep(0.2)
-    time.sleep(1.5)  # the New Tab page paints and its picture saver has a frame
-    return {"workspace": front, "browser": bool(target) and front == target.get("id"),
+    time.sleep(1.5)  # the page paints and its picture saver has a frame
+    shown = bool(target) and front == target.get("id")
+    return {"want": want, "workspace": front, "shown": shown, "browser": shown and want == "browser",
             "title": (target or {}).get("title") or (target or {}).get("name")}
 
 
@@ -200,7 +204,7 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
     bench = BenchApp(app, out=os.path.join(out, f"{arm}-{n}"), env=env, launch="launchservices", teardown=False)
     bench.launch()
     time.sleep(3)  # the launch settles: restore, pages
-    scene = show_browser_scene(bench)
+    scene = show_scene(bench, "browser" if n % 2 else "home")  # odd rounds a browser pane, even rounds Home
     print(f"SCENE {arm} {n} {json.dumps(scene)}", flush=True)
     identity = bench.rpc("system.identify", timeout=10)
     old_pid = int(identity["pid"]) if isinstance(identity, dict) and identity.get("pid") else bench.process.pid
@@ -275,6 +279,13 @@ def main():
         medians[arm]["rounds_with_blank_pane"] = sum(1 for v in read if v > 0) if len(read) == len(mine) else None
         medians[arm]["blank_pane_ms_median_when_blank"] = statistics.median([v for v in read if v > 0]) if any(v > 0 for v in read) else 0
         medians[arm]["rounds_browser_in_front"] = sum(1 for r in mine if (r.get("scene") or {}).get("browser"))
+        # Per scene, counting only the rounds whose scene was in front.
+        for want in ("browser", "home"):
+            pinned = [r for r in mine if (r.get("scene") or {}).get("want") == want and (r.get("scene") or {}).get("shown")]
+            read = [r["blank_pane_ms"] for r in pinned if r["blank_pane_ms"] is not None]
+            medians[arm][f"{want}_rounds"] = len(pinned)
+            medians[arm][f"{want}_rounds_with_blank_pane"] = sum(1 for v in read if v > 0) if len(read) == len(pinned) else None
+            medians[arm][f"{want}_blank_pane_ms_median_when_blank"] = statistics.median([v for v in read if v > 0]) if any(v > 0 for v in read) else 0
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump({"medians": medians, "rounds": rounds}, f, indent=1)
     print("UPDATE-HANDOFF " + json.dumps(medians), flush=True)
