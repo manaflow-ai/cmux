@@ -41,7 +41,7 @@ public final class SettingsCustomizeLibrary: PageProvider {
     nonisolated static let timeout: Duration = .seconds(60)
 
     /// One CLI run: arguments in, exit status, stdout and stderr out.
-    public typealias Runner = @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    public typealias Runner = @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     /// Opens a finding's path: `isFolder` reveals it in Finder, else it opens in its default app.
     public typealias Opener = @MainActor (_ url: URL, _ isFolder: Bool) -> Void
 

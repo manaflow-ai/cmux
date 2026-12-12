@@ -23,7 +23,7 @@ public final class SettingsAgentSkills: PageProvider {
     private let workingFolder: @MainActor () -> URL?
     private let openFile: @MainActor (URL) -> Void
     private let reveal: @MainActor (URL) -> Void
-    private let runCLI: @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     /// The CLI's last listing (`skills`, `problems`, `sources`, `counts`, `elapsedMs`), as it printed it.
     private var listing: JSONValue = .null
     private var loading = false
@@ -44,7 +44,7 @@ public final class SettingsAgentSkills: PageProvider {
                 workingFolder: @escaping @MainActor () -> URL? = { nil },
                 openFile: @escaping @MainActor (URL) -> Void,
                 reveal: (@MainActor (URL) -> Void)? = nil,
-                runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run) {
         self.cli = cli
         self.enabled = enabled
         self.workingFolder = workingFolder

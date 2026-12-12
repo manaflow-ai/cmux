@@ -35,14 +35,14 @@ public final class SettingsAutomationsCloud: PageProvider {
     /// Whether AutoCloud is on: AutoCloud is gated behind `labs.autoCloud` until launch. Off, the state says
     /// `enabled: false` with no overview, no `cmux autocloud` runs, and every action is refused.
     @ObservationIgnored private let enabled: @MainActor () -> Bool
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
     /// The largest spec or preview the card sends, in bytes.
     nonisolated static let maxInput = 64 * 1024
 
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run,
+                runCLI: @escaping @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run,
                 enabled: @escaping @MainActor () -> Bool = { true }) {
         self.cli = cli
         self.enabled = enabled

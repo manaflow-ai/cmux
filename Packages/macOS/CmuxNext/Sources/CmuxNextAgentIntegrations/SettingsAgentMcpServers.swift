@@ -36,14 +36,14 @@ public final class SettingsAgentMcpServers: PageProvider {
     @ObservationIgnored private let cli: @MainActor () async -> URL?
     @ObservationIgnored private let enabled: @MainActor () -> Bool
     @ObservationIgnored private let pickFolder: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
     public init(cli: @escaping @MainActor () async -> URL?,
                 enabled: @escaping @MainActor () -> Bool,
                 project: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
                 pickFolder: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run) {
         self.cli = cli
         self.enabled = enabled
         self.pickFolder = pickFolder

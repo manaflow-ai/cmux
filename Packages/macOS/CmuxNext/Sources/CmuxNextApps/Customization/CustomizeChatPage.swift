@@ -36,11 +36,11 @@ public final class CustomizeChatPage: PageProvider {
     }()
 
     private let cli: @MainActor () async -> URL?
-    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
 
     /// - Parameter cli: The CLI to run; nil (a build with no bundled CLI) answers `cmux.page.unavailable`.
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
         self.cli = cli
         self.runCLI = runCLI
     }
