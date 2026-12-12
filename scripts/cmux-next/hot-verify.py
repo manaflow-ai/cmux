@@ -165,6 +165,7 @@ REASONS = {"swift-live": "Swift", "rebuild": "Swift, resources or manifests", "u
 RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "/cmux-tui/**/Cargo.toml",
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
+RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
 # cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
@@ -613,9 +614,13 @@ def snapshot_on_head(top: Path) -> tuple[str, str]:
     return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
+def git_common_dir(repo: Path, *, check: bool = True) -> str:
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=check)
+    return os.path.realpath(common) if common else ""
+
+
 def same_store(a: Path, b: Path) -> bool:
-    common = [Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve() for p in (a, b)]
-    return common[0] == common[1]
+    return git_common_dir(a) == git_common_dir(b)
 
 
 def resolve_source(repo: Path, spec: str) -> dict:
@@ -665,27 +670,27 @@ def needs_rules_root(repo: Path) -> bool:
                 and (repo / "cmux.xcodeproj/project.pbxproj").is_file())
 
 
-def rules_use(cache: Path, tip: str) -> Path:
-    """The in-use lock of rules tree TIP: a process reading it holds this shared (rules_root) until it ends, so no
+def rules_use(cache: Path, name: str) -> Path:
+    """The in-use lock of rules tree NAME: a process reading it holds this shared (rules_root) until it ends, so no
     other caller moves or removes the tree under it. Beside the tree, not in it, so a move takes nothing along."""
-    return cache / f".{tip}.use"
+    return cache / f".{name}.use"
 
 
-def drop_rules_tree(repo: Path, cache: Path, old: Path) -> None:
-    git(repo, "worktree", "remove", "--force", str(old), check=False)
+def drop_rules_tree(cache: Path, old: Path) -> None:
+    git(old, "worktree", "remove", "--force", str(old), check=False)
     shutil.rmtree(old, ignore_errors=True)
     rules_use(cache, old.name).unlink(missing_ok=True)
 
 
-def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
+def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str, store_key: str) -> bool:
     """Moves the oldest kept rules worktree no process reads (rules_use) to DEST and checks TIP out there, once
     RULES_KEEP of them exist: git rewrites only the files that differ between the two tips (tens), not the ~3.9k a
     fresh checkout writes, which fseventsd counts one by one (2026-12-01: this cache's trees were ~7k new paths in a
     32k-event minute). RULES_SPARSE is set again first, so a tree made under older patterns takes today's.
     False when there is nothing to reuse or git refused: the caller makes a fresh one."""
-    trees = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name) and (p / ROUTE).is_file()),
+    trees = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name) and (p / ROUTE).is_file()),
                    key=lambda p: p.stat().st_mtime)
-    free = [p for p in trees if not lock_held(rules_use(cache, p.name))]
+    free = [p for p in trees if p.name.endswith(f"-{store_key}") and not lock_held(rules_use(cache, p.name))]
     if len(trees) < RULES_KEEP or not free:
         return False
     try:
@@ -701,29 +706,31 @@ def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
 
 
 def rules_root(repo: Path) -> Path:
-    """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
-    (the newest RULES_KEEP kept, besides any another process still reads). It shares REPO's objects and refs, so git
-    answers there as in REPO. This process holds the tree's in-use lock until it ends."""
+    """A sparse worktree of REPO at origin/feat-cmux-next, keyed by tip and Git common directory. Separate clones
+    can have the same tip and different PR objects. The newest RULES_KEEP are kept, plus any with active readers."""
     tip = base_tip(repo)
+    store = git_common_dir(repo)
+    store_key = hashlib.sha256(os.fsencode(store)).hexdigest()[:16]
     cache = cache_dir() / "rules"
     cache.mkdir(parents=True, exist_ok=True)
-    dest = cache / tip
+    dest = cache / f"{tip}-{store_key}"
     with open(cache / ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (dest / ROUTE).is_file():
+        # A persistent runner can replace .git in place between jobs, leaving the old rules files behind.
+        if not (dest / ROUTE).is_file() or git_common_dir(dest, check=False) != store:
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
-            if not recycle_rules_root(repo, cache, dest, tip):
+            if not recycle_rules_root(repo, cache, dest, tip, store_key):
                 git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
                 git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
                 git(dest, "checkout", "-q", tip)
         os.utime(dest)
-        hold_lock(rules_use(cache, tip), shared=True)
-        kept = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
+        hold_lock(rules_use(cache, dest.name), shared=True)
+        kept = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
                       reverse=True)
         for old in kept[RULES_KEEP:]:
             if old != dest and not lock_held(rules_use(cache, old.name)):
-                drop_rules_tree(repo, cache, old)
+                drop_rules_tree(cache, old)
     return dest
 
 
@@ -813,7 +820,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [],
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -915,8 +922,8 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             out["notes"].append(f"the daemon is the change's own commits ({fork[:12]}..{head[:12]}) applied onto "
                                 f"the app's commit {base[:12]} ({onto[:12]}), not the head's tree: {skew[0]}")
             if not h.published(out["tree_key"]):
-                out["notes"].append("no CI build of that daemon is published: a look needs it built "
-                                    "(look --rust-binary)")
+                out["notes"].append("no CI build of that daemon is published: a look has CI publish it from a "
+                                    "scratch/ branch first (about 25 min), or takes one built (look --rust-binary)")
         elif skew:
             out["build"][skew[0]] = skew[1]
             out["notes"].append(why)
@@ -1924,8 +1931,12 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
         env.pop(key, None)
+    # The steps file's "tunables" (Debug Settings values, nightly_steps.check_tunables): the kit writes them into the
+    # copy's own override file. Not passed, a look of a Debug Settings look shot the default: cmux#79251's
+    # {"sidebar.bottomControls": "accountRow"} look showed the standard corner (2026-12-12).
+    tunables = data.get("tunables") if isinstance(data, dict) and isinstance(data.get("tunables"), dict) else None
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
-                                engine=engine, fake_dir=files)
+                                engine=engine, fake_dir=files, tunables=tunables)
     try:
         if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
             raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
@@ -1952,8 +1963,11 @@ KIT_APP_ARGS = ("--skip-onboarding",)
 
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    keys = ["HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET",
+            "XDG_CONFIG_HOME"]
+    if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
+        keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+    return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -2702,6 +2716,60 @@ def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
 RESTART_ACPMUX = ("--restart-acpmux",)
 
 
+# The change applied onto the app's commit (plan daemon_from) is a commit made here, which CI never saw, so no
+# daemon was ever published for its tree: every `cmux app try .` of a PR whose fork is behind the NIGHTLY ended at
+# "is not published: build that commit's cmux-tui and pass it as --rust-binary", and an agent host, which may not
+# build, had no way on (#81136 on an agent Mac, 2026-12-12). The tree goes to CI's own publisher instead: the same
+# tree under a commit with the caller's git identity (the plan's commit carries a placeholder one that push guards
+# refuse), pushed to a scratch/ branch (no push build runs there), the cmux-tui artifacts workflow dispatched on it,
+# and the run waits for the tree's completion.json, after which the published path below takes it as for any tree.
+# The tree key is of the tree, not the commit, so the key the plan named is the key that gets published.
+ONTO_PUBLISH_WORKFLOW = "cmux-tui-artifacts.yml"
+ONTO_PUBLISH_REPO = "manaflow-ai/cmux"
+ONTO_PUBLISH_WAIT_S = int(os.environ.get("CMUX_APP_TRY_ONTO_PUBLISH_S") or 3600)
+ONTO_PUBLISH_POLL_S = 30
+
+
+def publish_onto_tree(rules: Path, onto: str, key: str, run=None, published=None, sleep=time.sleep,
+                      clock=time.monotonic) -> str:
+    """Have CI publish the daemon of tree KEY (ONTO's tree) and wait until it is published. Returns the scratch
+    branch it pushed. Raises LookError, naming what failed, when a step fails or the wait passes its bound."""
+    run = run or subprocess.run
+    published = published or (lambda k: hot().published(k))
+    def step(argv: list[str], what: str, env: dict | None = None) -> str:
+        try:
+            done = run(argv, cwd=str(rules), capture_output=True, text=True, timeout=300, env=env)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {error}")
+        if done.returncode != 0:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {why_failed(done.stderr or done.stdout, 300)}")
+        return (done.stdout or "").strip()
+
+    # The plan's own dates: the same caller's rerun makes the same commit, so its branch is already there.
+    when = step(["git", "log", "-1", "--format=%cI", onto], "reading its date")
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+    commit = step(["git", "commit-tree", f"{onto}^{{tree}}", "-p", f"{onto}^", "-m",
+                   f"hot-verify: daemon tree {key[:12]} for app try (scratch, not for merge)"],
+                  "making its commit with your git identity", env=env)
+    branch = f"scratch/hot-verify-{commit[:12]}"
+    log(f"no published daemon for the change applied onto the app's commit: CI publishes tree {key[:12]} from "
+        f"{branch} ({ONTO_PUBLISH_WORKFLOW}), about 25 min; the copy opens when it is there")
+    step(["git", "push", f"https://github.com/{ONTO_PUBLISH_REPO}.git",
+          f"{commit}:refs/heads/{branch}"], f"pushing it to {branch}")
+    if not published(key):
+        step(["gh", "workflow", "run", ONTO_PUBLISH_WORKFLOW, "-R", ONTO_PUBLISH_REPO, "--ref", branch],
+             f"dispatching {ONTO_PUBLISH_WORKFLOW} on {branch}")
+    end = clock() + ONTO_PUBLISH_WAIT_S
+    while not published(key):
+        if clock() >= end:
+            raise LookError(f"tree {key[:12]} was not published within {ONTO_PUBLISH_WAIT_S} s of dispatching "
+                            f"{ONTO_PUBLISH_WORKFLOW} on {branch}: see that workflow's run for the branch")
+        sleep(ONTO_PUBLISH_POLL_S)
+    return branch
+
+
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
                given: Path | None = None, head_binary: Path | None = None,
                restart_acpmux: bool = True) -> dict:
@@ -2717,8 +2785,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
                 "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
         if given is None and not hot().published(planned["tree_key"]):
-            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
-                            "published: build that commit's cmux-tui and pass it as --rust-binary")
+            publish_onto_tree(rules, onto, planned["tree_key"])
         if given is not None:
             argv += ["--binary", str(given)]
         how = ("given binary of the change applied onto the app's commit" if given is not None
@@ -3059,6 +3126,27 @@ def video_refusal(flow: dict | None, no_video: bool) -> str | None:
             "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
 
 
+def state_flow(path: str, steps: list, kit) -> dict | None:
+    """A --state that sets "compare": true, as a flow: its steps run on NIGHTLY's copy before the change goes in and
+    again after it, each pass recorded as flow/before.mp4 and flow/after.mp4 (flow_pass), so a fix whose settled
+    screen is the same before and after (a bounce, a jump, a shift) still shows as a change in motion. cmux#81320
+    (2026-12-12) took a composer-newline transcript bounce from ~23 px to 0.7 px; its --state steps ran only with the
+    change in, and its look read "the after frames are the same as before". The state's own recording steps are
+    dropped (the pass records the window, and CuaDriver runs one recording at a time); its "cleanup" steps run after
+    each pass. Needs the capture kit (its Recorder records the passes); else None and the state runs once, after."""
+    if kit is None:
+        return None
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict) or data.get("compare") is not True:
+        return None
+    kept = [step for step in steps if not (isinstance(step, dict) and "recording" in step)]
+    if not kept:
+        raise Usage(f"--state {path}: \"compare\": true runs the steps before and after the change, and every step "
+                    "is a recording step (each pass records the window itself): add the steps to compare")
+    cleanup = data.get("cleanup")
+    return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
     {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
@@ -3067,7 +3155,11 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
     if args.state:
         info["steps_source"] = "--state"
-        return None, load_steps(args.state, kit), info
+        steps = load_steps(args.state, kit)
+        flow = state_flow(args.state, steps, kit)
+        if flow is not None:
+            info.update(name=flow["name"], steps_source="--state, before and after")
+        return flow, (flow["steps"] if flow else steps), info
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError as error:
