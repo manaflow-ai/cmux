@@ -345,6 +345,7 @@ pub(super) fn filter(
                 continue;
             };
             waiting.swap_remove(at);
+            crate::daemon::hgd(format_args!("filter reply {id} ms={}", t.elapsed().as_millis()));
             let Some(result) = reply.get("result").filter(|_| reply.get("error").is_none()) else {
                 tracing::warn!(id, "a restored connection's replay was refused; ending it");
                 crate::daemon::hgd(format_args!("filter refused {id} {line}"));

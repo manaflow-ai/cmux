@@ -138,7 +138,19 @@ pub(super) async fn route(
             serde_json::json!({"enabled": crate::perf_trace::enabled(), "now_us": crate::perf_trace::now_us()}),
         );
     }
+    let hg = matches!(
+        m,
+        crate::rpc::method::MUX_ATTACH
+            | crate::rpc::method::INITIALIZE
+            | crate::rpc::method::MUX_STATUS
+    );
+    if hg {
+        crate::daemon::hgd(format_args!("route {m} gate"));
+    }
     hub.prepare_store_request(m, &params).await;
+    if hg {
+        crate::daemon::hgd(format_args!("route {m} gate passed"));
+    }
     if m == crate::rpc::method::MUX_SHUTDOWN {
         crate::daemon::hgd(format_args!("timing store gate passed"));
     }
