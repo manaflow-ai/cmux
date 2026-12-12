@@ -310,7 +310,7 @@ def fetch_range(url: str, fd: int, lo: int, hi: int) -> None:
         raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
 
 
-def download(artifact: dict, token: str, dest: str, connections: int) -> None:
+def download(artifact: dict, token: str, dest: str, connections: int, *, range_attempts: int = 3) -> None:
     size = int(artifact["size_in_bytes"])
     url = blob_url(artifact, token)
     part = max(1, -(-size // connections))
@@ -319,7 +319,7 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
     try:
         os.ftruncate(fd, size)
         pending = ranges
-        for attempt in range(1, 4):
+        for attempt in range(1, range_attempts + 1):
             failed = []
             with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
                 futures = {pool.submit(fetch_range, url, fd, lo, hi): (lo, hi) for lo, hi in pending}
@@ -332,6 +332,8 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
             if not failed:
                 return
             pending = failed
+            if attempt == range_attempts:
+                break
             time.sleep(2 * attempt)
             # The signed blob URL is short-lived; resolve a fresh one for retries.
             url = blob_url(artifact, token)
@@ -356,6 +358,15 @@ def verify(path: str, artifact: dict) -> None:
     print(f"verified {digest}")
 
 
+def default_range_attempts(pattern: str | None) -> int:
+    # This caller already has a download-artifact step on any non-success.
+    if (pattern and os.environ.get("GITHUB_REPOSITORY") == "manaflow-ai/cmux"
+            and os.environ.get("GITHUB_JOB") == "publish-nightly"
+            and os.environ.get("NIGHTLY_TRACK") == "rc"):
+        return 1
+    return 3
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     which = parser.add_mutually_exclusive_group(required=True)
@@ -366,6 +377,9 @@ def main() -> None:
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
     parser.add_argument("--connections", type=int, default=16)
     args = parser.parse_args()
+    range_attempts = default_range_attempts(args.pattern)
+    if range_attempts == 1:
+        print("RC publisher: one parallel range round before fallback", flush=True)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     spares.extend(t for t in (os.environ.get("GH_TOKEN_SPARES") or "").split() if t != token)
     repo, run_id = os.environ.get("GITHUB_REPOSITORY"), args.run_id
@@ -384,7 +398,7 @@ def main() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             archive = os.path.join(tmp, "artifact.zip")
             started = time.monotonic()
-            download(artifact, token, archive, max(1, args.connections))
+            download(artifact, token, archive, max(1, args.connections), range_attempts=range_attempts)
             elapsed = time.monotonic() - started
             print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
             verify(archive, artifact)

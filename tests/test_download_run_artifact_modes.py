@@ -79,7 +79,8 @@ class ModeTests(unittest.TestCase):
             return {"artifacts": [artifact(1, "cmux-nightly-variant-arm64", "1"),
                                   artifact(2, "cmux-nightly-variant-universal", "1")]}
 
-        def fake_download(found: dict, token: str, dest: str, connections: int) -> None:
+        def fake_download(found: dict, token: str, dest: str, connections: int, *, range_attempts: int) -> None:
+            self.assertEqual(range_attempts, 3)
             Path(dest).write_bytes(archives[found["name"]])
 
         with tempfile.TemporaryDirectory() as out, \
@@ -101,11 +102,34 @@ class ModeTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}), \
                 mock.patch.object(download, "api_json", lambda path, token: artifact(5, "nightly-next-dsyms-abc", "1")), \
                 mock.patch.object(download, "download",
-                                  lambda found, token, dest, connections: Path(dest).write_bytes(buffer.getvalue())), \
+                                  lambda found, token, dest, connections, *, range_attempts: Path(dest).write_bytes(buffer.getvalue())), \
                 mock.patch.object(download, "verify", lambda path, found: None), \
                 mock.patch.object(sys, "argv", ["x", "--artifact-id", "5", "--run-id", "77", "--out", out]):
             download.main()
             self.assertTrue((Path(out) / "nightly-next-dsyms-abc/cmux.app.dSYM/Contents/Info.plist").is_file())
+
+class PublisherFallback(unittest.TestCase):
+    def test_only_rc_publisher_pattern_uses_one_round(self) -> None:
+        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_JOB": "publish-nightly", "NIGHTLY_TRACK": "rc"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(download.default_range_attempts("cmux-nightly-variant-*"), 1)
+            self.assertEqual(download.default_range_attempts(None), 3)
+        for key, value in (("GITHUB_REPOSITORY", "fork/cmux"), ("GITHUB_JOB", "build-nightly-deltas"),
+                           ("NIGHTLY_TRACK", "nightly-next")):
+            with self.subTest(key=key), mock.patch.dict(os.environ, {**env, key: value}, clear=True):
+                self.assertEqual(download.default_range_attempts("cmux-nightly-variant-*"), 3)
+
+    def test_a_failed_final_round_never_sleeps_or_refreshes_the_url(self) -> None:
+        for rounds, delays in ((1, []), (3, [2, 4])):
+            with self.subTest(rounds=rounds), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(download, "blob_url", return_value="https://fixture.invalid/zip") as url, \
+                    mock.patch.object(download, "fetch_range", side_effect=OSError("short read")) as part, \
+                    mock.patch.object(download.time, "sleep") as sleep:
+                with self.assertRaisesRegex(SystemExit, "range\\(s\\) failed"):
+                    download.download({"size_in_bytes": 1}, "t", str(Path(tmp) / "out"), 1, range_attempts=rounds)
+                self.assertEqual(part.call_count, rounds)
+                self.assertEqual(url.call_count, rounds)
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], delays)
 
 if __name__ == "__main__":
     unittest.main()
