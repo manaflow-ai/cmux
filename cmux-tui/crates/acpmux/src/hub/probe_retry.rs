@@ -92,6 +92,11 @@ impl ProbeState {
     /// remain (an unconfirmed older reason removed), else the reason stands unless a refusal is
     /// confirmed.
     pub(crate) fn failed(&mut self, harness: &str, reason: &str) -> AfterFailure {
+        if !self.transient(harness) {
+            // A confirmed refusal: no retry, no checking, no new reason, as on the base.
+            self.between_decide_and_write();
+            return AfterFailure::Stands { changed: false };
+        }
         let count = self.failures.entry(harness.to_owned()).or_insert(0);
         *count = count.saturating_add(1);
         let n = *count - 1;
@@ -101,8 +106,12 @@ impl ProbeState {
             *count = PROBE_RETRY_DELAYS.len() + 1;
         }
         self.between_decide_and_write();
-        let confirmed = self.confirmed.contains(harness);
-        if retry {
+        // A refusal may have landed while the hook ran (tests): decided again under the lock.
+        let confirmed = !self.transient(harness);
+        if confirmed {
+            self.failures.remove(harness);
+        }
+        if retry && !confirmed {
             let stale = !confirmed && self.errors.remove(harness).is_some();
             let token = self.supersede(harness);
             AfterFailure::Retry { n, token, announce: !confirmed && (stale || n == 0) }
@@ -129,6 +138,9 @@ impl ProbeState {
     /// answer. Whether the reason changed.
     pub(crate) fn refused(&mut self, harness: &str, error: &str) -> bool {
         self.confirmed.insert(harness.to_owned());
+        // No retry of any kind follows a refusal: its streak and any waiting retry end.
+        self.failures.remove(harness);
+        self.supersede(harness);
         self.record(harness, error)
     }
 
@@ -154,7 +166,7 @@ impl ProbeState {
     pub(crate) fn unconfirmed_errors(&self) -> HashMap<String, String> {
         self.errors
             .iter()
-            .filter(|(h, _)| !self.confirmed.contains(*h))
+            .filter(|(h, _)| self.transient(h))
             .map(|(h, e)| (h.clone(), e.clone()))
             .collect()
     }
@@ -164,8 +176,16 @@ impl ProbeState {
         self.errors.clone()
     }
 
+    /// The one predicate every retry path asks (the 10 s/30 s retries, the 60 s re-probe on read,
+    /// the checking state): whether `harness`'s failure may be transient. A confirmed chat-start
+    /// refusal (sign-in, launcher) is not: it keeps the base's handling until an answer.
+    pub(crate) fn transient(&self, harness: &str) -> bool {
+        !self.confirmed.contains(harness)
+    }
+
     fn checking(&self, harness: &str) -> bool {
-        self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
+        self.transient(harness)
+            && self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
     }
 
     fn between_decide_and_write(&mut self) {
@@ -353,13 +373,11 @@ mod tests {
     fn a_refusal_outlasts_failures_until_an_answer() {
         let mut state = ProbeState::default();
         assert!(state.refused("codex", "Authentication required"));
-        for _ in 0..PROBE_RETRY_DELAYS.len() {
-            assert!(matches!(
-                state.failed("codex", "timed out"),
-                AfterFailure::Retry { announce: false, .. }
-            ));
+        // Not transient: no failure schedules a retry or reads as checking, as on the base.
+        for _ in 0..=PROBE_RETRY_DELAYS.len() + 1 {
+            assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
+            assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
         }
-        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
         assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
         assert!(state.answered("codex"));
         assert_eq!(state.view("codex"), (None, false, false));

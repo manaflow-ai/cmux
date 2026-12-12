@@ -1406,3 +1406,43 @@ async fn a_sign_in_refusal_is_not_reprobed_before_fifteen_minutes() {
     let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
     assert!(due.contains("opencode"), "{due:?}");
 }
+
+/// One table through every retry path for a confirmed sign-in refusal: no 10 s/30 s retry is
+/// scheduled, no Checking state shows, and the read re-probe keeps the base's 15 min age. A plain
+/// timeout on the other harness still takes each path.
+#[tokio::test]
+async fn a_sign_in_refusal_takes_no_retry_path() {
+    use super::super::probe_retry::{AfterFailure, FAILED_REPROBE_AGE, PROBE_RETRY_DELAYS};
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_start_refusal("opencode", "Authentication required".into()).await;
+    for (harness, refused) in [("opencode", true), ("antigravity", false)] {
+        for n in 0..=PROBE_RETRY_DELAYS.len() {
+            let after = hub.probe_state().failed(harness, "timed out");
+            let retried = matches!(after, AfterFailure::Retry { .. });
+            assert_eq!(
+                retried,
+                !refused && n < PROBE_RETRY_DELAYS.len(),
+                "{harness} try {n}: {after:?}"
+            );
+            if n < PROBE_RETRY_DELAYS.len() {
+                assert_eq!(hub.probe_checking(harness), !refused, "{harness} try {n}");
+            }
+        }
+        assert!(!hub.probe_checking(harness), "{harness}: past its tries, or refused");
+    }
+    assert_eq!(hub.probe_view("opencode"), (Some("Authentication required".into()), true, false));
+    let due = hub.stale_acp_probes(t0 + FAILED_REPROBE_AGE).await;
+    assert_eq!(
+        due,
+        std::collections::BTreeSet::from(["antigravity".to_owned()]),
+        "only the timeout"
+    );
+    let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
+    assert!(due.contains("opencode"), "the refusal at the base's 15 min: {due:?}");
+}
