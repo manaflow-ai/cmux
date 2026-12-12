@@ -316,6 +316,23 @@ class DroppedTargetCase(unittest.TestCase):
         self.assertEqual(rows["Core"]["affected_swift_files"], 2)
         self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
 
+    def test_reporting_plugin_edges_leave_committed_graph_unchanged(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]), ("Generator", "plugin", []))
+        manifest = json.loads(current.read_text(encoding="utf-8"))
+        manifest["targets"][0]["pluginUsages"] = [{"plugin": ["Generator", None]}]
+        current.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
+        generated = self.path.read_text(encoding="utf-8")
+        self.assertEqual(json.loads(generated)["targets"]["Core"]["targets"], [])
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=[]):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--matrix", "--dump", str(current)]), 0)
+        rows = {row["changed_target"]: row for row in json.loads(out.getvalue())["cases"]}
+        self.assertEqual(rows["Generator"]["affected_test_targets"], ["FeedbackTests"])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), generated)
+        self.assertEqual(self.graph.main(["--check", "--dump", str(current)]), 0)
+
     def test_the_refusal_is_not_argparse_usage_status(self):
         self.assertNotEqual(self.graph.REFUSED, 2)
 
@@ -374,7 +391,7 @@ class PluginDependencyCase(unittest.TestCase):
         ]}
         module = load_graph_module()
         with mock.patch.object(module, "literal_reads", return_value=[]):
-            targets = module.build_graph(manifest)["targets"]
+            targets = module.build_graph(manifest, include_plugins=True)["targets"]
         self.assertEqual(targets["Core"]["targets"], ["Generator"])
         self.assertEqual(targets["Generator"]["targets"], ["Helper"])
         self.assertEqual(targets["CoreTests"]["targets"], ["Core"])
@@ -388,7 +405,7 @@ class PluginDependencyCase(unittest.TestCase):
         ]}
         module = load_graph_module()
         with mock.patch.object(module, "local_packages", return_value={"LocalTools": "Packages/LocalTools"}):
-            entry = module.build_graph(manifest)["targets"]["Core"]
+            entry = module.build_graph(manifest, include_plugins=True)["targets"]["Core"]
         self.assertEqual(entry["targets"], [])
         self.assertEqual(entry["packages"], ["LocalTools"])
 
@@ -398,14 +415,33 @@ class PluginDependencyCase(unittest.TestCase):
              "pluginUsages": [{"plugin": ["Missing", None]}]},
         ]}
         with self.assertRaisesRegex(SystemExit, "Core: plugin Missing"):
-            load_graph_module().build_graph(manifest)
+            load_graph_module().build_graph(manifest, include_plugins=True)
 
     def test_null_plugin_usages_are_empty(self):
         manifest = {"dependencies": [], "targets": [
             {"name": "Core", "type": "regular", "dependencies": [], "pluginUsages": None},
         ]}
-        self.assertEqual(load_graph_module().build_graph(manifest)["targets"]["Core"]["targets"], [])
+        self.assertEqual(load_graph_module().build_graph(manifest, include_plugins=True)["targets"]["Core"]["targets"], [])
 
+    def test_default_graph_generation_is_unchanged_by_plugin_metadata(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", None]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": [{"byName": ["Helper", None]}]},
+            {"name": "Helper", "type": "executable", "dependencies": []},
+            {"name": "CoreTests", "type": "test", "dependencies": [{"byName": ["Core", None]}]},
+        ]}
+        module = load_graph_module()
+        without_plugins = {"dependencies": [], "targets": [
+            {key: value for key, value in target.items() if key != "pluginUsages"}
+            for target in manifest["targets"]
+        ]}
+        with mock.patch.object(module, "literal_reads", return_value=[]):
+            self.assertEqual(module.render(module.build_graph(manifest)),
+                             module.render(module.build_graph(without_plugins)))
+            graph = module.build_graph(manifest, include_plugins=True)
+        rows = {row["changed_target"]: row for row in module.change_matrix(graph, [])["cases"]}
+        self.assertEqual(rows["Helper"]["affected_test_targets"], ["CoreTests"])
 
 
 class ChangeMatrixCase(unittest.TestCase):
