@@ -729,7 +729,7 @@ class FocusedLauncherTests(unittest.TestCase):
         self.assertIn(
             "group: e2e-${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
             "((!inputs.runner || inputs.runner == 'auto') && (vars.MACOS_RUNNER_TESTS || '"
-            "blacksmith-6vcpu-macos-26') || inputs.runner) }}-${{ inputs.ref || github.ref_name }}-${{ inputs.test_filter }}",
+            "blacksmith-6vcpu-macos-26') || inputs.runner) }}-${{ inputs.ref || github.ref_name }}-${{ inputs.group_key || inputs.test_filter }}",
             workflow,
             "the dispatcher's length check copies this group; update both together",
         )

@@ -30,7 +30,11 @@ env:
 jobs:
   resolve:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 2
+    # The job's own work is seconds, but its clock also counts runner setup:
+    # on a loaded cmux-linux runner setup took 3 min and the 2 min limit
+    # cancelled run 47020162101 ("exceeded the maximum execution time of 2m0s",
+    # 2026-12-03) before any test; the earlier resolve-ref reds were the same.
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       trusted_ref: ${{ steps.trust.outputs.trusted_ref }}
