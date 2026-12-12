@@ -62,6 +62,30 @@ function savedCopy(snapshot: AcpmuxSnapshot, count: number): string {
     ...(cut ? { canLoadOlder: true, historyFrom: undefined } : {}),
   });
 }
+/// `snapshot` cut to its newest rows until its JSON is at most `maxChars` (the reload copy's shape, `savedCopy`):
+/// the JSON and the rows it kept, or undefined when not even the copy with no rows fits. The chat's render seed
+/// (chatSnapshot/dataSeed.ts) is this copy, carried across a relaunch by the host instead of sessionStorage.
+export function cappedCopy(
+  snapshot: AcpmuxSnapshot,
+  maxChars: number,
+): { json: string; rows: readonly AcpmuxSnapshot["rows"][number][] } | undefined {
+  for (let count = Math.min(SAVED_ROWS, snapshot.rows.length); ; count = Math.floor(count / 4)) {
+    const json = savedCopy(snapshot, count);
+    if (json.length <= maxChars) return { json, rows: count === 0 ? [] : snapshot.rows.slice(-count) };
+    if (count === 0) return undefined;
+  }
+}
+
+/// Whether this page's session store holds a reload copy for `view` (a reload, not a launch): the copy wins
+/// over the launch's render seed, being newer.
+export function hasCachedSnapshot(view: string | null = null): boolean {
+  try {
+    return sessionStorage.getItem(snapshotKey(view)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /// Writes every pending snapshot now (the page hiding does this; tests call it instead of waiting the debounce).
 export function writeSnapshot(): void {
   clearTimeout(snapshotSave.timer);

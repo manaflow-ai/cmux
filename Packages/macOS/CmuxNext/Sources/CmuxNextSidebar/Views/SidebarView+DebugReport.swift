@@ -20,6 +20,8 @@ extension SidebarViewComponents {
             "status_glyphs": debugStatusGlyphs().map(Self.statusGlyph),
             "new_button": debugNewButtonFrame().map(Self.rect) ?? NSNull(),
             "rows": rows.map(Self.row),
+            // Row frame and scroll changes in the first seconds after the launch (SidebarLaunchShift).
+            "launch_shift": list.debugLaunchShiftReport(),
         ]
     }
 

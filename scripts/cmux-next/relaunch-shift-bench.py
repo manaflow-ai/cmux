@@ -50,18 +50,34 @@ def median_of(rounds):
     for key, read in (("chat_shifts", lambda c: len(c.get("shifts") or [])), ("chat_scroll_jumps", lambda c: len(c.get("scroll_jumps") or [])),
                       ("chat_appeared", lambda c: len(c.get("appeared") or [])), ("chat_first_rows", lambda c: c.get("first_rows") or 0)):
         out[key] = statistics.median(read(c) for c in chats) if chats else None
+    # The sidebar's launch counts (restore-journey's `sidebar`, SidebarLaunchShift), summed over windows per relaunch.
+    sides = [r["sidebar"] for r in rounds if isinstance(r.get("sidebar"), list) and r["sidebar"]]
+    for key, field in (("sidebar_row_moves", "row_frame_changes"), ("sidebar_inserted_above", "inserted_above"),
+                       ("sidebar_removed_above", "removed_above"), ("sidebar_scrolls", "scroll_changes")):
+        out[key] = statistics.median(sum(s.get(field) or 0 for s in side) for side in sides) if sides else None
     return out
 
 
+def sidebar_cell(r):
+    """One relaunch's sidebar counts: row moves / inserted above / removed above / scrolls."""
+    side = r.get("sidebar") or []
+    if not side:
+        return "n/a"
+    return " / ".join(str(sum(s.get(f) or 0 for s in side)) for f in ("row_frame_changes", "inserted_above", "removed_above", "scroll_changes"))
+
+
 def markdown(rounds, median):
-    lines = ["| relaunch | " + " | ".join(KEYS) + " | chat shifts / scroll jumps / first rows |", "|" + "---|" * (len(KEYS) + 2)]
+    lines = ["| relaunch | " + " | ".join(KEYS) + " | chat shifts / scroll jumps / first rows | sidebar row moves / inserted / removed / scrolls |",
+             "|" + "---|" * (len(KEYS) + 3)]
     for n, r in enumerate(rounds, 1):
         chat = r.get("chat") or {}
         lines.append(f"| {n} | " + " | ".join(str(r["total"].get(k)) for k in KEYS) +
                      (f" | {len(chat.get('shifts') or [])} / {len(chat.get('scroll_jumps') or [])} / {chat.get('first_rows')} |"
-                      if "first_content_ms" in chat else " | n/a |"))
+                      if "first_content_ms" in chat else " | n/a |") + f" {sidebar_cell(r)} |")
     lines.append("| median | " + " | ".join(str(median.get(k)) for k in KEYS) +
-                 f" | {median.get('chat_shifts')} / {median.get('chat_scroll_jumps')} / {median.get('chat_first_rows')} |")
+                 f" | {median.get('chat_shifts')} / {median.get('chat_scroll_jumps')} / {median.get('chat_first_rows')} |"
+                 f" {median.get('sidebar_row_moves')} / {median.get('sidebar_inserted_above')} / {median.get('sidebar_removed_above')}"
+                 f" / {median.get('sidebar_scrolls')} |")
     for n, r in enumerate(rounds, 1):
         views = r["total"].get("views") or {}
         if views:

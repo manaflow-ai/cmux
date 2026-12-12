@@ -50,4 +50,24 @@ struct AgentQuitIncognitoMachinesTests {
         let saved = await AgentQuitFiles.composers(tabs, isIncognito: { AgentQuitFiles.contains(incognito, $0) })
         #expect(saved.values.compactMap(\.shellText) == ["make test"], "the quit wrote the wrong composers: \(saved)")
     }
+
+    /// A chat no window holds on its machine (closed, a machine not connected, an id two machines share) counts as
+    /// incognito for its sends and pictures (`AgentPaneModel.sendIsIncognito`, AgentTabs+Wiring): fail closed, so an
+    /// unknown tab never saves a chat copy to disk (#78485 review). A normal window's chat still keeps its copy.
+    @Test func aChatNoWindowHoldsCountsAsIncognito() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.windows.ordersWindowsIn = false
+        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, tabResourceID: "tab_normal", title: "chat")])
+        let key = WorkspaceKey.generate()
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: key, name: key.rawValue, screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])])]))
+        let here = services.daemon.machineID
+        #expect(!AgentQuitFiles.isIncognito(AgentTabKey(machine: here, key: "tab_normal"), in: services), "a normal window's chat was taken as incognito")
+        #expect(!AgentQuitFiles.isIncognito(AgentTabKey(machine: "", key: "tab_normal"), in: services), "a normal window's chat was taken as incognito")
+        for unknown in [AgentTabKey(machine: here, key: "tab_gone"), AgentTabKey(machine: "machine-not-connected", key: "tab_normal"),
+                        AgentTabKey(machine: "", key: "tab_gone")] {
+            #expect(AgentQuitFiles.isIncognito(unknown, in: services), "an unknown tab would save its chat copy: \(unknown)")
+            #expect(AgentQuitFiles.placedIncognito(unknown, in: services) == nil, "the quit would drop a held composer: \(unknown)")
+        }
+    }
 }

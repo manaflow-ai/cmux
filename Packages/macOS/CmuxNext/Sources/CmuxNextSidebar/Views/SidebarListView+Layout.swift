@@ -135,7 +135,7 @@ extension SidebarListViewComponents {
             o.gap = DropPosition(section: section, group: group, index: index)
             o.gapHeight = metrics.rowHeight
         }
-        o.blockHeights = blockHeights(includeGap: includeGap)
+        launch.setBlocks(&o, heights: blockHeights(includeGap: includeGap), model: model, hasBlocks: blocks != nil) // + held lead
         // A band whose groups sit between its items draws one block row per run (`SidebarBandRuns`).
         if let blocks, !blocks.bands.isEmpty { o.blockRuns = blocks.blockRuns }
         o.collapsedDocSections = Set(model.collapsedLayoutSections.map(\.rawValue))
@@ -567,7 +567,7 @@ extension SidebarListViewComponents {
     func updateDocumentHeight() {
         let clipHeight = enclosingScrollView?.contentView.bounds.height ?? 0
         let height = max(displayed.totalHeight, clipHeight)
-        if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
+        if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }; applyRestoredScroll()
     }
     /// Exactly as wide as the visible clip and as tall as the rows or the clip, on every clip resize too (nxdog56),
     /// with views for the rows now in it: the rows load at init, before the clip has a size, and a resize scrolls nothing.

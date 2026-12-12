@@ -73,21 +73,18 @@ public nonisolated struct LayoutCacheTheme: Codable, Hashable, Sendable {
     public var backdropOpacity: Double? { backgroundRgba.count == 4 ? Double(backgroundRgba[3]) / 255 : nil }
 }
 
-public nonisolated struct LayoutCacheRowHeight: Codable, Hashable, Sendable {
-    public var id: String
-    public var height: Double
-
-    public init(id: String, height: Double) { self.id = id; self.height = height }
-}
-
 public nonisolated struct LayoutCacheSidebar: Codable, Hashable, Sendable {
     public var width: Double
     public var collapsed: Bool
     public var scrollY: Double
     public var rowHeights: [LayoutCacheRowHeight]
+    public var openFolds: [String]? // open fold rows (SidebarDoneFoldID.cacheKey); nil in an older file
+    public var lead: LayoutCacheSidebarLead? // the document's blocks above the first row (LayoutCacheSidebarLead); nil: none
 
-    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = []) {
-        self.width = width; self.collapsed = collapsed; self.scrollY = scrollY; self.rowHeights = rowHeights
+    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = [], openFolds: [String]? = nil,
+                lead: LayoutCacheSidebarLead? = nil) {
+        self.width = width; self.collapsed = collapsed; self.scrollY = scrollY; self.rowHeights = rowHeights; self.openFolds = openFolds
+        self.lead = lead
     }
 }
 
@@ -324,6 +321,13 @@ public nonisolated struct LayoutCacheLiveTree: Encodable, Sendable {
     }
 }
 
+/// `SeedUse` (seed.rs): `use` is `draw` or `refuse`, with `why` (`SeedRefusal`, snake_case) when refused.
+public nonisolated struct LayoutCacheSeedUse: Codable, Sendable, Equatable {
+    public var use: String
+    public var why: String?
+    public var draws: Bool { use == "draw" }
+}
+
 /// `StripApplied` (reconcile_strip).
 public nonisolated struct LayoutCacheStripApplied: Codable, Sendable {
     public var tabs: [LayoutCacheTabSlot]
@@ -395,6 +399,13 @@ public nonisolated struct LayoutCacheFFI {
     public static func reconcileStrip(_ cached: [LayoutCacheTabSlot], live: [String], defaultWidth: Double) -> LayoutCacheStripApplied? {
         guard let cachedJSON = json(cached), let liveJSON = json(live) else { return nil }
         return decode(LayoutCacheStripApplied.self, cmux_layout_cache_reconcile_strip(cachedJSON, liveJSON, defaultWidth))
+    }
+
+    /// Whether a chat's render seed draws at this launch (seed.rs `seed_use`): `headerJSON` is the seed's
+    /// header as the page wrote it (snake_case). nil when the ABI answered nothing (a malformed header):
+    /// the caller then serves no seed, as for a refusal.
+    public static func seedUse(headerJSON: String, sessionId: String, protocolVersion: UInt32) -> LayoutCacheSeedUse? {
+        decode(LayoutCacheSeedUse.self, cmux_layout_cache_seed_use(headerJSON, sessionId, protocolVersion))
     }
 
     /// Wall clock ms, for `usable`'s picture age.

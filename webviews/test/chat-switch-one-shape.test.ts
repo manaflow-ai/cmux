@@ -108,3 +108,15 @@ test("the first show of a chat nothing was kept for shapes it in the first pass,
   expect(lastTurns.current!.sessionId).toBe("c");
   expect(shown("c", rowsC, foldsC).map((each) => each.id)).toContain("c-a2");
 });
+
+test("a fresh live snapshot keeps shaped row identities when its values did not change", () => {
+  const { lastTurns, shown } = pane();
+  const seeded = chat("seed", 3);
+  const first = shown("seed", seeded, new Set());
+  const shaped = lastTurns.current!.subagents.rows;
+  const live = seeded.map((each) => ({ ...each }));
+
+  expect(shown("seed", live, new Set())).toEqual(first);
+  expect(lastTurns.current!.subagents.rows).toHaveLength(shaped.length);
+  for (const [index, row] of lastTurns.current!.subagents.rows.entries()) expect(row).toBe(shaped[index]);
+});

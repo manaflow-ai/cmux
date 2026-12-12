@@ -290,7 +290,7 @@ extension AppServices {
     }
 
     /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.
-    /// TODO: each pane's kind, scroll, terminal grid and chat anchor; the sidebar's scroll; pictures.
+    /// TODO: each pane's kind, scroll, terminal grid and chat anchor; pictures.
     func layoutCacheJSON() -> (@Sendable () -> String?)? {
         let layouts = orderedNormalControllers().compactMap { controller -> LayoutCacheWindow? in
             guard let window = controller.window else { return nil }
@@ -298,9 +298,9 @@ extension AppServices {
             let panes = content?.layoutModel.layoutCacheNode { id in
                 content?.panes[id].flatMap { LayoutCacheWindow.contentFrame(of: $0.view, in: window) }
             }
-            return .gather(window, id: controller.state.id, surface: [color.red, color.green, color.blue, color.alpha],
+            return LayoutCacheWindow.gather(window, id: controller.state.id, surface: [color.red, color.green, color.blue, color.alpha],
                            sidebarWidth: controller.state.sidebarWidth ?? Double(controller.sidebar.model.width),
-                           sidebarCollapsed: controller.sidebar.model.isHidden, workspaceId: controller.state.workspaceID ?? "", panes: panes)
+                           sidebarCollapsed: controller.sidebar.model.isHidden, workspaceId: controller.state.workspaceID ?? "", panes: panes).drawn(by: controller.sidebar.container.sidebarView)
         }
         let document = LayoutCacheDocument.current(layouts); return { LayoutCacheFFI.json(document) }
     }

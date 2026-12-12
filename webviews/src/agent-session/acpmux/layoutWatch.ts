@@ -14,6 +14,44 @@
 
 import { chatSnapshotReport } from "./chatSnapshot/live";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
+import { PANE_PAINTED_MARK } from "./firstLoadWatch";
+
+/// The mark the relaunch copy sets as it shows (chatSnapshot/paint.ts), in the same task as its own
+/// `pane.painted` report (live.ts): from that frame the host shows the page.
+const SNAPSHOT_PAINT_MARK = "cmux-chat:snapshot-paint";
+
+/// Array.prototype.findLastIndex is past the webviews lib target (es2022).
+function lastIndex<T>(items: readonly T[], test: (item: T) => boolean): number {
+  for (let index = items.length - 1; index >= 0; index -= 1) if (test(items[index]!)) return index;
+  return -1;
+}
+
+/// The index of the first frame the person could see, or 0 when the page set no paint mark (a page
+/// painted before the watch, or one that never reports). Until the page reports `pane.painted`, the
+/// host covers it with its saved picture of the pane (AgentPaneView), so what the page laid out under
+/// that cover was never on screen: firstLoadWatch.ts counts the same frames apart (`seen`). After a
+/// relaunch the live page drew an empty chat with its composer 88 px tall, then its rows and a 134 px
+/// composer, all under the cover, and the watch scored 2 chat shifts that no recorded screen frame
+/// showed (relaunch-shift bench, 2026-12-11). The copy's mark is set as it shows, so the first frame at
+/// or after it is seen; the page's own mark is set after the frame it reported painted, so the last
+/// frame at or before it is.
+function firstSeen(frames: Frame[], start: number): number {
+  const at = (name: string) => performance.getEntriesByName?.(name, "mark")[0]?.startTime;
+  const indexes: number[] = [];
+  const copy = at(SNAPSHOT_PAINT_MARK);
+  if (copy !== undefined) {
+    const index = frames.findIndex((frame) => start + frame.at >= copy);
+    if (index >= 0) indexes.push(index);
+  }
+  const painted = at(PANE_PAINTED_MARK);
+  if (painted !== undefined) {
+    const before = lastIndex(frames, (frame) => start + frame.at <= painted);
+    indexes.push(Math.max(0, before));
+  }
+  if (copy === undefined && painted === undefined) return 0;
+  // A mark after the watch's last frame: nothing in it was seen.
+  return indexes.length ? Math.min(...indexes) : frames.length;
+}
 
 export type LayoutWatchOptions = { ms?: number; tolerance?: number };
 
@@ -107,18 +145,28 @@ function rowNames(rows: Element[]): string[] {
 const ROW_KINDS = ["cv-message", "cv-worked", "cv-tool", "cv-turn-actions"];
 
 /// What the person sees: the drawn copy's shadow root while it shows (the live page under it is at
-/// opacity 0 and lays out unseen), else the page.
+/// opacity 0 and lays out unseen), else the page. A copy whose sheets still load is in the document at
+/// opacity 0 (paint.ts) and is not seen: read as shown, its unstyled frame (the composer 32 px tall near
+/// the top, the transcript unscrolled) was the bench's first paint, and the swap to the live chat scored
+/// 6 chat shifts that no one saw (relaunch-shift bench, 2026-12-10), also on a launch where that copy
+/// never showed at all ("late: the page drew the chat first").
 function shownScope(): { scope: ParentNode; copy: boolean } {
   const host = document.querySelector<HTMLElement>(SNAPSHOT_HOST_TAG);
   const root = host?.shadowRoot;
-  if (host && root && host.style.visibility !== "hidden") return { scope: root, copy: true };
+  if (host && root && host.style.visibility !== "hidden" && host.style.opacity !== "0")
+    return { scope: root, copy: true };
   return { scope: document, copy: false };
 }
 
 function boxOf(node: Element): Box | undefined {
   const rect = node.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return undefined;
-  return { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) };
+  return {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    w: Math.round(rect.width),
+    h: Math.round(rect.height),
+  };
 }
 
 /// The transcript's scroller: the tallest scrollable element holding a row.
@@ -217,7 +265,31 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     root_ms: rooted ? Math.round(rooted.at) : null,
     root_page_ms: rooted ? Math.round(start + rooted.at) : null,
   };
-  const first = frames.findIndex(shown);
+  const seenFrom = firstSeen(frames, start);
+  const first = frames.findIndex((frame, index) => index >= seenFrom && shown(frame));
+  // The old rule (before seen_from_ms): elements moved from the first shown frame of the whole watch, covered
+  // frames included. The relaunch bench reports it beside `shifts` so the two rules read side by side.
+  const oldFirst = frames.findIndex(shown);
+  const oldRule = (() => {
+    if (oldFirst < 0) return { first_content_ms: null, shifts: 0, elements: [] as string[] };
+    const was = frames[oldFirst]!;
+    const moved = new Set<string>();
+    for (const frame of frames.slice(oldFirst + 1))
+      for (const [name, box] of frame.boxes) {
+        const from = was.boxes.get(name);
+        if (
+          from &&
+          Math.max(
+            Math.abs(box.x - from.x),
+            Math.abs(box.y - from.y),
+            Math.abs(box.w - from.w),
+            Math.abs(box.h - from.h),
+          ) > tolerance
+        )
+          moved.add(name);
+      }
+    return { first_content_ms: Math.round(was.at), shifts: moved.size, elements: [...moved].slice(0, 16) };
+  })();
   if (first < 0)
     return {
       frames: frames.length,
@@ -227,6 +299,7 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       ...root,
       first_rows: 0,
       new_tab: null,
+      old_rule: oldRule,
       shifts: [],
       appeared: [],
       scroll_jumps: [],
@@ -254,7 +327,12 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       );
       if (delta > tolerance && !moved.has(name)) {
         moved.add(name);
-        shifts.push({ element: name, at_ms: Math.round(frame.at), from: was, to: box });
+        shifts.push({
+          element: name,
+          at_ms: Math.round(frame.at),
+          from: was,
+          to: box,
+        });
       }
     }
   }
@@ -266,7 +344,10 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       const before = index ? later[index - 1]! : base;
       return before.copy === frame.copy && Math.abs(frame.scrollTop - before.scrollTop) > tolerance;
     })
-    .map((frame) => ({ at_ms: Math.round(frame.at), scroll_top: frame.scrollTop }));
+    .map((frame) => ({
+      at_ms: Math.round(frame.at),
+      scroll_top: frame.scrollTop,
+    }));
   // What the transcript's end was when its height changed: a row that came or grew late shows here.
   const grew = later
     .filter((frame, index) => {
@@ -287,6 +368,9 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     started_wall_ms: startedWallMs,
     first_content_ms: Math.round(base.at),
     first_content_page_ms: Math.round(start + base.at),
+    // The first frame the host showed (`firstSeen`): 0 when the page was on screen from the watch's start.
+    seen_from_ms: Math.round(frames[seenFrom]?.at ?? 0),
+    old_rule: oldRule,
     ...root,
     // The transcript rows the first paint drew: 0 when it was the empty chat (or a page still loading its
     // transcript, which reads the same), so a caller that opened a chat with messages can tell them apart.
@@ -299,10 +383,20 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     snapshot: chatSnapshotReport(),
     first_from_copy: base.copy,
     swap_ms: swappedAt === undefined ? null : Math.round(swappedAt),
-    first_parts: { scroll_top: base.scrollTop, scroll_height: base.scrollHeight, ...base.parts() },
+    first_parts: {
+      scroll_top: base.scrollTop,
+      scroll_height: base.scrollHeight,
+      ...base.parts(),
+    },
     swap_parts: (() => {
       const frame = later.find((each, index) => (index ? later[index - 1]! : base).copy && !each.copy);
-      return frame ? { scroll_top: frame.scrollTop, scroll_height: frame.scrollHeight, ...frame.parts() } : null;
+      return frame
+        ? {
+            scroll_top: frame.scrollTop,
+            scroll_height: frame.scrollHeight,
+            ...frame.parts(),
+          }
+        : null;
     })(),
     shifts,
     appeared,
@@ -336,7 +430,12 @@ export function composerFrames(): Record<string, { x: number; y: number; width: 
     const node = [...document.querySelectorAll<HTMLElement>(selector)].find((each) => boxOf(each));
     if (!node) return;
     const rect = node.getBoundingClientRect();
-    frames[name] = { x: round(rect.left), y: round(rect.top), width: round(rect.width), height: round(rect.height) };
+    frames[name] = {
+      x: round(rect.left),
+      y: round(rect.top),
+      width: round(rect.width),
+      height: round(rect.height),
+    };
   };
   add("model", ".acpmux-model .acpmux-picker-button");
   add("access", ".acpmux-access-trigger");

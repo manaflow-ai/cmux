@@ -1,5 +1,7 @@
 import struct CmuxNextControl.LaunchMarkSink
+import CmuxNextDesign
 import CmuxNextPages
+import os
 public import CmuxNextSettings
 public import Foundation
 
@@ -21,8 +23,32 @@ public import Foundation
 @MainActor
 public final class AgentPaneChatSnapshots {
     /// Most bytes one copy may take as UTF-8 JSON: four times the page's own 256 KiB bound
-    /// (chatSnapshot/shared.ts), for the reason ``AgentPaneTailCache/bytes`` gives.
-    public nonisolated static let bytes = 1024 * 1024
+    /// (chatSnapshot/shared.ts), for the reason ``AgentPaneTailCache/bytes`` gives, plus the chat's render
+    /// seed beside it (``seedGlobal``, at most seed.rs `MAX_SEED_BYTES`).
+    public nonisolated static let bytes = 2 * 1024 * 1024
+    /// The page's global for the chat's render seed, its rows as data (chatSnapshot/dataSeed.ts `SEED_GLOBAL`):
+    /// the real page draws from it in its first frame, then reconciles live rows over it (Leo, 2026-12-09:
+    /// "is there a way to carry that over + have it be mildly interactable even as stuff comes in?").
+    nonisolated static let seedGlobal = "__cmuxRestoredSnapshot"
+    /// Why none was served (dataSeed.ts `SEED_MISS_GLOBAL`): Rust's refusal or `none`.
+    nonisolated static let seedMissGlobal = "__cmuxRestoredSnapshotWhy"
+    /// The pane protocol this build's page draws rows of (paneSnapshot.ts takes `protocolVersion` 1 only).
+    nonisolated static let seedProtocolVersion: UInt32 = 1
+    private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.seed")
+
+    /// The seed `kept` carries for chat `sessionId` when Rust's verdict on its header says it draws
+    /// (cmux-layout-cache seed.rs `seed_use`), or the reason it does not.
+    nonisolated static func seed(_ kept: JSONValue?, for sessionId: String) -> (seed: JSONValue?, why: String) {
+        guard let seed = kept?["seed"], case .object = seed else { return (nil, "none") }
+        guard let header = seed["header"], case .object = header else { return (nil, "format") }
+        guard let verdict = LayoutCacheFFI.seedUse(headerJSON: header.compactText, sessionId: sessionId,
+                                                   protocolVersion: seedProtocolVersion)
+        else { return (nil, "format") }
+        if verdict.draws { return (seed, "draw") }
+        let why = verdict.why ?? "refused"
+        logger.info("chat seed refused: \(why, privacy: .public)")
+        return (nil, why)
+    }
     /// The page's global the served script sets (chatSnapshot/shared.ts `SNAPSHOT_GLOBAL`).
     nonisolated static let global = "__cmuxChatSnapshot"
     /// The page's global for the theme key it gets now (chatSnapshot/shared.ts `SNAPSHOT_THEME_GLOBAL`).
@@ -157,15 +183,17 @@ public final class AgentPaneChatSnapshots {
             guard allowed, let kept = await snapshot(for: session), Self.draws(kept) else { return .null }
             return kept
         }
-        // A put answers `{kept}`: whether this keeps it (the page's own record of its writes).
-        guard allowed, pageGeneration == AgentPaneTailCache.shared.generation, AgentPaneTailCache.shared.acceptsTails
-        else { return ["kept": .bool(false)] }
+        // A put answers `{kept}`: whether this keeps it (the page's own record of its writes), and on a
+        // refusal `{why}`, which the page records and the launch harness reports ("refused: incognito").
+        guard allowed else { return Self.refused("incognito", session) }
+        guard pageGeneration == AgentPaneTailCache.shared.generation, AgentPaneTailCache.shared.acceptsTails
+        else { return Self.refused("signed-out", session) }
         body["sessionId"] = nil
         // A copy or miss taken before the newest write (another page of the chat wrote since, or the
         // chat was forgotten) is dropped; a forget always applies.
         let stamp: Double = if case .number(let savedAt)? = body["savedAt"] { savedAt } else { Date().timeIntervalSince1970 * 1000 }
         let forgets = body["html"] == nil && body["miss"] == nil
-        if !forgets, let latest = newest[session], stamp < latest { return ["kept": .bool(false)] }
+        if !forgets, let latest = newest[session], stamp < latest { return Self.refused("older", session) }
         newest[session] = max(newest[session] ?? stamp, stamp)
         // Typed: an untyped `nil` could read as `JSONValue.null` (ExpressibleByNilLiteral). With no
         // markup, the page's reason (`miss`) is kept in its place, for the next document's record.
@@ -173,12 +201,26 @@ public final class AgentPaneChatSnapshots {
             .object(body)
         } else if case .string(let miss)? = body["miss"], !miss.isEmpty {
             // The composer's prompt stays with the reason: the next document holds it with no copy too.
-            .object(["miss": .string(String(miss.prefix(200)))].merging(Self.draft(.object(body)).map { ["draft": .string($0)] } ?? [:]) { a, _ in a })
+            // The render seed too: it draws when the copy could not be written (dataSeed.ts).
+            .object(["miss": .string(String(miss.prefix(200)))]
+                .merging(Self.draft(.object(body)).map { ["draft": .string($0)] } ?? [:]) { a, _ in a }
+                .merging(body["seed"].map { ["seed": $0] } ?? [:]) { a, _ in a })
         } else {
             .none
         }
         remember(kept, for: session)
-        return ["kept": .bool(kept.map(Self.draws) == true && disk != nil)]
+        guard let kept else { return ["kept": .bool(false)] }
+        guard disk != nil else { return Self.refused("no-store", session) }
+        guard Self.draws(kept) else { return Self.refused("not-drawn", session) }
+        return ["kept": .bool(true)]
+    }
+
+    /// A put this store does not keep, and why: `incognito` (the pane may not keep copies: an incognito
+    /// window's, or one the app never told whether it is), `signed-out`, `older` (a newer write won),
+    /// `no-store` (no disk) or `not-drawn` (a miss with nothing that draws). Logged at info level (puts are rare: a hide or rest).
+    private static func refused(_ why: String, _ session: String) -> JSONValue {
+        logger.info("chat.snapshot.put refused: \(why, privacy: .public) chat=\(session.prefix(12), privacy: .public)")
+        return ["kept": .bool(false), "why": .string(why)]
     }
 
     /// The script the document loads (async) beside its bundle: sets the page's global to chat
@@ -236,6 +278,18 @@ public final class AgentPaneChatSnapshots {
         if allowed, sessionId?.isEmpty == false, let draft = Self.draft(kept) {
             text += ";self.\(Self.draftGlobal)="
             JSONValue.string(draft).appendCompactText(to: &text)
+        }
+        // The chat's render seed, when Rust's verdict on it says it draws; else why not (dataSeed.ts). Nothing
+        // at all when none was kept: the page then opens from its copy or its tail, as before seeds.
+        if allowed, let sessionId, !sessionId.isEmpty, kept?["seed"] != nil {
+            let (seed, why) = Self.seed(kept, for: sessionId)
+            if let seed {
+                text += ";self.\(Self.seedGlobal)="
+                seed.appendCompactText(to: &text)
+            } else {
+                text += ";self.\(Self.seedGlobal)=null;self.\(Self.seedMissGlobal)="
+                JSONValue.string(why).appendCompactText(to: &text)
+            }
         }
         // A launch harness reads the launch marks: the page's settle watch (launchSettle.ts) runs only then.
         if LaunchMarkSink.shared.isActive { text += ";self.__cmuxLaunchMeasured=true" }

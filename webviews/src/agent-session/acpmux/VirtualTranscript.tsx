@@ -21,7 +21,7 @@ import { rowPresence, type RowPresenceHints } from "./conversation/rowPresence";
 import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
-import { keptLayouts } from "./transcriptKeptLayouts";
+import { keptLayouts, notePlace } from "./transcriptKeptLayouts";
 import { turnRenderCache } from "./conversation/turnRenderCache";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
@@ -2288,7 +2288,10 @@ function TranscriptView({
     registry,
     heights: new WeakMap(),
   });
-  const measurementSession = useRef(sessionId);
+  // Start empty so a render seed adopted before mount is consumed by the first transcript layout.
+  // A restored chat already has its session id on the first render, so initializing this ref from
+  // `sessionId` would skip `keptLayouts.show` and fall back to fresh estimates for that frame.
+  const measurementSession = useRef<string | undefined>(undefined);
   if (measurementSession.current !== sessionId) {
     // Row ids and versions are local to an acpmux session and a new session can reuse both, so old prepared markdown and DOM heights must never place the new one.
     // A chat shown takes the layout it left in this page, if any: rows place at their drawn heights and estimates re-measure none (conversation/keptLayouts.ts).
@@ -5797,6 +5800,8 @@ function TranscriptView({
       // While the reader's place is held, it is the place to reopen at, not where the view waits.
       seenAnchor.current =
         heldPlace.current ?? restingAnchor(settledTop - scrollOrigin(node), scrolledTo.current.atLatest, layout, rows);
+      // The chat's render seed reopens here after a relaunch (chatSnapshot/dataSeed.ts).
+      notePlace(sessionId, seenAnchor.current);
     }
     followTrace.update(node, layout.totalHeight, scrolledTo.current.atLatest);
     pinView.current = undefined;
@@ -6853,6 +6858,7 @@ function TranscriptView({
       });
     followTrace.update(node, layout.totalHeight, scrolledTo.current.atLatest);
     seenAnchor.current = restingAnchor(layoutScrollTop(node), scrolledTo.current.atLatest, layout, rows);
+    notePlace(sessionId, seenAnchor.current);
     // The reader's own scroll: an idle stretch starts where it rests, a third down the view where a
     // press puts it back (Jump up, jumpUp.ts), the pinned mark goes, and a way back Jump up held is
     // released.

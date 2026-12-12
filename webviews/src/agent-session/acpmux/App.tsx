@@ -887,8 +887,10 @@ import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
-import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
+import { turnEndedBetween, cachedSnapshot, hasCachedSnapshot } from "./snapshotCache";
 import { shownChrome } from "./shownChrome";
+import { seedOf, takeBootSeed } from "./chatSnapshot/dataSeed";
+import { withSeedRows } from "./seedRows";
 import { newestTurnSummary, useFinishMoments } from "./finish/useFinishMoments";
 import { useDraftWaitOver } from "./draftSettleHold";
 import { focusRoute } from "../../ui/focusRoute";
@@ -1404,10 +1406,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A team Cloud machine started with no personal login (handshake `cloudTeamMachine`): sign-in
   // failures say so (failureCopy.ts isTeamMachineSignIn).
   const [cloudTeamMachine, setCloudTeamMachine] = useState(false);
-  const [scrollAnchor, setScrollAnchor] = useState<(ScrollAnchor & { sessionId: string }) | undefined>();
+  // The chat's render seed from the last quit (chatSnapshot/dataSeed.ts): the real pane draws its rows, at their
+  // kept heights and the reader's place, from the first frame, and live rows reconcile over it (seedRows.ts). A
+  // page reload's own copy is newer and wins; a host chat (`initialChat`) brings its own.
+  const [bootSeed] = useState(() => (initialChat || hasCachedSnapshot() ? undefined : takeBootSeed()));
+  const [scrollAnchor, setScrollAnchor] = useState<(ScrollAnchor & { sessionId: string }) | undefined>(() =>
+    bootSeed?.anchor ? { ...bootSeed.anchor, sessionId: bootSeed.sessionId } : undefined,
+  );
   const [githubRepository, setGithubRepository] = useState<string | undefined>();
   /// Last report of the direct client (or host); `snapshot` draws a pending harness/model switch over it (harnessSwitch.ts).
-  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(() => initialChat?.snapshot ?? cachedSnapshot());
+  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(
+    () => initialChat?.snapshot ?? bootSeed?.snapshot ?? cachedSnapshot(),
+  );
   // The header's tools wait for the first chats (the copy this page held, the host's, or a beat after
   // the handshake at most): the Needs you badge widens by its count when the chats come in, and drawn before them it
   // shoved every tool beside it left in the next frame (gallery app.window#environment-picker, the
@@ -1432,7 +1442,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lastPaneClient = clientSnapshot;
   }
   // Rows as a store (pane/rowsStore.ts): each `rowsRef.current =` publishes to the transcript and `useRowsValue` readers.
-  const [rowsRef] = useState(() => createRowsStore(initialChat?.snapshot.rows ?? []));
+  const [rowsRef] = useState(() => createRowsStore(initialChat?.snapshot.rows ?? bootSeed?.snapshot.rows ?? []));
   const [harnessSwitch] = useState(() => new HarnessSwitch());
   const switchView = useSyncExternalStore(harnessSwitch.subscribe, harnessSwitch.view, harnessSwitch.view);
   const switchViewRef = useRef(switchView);
@@ -4467,10 +4477,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
   useEffect(() => onHandedBackRecorded((back) => composerHandle.current?.withdraw(back.text, back.attachments)), []);
   /// The newest snapshot, for host requests (pane.context).
-  const snapshotRef = useRef<AcpmuxSnapshot | undefined>(initialChat?.snapshot);
+  const snapshotRef = useRef<AcpmuxSnapshot | undefined>(initialChat?.snapshot ?? bootSeed?.snapshot);
   /// Chrome drawn before the attach answered stays until then (shownChrome.ts): the page's first show
   /// (reload copy) until the first frame, then the last one.
-  const [chrome] = useState(() => shownChrome());
+  // Over a seed, live rows equal to the seeded ones keep their objects until the attach lands (seedRows.ts).
+  const [chrome] = useState(() => withSeedRows(shownChrome(), bootSeed !== undefined));
   const firstShown = useRef<AcpmuxSnapshot | undefined>(clientSnapshot);
   const turnActions = useMemo<TurnActions>(
     () =>
@@ -4865,7 +4876,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // handshake. A page with no word draws no chat screen until a New Tab context, handshake or host error
   // says what it is (ask-acaf57cddd; Lucas 2026-10-24: Cmd-T spam flashed it). A restored chat's tail
   // (watchRestoredTail) also names it a chat.
-  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined);
+  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined || bootSeed !== undefined);
   // A context from `newTab.context` (not injected) carries the start too: drawn with it.
   const takeEarlyNewTab = useCallback((host: NewTabHost) => {
     pickedProject.current = undefined;
@@ -8468,7 +8479,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A tab opening an existing chat adopted this prewarmed New Tab page (useSessionAdoption): the
   // chat it switches to, until drawn. Until then the page has not drawn what it is.
   const [adoptingSession, setAdoptingSession] = useState<string>();
-  const [restoredTailSession, setRestoredTailSession] = useState<string>();
+  const [restoredTailSession, setRestoredTailSession] = useState<string | undefined>(bootSeed?.sessionId);
   // The restored tail's rows of a chat kept while running (`watchRestoredTail`), while they are what the pane holds:
   // they cannot draw it working. Over the last launch's copy, which draws it working (its live line at the bottom),
   // they are not the chat read: the copy handed over to them at the handshake dropped the live line until the open
@@ -8705,7 +8716,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     const selection = sessionSelectionToken.current;
     const adoption = adoptionTicket.current;
-    return watchRestoredTail((next, keptRunning) => {
+    return watchRestoredTail((next, keptRunning, seed) => {
       if (
         handshakenRef.current ||
         selection !== sessionSelectionToken.current ||
@@ -8721,6 +8732,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setRestoredTailSession(next.sessionId);
       setRestoredRunning(keptRunning ? next : undefined);
       setOptsIntoChat(true);
+      // A seed that came after the first render (its script loads async): its place and its reconcile too.
+      if (seed) {
+        chrome.arm();
+        if (seed.anchor) setScrollAnchor({ ...seed.anchor, sessionId: seed.sessionId });
+      }
     });
   }, []);
   // What this frame drew: a chat from a kept tail is on screen in the frame the open landed on, so
@@ -8850,10 +8866,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A copy records whether the host had the chat on the row store, so the next first open starts
       // there (rows/chatSource.ts `rememberedOn`), not after its handshake.
       const rows = "html" in params && chatRowsState() === "on" ? { rows: "on" } : undefined;
+      // The chat's render seed, its rows as data, rides with the copy or its miss (chatSnapshot/dataSeed.ts);
+      // a forget carries none. Built here, at a write the page already makes when quiet or hidden.
+      const shown = snapshotRef.current;
+      const seed =
+        ("html" in params || "miss" in params) && shown?.sessionId === snapshotSession ? seedOf(shown) : undefined;
       return callNative("chat.snapshot.put", {
         ...params,
         ...rows,
         ...(draft ? { draft } : {}),
+        ...(seed ? { seed } : {}),
       });
     });
   }, [snapshotSession]);

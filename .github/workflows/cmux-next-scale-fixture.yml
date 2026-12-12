@@ -188,7 +188,11 @@ jobs:
           fi
           detach=()
           usage="$("$client" run --help 2>/dev/null || true)"
-          if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "${CONTROLLER:-}" ]]; then
+          need_detach=0
+          [[ "$DETACH" != 0 && "$usage" != *--detach* ]] && need_detach=1
+          need_build_first=0
+          [[ "$BUILD_FIRST" != 0 && "$usage" != *--build-first* ]] && need_build_first=1
+          if [[ "$LOCAL_CLIENT_ONLY" != 1 && -n "${CONTROLLER:-}" && ( "$need_detach" == 1 || "$need_build_first" == 1 ) ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
             if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then

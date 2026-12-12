@@ -1859,6 +1859,7 @@ def snapshot(label):
         raw["page_loads"] = list(PAGE_LOADS)
     items = {}
     shown_terminal = {}  # pane id -> its selected terminal tab's row prefix (its view rows when its workspace is shown)
+    pane_tabs = {}  # pane id -> {tab id: its row prefix for a terminal, None for another kind} (rj_rows.shown_terminal_tab)
     ws_by_id = {w.get("id"): w for w in topo.get("workspaces", [])}
     rj = lambda name: (name or "").startswith("rj-")
     # Windows that hold rj-* workspaces, in topology order.
@@ -1939,9 +1940,13 @@ def snapshot(label):
                         items[f"{tp}.url"] = tab.get("url")
                     elif kind == "conversation":
                         items[f"{tp}.agent_session"] = tab.get("agent_session")
-                    if kind == "terminal" and tab.get("id") == pane.get("selected_tab"):
-                        shown_terminal[pane.get("id")] = tp
-                    if kind == "terminal" and tab.get("id") == pane.get("selected_tab") and pane.get("id") in views:
+                    pane_tabs.setdefault(pane.get("id"), {})[tab.get("id")] = tp if kind == "terminal" else None
+                # The terminal the pane shows, by its drawn view: the topology's selected_tab is null for a workspace no
+                # window shows (rj_rows.shown_terminal_tab).
+                tp = rj_rows.shown_terminal_tab(views.get(pane.get("id")), pane.get("selected_tab"), pane_tabs.get(pane.get("id"), {}))
+                if tp:
+                    shown_terminal[pane.get("id")] = tp
+                    if pane.get("id") in views:
                         view = views[pane.get("id")]
                         items[f"{tp}.view.attach"] = view.get("attach")
                         items[f"{tp}.view.font_scale"] = view.get("font_scale")
@@ -2131,10 +2136,13 @@ def snapshot(label):
                 v = now.get(pid_) or {}
                 # A terminal workspace not shown at the snapshot's start (--record-launch shows the long chat in the same
                 # window) gets its view rows here, where it is shown.
-                tp = shown_terminal.get(pid_)
-                if tp and items.get(f"{tp}.view.attach") is None and pid_ not in views:
-                    items[f"{tp}.view.attach"] = v.get("attach")
-                    items[f"{tp}.view.font_scale"] = v.get("font_scale")
+                # A view listed at the start but not drawn yet reports no attach or font scale: each is taken here
+                # once it is (2026-12-10: the counter's zoom read as missing on every --record-launch run).
+                # Its shown terminal as the view drawn now names it (a workspace hidden at the start had no selection).
+                tp = (rj_rows.shown_terminal_tab(v, None, pane_tabs.get(pid_, {})) if v else None) or shown_terminal.get(pid_)
+                for field in ("attach", "font_scale") if tp else ():
+                    if items.get(f"{tp}.view.{field}") is None and v.get(field) is not None:
+                        items[f"{tp}.view.{field}"] = v.get(field)
                 items[f"{pp}.view.size"] = v.get("content_size")
                 items[f"{pp}.view.grid"] = (v.get("surface") or {}).get("grid")
                 RESULTS.append(grid_fits_view(label, pp, v, report))
@@ -3070,6 +3078,13 @@ def launch_shift_rows(variant, record, launched, chat_watch):
                                                           "scroll_jumps", "asked_s", "error", "snapshot", "first_from_copy", "swap_ms", "first_parts", "swap_parts",
                                                           "grew") if k in chat_watch}
         summary["chat"]["at_quit"] = CHAT_AT_QUIT.get(variant.split("-", 1)[-1])
+    # The sidebar's own count of what moved in the launch's first seconds (SidebarLaunchShift: rows whose frame changed,
+    # rows inserted or removed above one on screen, scrolls the person did not make), one per window.
+    sidebar_report = rpc("debug.sidebar_rows", timeout=20) or {}
+    summary["sidebar"] = [dict(w["launch_shift"], window=w.get("window")) for w in sidebar_report.get("windows") or []
+                          if isinstance(w, dict) and isinstance(w.get("launch_shift"), dict)]
+    if "error" in sidebar_report:
+        summary["sidebar_error"] = str(sidebar_report["error"])
     dump(f"launch-shift-{variant}.json", summary)
     say(f"  LAUNCH-SHIFT {variant} {json.dumps(total)}")
     say(launch_shift.table(summary))
@@ -3086,6 +3101,16 @@ def launch_shift_rows(variant, record, launched, chat_watch):
     RESULTS.append((f"{variant}: the picture does not change after the first frame", total["pixel_frames"] == 0 and total["blank_frames"] == 0,
                     f"{total['pixel_frames']} changed frames, {total['blank_frames']} flashes, last change {total['last_change_ms']} ms",
                     "launch frames"))
+    sidebars = summary["sidebar"]
+    if sidebars:
+        moved = {k: sum(s.get(k) or 0 for s in sidebars) for k in ("row_frame_changes", "inserted_above", "removed_above", "scroll_changes")}
+        samples = [x for s in sidebars for x in s.get("samples") or []][:6]
+        RESULTS.append((f"{variant}: the sidebar does not move after its first layout", not any(moved.values()),
+                        f"{moved['row_frame_changes']} row moves, {moved['inserted_above']} inserted above, {moved['removed_above']} "
+                        f"removed above, {moved['scroll_changes']} scrolls in {len(sidebars)} windows; {samples}", "launch frames"))
+    else:
+        RESULTS.append((f"{variant}: the sidebar's launch counts are read", False,
+                        f"debug.sidebar_rows gave none ({summary.get('sidebar_error', 'no windows')})", "launch frames"))
     chat = summary.get("chat") or {}
     if chat and "first_content_ms" in chat:
         moved = len(chat.get("shifts") or []) + len(chat.get("scroll_jumps") or [])

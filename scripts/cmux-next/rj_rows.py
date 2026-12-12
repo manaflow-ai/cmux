@@ -13,6 +13,22 @@ def report_error(report):
     return None
 
 
+def shown_terminal_tab(view, topology_selected, pane_tabs):
+    """The row prefix of the terminal tab pane shows (its `.view.*` rows go there), or None when it shows no terminal.
+
+    `pane_tabs`: the pane's tabs, tab id -> row prefix for a terminal tab, None for any other kind. The control
+    topology's `selected_tab` is the window's pane selection (ControlSnapshotPublisher: `paneController(for:)
+    ?.selectedTab`), null for every pane of a workspace no window shows, so it cannot name the tab of a workspace that
+    is shown only for a read (2026-12-10: rj-term hidden behind the long chat under --record-launch, the counter's
+    zoom row "missing before the quit" with font_scale 1.15 drawn). The drawn view's own `selected_tab` (debug.surfaces)
+    names it then; a pane with one tab shows that one."""
+    view = view if isinstance(view, dict) else {}
+    for tab in (view.get("selected_tab"), view.get("shown_tab"), topology_selected):
+        if tab is not None:
+            return pane_tabs.get(tab)
+    return next(iter(pane_tabs.values())) if len(pane_tabs) == 1 else None
+
+
 def grid_fits_view(label, pp, view, report=None):
     """A row: the terminal renders the grid its view fits (`fit_grid`), so the shell has no rows
     past the pane's edge. Read after the settle wait, so a grid that never follows its view fails
