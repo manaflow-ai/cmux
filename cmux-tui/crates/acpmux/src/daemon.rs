@@ -387,6 +387,19 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Record the held home before any startup write, and start its watcher immediately. The
     // watcher marks a replacement before the later startup and shutdown paths can write there.
     crate::config::hold_home();
+    // A start that gave it no output (stdout and stderr on /dev/null) writes `daemon.log` anyway,
+    // then the cap below holds for it too (`log_cap.rs`).
+    #[cfg(unix)]
+    match log_cap::adopt_discarded_output(
+        &home().join("daemon.log"),
+        &[libc::STDOUT_FILENO, libc::STDERR_FILENO],
+    ) {
+        Ok(true) => tracing::warn!(
+            "this daemon was started with its output discarded: it writes daemon.log"
+        ),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("daemon.log could not take this daemon's discarded output: {e:#}"),
+    }
     // Its output file stays bounded: past the cap, this run starts a new one (`log_cap.rs`).
     #[cfg(unix)]
     match log_cap::rotate_at_start(&home().join("daemon.log"), log_cap::CAP) {
@@ -830,7 +843,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::subscription_store::migrate_legacy(&subscription_home);
     }));
     // Serve before reading session metadata or logs. Exact-id chat reads load on demand.
-    let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
+    let hub = {
+        let _phase = gauges.phase("hub construct");
+        Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
+    };
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]
@@ -1382,11 +1398,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 // handoff: a stopped service causes one immediate retry, then normal backoff.
                 _ = next_signal(term.as_mut()) => {
                     term_backstop::test_hold_unread();
-                    let from = term_sender::settled().await.map(term_sender::describe);
-                    match &from {
-                        Some(from) => tracing::warn!("stopping: SIGTERM from {from} (a restart handoff)"),
-                        None => tracing::warn!("stopping: SIGTERM (a restart handoff)"),
-                    }
+                    let Some(from) = term_sender::accept_daemon_term().await else { continue };
+                    let suffix = from.as_deref().map(|s| format!(" from {s}")).unwrap_or_default();
+                    tracing::warn!("stopping: SIGTERM{suffix} (a restart handoff)");
                     supervision::stopping(cmux_supervise_core::StopCause::Intentional(format!(
                         "SIGTERM from {}",
                         from.as_deref().unwrap_or("an unknown sender")

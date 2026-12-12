@@ -23,7 +23,8 @@ def pull_request_check(path: Path) -> bool:
 
 
 def delivery_workflows() -> list[Path]:
-    paths = sorted(WORKFLOWS.glob("nightly*.yml"))
+    # nightly-sim.yml simulates a nightly on a PR and delivers nothing: a newer push may cancel it.
+    paths = sorted(p for p in WORKFLOWS.glob("nightly*.yml") if p.name != "nightly-sim.yml")
     paths += sorted(WORKFLOWS.glob("cmux-next-dev-daily*.yml"))
     return sorted(path for path in set(paths) if not pull_request_check(path))
 
@@ -85,8 +86,8 @@ PUSH_SLOT_JOBS = {
     # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
     # slot, never a shared one (#70704). `&& true` is the one-mini switch (vars.CI_NIGHTLY_MINI == ''), which #75070
     # folded to its value: that variable is set nowhere.
-    "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                        "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
+    "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
+                        "((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
                         "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                         "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                         "format('nightly-next-one-{0}', github.run_id) }}",

@@ -9,6 +9,10 @@ use std::sync::Mutex;
 #[path = "transfer_uploads.rs"]
 pub(crate) mod transfer_uploads;
 
+// The bundles folder's cap: old bundles go after each export and import.
+#[path = "bundle_cap.rs"]
+pub(crate) mod bundle_cap;
+
 static HARNESS_STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Durable markers are made, rolled back and swept under one lock (`HARNESS_STATE_LOCK`), so a
@@ -56,7 +60,9 @@ impl Hub {
     // ------------------------------------------------------------- export
 
     pub fn export(&self, session: &Arc<Session>, dest: &Path) -> Result<PathBuf> {
-        self.export_after(session, dest, None)
+        let dir = self.export_after(session, dest, None)?;
+        bundle_cap::sweep_home();
+        Ok(dir)
     }
 
     /// `export`; `after` a staged prefix's last seq, its log holds only the records past it
@@ -169,7 +175,9 @@ impl Hub {
         bundle: &Path,
         name: Option<String>,
     ) -> Result<Arc<Session>, RpcError> {
-        self.import_into(bundle, name, Live::No, None, false, false, None).await
+        let s = self.import_into(bundle, name, Live::No, None, false, false, None).await?;
+        bundle_cap::sweep_home();
+        Ok(s)
     }
 
     /// `import`; a `live` one (a chat moved here, `transfer_in.rs`) has its queue back before

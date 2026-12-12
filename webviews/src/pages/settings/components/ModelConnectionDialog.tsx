@@ -33,13 +33,13 @@ import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { InlineAddAccountDrawer, disconnectStackMembers, refreshModelsAndHarnesses } from "./ModelProviderStack";
 import { stackById, stackRouteForCatalogId, type StackItem } from "./modelStacks";
+import { ChiefHost } from "../../home-channels/chiefEditing";
+import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
+import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 /** Stacks whose first sign-in opens their own drawer from Add Provider. Antigravity keeps its own
  * form below: it installs agy first when it is missing. */
 const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
-import { ChiefHost } from "../../home-channels/chiefEditing";
-import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
-import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 export function ModelConnectionDialog({
   visit,

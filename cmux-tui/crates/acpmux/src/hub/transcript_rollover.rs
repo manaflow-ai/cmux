@@ -176,6 +176,20 @@ pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<C
     Ok(Continuation { id: id.to_owned(), path, from_bytes: len, bytes, records: lines.len() })
 }
 
+/// The transcript lookup is asynchronous. Its source must still be the same when the
+/// turn lock is acquired, including the account/profile that selects the transcript store.
+fn same_rollover_source(before: &crate::store::SessionMeta, now: &crate::store::SessionMeta) -> bool {
+    before.agent_session_id == now.agent_session_id
+        && before.agent_session_family == now.agent_session_family
+        && before.harness == now.harness
+        && before.preset == now.preset
+        && before.credential_connection == now.credential_connection
+        && before.claude_profile == now.claude_profile
+        && before.chat_store == now.chat_store
+        && before.session_env == now.session_env
+        && before.cwd == now.cwd
+}
+
 fn refused(reason: &str) -> Value {
     json!({"applied": false, "reason": reason})
 }
@@ -248,6 +262,17 @@ impl Hub {
         let Some(_turn) = idle.then(|| session.turn_lock.try_lock().ok()).flatten() else {
             return Ok(refused("mid-turn"));
         };
+        // A previous rollover or route switch may have completed during the lookup.
+        // Recheck under the turn lock before detaching any child.
+        if !session.read_meta(|now| same_rollover_source(&meta, now)) {
+            return Ok(refused("transcript source changed"));
+        }
+        if session.turn().is_some()
+            || !session.pending_permissions().is_empty()
+            || self.holds_work_below(session)
+        {
+            return Ok(refused("mid-turn"));
+        }
         // The harness ends first, so nothing it still writes is lost from the copy; with no
         // copy it starts again on the original.
         let had_child = session.child.lock().await.is_some();

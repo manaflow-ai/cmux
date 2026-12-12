@@ -61,7 +61,10 @@ def substitute(text: str, context: dict) -> str:
 
 def context(event: str = "push", one_job: str = "on", **extra) -> dict:
     return {"github.ref_name": "nightly-next", "github.ref": "refs/heads/nightly-next", "github.event_name": event,
-            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job, **extra}
+            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job,
+            # decide's push_like: a push run or the loop's retry (a one-job dispatch too, set by decide).
+            "needs.decide.outputs.push_like": "true" if event == "push" or extra.get("inputs.nightly_next_loop_retry") else "",
+            **extra}
 
 
 RETRY = {"inputs.nightly_next_loop_retry": "1"}
@@ -71,7 +74,8 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-run-43608103300":
         failures.append(f"with the one job on, {name} must be run-scoped at the workflow level, got {group!r}")
-# An explicit one job opt-out (the split jobs build): the workflow-level push group serializes them, as before.
+# The one job off (the split jobs build): the workflow-level push group serializes them, as before. An unset
+# NIGHTLY_NEXT_ONE_JOB means on since cmux#79861 (`vars.NIGHTLY_NEXT_ONE_JOB || 'on'`), so off is an explicit value.
 for name, ctx in (("a push run", context(one_job="off")), ("the loop's retry", context("workflow_dispatch", "off", **RETRY))):
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-push":
@@ -136,12 +140,13 @@ for var in sorted(one_job_vars):
     if f"vars.{var}" not in top:
         failures.append(f"decide's one_job reads vars.{var}, the workflow-level concurrency group does not")
 # Every combination of those variables (unset, or each value decide compares), for a push run and the loop's retry.
-choices = {var: sorted({""} | set(re.findall(rf"process\.env\.{env_name} === '([^']*)'", DECIDE_JS)))
+choices = {var: sorted({"", "off"} | set(re.findall(rf"process\.env\.{env_name} === '([^']*)'", DECIDE_JS)))
            for var, env_name in one_job_vars.items()}
 for values in itertools.product(*choices.values()):
     vars_ctx = {f"vars.{var}": value for var, value in zip(choices, values)}
-    decide_env = {one_job_vars[var]: (value or "on") if var == "NIGHTLY_NEXT_ONE_JOB" else value
-                  for var, value in zip(choices, values)}
+    # decide's env as the workflow sets it from those variables (an unset one may default, e.g. `|| 'on'`).
+    decide_env = {env_name: substitute(str(DECIDE_STEP["env"][env_name]), vars_ctx)
+                  for env_name in one_job_vars.values()}
     for name, event, extra in (("a push run", "push", {}), ("the loop's retry", "workflow_dispatch", RETRY)):
         env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", "")}
         try:
@@ -187,8 +192,8 @@ PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
 if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
-for clause in ("github.ref == 'refs/heads/nightly-next'", "github.event_name == 'push'",
-               "inputs.nightly_next_loop_retry != ''", "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
+for clause in ("github.ref == 'refs/heads/nightly-next'", "needs.decide.outputs.push_like == 'true'",
+               "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
     if clause not in pick_if:
         failures.append(f"pick-nightly-next-signer runs only for a loop run with the one job on: its if lacks {clause!r}")
 other = substitute(one_group, {**context("workflow_dispatch"), "github.ref": "refs/heads/main", "github.ref_name": "main"})
@@ -352,7 +357,8 @@ else:
     names = [s.get("name") for s in one_steps]
     if leave_step.get("name") != LEAVE_ONE_STEP:
         failures.append(f"nightly-next-one's leave step is named {LEAVE_ONE_STEP!r} (main's tick reads it by name)")
-    if "Claim the whole Mac for signing" not in names[:leave_at] or leave_at > names.index(
+    # "Claim the whole Mac for signing" until cmux#79086 named it for the signing slot.
+    if not {"Claim the signing slot", "Claim the whole Mac for signing"} & set(names[:leave_at]) or leave_at > names.index(
             "Point the signing steps at the build products"):
         failures.append("the leave step runs right after the whole-Mac claim, before any build step")
     leave_if = str(leave_step.get("if", ""))
@@ -491,8 +497,14 @@ got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, ask
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted after 29 min in the group, with nightly-next not moved, builds its commit, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
-if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
+fresh_calls: list[str] = []
+if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1,
+                 calls=fresh_calls) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")
+if any("/heads/feat-cmux-next" in call for call in fresh_calls):
+    failures.append(f"a fresh admission must not read the unused feature tip: {fresh_calls!r}")
+if sum("/heads/feat-cmux-next" in call for call in slot_calls) != 1:
+    failures.append(f"a stale admission must still read the feature tip once: {slot_calls!r}")
 if leave_in_slot([OLD_HEAD], OLD_HEAD, asked_min_ago=30) != ("superseded=false", ""):
     failures.append("a run at nightly-next's head with nothing newer on feat-cmux-next keeps the slot")
 if leave_in_slot([NEW_HEAD], OLD_HEAD, LOOP_RETRY="1") != ("superseded=true", "LEFT_SLOT=1"):
@@ -597,7 +609,16 @@ for name, verdicts, want in (
         failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
                         f"({want!r}), got {got!r}")
 
-if failures:
-    print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next push slot at nightly-next-one")
+# 2026-12-11 self-starvation regression: when nightly-next-build already compiled the Release app off-signer
+# (PREBUILT_APP=1), nightly-next-one must sign and publish instead of yielding when nightly-next moved to an
+# unpublished newer commit.
+prebuilt_calls: list[str] = []
+got = leave_in_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, calls=prebuilt_calls, PREBUILT_APP="1")
+if got != ("superseded=false", ""):
+    failures.append(f"with PREBUILT_APP=1, a run that already compiled off-signer must sign and publish instead of yielding, got {got!r}")
+
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next push slot at nightly-next-one")

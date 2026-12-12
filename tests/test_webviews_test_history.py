@@ -29,7 +29,9 @@ import one_linux_label  # noqa: E402
 # Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
 # put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
 # form is built from the copy's own parts and holds before and after it.
-ROUTED_LINUX = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR} || "
+# ci-web.yml routes a fork's pull request to GitHub-hosted Ubuntu, not RFD 0272's pool pick (FORK_PR): its jobs
+# carry no secret and the fork asserts below read ubuntu-24.04.
+ROUTED_LINUX = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR_TEST} && 'ubuntu-24.04' || "
                 f"{getattr(one_linux_label, 'OVERFLOW', 'vars.CI_OVERFLOW_LINUX')} || '{one_linux_label.LABEL}' }}}}")
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
