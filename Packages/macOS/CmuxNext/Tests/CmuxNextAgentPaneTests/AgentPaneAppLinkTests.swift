@@ -41,7 +41,7 @@ struct AgentPaneAppLinkTests {
         gestures.record(click: true)
 
         #expect(!AgentPaneNavigation.openOutside(workspace, gestures: gestures, open: { pane.append($0) },
-                                                 openApp: { overrideCalls += 1; return false }))
+                                                 openApp: { _ in overrideCalls += 1; return false }))
         #expect(overrideCalls == 1)
         #expect(pane.isEmpty, "a rejected test override must not fall through to another opener")
     }
