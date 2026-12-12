@@ -1000,6 +1000,10 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     let h = hub(&["acme-acp"]);
     let mut changes = h.subscribe_harness_changes();
 
+    // A launcher can have been marked unavailable before its CLI becomes visible on PATH. A
+    // successful model probe starts that launcher, so it must clear the stale refusal as well.
+    h.config.write().await.unavailable.insert("acme".into(), "stale PATH check".into());
+
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_ok(), "new probe error should announce");
     let catalog = h.models_catalog().await;
@@ -1024,6 +1028,7 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    assert!(!h.config.read().await.unavailable.contains_key("acme"));
     let catalog = h.models_catalog().await;
     let row = catalog["harnesses"]
         .as_array()
