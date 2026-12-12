@@ -36,7 +36,7 @@ import {
   decisionIds,
   decisionOf,
 } from "./nextStepAsk";
-import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
+import { askedAt as askedWhen, lastWrapUpCall, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
@@ -1009,7 +1009,7 @@ export function turnViewFrom(
       visible = at;
     } else dated[at] = false;
     for (const row of drawn) {
-      if (row.kind === NEXT_STEP && row.nextStep) nextSteps.push({ at: out.length, row });
+      if (row.kind === NEXT_STEP && row.nextStep) nextSteps.push({ at: out.length, row, turn: at });
       else if (isFailed(row)) failures.push(out.length);
       else if (wentOn(row)) lastWentOn = out.length;
       const from = harnessSwitchOf(row);
@@ -1034,6 +1034,7 @@ export function turnViewFrom(
   while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
+  markLater(nextSteps, out, rows, starts, ends);
   reusedRows = Math.min(reusedRows, markFailureHarnesses(out, failures, harnessSwitches));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastWentOn));
   // Drawn rows start with `previous.rows`' first `reusedRows`, except the two the reused boundary put
@@ -1190,17 +1191,64 @@ function markRecovered(out: AcpmuxRow[], failures: readonly number[], lastWentOn
 const recoveredRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 const failedRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 
-/// A next-step card in a turn view: its index in the drawn rows, the row as its turn shaped it,
-/// whether the person said anything after it before the next card, whether the answer clicked
-/// on it came after a later card, and whether it is settled for good: answered, or a recap a later
-/// card follows (`settleNextSteps`). A card not settled for good is settled again on each change.
+/// A next-step card in a turn view: its index in the drawn rows, the row as its turn shaped it, the
+/// turn it ends (its index in `starts`), whether the person said anything after it before the next
+/// card, whether the answer clicked on it came after a later card, whether it is settled for good:
+/// answered, or a recap a later card follows (`settleNextSteps`), and whether a prompt came after it
+/// (`markLater`). A card not settled for good is settled again on each change.
 type NextStepAt = {
   at: number;
   row: AcpmuxRow;
+  turn: number;
   spoke?: boolean;
   outOfOrder?: boolean;
   settled?: boolean;
+  later?: boolean;
 };
+
+/// Marks the newest card `later` once a prompt of any kind came after it (the person's, another
+/// agent's, one received from elsewhere, one still sending or that failed): a later turn started and
+/// drew something (a bookkeeping turn that draws nothing leaves the card the chat's last row), or a
+/// prompt went after the card inside its own turn, steered in (a hidden bookkeeping notice aside) or
+/// not sent yet. Read from the turns,
+/// not the drawn rows: another agent's message steered into the asking turn draws no prompt row after
+/// the card, and the question then waited nowhere above the composer (cmux#38964 review). A prompt
+/// inside the card's own turn counts only when its turn drew something under the card: a wrap-up card
+/// is drawn under the turn's last reply, so it is still the chat's last row and pinning it would show
+/// the question twice (cmux#38964). Only the newest card is read (`waitingAsks`).
+function markLater(
+  cards: NextStepAt[],
+  out: readonly AcpmuxRow[],
+  rows: readonly AcpmuxRow[],
+  starts: readonly number[],
+  ends: TurnView["ends"],
+): void {
+  const index = cards.length - 1;
+  const card = cards[index];
+  if (!card) return;
+  const lastTurn = starts.length - 1;
+  const drawn = ends[lastTurn]?.count ?? 0;
+  // A card drawn under a later reply, or after the turn's last row, carries that row's time, not when
+  // the agent asked: a message steered in after a wrap-up call, then answered, came before the card.
+  const asked = askedAt.get(card.row) ?? card.row.at;
+  const turnEnd = ends[card.turn]?.count ?? drawn;
+  let later = card.turn < lastTurn && drawn > turnEnd;
+  // The turn's summary and a running turn's live line are not drawn under the card: a running turn's
+  // wrap-up card goes over its live line, still the last thing the turn drew.
+  const under = out.slice(card.at + 1, turnEnd).some((row) => row.kind !== "turnSummary" && row.kind !== THINKING);
+  // ends: `at` rises by one each pass, to rows.length
+  for (let at = starts[card.turn]! + 1; at < rows.length && !later && under; at += 1) {
+    const row = rows[at]!;
+    later =
+      row.kind === "user" &&
+      (isUnsent(row) || (continuesTurn(row) && row.incoming?.kind !== "hidden")) &&
+      row.at >= asked;
+  }
+  if (Boolean(card.later) !== later) cards[index] = { ...card, later };
+}
+
+/// When the agent asked each ended turn's card (`card` in shapedTurn), read by `markLater`.
+const askedAt = new WeakMap<AcpmuxRow, number>();
 
 /// What makes two cards one decision: the decision id their answers carry (nextStepAsk.ts
 /// `decisionOf`), else the question itself, case and spacing aside. Undefined for a recap.
@@ -1340,6 +1388,7 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     cards[index] = {
       at,
       row,
+      turn: cards[index]!.turn,
       spoke: first !== undefined,
       ...(mine !== undefined && mine >= next && { outOfOrder: true }),
       ...((answer !== undefined || (superseded && !ask.question)) && { settled: true }),
@@ -1388,8 +1437,9 @@ export function waitingAsks(view: Pick<TurnView, "nextSteps" | "rows">): readonl
     if (step.superseded) return NO_ASKS;
     // Answered, or the person spoke after it: nothing pins; its card stays answerable.
     if (step.answer !== undefined || spoke) return NO_ASKS;
-    // The newest card counts only once a turn came after it: before that it is the chat's last row.
-    if (index === nextSteps.length - 1 && !rows.slice(at + 1).some((row) => row.kind === "user")) return NO_ASKS;
+    // The newest card counts only once a prompt came after it (`markLater`): before that it is the
+    // chat's last row.
+    if (index === nextSteps.length - 1 && !nextSteps[index]!.later) return NO_ASKS;
     return [card];
   }
   return NO_ASKS;
@@ -2537,7 +2587,8 @@ function shapeTurn(
   const summary = turn[end]!;
   // The agent's wrap-up call (wrapUp.ts) is the card, not a work row.
   const worked = turn.slice(0, end);
-  const wrapUp = summary.status === "completed" ? lastWrapUp(worked) : undefined;
+  const wrapUpCall = summary.status === "completed" ? lastWrapUpCall(worked) : undefined;
+  const wrapUp = wrapUpCall?.ask;
   // A run of only hidden discovery (ToolSearch) is no work: no "Worked for". Nor is a step that draws
   // no row once the turn ends (`drawsNoWork`): a turn dying on an API error after an omitted thought
   // folded to an empty "Worked for" (c-763204aef8).
@@ -2951,13 +3002,19 @@ function shapeTurn(
         : outside;
     shaped.push(...between(before));
     // Waiting as shaped: `settleNextSteps` decides whether a later prompt answered it.
-    const card = (at: number): AcpmuxRow => ({
-      id: `${NEXT_STEP}-${segment.anchor.id}`,
-      version: version * SETTLED_STATES,
-      at,
-      kind: NEXT_STEP,
-      nextStep: { ask: nextStep! },
-    });
+    const card = (at: number): AcpmuxRow => {
+      const row: AcpmuxRow = {
+        id: `${NEXT_STEP}-${segment.anchor.id}`,
+        version: version * SETTLED_STATES,
+        at,
+        kind: NEXT_STEP,
+        nextStep: { ask: nextStep! },
+      };
+      // When the agent asked: the wrap-up call's (wrapUp.ts `askedAt`), or the reply that asked (`markLater`).
+      const asked = wrapUpCall?.at ?? cutOff?.reply.at ?? answer?.at;
+      if (asked !== undefined) askedAt.set(row, asked);
+      return row;
+    };
     const strip = (at: number): AcpmuxRow => {
       walkedDrawn = true;
       return {
@@ -4001,6 +4058,7 @@ function shapeLiveTurn(
     kind: NEXT_STEP,
     nextStep: { ask: wrapUp.ask },
   };
+  askedAt.set(card, wrapUp.asked);
   // If the person steered in after the last reply, the card goes under that reply, above the steers,
   // as the ended turn draws it (`underAnswer` in shapedTurn) (Leo, 2026-11-22: "you need to simulate
   // tons of situations exemplified by various situations and steers coming in at various times").
@@ -4017,7 +4075,7 @@ function shapeLiveTurn(
 
 /// The wrap-up call that is the turn's newest call, once returned, read as its card with its return
 /// time. The wrap-up is the last step, so only the newest call is read: a record into a long turn
-/// rereads no earlier call. A later call returns the card to the turn's end (`lastWrapUp`).
+/// rereads no earlier call. A later call returns the card to the turn's end (`lastWrapUpCall`).
 function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at]!;
@@ -4039,6 +4097,7 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
     return {
       ask,
       at: row.at,
+      asked: askedWhen(tool, row),
       version: callVersion(tool.id, row.version),
       drop,
     };
@@ -4049,6 +4108,8 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
 type LiveWrapUp = {
   ask: NextStepAsk;
   at: number;
+  /// When the call asked (wrapUp.ts `askedAt`), for `markLater`.
+  asked: number;
   version: number;
   drop?: { id: string };
 };
