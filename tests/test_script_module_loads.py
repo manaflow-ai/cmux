@@ -130,6 +130,52 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return sorted(found)
 
 
+# Files of which a run of the sharing test files, in either order, found two module objects on 2026-12-12 (cmux-ci job
+# e8083226099d1a05791bfa38 at 7ed7e4cc14e): they built up while the driver below died at import (a test's
+# sys.exit). Shrink-only, like ALLOWED: fix one (its test registers the path load under its import name and reuses
+# what sys.modules holds) and remove it here; never add one.
+TWO_OBJECTS_LEFT = frozenset({
+    "cmux-next-ios/scripts/app_review_gate.py",
+    "scripts/ci/affected_jobs.py",
+    "scripts/ci/affected_tests.py",
+    "scripts/ci/cargo_test_verdict.py",
+    "scripts/ci/ci_steps.py",
+    "scripts/ci/cmux_next_fast_gates.py",
+    "scripts/ci/cmux_next_pair_e2e.py",
+    "scripts/ci/cmux_next_route.py",
+    "scripts/ci/cmux_tui_linux_retry_plan.py",
+    "scripts/ci/cmux_tui_tree_handoff.py",
+    "scripts/ci/compile_preflight.py",
+    "scripts/ci/fast_gate_static_checks.py",
+    "scripts/ci/fast_gate_webviews_checks.py",
+    "scripts/ci/fresh_home_launch_smoke.py",
+    "scripts/ci/ios_internal_notes.py",
+    "scripts/ci/nightly_next_live_feed_check.py",
+    "scripts/ci/pr_router.py",
+    "scripts/ci/run_python_test_lane.py",
+    "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+    "scripts/ci/test_reds.py",
+    "scripts/ci/test_touches_diff.py",
+    "scripts/ci/warm-verdict-worker.py",
+    "scripts/ci/web_subareas.py",
+    "scripts/ci/webviews_affected.py",
+    "scripts/cmux-next/arch_counts.py",
+    "scripts/cmux-next/guardrails.py",
+    "scripts/cmux-next/hot-verify.py",
+    "scripts/cmux-next/prepush-gate.py",
+    "scripts/cmux-next/swift-logic-lines.py",
+    "scripts/cmux-next/tag_teardown.py",
+    "scripts/perf-bench/xbench.py",
+    "scripts/verification_receipt.py",
+    "tests/allowlist_json.py",
+    "tests/git_fixture_env.py",
+    "tests/test_base_red_excuse.py",
+    "tests/test_ci_pr_runs_cancel_superseded.py",
+    "tests/test_ci_sparse_checkout_imports.py",
+    "tests/test_side_instance_remake_clears_old_identity.py",
+})
+
+
 BY_NAME = {"import_module", "__import__"}
 
 
@@ -338,7 +384,9 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except Exception as error:  # a test that needs a Mac library (bench_launch's libproc) cannot import here
+        except (Exception, SystemExit) as error:  # a test that needs a Mac library (bench_launch's libproc) cannot
+            # import here. A test that exits at import is recorded too, not left to end this driver with exit 1 and
+            # empty stderr (2026-12-12: tests/test_nightly_deltas_keyless_prebuild.py's sys.exit(1) did).
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
     def file_of(module):
         path = getattr(module, "__file__", None)
@@ -476,18 +524,29 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
+        found: dict[str, list[str]] = {}
         for order in (shared, list(reversed(shared))):
             with self.subTest(first=order[0]):
                 done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
                                       cwd=ROOT, capture_output=True, text=True, timeout=600,
                                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-                self.assertEqual(done.returncode, 0, done.stderr[-4000:])
+                self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
-                self.assertEqual(result["two"], {})
+                found.update(result["two"])
+                new = {path: names for path, names in result["two"].items() if path not in TWO_OBJECTS_LEFT}
+                self.assertEqual(new, {}, "a second module object of these files (sys.modules' and a test's): "
+                                 "register a path load under the name `import` uses, in sys.modules before "
+                                 "exec_module, and reuse the module sys.modules already holds for that file")
+                # A shared test that exits at import is no skip: it ended the whole driver until 2026-12-12.
+                exits = {rel: why for rel, why in result["unimportable"].items() if why.startswith("SystemExit")}
+                self.assertEqual(exits, {}, "run a test file's checks in test functions or under __main__, never "
+                                 "at import")
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
                 self.assertLess(len(result["unimportable"]), len(order) // 10, result["unimportable"])
+        # Shrink-only: an entry neither order finds any more is removed with its fix.
+        self.assertEqual(sorted(set(TWO_OBJECTS_LEFT) - set(found)), [], "fixed: take these out of TWO_OBJECTS_LEFT")
 
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
         """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of
