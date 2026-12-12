@@ -132,7 +132,8 @@ parser.add_argument("--subagents", type=int, default=0, help="subagents in the s
 parser.add_argument("--bloat", default="20 400 5", help="calls, updates per call, KiB per update")
 parser.add_argument("--sessions", type=int, default=1500)
 parser.add_argument("--conditions", default="idle,load,load_utility,load_nice")
-parser.add_argument("--cases", default="click,click_again,sidebar,reopen,subagent,big,bloated,restore")
+parser.add_argument("--cases", default="click,click_again,sidebar,reopen,subagent,big,bloated,restore",
+                    help="comma-separated cases, including opt-in scroll_restore (requires CEF)")
 parser.add_argument("--hover-ms", type=float, default=300,
                     help="click_hover: how long the pointer rests on the row before the click")
 parser.add_argument("--trace-clicks", action="store_true",
@@ -329,7 +330,7 @@ def seed_templates(root):
     specs = {"small": {"turns": opts.small_turns}}
     if SUBAGENT_CASES & set(CASES):
         specs["subagent"] = {"subagents": SUBAGENTS}
-    if "big" in CASES or "storm" in CASES:
+    if {"big", "storm", "scroll_restore"}.intersection(CASES):
         specs["big"] = {"turns": opts.turns}
     if "bloated" in CASES:
         specs["bloated"] = {"bloat": opts.bloat}
@@ -425,6 +426,8 @@ def seed(root):
             if "subagent_column" in CASES else [],
             "big": [copy_chat(home, big, f"Big {condition} {i}") for i in range(opts.runs)] if big else [],
             "bloated": [copy_chat(home, bloated, f"Bloated {condition} {i}") for i in range(opts.runs)] if bloated else [],
+            "scroll_restore": [copy_chat(home, big, f"Scroll restore {condition} {i}") for i in range(opts.runs)]
+            if "scroll_restore" in CASES else [],
             "storm": [copy_chat(home, big, f"Storm {condition} {i}") for i in range(opts.storm_chats)]
             if "storm" in CASES and big else [],
         }
@@ -1077,6 +1080,127 @@ def measure_storm(run, sessions):
     }
 
 
+def measure_scroll_restore(run, session, base):
+    """Reopen an evicted CEF chat at the row the reader left on screen."""
+    from diff_tab_cells import devtools, evaluate
+
+    marker = uuid.uuid4().hex
+    record = {"complete": False}
+
+    def pages():
+        reply = run.rpc("debug.cef_pages", timeout=5) or {}
+        if not isinstance(reply.get("pages"), list):
+            raise RuntimeError(f"no CEF page census: {reply}")
+        return {page["browser"]: page for page in reply["pages"]}
+
+    def visible_chat():
+        shown = [page for page in pages().values()
+                 if page["origin"] == "cmux-page://cmux.agent" and not page["hidden"] and page["on_screen"]]
+        return shown[0] if len(shown) == 1 else None
+
+    def read(browser, row_id=None):
+        # The shadow-root snapshot can paint before the live transcript has restored.
+        script = """(() => {
+            const scroller = document.querySelector('.acpmux-scroll');
+            if (!scroller?.clientHeight || document.querySelector('cmux-chat-snapshot')) return '{}';
+            const view = scroller.getBoundingClientRect();
+            const rows = [...scroller.querySelectorAll('.acpmux-row[data-row-id]')];
+            const target = %s;
+            const row = rows.find(node => {
+                const bounds = node.getBoundingClientRect();
+                return bounds.bottom > view.top && bounds.top < view.bottom
+                    && (target == null || node.dataset.rowId === target);
+            });
+            return JSON.stringify({
+                row: row?.dataset.rowId,
+                offset: row ? Math.round(row.getBoundingClientRect().top - view.top) : null,
+                gap: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
+                height: scroller.clientHeight,
+                x: view.left + view.width / 2,
+                y: view.top + view.height / 2,
+                marker: window.__cmuxBenchScrollRestore ?? null,
+            });
+        })()""" % json.dumps(row_id)
+        state = evaluate(run.app, browser, script)
+        record["last_read"] = state
+        if state.get("error"):
+            raise RuntimeError(state["error"])
+        return state
+
+    def at_tail():
+        state = read(browser)
+        if not state.get("row") or state["gap"] > 2:
+            raise RuntimeError("waiting for the initial transcript tail")
+        return state
+
+    def away_from_tail():
+        state = read(browser)
+        if not state.get("row") or state["gap"] < state["height"] or state["marker"] != marker:
+            raise RuntimeError("waiting for the off-tail transcript")
+        return state
+
+    def restored():
+        page = visible_chat()
+        if not page or page["browser"] == browser or page.get("path") != page_before.get("path"):
+            raise RuntimeError("waiting for a new visible chat browser")
+        record["reopened_page"] = page
+        state = read(page["browser"], anchor["row"])
+        if (not state.get("row") or state["marker"] is not None
+                or abs(state["offset"] - anchor["offset"]) > 2):
+            raise RuntimeError("waiting for the original row at its viewport offset")
+        return state
+
+    try:
+        record["stage"] = "open at tail"
+        opened = settle_open(run, session)
+        workspace = opened.get("key")
+        if not workspace or not base or workspace == base:
+            raise RuntimeError(f"need two workspaces to hide this chat: {opened}")
+        record["workspace"] = workspace
+        page_before = wait_until(visible_chat, "a visible CEF chat", timeout=30)
+        record["page_before"] = page_before
+        browser = page_before["browser"]
+        tail = wait_stable(at_tail, "the live transcript at the tail", timeout=30, interval=0.25)
+        record["tail"] = tail
+
+        record["stage"] = "scroll away from tail"
+        marked = evaluate(run.app, browser, f"JSON.stringify(window.__cmuxBenchScrollRestore = '{marker}')")
+        if marked != marker:
+            raise RuntimeError(f"could not mark the original document: {marked}")
+        reply = devtools(run.app, browser, "Input.dispatchMouseEvent", {
+            "type": "mouseWheel", "x": tail["x"], "y": tail["y"], "deltaX": 0, "deltaY": -4 * tail["height"],
+        }, timeout=10)
+        if reply.get("error"):
+            raise RuntimeError(reply["error"])
+        anchor = wait_stable(away_from_tail, "the visible row after scrolling", timeout=20, interval=0.25)
+        record["anchor"] = anchor
+
+        record["stage"] = "hide existing browser"
+        run.app.action("goToWorkspace", focus=True, workspace=base)
+        record["hidden_page"] = wait_until(
+            lambda: (page if (page := pages().get(browser)) and page["hidden"] else None),
+            "the original browser to become hidden", timeout=20, interval=0.25,
+        )
+
+        record["stage"] = "release hidden browser"
+        record["hibernate_reply"] = run.app.run("workspace.hibernate", target=workspace)
+        if record["hibernate_reply"].get("error"):
+            raise RuntimeError(record["hibernate_reply"]["error"])
+        wait_until(lambda: browser not in pages(), "the original CEF browser to be released",
+                   timeout=30, interval=0.25)
+        record["released_browser"] = browser
+
+        record["stage"] = "restore live viewport"
+        run.app.action("goToWorkspace", focus=True, workspace=workspace)
+        record["restored"] = wait_stable(restored, "the restored live transcript row",
+                                         timeout=45, interval=0.25, reads=5)
+        record["complete"] = True
+        record["stage"] = "complete"
+    except (TimeoutError, RuntimeError) as error:
+        record["error"] = str(error)
+    return record
+
+
 def measure_case(run, case, sessions, index):
     session = sessions[case][index] if case != "reopen" else sessions["reopen"][index]
     if case in ("sidebar", "big", "bloated"):
@@ -1183,6 +1307,19 @@ def measure(aside):
             base = shown_workspace(run)
             for case in [c for c in CASES if c not in ("restore", "relaunched")]:
                 if case in ("big", "bloated", "storm") and not sessions[condition][case]:
+                    continue
+                if case == "scroll_restore":
+                    records = []
+                    for session in sessions[condition][case]:
+                        record = measure_scroll_restore(run, session, base)
+                        records.append(record)
+                        say(f"chat-open: {condition} {case}: {json.dumps(record)}")
+                    results["raw"].setdefault(condition, {})[case] = records
+                    results["cases"].setdefault(condition, {})[case] = {
+                        "complete": bool(records) and all(record["complete"] for record in records),
+                        "restored": sum(record["complete"] for record in records),
+                        "runs": len(records),
+                    }
                     continue
                 if case == "storm":
                     record = measure_storm(run, sessions[condition]["storm"])
@@ -1315,7 +1452,11 @@ def markdown(results):
             if not s:
                 cells.append("–")
                 continue
-            cells.append(cof.cell(s) if case in CLICK_CASES else cell(s, case))
+            if case == "scroll_restore":
+                status = "PASS" if s["complete"] else "FAILED"
+                cells.append(f"{status} ({s['restored']}/{s['runs']} restored)")
+            else:
+                cells.append(cof.cell(s) if case in CLICK_CASES else cell(s, case))
         lines.append(f"| {case} | " + " | ".join(cells) + " |")
     lines += ["", "load average per condition: " + ", ".join(f"{c} {v}" for c, v in results.get("load_avg", {}).items())]
     # The prewarmed page each open found (adopted, or a cold page and why), so a spare every open refuses shows.
