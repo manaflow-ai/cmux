@@ -90,7 +90,7 @@ struct EveryBrowserDetectionTests {
     @Test func chromeDataUsesNameLookupWhenBundleIDLookupFails() throws {
         let home = try Home()
         try home.chromium("\(Self.support)/Google/Chrome")
-        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
+        let chrome = URL(filePath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
         let environment = ImportEnvironment(
             homeDirectory: home.url,
             locateApp: { _ in nil },

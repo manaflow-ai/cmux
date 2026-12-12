@@ -5,7 +5,7 @@ import Testing
 
 struct InstalledImportBrowsersTests {
     @Test func chromeAppearsWhenBundleIDLookupFailsButNameLookupFindsTheApp() {
-        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
+        let chrome = URL(filePath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
         let installed = InstalledImportBrowsers(
             appURL: { _ in nil },
             appURLByName: { $0 == "Google Chrome" ? chrome : nil }
