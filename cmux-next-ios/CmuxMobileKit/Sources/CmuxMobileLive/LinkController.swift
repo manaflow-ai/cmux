@@ -489,7 +489,7 @@ public final class LinkController {
             closeStandby()
         case .handOver(let generation):
             guard let link, generation == machine.generation, phase.isConnected else { return }
-            ConnectTimeline.shared.mark("link_handed_over", detail: "the kept link did not answer")
+            ConnectTimeline.shared.mark("link_handed_over", detail: "the kept link stayed silent")
             handOver(link)
         }
     }
