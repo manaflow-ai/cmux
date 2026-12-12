@@ -57,12 +57,14 @@ describe("New Tab prompt submit transitions directly to chat without unloading/r
     expect(flushMatches.some((idx) => idx > switchConnectIdx)).toBe(true);
   });
 
-  test("App.tsx withSubmitAfterHandshake gates on client submit readiness, not just native ready, and preserves premounted transcript during prompt leave", () => {
+  test("App.tsx withSubmitAfterHandshake gates on client submit readiness, preserves premounted transcript, and transfers focus on chat view unpark", () => {
     const appSrc = fs.readFileSync(path.join(ACPMUX, "App.tsx"), "utf8");
     // `whenHandshaken` must not run submits before `submitsReady` (client actions installed).
     expect(appSrc).toContain("submitsReadyRef");
     // `freshView` must stay false while a New Tab prompt start is handing off into the chat view.
     expect(appSrc).toContain("startingPrompt");
+    // Unparking the premounted chat view after `leaveNewTabForStart` transfers focus to the chat composer before paint.
+    expect(appSrc).toContain("focusChatAfterNewTabLeave");
   });
 
   test("NewTabScreen flushes pendingBootSubmit in useLayoutEffect (before paint) so Enter during #nt-boot never flashes hydrated NewTabScreen", () => {
