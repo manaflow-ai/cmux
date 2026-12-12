@@ -200,7 +200,9 @@ struct ChiefComposerFieldSurfaceTests {
             composer.text = draft
             controller.view.layoutIfNeeded()
             composer.layoutIfNeeded()
-            if #unavailable(iOS 27.0), #available(iOS 26.0, *), dark {
+            if #available(iOS 27.0, *) {
+                #expect(composer.fieldSurface.look == nil, "iOS 27: the system's glass")
+            } else if #available(iOS 26.0, *), dark {
                 #expect((composer.fieldSurface.look != nil) == !draft.isEmpty, "iOS 26 over dark: only the tall draft is drawn")
             }
             let watcher = composer.fieldPressWatcher

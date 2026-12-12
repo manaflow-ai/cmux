@@ -66,6 +66,44 @@ final class ChiefComposerRimUITests: ChiefBenchCase {
         add(note)
     }
 
+    /// Over a light background the field was the system's glass at every place before this flow and
+    /// still is (`ComposerFieldLook.current` is nil there): its fill, read inside the field's lower
+    /// right where no message is behind it a few points up, is the light glass on the newest message,
+    /// a few points up and back, and does not move between them. A frame of each is attached.
+    @MainActor func testTheLightFieldIsTheSameGlassOnTheNewestMessageAndATadUp() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 400, appearance: "light")
+        send("open")
+        pause(2.5)
+        let field = app.textViews["conversation.composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer's field")
+        func fill(_ state: String) throws -> Double {
+            let screen = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: screen)
+            attachment.name = "composer-rim-light-\(state)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let window = app.windows.firstMatch.frame, frame = field.frame
+            let pixels = try XCTUnwrap(RimPixels(screen.image), "light \(state): the screenshot's pixels")
+            let scale = Double(pixels.width) / Double(max(window.width, 1))
+            return pixels.luma(Int(Double(frame.midX + frame.width * 0.35) * scale), Int(Double(frame.maxY - 6) * scale))
+        }
+        let rest = try fill("1-line-0-rest")
+        send("scroll", ["screens": -0.02])
+        pause(1.0)
+        let tad = try fill("1-line-1-a-tad-up")
+        send("scroll", ["screens": -1.6])
+        pause(1.0)
+        _ = try fill("1-line-2-far-up")
+        send("bottom")
+        pause(1.2)
+        let back = try fill("1-line-3-back")
+        XCTAssertGreaterThanOrEqual(rest, 200, "light: on the newest message the field is the light glass, fill \(Int(rest))")
+        for (name, level) in [("a tad up", tad), ("back on the newest message", back)] {
+            XCTAssertLessThanOrEqual(abs(level - rest), Self.steady, "light, \(name): the field's fill \(Int(level)) against \(Int(rest)) on the newest message")
+        }
+    }
+
     // MARK: Reading the rim
 
     /// The field's outer edges in pixels and its corner radius.
