@@ -296,6 +296,42 @@ fn without_record_there_are_no_passes_and_an_old_app_says_unavailable() {
 }
 
 #[test]
+fn chat_pages_count_states_and_pages_per_process() {
+    let measured = Measured {
+        handover: Ok(json!({
+            "app_pid": 1,
+            "chats": [
+                {"tab": "a", "pid": 30, "state": "agent_busy", "frozen": true},
+                {"tab": "b", "pid": 30, "state": "agent_busy"},
+                {"tab": "c", "pid": 31, "state": "remote"},
+                {"tab": "d", "pid": null, "state": "shown", "new_tab": true},
+                {"tab": "e", "pid": 30},
+            ],
+        })),
+        ..Measured::default()
+    };
+    let pages = chat_pages(&measured);
+    assert_eq!(pages["total"], 5);
+    assert_eq!(pages["by_state"], json!({"agent_busy": 2, "remote": 1, "shown": 1, "unknown": 1}));
+    assert_eq!(pages["frozen"], 1);
+    assert_eq!(pages["new_tab"], 1);
+    assert_eq!(pages["processes"], 2);
+    assert_eq!(pages["max_pages_per_process"], 3);
+    let line = human(&json!({"seconds": 10, "frames": {"unavailable": true}, "chat_pages": pages}));
+    assert!(
+        line.contains(
+            "chat pages: 5 (agent_busy 2, remote 1, shown 1, unknown 1); 1 frozen, 2 page processes, 3 pages/process max"
+        ),
+        "{line}"
+    );
+}
+
+#[test]
+fn chat_pages_unavailable_without_a_handover() {
+    assert_eq!(chat_pages(&Measured::default())["unavailable"], true);
+}
+
+#[test]
 fn parse_takes_probe_and_gpu() {
     let parsed = |text: &str| {
         let AppCommand::Perf(Doctor(command)) = parse(&args(text)).unwrap() else { panic!() };
