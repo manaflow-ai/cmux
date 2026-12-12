@@ -461,7 +461,10 @@ async fn an_ssh_socket_owner_carries_the_call_first_and_the_carrier_takes_over_w
     let owners = ssh.to_str().unwrap().to_owned();
     let owners = Arc::new(Owners::new(&[owners, "broker-a".to_owned()], None));
     assert!(check(ssh.to_str().unwrap(), &sock).await.is_ok(), "the ping runs over the socket");
-    assert_eq!(one_call(&owners, &sock, dir.path(), "a.sock").await, "direct:{\"op\":\"call\",\"tool\":\"get\"}\n");
+    assert_eq!(
+        one_call(&owners, &sock, dir.path(), "a.sock").await,
+        "direct:{\"op\":\"call\",\"tool\":\"get\"}\n"
+    );
 
     // The ssh session ends: nothing listens there, the call is unsent, and the carrier takes it.
     std::fs::remove_file(&ssh).unwrap();

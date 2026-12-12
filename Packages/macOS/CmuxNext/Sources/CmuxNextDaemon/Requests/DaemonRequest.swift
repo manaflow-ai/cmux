@@ -27,13 +27,6 @@ public protocol DaemonRequest: Encodable, Sendable {
 
 extension DaemonRequest {
     public static var requiredCapability: String? { nil }
-
-    /// Throws `missingCapabilities` when `identity` does not advertise
-    /// ``requiredCapability``; the request must then not be sent.
-    static func requireServed(by identity: DaemonIdentity?) throws {
-        guard let capability = requiredCapability, identity?.supports(capability) != true else { return }
-        throw DaemonError.missingCapabilities([capability])
-    }
 }
 
 /// A command whose reply waits for cmux-tui to launch a terminal host.
