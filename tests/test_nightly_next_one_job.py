@@ -404,6 +404,12 @@ echo provenance > "$2.ref"
             job = self.jobs[name]
             self.assertIn(JOB, job["needs"], f"{name} does not need {JOB}")
             self.assertIn(f"needs.{JOB}.", one_line(job.get("if")), f"{name} if does not read {JOB}")
+        attest_if = one_line(self.jobs["attest-nightly-remote-daemon"].get("if"))
+        self.assertIn(
+            "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && "
+            "needs.nightly-next-one.outputs.left != 'true'",
+            attest_if,
+        )
         retry = one_line(self.jobs["retry-nightly-next"]["if"])
         self.assertIn(f"needs.{JOB}.result != 'success'", retry)
         # The one job publishes the outputs publish-nightly and build-nightly-app give the record.
