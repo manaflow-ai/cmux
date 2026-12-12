@@ -291,7 +291,10 @@ impl Hub {
         let display_parts = q.run.display_parts.as_ref();
         let images = super::prompt_images::named_sourced(blocks, display_parts);
         let parts = super::prompt_images::inline_parts(blocks, &images, display_parts);
-        Ok(json!({
+        // An idle chat's agent message waits out its gather window here (`agent_gather.rs`):
+        // say how long, so a sender does not read it as stuck behind other prompts.
+        let gather_ms = super::digest::gather_left_ms(session);
+        let mut found = json!({
             "sessionId": session.id,
             "promptId": q.prompt_id,
             "turnId": q.turn_id,
@@ -302,7 +305,11 @@ impl Hub {
             "author": crate::author::listed(q.run.provenance.as_ref()),
             "provenance": q.run.provenance,
             "awaitingOwner": q.awaiting_owner,
-        }))
+        });
+        if let (Some(ms), Some(object)) = (gather_ms, found.as_object_mut()) {
+            object.insert("gatherMs".into(), json!(ms));
+        }
+        Ok(found)
     }
 
     /// `queue.not_found` for an answer to a prompt that does not wait for the owner, with how its

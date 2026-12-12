@@ -67,7 +67,9 @@ pub(super) mod queue_fold;
 // An idle chat's agent message waits for the ones right behind it (`agent_gather.rs`).
 #[path = "agent_gather.rs"]
 mod agent_gather;
-pub(super) use agent_gather::{AGENT_GATHER_MS, end_gather, gather_until, gathers, open_gather};
+pub(super) use agent_gather::{
+    AGENT_GATHER_MS, end_gather, gather_left_ms, gather_until, gathers, open_gather,
+};
 
 /// Text one turn of agent messages takes at most (the first message always goes in whole).
 pub(super) const DIGEST_MAX_BYTES: usize = 128 * 1024;

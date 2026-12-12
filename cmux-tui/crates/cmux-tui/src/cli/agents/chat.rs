@@ -477,46 +477,6 @@ fn format_mark(c: char) -> bool {
     )
 }
 
-/// Where a prompt acpmux accepted for a chat waits, when its queue still holds it
-/// (`_acpmux/queue_get` found it), from the chat's `_acpmux/info`: `{state: "queued",
-/// waits_for, reason, queued}`, with the agent still starting, a turn running, or a failed turn's
-/// hold that waits for a resume. None when it is not in the queue: it went in.
-pub(super) fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String, Value>> {
-    if !in_queue {
-        return None;
-    }
-    let flag = |key: &str| info.get(key).and_then(Value::as_bool) == Some(true);
-    let (waits_for, reason) = if flag("queuePaused") {
-        (
-            "resume",
-            "the chat's last turn failed, so its queue is paused: the message waits there until \
-             the chat is resumed (Resume in the cmux app)",
-        )
-    } else if flag("starting") {
-        (
-            "agent_start",
-            "the chat's agent is still starting: the message waits in its queue and goes in \
-             once the agent is ready",
-        )
-    } else if info.get("turn").is_some_and(|turn| !turn.is_null()) {
-        (
-            "turn_end",
-            "the chat is running a turn: the message waits in its queue and goes in when that \
-             turn ends",
-        )
-    } else {
-        ("queue", "the message waits in the chat's queue behind earlier prompts")
-    };
-    let mut out = Map::new();
-    out.insert("state".into(), json!("queued"));
-    out.insert("waits_for".into(), json!(waits_for));
-    out.insert("reason".into(), json!(reason));
-    if let Some(queued) = info.get("queued").and_then(Value::as_u64) {
-        out.insert("queued".into(), json!(queued));
-    }
-    Some(out)
-}
-
 /// The most bytes of a failed turn's reason a transcript item carries.
 const TURN_ERROR_MAX: usize = 4096;
 
@@ -667,13 +627,22 @@ fn send(
     // acpmux took it, but took is not in: a chat still starting its agent, running a turn or
     // holding its queue after a failed turn keeps it in its queue, out of the transcript. The
     // receipt says where it waits and why, never a bare `delivered` (a mid-start send on
-    // a Mac, 2026-11-25, said delivered and never showed).
+    // a Mac, 2026-11-25, said delivered and never showed). An idle chat's gather window lets
+    // it go by itself in a moment: the send waits it out and answers `delivered`, or `stalled`
+    // as an error when no turn took it (`settle_queued`).
     if result["state"] == "delivered"
         && let Some(prompt_id) = sent.message["id"].as_str()
-        && let Ok(in_queue) = acp::in_queue(&chat, prompt_id, socket.as_deref())
-        && in_queue
-        && let Ok((_, info)) = acp::lookup(&chat, socket.as_deref())
-        && let Some(waiting) = waiting_in_chat(&info, in_queue)
+        && let Some(waiting) = settle_queued(
+            || {
+                let entry = acp::queued_entry(&chat, prompt_id, socket.as_deref())?;
+                if entry.is_none() {
+                    return Ok((None, Value::Null));
+                }
+                Ok((entry, acp::lookup(&chat, socket.as_deref())?.1))
+            },
+            std::thread::sleep,
+            SETTLE_WAIT,
+        )
     {
         for (key, value) in waiting {
             result.set(&key, value);
@@ -694,7 +663,8 @@ fn send(
 /// Whether a `chat.send` receipt reports a message that was stored but
 /// could not be handed to its chat.
 pub(in crate::cli) fn delivery_failed(receipt: &Value) -> bool {
-    (receipt["action"] == "chat.send" && receipt["result"]["state"] == "failed")
+    (receipt["action"] == "chat.send"
+        && matches!(receipt["result"]["state"].as_str(), Some("failed" | "stalled")))
         || (receipt["action"] == "chat.new" && receipt["result"]["prompt"]["state"] == "failed")
 }
 
@@ -1165,13 +1135,15 @@ pub(in crate::cli) mod acp {
             .map_err(|error| format!("{error:#}"))
     }
 
-    /// Whether `session`'s queue still holds prompt `prompt_id` (`_acpmux/queue_get` finds it);
-    /// false once it went in or left. An acpmux that cannot say answers an error.
-    pub(in crate::cli) fn in_queue(
+    /// `session`'s queue entry for prompt `prompt_id` while the queue still holds it
+    /// (`_acpmux/queue_get`: its turn id, `awaitingOwner`, and `gatherMs` while an idle chat's
+    /// gather window holds it); None once it went in or left. An acpmux that cannot say answers
+    /// an error.
+    pub(in crate::cli) fn queued_entry(
         session: &str,
         prompt_id: &str,
         socket: Option<&Path>,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<Value>, String> {
         read_on(socket, async |client| {
             match client
                 .request(
@@ -1180,12 +1152,14 @@ pub(in crate::cli) mod acp {
                 )
                 .await
             {
-                Ok(found) => Ok(found.get("promptId").is_some_and(|id| id == prompt_id)),
+                Ok(found) => {
+                    Ok(found.get("promptId").is_some_and(|id| id == prompt_id).then_some(found))
+                }
                 Err(error) => {
                     let error = format!("{error:#}");
                     // Not queued: it ran, or never was (`hub/queue_approve.rs` `not_waiting`).
                     if error.contains("queue.not_found") || error.contains("no prompt waits") {
-                        Ok(false)
+                        Ok(None)
                     } else {
                         Err(anyhow::anyhow!(error))
                     }
@@ -1496,6 +1470,12 @@ pub(in crate::cli) mod acp {
         })
     }
 }
+
+#[path = "chat_settle.rs"]
+mod settle;
+use settle::{SETTLE_WAIT, settle_queued};
+#[cfg(test)]
+use settle::{Waiting, waiting_in_chat};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

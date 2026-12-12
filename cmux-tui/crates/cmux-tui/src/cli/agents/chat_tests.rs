@@ -1,8 +1,9 @@
 use super::{
-    MAX_EVENT_PAGES, Transcript, load, sender_name_of, shown_in_workspace, turn_failure,
-    waiting_in_chat,
+    MAX_EVENT_PAGES, SETTLE_WAIT, Transcript, Waiting, delivery_failed, load, sender_name_of,
+    settle_queued, shown_in_workspace, turn_failure, waiting_in_chat,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 fn update(seq: u64, update: Value) -> Value {
     json!({"seq": seq, "dir": "in", "kind": "session/update",
@@ -303,7 +304,7 @@ fn reads_of_one_acpmux_share_one_connection() {
         });
     }
     let socket = Some(path.as_path());
-    let waited = super::acp::wait_turn("chat", std::time::Duration::from_secs(5), socket).unwrap();
+    let waited = super::acp::wait_turn("chat", Duration::from_secs(5), socket).unwrap();
     assert_eq!(waited["timedOut"], false);
     super::acp::events_before("chat", u64::MAX, 1000, socket).unwrap();
     super::acp::events("chat", 0, 100, socket).unwrap();
@@ -389,27 +390,118 @@ fn a_turn_failure_prefers_error_text_reads_objects_masks_and_caps() {
     assert!(turn_failure(&json!({"status": "completed"})).is_empty());
 }
 
+fn reported(waiting: Waiting) -> Map<String, Value> {
+    match waiting {
+        Waiting::Reported(out) => out,
+        Waiting::Settles(step) => panic!("expected a report, it settles in {step:?}"),
+    }
+}
+
 /// A NIGHTLY, 2026-11-25: a `chat send` while the agent was still starting answered `delivered`,
 /// then the first turn failed, paused the queue, and the message never ran. A prompt still in
 /// acpmux's queue answers `queued`, with what it waits for.
 #[test]
 fn a_send_still_in_the_queue_says_what_it_waits_for() {
+    let entry = json!({"promptId": "m1"});
+    let wait = SETTLE_WAIT;
     let info = json!({"queued": 1, "queuePaused": false, "starting": true, "turn": null});
-    assert!(waiting_in_chat(&info, false).is_none(), "it went in: delivered stands");
-    let waiting = waiting_in_chat(&info, true).unwrap();
+    let waiting = reported(waiting_in_chat(&info, &entry, wait));
     assert_eq!(waiting["state"], "queued");
     assert_eq!(waiting["waits_for"], "agent_start");
     assert_eq!(waiting["queued"], 1);
 
     let paused = json!({"queued": 2, "queuePaused": true, "starting": false, "turn": null});
-    let waiting = waiting_in_chat(&paused, true).unwrap();
+    let waiting = reported(waiting_in_chat(&paused, &entry, wait));
     assert_eq!(waiting["waits_for"], "resume");
     assert!(waiting["reason"].as_str().unwrap().contains("paused"), "{waiting:?}");
 
     let busy = json!({"queued": 1, "queuePaused": false, "starting": false, "turn": {"id": "t"}});
-    assert_eq!(waiting_in_chat(&busy, true).unwrap()["waits_for"], "turn_end");
-    let idle = json!({"queued": 1});
-    assert_eq!(waiting_in_chat(&idle, true).unwrap()["waits_for"], "queue");
+    assert_eq!(reported(waiting_in_chat(&busy, &entry, wait))["waits_for"], "turn_end");
+
+    let owner = json!({"promptId": "m1", "awaitingOwner": true});
+    assert_eq!(
+        reported(waiting_in_chat(&json!({"queued": 1}), &owner, wait))["waits_for"],
+        "owner"
+    );
+}
+
+/// Chief, 2026-12-04 (chats 01a243c6, 01a24383, 01a24399): `chat continue` to an idle chat
+/// answered `queued` "behind earlier prompts" because acpmux held the agent message in the
+/// chat's 2 s gather window; the turn then ran and ended, `state` read `queued: 0, running:
+/// false`, and the sender took the message for lost. A send waits the window out and answers
+/// `delivered` once the prompt went in.
+#[test]
+fn a_send_to_an_idle_chat_waits_out_its_gather_window_and_is_delivered() {
+    let idle = json!({"queued": 1, "queuePaused": false, "starting": false, "turn": null});
+    let mut looks = 0;
+    let mut slept = Duration::ZERO;
+    let settled = settle_queued(
+        || {
+            looks += 1;
+            // Held for the window on the first look, gone (its turn started) on the next.
+            Ok(match looks {
+                1 => (Some(json!({"promptId": "m1", "gatherMs": 1800})), idle.clone()),
+                _ => (None, Value::Null),
+            })
+        },
+        |step| slept += step,
+        SETTLE_WAIT,
+    );
+    assert!(settled.is_none(), "it went in: delivered stands, got {settled:?}");
+    assert_eq!(looks, 2);
+    assert!(slept >= Duration::from_millis(1800) && slept < SETTLE_WAIT, "{slept:?}");
+
+    // An acpmux that does not say `gatherMs`: the send still waits, a poll at a time.
+    let mut looks = 0;
+    let settled = settle_queued(
+        || {
+            looks += 1;
+            Ok(if looks < 5 {
+                (Some(json!({"promptId": "m1"})), idle.clone())
+            } else {
+                (None, Value::Null)
+            })
+        },
+        |_| {},
+        SETTLE_WAIT,
+    );
+    assert!(settled.is_none(), "{settled:?}");
+}
+
+/// A gather window longer than the send's wait (a cold chat's batch) is reported, with when the
+/// turn starts, never as a wait behind other prompts.
+#[test]
+fn a_long_gather_window_is_reported_with_when_the_turn_starts() {
+    let idle = json!({"queued": 1, "turn": null});
+    let settled = settle_queued(
+        || Ok((Some(json!({"promptId": "m1", "gatherMs": 90_000})), idle.clone())),
+        |_| panic!("nothing to wait for"),
+        SETTLE_WAIT,
+    )
+    .unwrap();
+    assert_eq!(settled["state"], "queued");
+    assert_eq!(settled["waits_for"], "gather");
+    assert_eq!(settled["starts_in_ms"], 90_000);
+}
+
+/// An idle chat that still holds the prompt once the wait ran out, with no turn, start, pause,
+/// approval or gather window to explain it, is stalled: the receipt fails loudly
+/// (`delivery_failed`) instead of answering a `queued` no turn takes.
+#[test]
+fn a_prompt_an_idle_chat_never_starts_fails_loudly() {
+    let idle = json!({"queued": 1, "queuePaused": false, "starting": false, "turn": null});
+    let mut slept = Duration::ZERO;
+    let settled = settle_queued(
+        || Ok((Some(json!({"promptId": "m1"})), idle.clone())),
+        |step| slept += step,
+        SETTLE_WAIT,
+    )
+    .unwrap();
+    assert_eq!(settled["state"], "stalled");
+    assert_eq!(settled["waits_for"], "nothing");
+    assert!(slept >= SETTLE_WAIT, "it waited the whole settle first: {slept:?}");
+    let receipt = json!({"action": "chat.send", "result": Value::Object(settled)});
+    assert!(delivery_failed(&receipt), "a stalled send is an error");
 }
 
 /// A chat brought back from a Cloud machine runs with no workspace in its env (the move clears

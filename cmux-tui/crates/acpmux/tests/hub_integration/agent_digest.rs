@@ -500,3 +500,34 @@ async fn the_persons_prompt_never_waits_for_the_gather_window() {
     assert_eq!(accepted["state"], "started", "{accepted}");
     assert_eq!(echoes_until(&mut c, "from a").await, ["echo: mine", "echo: from a"]);
 }
+
+/// Chief, 2026-12-04: `cmux agents chat continue` to an idle chat answered `queued`, "behind
+/// earlier prompts" it never had, because the agent message waited out the chat's gather window;
+/// its sender took it for lost. `_acpmux/queue_get` says the window holds it and for how long,
+/// and it then goes in by itself. A message queued behind a running turn has no window.
+#[tokio::test]
+async fn queue_get_says_an_idle_chats_agent_message_waits_for_its_gather_window() {
+    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    let mut agents = connect(&hub).await;
+    let id = idle_after_a_turn(&mut c).await;
+    queue(&mut agents, from_agent(&id, "p-a", "lane-a", "from a")).await;
+    let got = c
+        .request(method::MUX_QUEUE_GET, json!({"sessionId": id, "promptId": "p-a"}))
+        .await
+        .unwrap();
+    let ms = got["gatherMs"].as_u64().unwrap_or_else(|| panic!("no gatherMs: {got}"));
+    // The window is the inbox's burst window (`inbox.rs` `WAKE_DEBOUNCE_MS`, 2 s).
+    assert!(ms > 0 && ms <= 2_000, "{got}");
+    assert_eq!(echoes_until(&mut c, "from a").await, ["echo: from a"]);
+    let gone = c.request(method::MUX_QUEUE_GET, json!({"sessionId": id, "promptId": "p-a"})).await;
+    assert!(gone.is_err(), "it went in: {gone:?}");
+
+    let busy_id = busy(&mut c).await;
+    queue(&mut agents, from_agent(&busy_id, "p-b", "lane-b", "from b")).await;
+    let got = c
+        .request(method::MUX_QUEUE_GET, json!({"sessionId": busy_id, "promptId": "p-b"}))
+        .await
+        .unwrap();
+    assert!(got.get("gatherMs").is_none(), "it waits for the turn, not a window: {got}");
+    end_busy(&hub, &busy_id).await;
+}

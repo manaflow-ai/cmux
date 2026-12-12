@@ -61,6 +61,24 @@ pub(in crate::hub) fn open_gather(session: &Session) -> Option<String> {
     queue.iter().any(|q| q.turn_id == turn_id && !q.aside()).then_some(turn_id)
 }
 
+/// How many milliseconds are left of `session`'s open gather window (`queue_approve.rs`
+/// `queued_get`), while the prompt that opened it still waits: every agent message queued in the
+/// idle chat goes in when it ends, the one that opened it and the ones that join its turn. A
+/// caller that finds its prompt queued in an idle chat learns it waits for the window, not
+/// behind other prompts, and when its turn starts.
+pub(in crate::hub) fn gather_left_ms(session: &Session) -> Option<u64> {
+    let (turn_id, until) = session.gathering.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let left = until.checked_duration_since(tokio::time::Instant::now())?;
+    if left.is_zero() {
+        return None;
+    }
+    let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    queue
+        .iter()
+        .any(|q| q.turn_id == turn_id && !q.aside())
+        .then(|| u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// When the gather window of the queued prompt `turn_id` ends, while it is open; else ends it.
 pub(in crate::hub) fn gather_until(
     session: &Session,
