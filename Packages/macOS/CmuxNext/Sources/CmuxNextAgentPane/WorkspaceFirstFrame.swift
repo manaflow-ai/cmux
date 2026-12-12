@@ -42,9 +42,10 @@ public struct UnpaintedPages {
     }
 }
 
-/// What a workspace's first frame waits for when the window shows it in place of another: its shown pages that never
-/// painted (``UnpaintedPages``), and, `resized` (shown again at another size than it was parked at), its chats drawn at
-/// the new size (``DrawnPages``). A tab switch in a pane waits for the same pages (``PanePaintHold``).
+/// What a workspace's first frame waits for when the window shows it in place of another: its shown panes that have
+/// no view for their selected tab yet (``UnshownPanes``), its shown pages that never painted (``UnpaintedPages``), and,
+/// `resized` (shown again at another size than it was parked at), its chats drawn at the new size (``DrawnPages``).
+/// A tab switch in a pane waits for the same pages (``PanePaintHold``).
 @MainActor
 public struct WorkspaceFirstFrame {
     private let root: NSView
@@ -109,7 +110,7 @@ public struct WorkspaceFirstFrame {
     /// shows at once, in the key's frame.
     public func awaits(resized: Bool, prerendered: Bool = false) -> Bool {
         guard !prerendered else { return false }
-        return !UnpaintedPages(in: root).pages.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
+        return !UnshownPanes(in: root).panes.isEmpty || !UnpaintedPages(in: root).pages.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
     }
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
@@ -119,13 +120,28 @@ public struct WorkspaceFirstFrame {
     /// a workspace replaced before that pass (the next of fifty quick Cmd-Ns hands its hold off) is never laid out, and
     /// a burst of presses costs what one does (cmux#44329). It is not marked again here: a hidden view keeps the mark,
     /// and every later pass of the window walked each hidden workspace so marked.
+    ///
+    /// A pane with no view for its selected tab yet has no page to wait for: its show makes one, so once every such
+    /// pane showed, the pages unpainted then are waited for like the ones here now. A pane that never shows a view
+    /// answers nothing: the hold that asked ends at its own limit, as for a page that never paints.
+    ///
+    /// Such a page is made while a hold keeps `root` unseen. In place under a clear view a Chromium page is told
+    /// hidden and draws no frame, so the frame waited for could not come: from its pane's first show the page draws
+    /// out of sight for that hold (``PanePaintHold/drawUnseen(_:)``), and the hold's end puts it back.
     public func whenReady(_ body: @escaping () -> Void) {
-        var left = 2
+        let unshown = UnshownPanes(in: root)
+        var left = unshown.panes.isEmpty ? 2 : 3
         let one = {
             left -= 1
             if left == 0 { body() }
         }
         let drawn = DrawnPages(in: root)
+        if !unshown.panes.isEmpty {
+            let hold = root.paintHoldKeepingItUnseen
+            unshown.whenShown(each: { [weak hold] pane in
+                for page in UnpaintedPages(in: pane).pages { if let page = page as? any PanePaintHoldUnseen { hold?.drawUnseen(page) } }
+            }, { [weak root] in if let root { UnpaintedPages(in: root).whenPainted(one) } })
+        }
         UnpaintedPages(in: root).whenPainted(one)
         drawn.whenRedrawn(one)
         guard !drawn.pages.isEmpty else { return }
