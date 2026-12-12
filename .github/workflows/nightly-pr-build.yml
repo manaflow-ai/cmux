@@ -333,6 +333,7 @@ jobs:
             /cmux-next-ios/rust/
             /cmux-tui/
             /scripts/
+            /.gitmodules
           submodules: false
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}

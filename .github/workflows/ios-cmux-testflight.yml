@@ -112,6 +112,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
+            /.gitmodules
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -134,6 +135,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
