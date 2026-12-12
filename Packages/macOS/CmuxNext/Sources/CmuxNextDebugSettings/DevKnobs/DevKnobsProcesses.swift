@@ -23,7 +23,7 @@ final class DevKnobsProcesses {
 
     private var entries: [String: Entry] = [:]
     private let folder: URL?
-    private let launcher = ProcessLauncher(label: "com.cmuxterm.next.dev-knobs", priority: .utility)
+    private let launcher = ProcessLauncher(label: "com.cmuxterm.next.dev-knobs", priority: .bestEffort)
     /// After a process starts, stops or exits.
     var onChange: @MainActor () -> Void = {}
 
