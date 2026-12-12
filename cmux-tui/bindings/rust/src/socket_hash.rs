@@ -86,9 +86,9 @@ mod tests {
     #[test]
     fn long_session_hash_prefers_runtime_base_and_falls_back_to_tmp() {
         let session = format!("legacy-{}", "x".repeat(200));
-        let preferred_runtime = PathBuf::from("/run/user/501/cmux-tui-501");
+        let preferred_runtime = PathBuf::from("/r/cmux-tui-501");
         let preferred = default_socket_path_in_runtime_dir(&session, preferred_runtime).unwrap();
-        assert!(preferred.to_string_lossy().starts_with("/run/user/501/cmux-tui-hashed-"));
+        assert!(preferred.to_string_lossy().starts_with("/r/cmux-tui-hashed-"));
 
         let long_runtime = PathBuf::from("/tmp").join("x".repeat(200)).join("cmux-tui-501");
         let fallback = default_socket_path_in_runtime_dir(&session, long_runtime).unwrap();
