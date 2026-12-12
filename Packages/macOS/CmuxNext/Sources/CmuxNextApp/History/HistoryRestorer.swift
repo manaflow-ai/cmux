@@ -41,7 +41,7 @@ struct HistoryRestorer {
             services.registry.refuse(RefusalStrings.noWindowOpen)
             return
         }
-        if let disposition, let page = pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
+        if let disposition, let page = pane.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
             return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition))
         }
         pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
