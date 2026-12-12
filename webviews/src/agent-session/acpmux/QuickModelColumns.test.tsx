@@ -5,7 +5,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
-import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
+import { menuSizeNames, useAccountList, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { SignInContext, type SignIn } from "./signIn";
 import { translate } from "./i18n";
@@ -165,9 +165,15 @@ function Harness({
   const [effort, setEffort] = useState(startEffort);
   const trigger = useRef<HTMLButtonElement | null>(null);
   calls.open = open;
+  // The account readback must reflect successful writes, like the daemon.
+  // A fixture that always returns the initial route cannot test a picker that reconciles its binding.
+  const chatRoute = useRef<string | null | undefined>(undefined);
+  const defaults = useRef(new Map<string, string | null>());
+  const withBinding = (value: ChatAccountList, active: string | null | undefined, scope: string): ChatAccountList =>
+    active === undefined ? value : { ...value, active: active ?? undefined, scope: active === null ? undefined : scope };
   const accounts: ChatAccounts = {
     list: async () =>
-      session.accounts ?? {
+      withBinding(session.accounts ?? {
         accounts: [
           { id: "max", name: "Max", kind: "direct-subscription" },
           { id: "key", name: "Work key", kind: "direct-api-key" },
@@ -175,12 +181,13 @@ function Harness({
         active: "max",
         scope: "chat",
         family: "claude",
-      },
+      }, chatRoute.current, "chat"),
     ...(session.listFamily
       ? {
           listFamily: async (family: string) => {
             calls.listFamilyCalls.push(family);
-            return session.listFamily!(family);
+            const active = defaults.current.get(family);
+            return withBinding(await session.listFamily!(family), active, "family");
           },
         }
       : {}),
@@ -190,10 +197,13 @@ function Harness({
     set: async (_sessionId, routeId) => {
       calls.routes.push(routeId);
       if (session.failSwitch) throw new Error("route.unavailable");
+      chatRoute.current = routeId;
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
+      if (session.setDefault) await session.setDefault(family, routeId);
       if (session.failSwitch) throw new Error("route.unavailable");
+      defaults.current.set(family, routeId);
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
     ...(session.terminalLogIn
@@ -321,6 +331,7 @@ type Session = {
   noSessionId?: boolean;
   noEffort?: boolean;
   failSwitch?: boolean;
+  setDefault?: (family: string, routeId: string | null) => Promise<void>;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
@@ -2651,6 +2662,151 @@ test("New Tab lists and switches family accounts via listFamily and setDefault w
   ]);
   expect(rows[2]!.hasAttribute("data-current")).toBe(true);
 });
+
+test("rapid family account picks keep the latest selection and ignore an earlier refusal", async () => {
+  let failFirst: () => void = () => {};
+  let finishSecond: () => void = () => {};
+  let cancelFirst: () => void = () => {};
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: (family) => ({
+      family,
+      active: "initial",
+      scope: "family",
+      accounts: [
+        { id: "initial", name: "Initial", kind: "direct-subscription" },
+        { id: "first", name: "First account", kind: "direct-subscription" },
+        { id: "second", name: "Second account", kind: "direct-subscription" },
+      ],
+    }),
+    setDefault: (_family, routeId) => new Promise<void>((resolve, reject) => {
+      if (routeId === "first") {
+        failFirst = () => reject(new Error("route.unavailable"));
+        cancelFirst = resolve;
+      } else finishSecond = resolve;
+    }),
+  });
+  const chooseAccount = async (name: string) => {
+    await openCard();
+    const accountRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === name,
+    )!;
+    await click(accountRow);
+  };
+  const activeName = () => profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent;
+  try {
+    await chooseAccount("First account");
+    expect(activeName()).toBe("First account");
+    await chooseAccount("Second account");
+    expect(activeName()).toBe("Second account");
+    expect(calls.defaults).toEqual(["codex:first"]);
+    await act(async () => failFirst());
+    await settle();
+    expect(calls.defaults).toEqual(["codex:first", "codex:second"]);
+    expect(accountsPanel()).toBeNull();
+    expect(activeName()).toBe("Second account");
+    await act(async () => finishSecond());
+    await settle();
+    expect(activeName()).toBe("Second account");
+    expect(accountsPanel()).toBeNull();
+  } finally {
+    await act(async () => cancelFirst());
+    await act(async () => finishSecond());
+  }
+});
+
+// The shared ordering helper is exercised through the actual React hook, with
+// read replies capturing the binding at request time and writes committing only
+// when released. It may issue a replacement read when an old one is invalidated.
+for (const binding of ["family", "chat"] as const) {
+  test(`a stale ${binding} list cannot overwrite a newer pick`, async () => {
+    const container = installDom();
+    const family = `account-order-fixture-${binding}`;
+    let committed = "a";
+    const reads: { active: string; reply: () => void }[] = [];
+    const writes: (() => void)[] = [];
+    const snapshot = (active: string): ChatAccountList => ({
+      accounts: ["a", "b", "c"].map((id) => ({ id, name: id })),
+      family,
+      active,
+      scope: binding,
+    });
+    const read = () => {
+      const active = committed;
+      return new Promise<ChatAccountList>((resolve) => {
+        reads.push({ active, reply: () => resolve(snapshot(active)) });
+      });
+    };
+    const write = (routeId: string | null) => new Promise<void>((resolve) => {
+      writes.push(() => { committed = routeId ?? ""; resolve(); });
+    });
+    const accounts: ChatAccounts = {
+      list: read,
+      listFamily: read,
+      set: (_sessionId, routeId) => write(routeId),
+      setDefault: binding === "family" ? (_family, routeId) => write(routeId) : async () => {},
+    };
+    const account = binding === "chat" ? { sessionId: family, accounts } : { family, accounts };
+    function Reader() {
+      const state = useAccountList(true, account, family);
+      return (
+        <>
+          <span data-testid="active">{state.list?.active}</span>
+          <button data-testid="reload" onClick={state.reload}>Reload</button>
+          <button data-testid="pick-b" onClick={() => void state.pick("b")}>B</button>
+          <button data-testid="pick-c" onClick={() => void state.pick("c")}>C</button>
+        </>
+      );
+    }
+    const press = (id: string) => click(container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!);
+    const active = () => container.querySelector('[data-testid="active"]')?.textContent;
+    const releaseReads = async (from: number) => {
+      await act(async () => reads.slice(from).forEach((entry) => entry.reply()));
+      await settle();
+    };
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(<Reader />);
+      });
+      await settle();
+      expect(reads).toHaveLength(1);
+      await releaseReads(0);
+      expect(active()).toBe("a");
+
+      await press("reload");
+      expect(reads).toHaveLength(2);
+      await press("pick-b");
+      expect(active()).toBe("b");
+      expect(writes).toHaveLength(1);
+      await act(async () => writes[0]!());
+      await settle();
+      await releaseReads(2);
+      await act(async () => reads[1]!.reply());
+      await settle();
+      await releaseReads(2);
+      expect(active()).toBe("b");
+
+      const beforeRefresh = reads.length;
+      await press("pick-c");
+      expect(active()).toBe("c");
+      await press("reload");
+      expect(reads).toHaveLength(beforeRefresh);
+      expect(writes).toHaveLength(2);
+      await act(async () => writes[1]!());
+      await settle();
+      expect(reads.length).toBeGreaterThan(beforeRefresh);
+      expect(reads.slice(beforeRefresh).every((entry) => entry.active === "c")).toBe(true);
+      await releaseReads(beforeRefresh);
+      expect(active()).toBe("c");
+    } finally {
+      await act(async () => writes.forEach((release) => release()));
+      await releaseReads(0);
+    }
+  });
+}
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
   const codexAppServer: QuickFamily = {

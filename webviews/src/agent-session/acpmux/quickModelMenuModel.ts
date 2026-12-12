@@ -6,6 +6,7 @@ import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
 import { agentKey } from "../shared/agentKey";
 import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
+import { accountPickOrder } from "./accountPickOrder";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
@@ -586,45 +587,61 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
   const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
-  useEffect(() => {
-    if (!open || !accounts) return;
-    if (sessionId) {
-      let live = true;
-      setFailed(false);
-      accounts.list(sessionId).then(
-        (next) => live && setList(next),
-        () => live && setFailed(true),
-      );
-      return () => {
-        live = false;
-      };
-    }
-    if (family && accounts.listFamily) {
-      let live = true;
-      setFailed(false);
-      accounts.listFamily(family).then(
-        (next) => live && setList(next),
-        () => live && setFailed(true),
-      );
-      return () => {
-        live = false;
-      };
-    }
-    return undefined;
-  }, [open, sessionId, family, accounts, reloadTick]);
-  const reload = () => setReloadTick((tick) => tick + 1);
-  // The chat/family the latest pick was for: a late answer for another chat changes nothing here.
+  const scopeEpoch = useRef(0);
   const pickFor = useRef(scopeKey);
-  // Another chat's or family's accounts never show for this one.
+  useEffect(() => {
+    if (!open || !accounts || !scopeKey) return;
+    let live = true;
+    setFailed(false);
+    void (async () => {
+      // A shared family write can supersede a read from another picker scope. Read again after
+      // the newer mutation, without polling; leaving this scope cancels the continuation.
+      // ends: every retry follows a new account mutation, and cleanup ends this read.
+      while (live) {
+        const revision = accountPickOrder.revision(scopeKey);
+        await accountPickOrder.settled(scopeKey);
+        if (!live) return;
+        if (accountPickOrder.revision(scopeKey) !== revision) continue;
+        try {
+          const next = sessionId ? await accounts.list(sessionId) : family ? await accounts.listFamily?.(family) : undefined;
+          if (!live) return;
+          if (accountPickOrder.revision(scopeKey) !== revision) continue;
+          if (next) setList(next);
+        } catch {
+          if (!live) return;
+          if (accountPickOrder.revision(scopeKey) !== revision) continue;
+          setFailed(true);
+        }
+        return;
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [open, sessionId, family, accounts, reloadTick, scopeKey]);
+  const reload = () => setReloadTick((tick) => tick + 1);
+  // Another chat's or family's accounts never show for this one, even after A -> B -> A.
   useEffect(() => {
     pickFor.current = scopeKey;
+    scopeEpoch.current += 1;
     setList(undefined);
     setSwitchFailed(false);
     setPicked(false);
   }, [scopeKey]);
   const pick = async (routeId: string | null): Promise<boolean> => {
-    if (!accounts) return false;
+    if (!accounts || !scopeKey) return false;
     const forScope = scopeKey;
+    const epoch = scopeEpoch.current;
+    const stillCurrent = (revision: number) =>
+      pickFor.current === forScope && scopeEpoch.current === epoch && accountPickOrder.revision(forScope) === revision;
+    const finish = (ok: boolean, revision: number): boolean => {
+      // A superseded outcome is consumed, so it cannot reopen the account menu.
+      if (!stillCurrent(revision)) return true;
+      setSwitchFailed(!ok);
+      // Read the authoritative route after the last write; ignore older in-flight reads.
+      reload();
+      return ok;
+    };
     if (sessionId) {
       setPicked(true);
       setList((old) =>
@@ -640,17 +657,12 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
-      if (pickFor.current === forScope) {
-        if (ok) {
-          setSwitchFailed(false);
-        } else {
-          setSwitchFailed(true);
-          // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
-          setReloadTick((tick) => tick + 1);
-        }
-      }
-      return ok;
+      const pending = accountPickOrder.enqueue(
+        forScope,
+        () => applySessionAccountPick(accounts, sessionId, routeId, targetFamily),
+        targetFamily ? `f:${targetFamily}` : undefined,
+      );
+      return finish(await pending.result, pending.revision);
     }
     const targetFamily = list?.family ?? family;
     if (!targetFamily || !accounts.setDefault) return false;
@@ -664,26 +676,12 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
-    if (pickFor.current === forScope) {
-      if (ok) {
-        setSwitchFailed(false);
-        // Again after the switch: a list read that was running when the person picked can land in
-        // between with the old account active.
-        setList((old) =>
-          old
-            ? {
-                ...old,
-                ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
-              }
-            : old,
-        );
-      } else {
-        setSwitchFailed(true);
-        setReloadTick((tick) => tick + 1);
-      }
-    }
-    return ok;
+    const pending = accountPickOrder.enqueue(
+      forScope,
+      () => applyFamilyAccountPick(accounts, targetFamily, routeId),
+      `f:${targetFamily}`,
+    );
+    return finish(await pending.result, pending.revision);
   };
   return { list, failed, switchFailed, picked, pick, reload };
 }

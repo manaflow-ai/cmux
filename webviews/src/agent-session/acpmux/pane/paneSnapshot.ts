@@ -3042,9 +3042,14 @@ export function paneSnapshotEffect({
                 .then((reply) => reply?.ticket)
                 .catch(() => undefined)
             : undefined;
+          const targetHarness = String(harness);
+          // The daemon catalog supplies the destination account family; this is
+          // local ordering metadata, never a new parameter on the fork RPC.
+          const accountFamily = catalogRef.current.find((entry) => entry.id === targetHarness)?.family;
           const forked = await client.forkTo({
-            harness: String(harness),
+            harness: targetHarness,
             ...(typeof model === "string" && model ? { model } : {}),
+            ...(accountFamily ? { accountFamily } : {}),
           });
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");

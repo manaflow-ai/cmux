@@ -1,0 +1,77 @@
+/// Serialize account mutations that touch the same chat or family default.
+type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean };
+
+export class AccountPickOrder {
+  private next = 0;
+  private readonly latest = new Map<string, AccountPick>();
+
+  revision(scope: string): number {
+    return this.latest.get(scope)?.revision ?? 0;
+  }
+
+  settled(scope: string): Promise<void> | undefined {
+    const pick = this.latest.get(scope);
+    if (pick?.pending) return pick.result.then(() => undefined, () => undefined);
+    return undefined;
+  }
+
+  enqueue(
+    scope: string,
+    run: () => Promise<boolean>,
+    sharedScope?: string,
+  ): { revision: number; result: Promise<boolean> } {
+    // A chat pick also writes its family's default. Reserve both resources at intent time,
+    // before any await, so a newer family pick cannot be overwritten by a late chat reply.
+    const scopes = sharedScope && sharedScope !== scope ? [scope, sharedScope] : [scope];
+    const previous = new Set(
+      scopes.map((key) => this.latest.get(key)).filter((pick): pick is AccountPick => pick?.pending === true),
+    );
+    const result = previous.size
+      ? Promise.all([...previous].map((pick) => pick.result.then(() => undefined, () => undefined))).then(run)
+      : Promise.resolve().then(run);
+    const pick = { revision: ++this.next, result, pending: true };
+    for (const key of scopes) this.latest.set(key, pick);
+    const settle = () => {
+      pick.pending = false;
+    };
+    void result.then(settle, settle);
+    return pick;
+  }
+
+  /// A fork waits for pending account choices on its source and, for a retarget,
+  /// the destination family. Recheck both keys after every wait; a newer pick may
+  /// already have settled while the other key was pending.
+  /// A refusal predating this fork does not block a later, deliberate action.
+  async afterPending<T>(
+    scope: string,
+    run: () => Promise<T>,
+    refused: () => Error,
+    destinationScope?: string,
+  ): Promise<T> {
+    const scopes = destinationScope && destinationScope !== scope ? [scope, destinationScope] : [scope];
+    const observed = new Map(scopes.map((key) => [key, this.latest.get(key)] as const));
+    const waiting = new Map<string, AccountPick>();
+    for (const [key, pick] of observed) {
+      if (pick?.pending) waiting.set(key, pick);
+    }
+    if (!waiting.size) return run();
+    for (;;) {
+      const accepted = await Promise.all([...waiting.values()].map((pick) => pick.result.catch(() => false)));
+      let changed = false;
+      for (const key of scopes) {
+        const latest = this.latest.get(key);
+        if (latest && latest !== observed.get(key)) {
+          observed.set(key, latest);
+          waiting.set(key, latest);
+          changed = true;
+        }
+      }
+      if (changed) continue;
+      if (accepted.some((ok) => !ok)) throw refused();
+      return run();
+    }
+  }
+}
+
+/// Shared by picker and fork commands in this webview, including across picker remounts.
+export const accountPickOrder = new AccountPickOrder();
