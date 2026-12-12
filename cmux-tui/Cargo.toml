@@ -954,6 +954,32 @@ opt-level = 0
 [profile.dev.package.cmux-api-compat]
 opt-level = 3
 
+# Targeted dev overrides for heavy C and shader dependencies that otherwise
+# compile at -O3 on every cold dev/test build. syn@2 stays at opt-level 3
+# because source-scan tests (home_writers_by_path_tests) parse ~650k LOC.
+#
+# Shader compiler pulled in via cmux-wallpaper (build.rs and optional compile
+# feature); not on the runtime or dogfood hot path.
+[profile.dev.package.naga]
+opt-level = 0
+
+# C crypto library for signed-envelope verification; no hot-loop use in dev or tests.
+[profile.dev.package.aws-lc-sys]
+opt-level = 0
+
+# QuickJS-ng C engine: -O1 cuts cold C compile time while keeping JS tests fast.
+[profile.dev.package.rquickjs-sys]
+opt-level = 1
+
+# 250k-LOC sqlite3.c amalgamation: -O1 cuts cold C compile time while keeping
+# the 1.6M-row compaction test well under nextest timeouts.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
+
+# Compression library used by cmux-embed-macros and cmux-journal.
+[profile.dev.package.zstd-sys]
+opt-level = 1
+
 # >>> dev-host-opt0 (scripts/dev-host-opt0.py writes this block; do not edit by hand) >>>
 [profile.dev.package."askama_derive"]
 opt-level = 0
@@ -1213,3 +1239,31 @@ opt-level = 0
 [profile.dev.package."zerovec-derive"]
 opt-level = 0
 # <<< dev-host-opt0 <<<
+
+# Opt-in cold-build test profile for ephemeral CI runners and fresh local
+# worktrees (`cargo nextest run --cargo-profile fast-test`, or
+# `cmux-ci test --setup rust --profile fast-test`). Compiles workspace crates
+# and third-party dependencies at opt-level 0 while keeping proc-macros
+# unstripped (see [profile.dev.build-override]) and lightly optimizing the two
+# dependencies that dominate test runtime.
+[profile.fast-test]
+inherits = "dev"
+opt-level = 0
+lto = "off"
+debug = "line-tables-only"
+
+[profile.fast-test.build-override]
+strip = false
+
+[profile.fast-test.package."*"]
+opt-level = 0
+debug = false
+
+# Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
+# SQLite compaction tests stay well within nextest timeouts. Version-qualify
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+[profile.fast-test.package."syn@2"]
+opt-level = 1
+
+[profile.fast-test.package.libsqlite3-sys]
+opt-level = 1
