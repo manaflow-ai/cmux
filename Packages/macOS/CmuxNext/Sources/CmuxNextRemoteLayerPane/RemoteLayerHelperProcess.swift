@@ -99,7 +99,12 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         }
     }
 
-    public init() {}
+    /// Where the helpers it starts are listed while they run (the app's: ``RemoteLayerPanes/helpers``).
+    let running: RemoteLayerHelperPIDs
+
+    public init(running: RemoteLayerHelperPIDs) {
+        self.running = running
+    }
 
     /// The executable of `path`: itself, or a bundle's `CFBundleExecutable`.
     public static func executable(for path: String) -> String? {
@@ -130,6 +135,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         do {
             let environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
             let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
+            running.insert(pid)
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
         } catch {
             Darwin.close(pair[0])
@@ -217,6 +223,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             var result = waitpid(pid, &status, options)
             while result < 0, errno == EINTR { result = waitpid(pid, &status, options) }
             guard result == pid, once.withLock({ fired in defer { fired = true }; return !fired }) else { return }
+            running.remove(pid)
             ended((status & 0x7F) == 0 ? .exited((status >> 8) & 0xFF) : .signaled(status & 0x7F))
         }
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
@@ -227,6 +234,27 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         source.activate()
         // Reaped off the main queue: a helper that ended before the source was armed reports here.
         DispatchQueue.global(qos: .utility).async { reap(WNOHANG) }
+    }
+}
+
+/// The helpers an app started that are still running, by pid, for its control socket: in `cmuxOnly` mode it refuses
+/// them and all they start (PROTOCOL.md, "Isolation and safety"). That mode admits what cmux started, and a helper
+/// is cmux's child, but it is another program.
+public nonisolated final class RemoteLayerHelperPIDs: Sendable {
+    private let pids = Mutex<Set<pid_t>>([])
+
+    public init() {}
+
+    /// The helpers running now. A pid leaves when its exit is reaped, not before: until then no other process can
+    /// have it, and after, the system may hand it out again, to a process that must not be refused for it.
+    public var current: Set<pid_t> { pids.withLock { $0 } }
+
+    func insert(_ pid: pid_t) {
+        _ = pids.withLock { $0.insert(pid) }
+    }
+
+    func remove(_ pid: pid_t) {
+        _ = pids.withLock { $0.remove(pid) }
     }
 }
 

@@ -297,6 +297,13 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
   `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, every `LC_*` and `__CF_USER_TEXT_ENCODING`, and
   `CMUX_REMOTE_LAYER_FD=3`. cmux's own `CMUX_*` variables (where its secrets file, its config and its sockets are) and
   any tokens in cmux's environment never reach it. A helper that needs more settings takes them as arguments.
+- cmux's control socket, in its `cmuxOnly` access mode (only processes started inside cmux), refuses a started helper
+  and every process it starts, for as long as the helper runs. A started helper is cmux's child, so it would
+  otherwise pass that check, but it is another program. cmux lists its running helpers (`RemoteLayerPanes.helpers`),
+  and the socket refuses any process whose ancestry reaches one, even through cmux's own CLI; a helper's pid leaves
+  the list once its exit is reaped. In the `automation` mode, the default, the socket admits any process of the same
+  user, a helper included, by design: there any program the person runs may drive cmux. An attached helper is not
+  cmux's child; the socket checks it like any other process.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
   peer has stopped reading, and the connection closes. cmux then ends the helper.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.

@@ -3,6 +3,7 @@ import CmuxNextSettings
 import Darwin
 import Foundation
 import CmuxNextCompat
+import os
 import Testing
 
 @Suite(.serialized) struct ControlSocketServerTests {
@@ -67,6 +68,27 @@ import Testing
         let client = try LineClient(path: denied.configuration.path)
         #expect(client.send("ping") == ControlAuthorizer.accessDenied)
         #expect(client.readLine() == "")
+    }
+
+    /// A process the app started that is not cmux (a remote-layer helper): here this test process, with its parent
+    /// as the app. `cmuxOnly` refuses it while the app lists it as running, and asks again on each connection, so the
+    /// same pid is admitted once it is no longer listed (a helper that exited, its pid handed out again).
+    @Test func cmuxOnlyRefusesTheAppsUntrustedProcesses() throws {
+        let running = OSAllocatedUnfairLock<Set<pid_t>>(initialState: [getpid()])
+        let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
+        router.updateCatalog(sampleCatalog())
+        let server = ControlSocketServer(configuration: .init(path: temporarySocketPath(), accessMode: .cmuxOnly, trustedAncestor: getppid(),
+                                                              untrustedProcesses: { running.withLock { $0 } }),
+                                         router: router)
+        try server.start()
+        defer { server.stop() }
+        let refused = try LineClient(path: server.configuration.path)
+        let reply = refused.send("ping")
+        #expect(reply == ControlAuthorizer.accessDenied)
+        // Closed after the refusal (an admitted client stays open: no read waits on it).
+        if reply == ControlAuthorizer.accessDenied { #expect(refused.readLine() == "") }
+        running.withLock { $0 = [] }
+        #expect(try LineClient(path: server.configuration.path).send("ping") == "PONG")
     }
 
     @Test func neverStealsALiveSocketButReclaimsStaleOnes() throws {

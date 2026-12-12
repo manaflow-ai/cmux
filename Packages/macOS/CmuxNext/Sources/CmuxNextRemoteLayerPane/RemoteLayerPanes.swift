@@ -15,6 +15,9 @@ public final class RemoteLayerPanes {
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool)] = [:]
     /// A tab's title changed (by its key).
     public var onTitle: ((String) -> Void)?
+    /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
+    /// all they start (``RemoteLayerHelperPIDs``). Read from any thread.
+    public nonisolated let helpers = RemoteLayerHelperPIDs()
 
     public init() {}
 
@@ -50,7 +53,8 @@ public final class RemoteLayerPanes {
     public func session(for key: String) -> RemoteLayerPaneSession {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
-        let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false)
+        let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
+                                             launcher: RemoteLayerHelperLauncher(running: helpers))
         session.onTitle = { [weak self] _ in self?.onTitle?(key) }
         sessions[key] = session
         return session

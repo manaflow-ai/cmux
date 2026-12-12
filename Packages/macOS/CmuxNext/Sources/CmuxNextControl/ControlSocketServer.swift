@@ -18,8 +18,8 @@ import os
 /// Authorization follows the old `SocketControlMode` model: `cmuxOnly`
 /// admits processes started inside this cmux (descended from this app or
 /// from a process running one of `trustedExecutables`, the bundled cmux
-/// binary that hosts every terminal), and `automation` admits the same user.
-/// The socket file is always 0600.
+/// binary that hosts every terminal) but not from `untrustedProcesses`, and
+/// `automation` admits the same user. The socket file is always 0600.
 public final class ControlSocketServer: Sendable {
     public struct Configuration: Sendable {
         public var path: String
@@ -32,6 +32,9 @@ public final class ControlSocketServer: Sendable {
         /// the bundled `bin/cmux`, which runs the daemon and the terminal
         /// hosts that survive app and daemon restarts (real paths).
         public var trustedExecutables: Set<String>
+        /// Processes the app started that `.cmuxOnly` refuses with all they start (the remote-layer helpers): asked
+        /// on each check, so a pid the system hands out again after one exits is not refused.
+        public var untrustedProcesses: @Sendable () -> Set<pid_t>
         /// Longest accepted request line.
         public var maxLineBytes: Int
         /// Parsed request lines that may wait per connection before reading pauses.
@@ -49,6 +52,7 @@ public final class ControlSocketServer: Sendable {
             protectStateDirectory: Bool = false,
             trustedAncestor: pid_t = getpid(),
             trustedExecutables: Set<String> = [],
+            untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] },
             maxLineBytes: Int = 4 << 20,
             maxQueuedLinesPerConnection: Int = 64,
             maxOutboxBytesPerConnection: Int = 8 << 20,
@@ -59,6 +63,7 @@ public final class ControlSocketServer: Sendable {
             self.protectStateDirectory = protectStateDirectory
             self.trustedAncestor = trustedAncestor
             self.trustedExecutables = trustedExecutables
+            self.untrustedProcesses = untrustedProcesses
             self.maxLineBytes = maxLineBytes
             self.maxQueuedLinesPerConnection = maxQueuedLinesPerConnection
             self.maxOutboxBytesPerConnection = maxOutboxBytesPerConnection

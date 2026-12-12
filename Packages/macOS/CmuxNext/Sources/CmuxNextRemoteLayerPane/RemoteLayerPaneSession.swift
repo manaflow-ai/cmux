@@ -68,7 +68,7 @@ public final class RemoteLayerPaneSession {
     @ObservationIgnored let resizing: RemoteLayerPaneResizing
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false,
-                launcher: any RemoteLayerHelperLaunching = RemoteLayerHelperLauncher(),
+                launcher: any RemoteLayerHelperLaunching,
                 clock: any Clock<Duration> = ContinuousClock()) {
         self.source = source
         self.launcher = launcher

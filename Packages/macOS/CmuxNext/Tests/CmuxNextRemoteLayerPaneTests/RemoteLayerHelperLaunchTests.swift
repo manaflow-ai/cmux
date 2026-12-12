@@ -12,7 +12,8 @@ nonisolated struct RemoteLayerHelperLaunchTests {
         let handle: RemoteLayerHelperHandle
 
         init(_ source: RemoteLayerHelperSource) async throws {
-            handle = try await RemoteLayerHelperLauncher().start(source)
+            // Listed apart from the app's running helpers: this reaps it itself.
+            handle = try await RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs()).start(source)
         }
 
         /// What the helper writes to its socket, until it closes it.
@@ -51,6 +52,40 @@ nonisolated struct RemoteLayerHelperLaunchTests {
         #expect(responsible == pid)
         #expect(responsible != Self.responsiblePID(for: getpid()))
         #expect(getpgid(pid) == pid)
+    }
+
+    /// The control socket refuses running helpers and all they start (``RemoteLayerHelperPIDs``): a helper is listed
+    /// from its start until its exit is reaped, and not after, when the system may give its pid to another process.
+    @Test func aStartedHelperIsListedAsRunningUntilItsExitIsReaped() async throws {
+        let running = RemoteLayerHelperPIDs()
+        let launcher = RemoteLayerHelperLauncher(running: running)
+        let handle = try await launcher.start(.launch(path: "/bin/sleep", arguments: ["30"]))
+        defer { Darwin.close(handle.fd) }
+        #expect(running.current == [handle.pid])
+        let exit = await withCheckedContinuation { continuation in
+            launcher.watchExit(of: handle.pid) { continuation.resume(returning: $0) }
+            Darwin.kill(handle.pid, SIGKILL)
+        }
+        #expect(exit == .signaled(SIGKILL))
+        #expect(running.current.isEmpty)
+        // One that never started is never listed.
+        await #expect(throws: RemoteLayerHelperLauncher.Failure.notExecutable("/nonexistent/helper")) {
+            try await launcher.start(.launch(path: "/nonexistent/helper", arguments: []))
+        }
+        #expect(running.current.isEmpty)
+    }
+
+    /// The panes' helpers are listed where the app's control socket reads them (``RemoteLayerPanes/helpers``), from
+    /// the pane's start until the helper is gone.
+    @MainActor @Test func aPanesHelperIsListedWhereTheControlSocketReadsIt() async throws {
+        let panes = RemoteLayerPanes()
+        panes.prepare("tab", source: .launch(path: "/bin/sleep", arguments: ["30"]))
+        let session = panes.session(for: "tab")
+        try await RemoteLayerPaneSessionTests.until { session.pid > 0 }
+        #expect(panes.helpers.current == [session.pid])
+        session.forceQuit()
+        try await RemoteLayerPaneSessionTests.until { panes.helpers.current.isEmpty }
+        panes.close("tab")
     }
 
     /// The environment a started helper really gets: `env` run as the helper, writing to its socket. The test's own
