@@ -572,8 +572,8 @@ ${render(root, "  ")}
   }
   /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
   effect: {
-    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
-    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\` (the sparks and the text), \`text\` 1-12 characters on one line drawn beside the cursor, rising and fading (a combo count; each app has one value per window, so the next call with \`text\` replaces it). At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string; text?: string }, CmuxEffectShown>
     /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
     shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
