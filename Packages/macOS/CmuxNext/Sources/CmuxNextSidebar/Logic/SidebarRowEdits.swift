@@ -94,19 +94,30 @@ public final class SidebarRowEdits {
         if foldRule("fold_drop", group)?.dropped == true { redraw() }
     }
 
-    /// Follows fold-only document batches without rebuilding all rows.
+    /// Follows fold-only document batches without rebuilding all rows. Every batch since the last read, in order, not
+    /// the newest alone: the observation wakes once per burst (Collapse All and Collapse Others echo one batch per
+    /// group in one turn), and a fold of this window whose echo was skipped stayed pending, which dropped every later
+    /// fold of that group another client made.
     public func followFolds(of store: SidebarDocStore) {
         foldFollow?.cancel()
+        let start = store.foldRevision // the folds up to here are in the rows this window is built from
         // task-owner: this window's row edits; ends when they or the store go away, replaced by a second call
         foldFollow = Task { [weak self, weak store] in
+            var seen = start
             for await _ in ObservationStream({ store?.foldRevision }) {
                 guard let self, let store else { return }
-                // Earlier echoes cannot replace a newer click's look (`fold_echo`).
-                let last = store.lastFolds.map { RustSidebarRules.GroupFold($0.key, $0.value) }
-                let writes = foldRule("fold_echo", edit: { $0.last = last })?.writes ?? []
-                for case let .echo(write) in writes {
-                    if write.confirmed { confirmedFold(GroupID(write.group), write.collapsed) }
-                    if write.set_model { model.setGroupCollapsed(GroupID(write.group), write.collapsed) }
+                let revision = store.foldRevision // the store's now, with its batches: one may have come since the wake
+                // Further behind than the store keeps: every confirmed fold, which says the same with no newer click held.
+                let batches = store.foldLog.since(seen, at: revision) ?? [store.groupFolds]
+                seen = revision
+                for batch in batches {
+                    // Earlier echoes cannot replace a newer click's look (`fold_echo`).
+                    let last = batch.map { RustSidebarRules.GroupFold($0.key, $0.value) }
+                    let writes = foldRule("fold_echo", edit: { $0.last = last })?.writes ?? []
+                    for case let .echo(write) in writes {
+                        if write.confirmed { confirmedFold(GroupID(write.group), write.collapsed) }
+                        if write.set_model { model.setGroupCollapsed(GroupID(write.group), write.collapsed) }
+                    }
                 }
             }
         }
