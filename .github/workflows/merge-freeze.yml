@@ -28,7 +28,10 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') }}
+    # A fork's pull_request_target run starts no job that reads the overlay (check holds the same gate, expire
+    # never runs on pull_request_target), so it never fetches it either: the overlay's fetch jobs hold a deploy key
+    # and an owned Linux label (tests/test_ci_fork_runner_routing.py).
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: merge-freeze
