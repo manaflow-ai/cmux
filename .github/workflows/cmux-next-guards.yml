@@ -107,17 +107,48 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$( (gzip -dc "$w/a.tgz" 2>/dev/null || :) | git get-tar-commit-id 2>/dev/null) || :  # pipefail: gzip ends on SIGPIPE
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] && sha=$r
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -233,17 +264,23 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # A router failure leaves the output empty, and the checks run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -359,19 +396,25 @@ jobs:
         run: python3 scripts/static-analysis/ratchet.py gitleaks --base HEAD^1 --head HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # The runner-size guards also run in the ci guard group, but a pull request into feat-cmux-next skips that group
       # unless labeled full-ci (Tier B), so #50338 and #47936 added literal blacksmith-6vcpu-macos-26 pins unseen and
       # the push's red was never fixed forward. These take about 20 s, so every pull request runs them here.
@@ -548,17 +591,23 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -658,17 +707,23 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # A mini or fleet Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -789,17 +844,23 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .guard-base/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .guard-base/scripts/ci
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
       # request's run can fail has a verdict in the base's newest push run of this job, the run the merge gate's
@@ -995,19 +1056,25 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # Traced input key, in shadow (cmuxterm-hq RFD 0148 row 9; scripts/ci/traced_inputs.py): the rows of
       # scripts/ci/receipt-inputs/static-checks.txt are what one strace'd run of every step below read (files,
       # directory listings, absent probes), not a hand-written glob, so a change to anything else keeps the key. A
@@ -1312,19 +1379,25 @@ jobs:
         run: command -v strace || sudo -n apt-get install -y -qq strace || echo "::notice::no strace on this runner; the audit reports nothing"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Trace every static-checks step and audit the committed list
         if: ${{ needs.static-checks.outputs.would_skip == 'true' }}
         timeout-minutes: 35
@@ -1491,17 +1564,23 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # The pull request's own files: its merge commit against that commit's first parent, the base it was merged
       # onto. pull_request.base.sha lags that parent once the base moves, and a diff from it also lists every commit
       # merged into the base in between: run 46051655127 (cmux#62280, no shelf input) diffed fb1aef0c against a
@@ -1717,17 +1796,23 @@ jobs:
         run: python3 -I tests/test_ci_spec_checks.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Spec inventory, SDK schema, resource boundary, generated bindings
         timeout-minutes: 10
         env:
@@ -1852,17 +1937,23 @@ jobs:
             Cargo.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Does this change touch a workflow or the lint
         id: touched
         timeout-minutes: 1
@@ -2071,19 +2162,25 @@ jobs:
           exit "$rc"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: cmux-next crash ratchet
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -2221,19 +2318,25 @@ jobs:
           path: .base-red-src
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .base-red-src/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .base-red-src/scripts/ci
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -2340,17 +2443,23 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: tests
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -2983,17 +3092,23 @@ jobs:
           path: .base-red-src
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .base-red-src/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .base-red-src/scripts/ci
+          CI_INFRA_LAY_FROM: tests
+        run: *ci-infra-lay
       - name: Write the verdict
         env:
           RESULT: ${{ needs.tooling-tests.result }}

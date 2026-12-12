@@ -155,11 +155,37 @@ jobs:
       # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
       - name: Stage the ci-stable overlay outside the checkout for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/ci-infra-overlay
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: ${{ runner.temp }}/ci-infra-overlay
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$( (gzip -dc "$w/a.tgz" 2>/dev/null || :) | git get-tar-commit-id 2>/dev/null) || :  # pipefail: gzip ends on SIGPIPE
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] && sha=$r
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
       # answer the touched step below reads from web-source is this tree's. Asking it here skips a second checkout of
       # the same commit on a head that reaches no web bundle: 11-18 s of a 32-61 s no-op run (jobs 140780388922,
@@ -207,12 +233,15 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: web-source/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: web-source/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -236,12 +265,15 @@ jobs:
 
       # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
 
       - name: Does this change reach a web bundle
         id: touched

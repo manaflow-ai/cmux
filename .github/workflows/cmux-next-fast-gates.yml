@@ -412,14 +412,41 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
         timeout-minutes: 2
         if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$( (gzip -dc "$w/a.tgz" 2>/dev/null || :) | git get-tar-commit-id 2>/dev/null) || :  # pipefail: gzip ends on SIGPIPE
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] && sha=$r
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
       # judges only what the change adds in its inputs, so it would have passed. The push-time jobs each gate copies
@@ -738,12 +765,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base
         id: prepare
         timeout-minutes: 8
@@ -982,12 +1011,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1060,12 +1091,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
       # This runner is already leased and has checked out the exact merge. On the first missing record,
@@ -1192,12 +1225,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
         env:
@@ -1297,12 +1332,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
         id: plan
@@ -1510,12 +1547,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2017,12 +2056,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base
         id: merge
         timeout-minutes: 8
@@ -2132,12 +2173,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2199,12 +2242,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2308,12 +2353,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Merge with the base
         env:
           PR: ${{ inputs.pr }}

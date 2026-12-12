@@ -192,11 +192,39 @@ jobs:
             /scripts/ci/backend_push_scope.py
             /scripts/ci/paths_tree_key.py
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$( (gzip -dc "$w/a.tgz" 2>/dev/null || :) | git get-tar-commit-id 2>/dev/null) || :  # pipefail: gzip ends on SIGPIPE
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] && sha=$r
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       - id: route
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -241,12 +269,15 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Hash the API Worker test inputs
         id: key
         if: ${{ github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -289,11 +320,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # A later push of a pull request that leaves every path this workflow runs on (`pull_request.paths`, this file
       # among them) as an earlier green run of this shard had them reuses that verdict (.github/actions/tree-result,
       # scripts/ci/paths_tree_key.py): on 11-23T22..11-24T22, 55 of 333 backend PR runs tested inputs identical to an
@@ -432,11 +466,14 @@ jobs:
             /*
             !/cmux-next-ios/verify/
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Select, then compare with the full run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -493,11 +530,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -771,11 +811,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -827,11 +870,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -889,11 +935,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -988,11 +1037,14 @@ jobs:
           # cannot be fetched fails the job here, so a network fault never passes as "nothing to compare".
           if [ -n "${BEFORE//0/}" ]; then fetch_one "$BEFORE"; fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1111,11 +1163,14 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/* ]]; then target=(-B "$GITHUB_REF_NAME"); else target=(--detach); fi
           python3 "$helper" --stop-on-refusal --tries 3 --timeout 180 --backoff 15,30 -- git checkout --progress --force "${target[@]}" "$GITHUB_SHA"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1325,11 +1380,14 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/* ]]; then target=(-B "$GITHUB_REF_NAME"); else target=(--detach); fi
           python3 "$helper" --stop-on-refusal --tries 3 --timeout 180 --backoff 15,30 -- git checkout --progress --force "${target[@]}" "$GITHUB_SHA"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1473,11 +1531,14 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/* ]]; then target=(-B "$GITHUB_REF_NAME"); else target=(--detach); fi
           python3 "$helper" --stop-on-refusal --tries 3 --timeout 180 --backoff 15,30 -- git checkout --progress --force "${target[@]}" "$GITHUB_SHA"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1657,11 +1718,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # Ancestry (the lineage recheck, rev-list, production's source SHA) needs feat-cmux-next's history, not
       # every branch and tag: fetch-depth 0 died "curl 28 ... bad pack header" on all three tries in promote-production
       # 138367811946, leaving the picked 3bbe7dc (the owner.state_full sign-in fix) unpromoted.
@@ -1786,11 +1850,14 @@ jobs:
           ref: ${{ needs.promote-gates.outputs.candidate }}
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -1924,11 +1991,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -2003,11 +2073,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -2070,11 +2143,14 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .build/node-pin/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -2143,11 +2219,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

@@ -15,6 +15,10 @@ that copy out of the tests artifact. 2026-12-10: cmux#79289's own test edits ran
 merged them by hand and ci-stable advanced. And `gh run rerun --failed` reused attempt 1's artifacts, so a rerun after
 that advance still laid the old copies: a rerun re-resolves ci-infra/stable in the job.
 
+Since the org's Actions storage quota (2026-12-11) no artifact carries either tree: each lay step fetches the run's one
+ci-infra/stable commit and keeps a staged copy itself (tests/test_ci_infra_overlay_no_artifacts.py), so the two upload
+checks below hold vacuously and stay for a fetch job that would upload again.
+
 This guard refuses:
 - a ci-infra-overlay.yml fetch job that uploads scripts/ci with no ci-infra-tests-run upload of the same tree's tests;
 - a fetch job whose tests upload has no staged_tests.py keep step before it, run from the fetched tree (never the
@@ -121,10 +125,10 @@ def run_misses(doc: dict, wf: str) -> list[str]:
         first_run = runs[0]
         last_tree = max([i for i, s in enumerate(steps[:first_run])
                          if "actions/checkout@" in str(s.get("uses", "")) or s.get("name") == LAY_SCRIPTS] or [-1])
+        # The lay fetches ci-infra/stable's tests/ into the checkout's tests/ (no artifact: the org's storage quota).
         lays = [i for i, s in enumerate(steps[:first_run]) if s.get("name") == LAY_TESTS
-                and "actions/download-artifact@" in str(s.get("uses", ""))
-                and (s.get("with") or {}).get("pattern") == "ci-infra-tests-*"
-                and (s.get("with") or {}).get("path") == "tests"]
+                and (s.get("env") or {}).get("CI_INFRA_LAY_FROM") == "tests"
+                and (s.get("env") or {}).get("CI_INFRA_LAY") == "tests"]
         if not any(i > last_tree for i in lays):
             out.append(f"{wf} {name}: runs changed tests with no '{LAY_TESTS}' step after its last checkout or scripts/ci lay")
     return out
@@ -155,13 +159,13 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
 
     def test_the_guard_sees_each_miss(self) -> None:
         checkout = {"uses": "actions/checkout@abc"}
-        lay_s = {"name": LAY_SCRIPTS, "uses": "actions/download-artifact@x", "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
-        lay_t = {"name": LAY_TESTS, "uses": "actions/download-artifact@x", "with": {"pattern": "ci-infra-tests-*", "merge-multiple": True, "path": "tests"}}
+        lay_s = {"name": LAY_SCRIPTS, "run": "x", "env": {"CI_INFRA_LAY_FROM": "scripts/ci", "CI_INFRA_LAY": "scripts/ci"}}
+        lay_t = {"name": LAY_TESTS, "run": "x", "env": {"CI_INFRA_LAY_FROM": "tests", "CI_INFRA_LAY": "tests"}}
         run = {"run": "python3 scripts/ci/changed_test_files.py --run a"}
         good = {"jobs": {"j": {"steps": [checkout, lay_s, lay_t, run]}}}
         self.assertEqual(run_misses(good, "w"), [])
         for bad in ([checkout, lay_s, run], [checkout, lay_t, lay_s, run], [lay_t, checkout, lay_s, run],
-                    [checkout, lay_s, dict(lay_t, **{"with": {"pattern": "ci-infra-overlay-*", "path": "tests"}}), run]):
+                    [checkout, lay_s, dict(lay_t, env={"CI_INFRA_LAY_FROM": "scripts/ci", "CI_INFRA_LAY": "tests"}), run]):
             self.assertEqual(len(run_misses({"jobs": {"j": {"steps": bad}}}, "w")), 1, bad)
         up_s = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-overlay-run", "path": "${{ runner.temp }}/ci-infra/scripts/ci"}}
         up_t = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-tests-run", "path": "${{ runner.temp }}/ci-infra/tests"}}

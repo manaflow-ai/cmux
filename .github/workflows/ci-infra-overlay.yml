@@ -2,10 +2,11 @@ name: cmux-infra scripts/ci at ci-stable
 
 # RFD 0284 step 2 (Leo, 2026-12-09: "78234 is just too big. it conflicts. we need to just not need to do this"). Each
 # workflow whose jobs read scripts/ci calls this as its ci-infra-overlay job, the one job that holds the cmux-infra
-# read token. It uploads cmux-infra's cmux/scripts/ci at ci-stable (moved only after its guards pass;
-# vars.CI_INFRA_PIN, a full sha, freezes it) for one day; each reading job lays it over its checkout ("Lay ci-stable
-# scripts/ci"), so a CI fix there reaches cmux with no pin PR. No token (a fork) or a failed fetch uploads nothing
-# and those jobs run cmux's own copy. Guard: tests/test_ci_infra_overlay_steps.py. Design: cmuxterm-hq
+# read token. It resolves cmux's public ci-infra/stable (cmux-infra's scripts/ci at ci-stable, moved only after its
+# guards pass; vars.CI_INFRA_PIN, a full sha, freezes it) to one commit, its `ref` output; each reading job fetches
+# that commit anonymously and lays it over its checkout ("Lay ci-stable scripts/ci"), so a CI fix there reaches cmux
+# with no pin PR. No artifact: one per run filled the org's Actions storage quota (2026-12-11, "Artifact storage quota
+# has been hit"). A failed fetch lays nothing and that job runs cmux's own copy. Guard: tests/test_ci_infra_overlay_steps.py. Design: cmuxterm-hq
 # docs/design/cmux-ci-live-infra-ref.md.
 on:
   workflow_call:
@@ -32,6 +33,10 @@ on:
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
+    outputs:
+      ref:
+        description: The ci-infra/stable commit every lay step of this run fetches (empty when the public fetch did not run).
+        value: ${{ jobs.fetch-public.outputs.ref }}
 
 # Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_DEPLOY_KEY, a read-only deploy key on cmux-infra that never
 # expires (Leo, 2026-12-10: "why does it need to renew. why not just keep it."), and the upload the run's runtime
@@ -59,6 +64,8 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     permissions: {}
+    outputs:
+      ref: ${{ steps.fetch.outputs.ref }}
     steps:
       - name: Fetch cmux's public ci-infra/stable scripts/ci (vars.CI_INFRA_PIN freezes it)
         id: fetch
@@ -82,59 +89,6 @@ jobs:
             echo "fetch try $try failed"; sleep $((try * 3))
           done
           echo "::error::ci-infra/stable fetch failed 3 times: jobs run cmux's own scripts/ci (RFD 0284)"
-      # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
-      # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
-      # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips
-      # matches in parallel into one scripts/ci, so a shorter base_red_excuse.py written over a longer one (two
-      # ci-stable commits) kept the longer one's tail: SyntaxError at line 12024 on three attempts. A fixed name is
-      # immutable once uploaded, so a second fetch job's upload gets 409, stays green and leaves the first: every job
-      # in the run lays one ci-stable commit. Its tests upload runs only beside its own scripts upload, so the pair
-      # stays one commit too. Guard: tests/test_ci_infra_overlay_one_artifact.py.
-      - name: Upload it for this run's jobs (one day)
-        id: up
-        if: steps.fetch.outputs.ref != ''
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-infra-overlay-run
-          path: ${{ runner.temp }}/ci-infra/scripts/ci
-          retention-days: 1  # retention-class: handoff
-          overwrite: false
-          include-hidden-files: true
-          if-no-files-found: error
-      # A test this run's commit holds with the exact bytes of an infra-reviewed staged copy (cmux-infra cmux/staged,
-      # published as staged/) stays as the commit has it: it leaves the tests artifact, so every lay step keeps the
-      # pull request's own edit. Only ci-infra/stable carries staged/, so a pull request cannot bless its own test.
-      # Nothing staged, an older ci-infra/stable, or a failed read: every copy is laid as before.
-      # (scripts/ci/staged_tests.py; tests/test_ci_changed_tests_lay_copied_tests.py)
-      - name: Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)
-        if: steps.fetch.outputs.ref != ''
-        timeout-minutes: 3
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_CONFIG_COUNT: "0"
-        run: |
-          cd "$RUNNER_TEMP/ci-infra"
-          if [ ! -f scripts/ci/staged_tests.py ] || [ ! -d staged ]; then echo "nothing staged at this ci-infra/stable"; exit 0; fi
-          timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$GITHUB_SHA" || echo "::warning::could not fetch $GITHUB_SHA: every ci-stable copy is laid"
-          python3 -I scripts/ci/staged_tests.py keep --root . --git-sha "$GITHUB_SHA" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
-      # The copied tests ride the same commit as the scripts (RFD 0284 Pass B step 1): a pull request that edits a
-      # test of an overlaid script runs ci-infra/stable's test against ci-infra/stable's script, never cmux's older
-      # copy of the test against the newer script (cmux#79738 hit it in tests/test_base_red_excuse.py).
-      # Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
-      - name: Upload its copied tests for this run's jobs (one day)
-        if: steps.fetch.outputs.ref != '' && steps.up.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-infra-tests-run
-          path: ${{ runner.temp }}/ci-infra/tests
-          retention-days: 1  # retention-class: handoff
-          overwrite: false
-          include-hidden-files: true
-          if-no-files-found: warn
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
@@ -188,51 +142,3 @@ jobs:
           else
             soft "cmux-infra $ref fetch failed"
           fi
-      # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
-      # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
-      # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips
-      # matches in parallel into one scripts/ci, so a shorter base_red_excuse.py written over a longer one (two
-      # ci-stable commits) kept the longer one's tail: SyntaxError at line 12024 on three attempts. A fixed name is
-      # immutable once uploaded, so a second fetch job's upload gets 409, stays green and leaves the first: every job
-      # in the run lays one ci-stable commit. Its tests upload runs only beside its own scripts upload, so the pair
-      # stays one commit too. Guard: tests/test_ci_infra_overlay_one_artifact.py.
-      - name: Upload it for this run's jobs (one day)
-        id: up
-        if: steps.fetch.outputs.ref != ''
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-infra-overlay-run
-          path: ${{ runner.temp }}/ci-infra/cmux/scripts/ci
-          retention-days: 1  # retention-class: handoff
-          overwrite: false
-          include-hidden-files: true
-          if-no-files-found: error
-      # As fetch-public: a test this commit holds with a staged copy's exact bytes stays as the commit has it. The
-      # commit is public cmux's, read anonymously in a scratch repository (this one's remote is cmux-infra).
-      - name: Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)
-        if: steps.fetch.outputs.tests == '1'
-        timeout-minutes: 3
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_CONFIG_COUNT: "0"
-        run: |
-          r="$RUNNER_TEMP/ci-infra/cmux"
-          if [ ! -f "$r/scripts/ci/staged_tests.py" ] || [ ! -d "$r/staged" ]; then echo "nothing staged at this ci-stable"; exit 0; fi
-          g="$RUNNER_TEMP/cmux-commit"; rm -rf "$g"; git init -q "$g"
-          timeout 50 git -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none https://github.com/manaflow-ai/cmux.git "$GITHUB_SHA" || echo "::warning::could not fetch $GITHUB_SHA: every ci-stable copy is laid"
-          git -C "$g" config remote.origin.url https://github.com/manaflow-ai/cmux.git
-          python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
-      - name: Upload its copied tests for this run's jobs (one day)
-        if: steps.fetch.outputs.tests == '1' && steps.up.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-infra-tests-run
-          path: ${{ runner.temp }}/ci-infra/cmux/tests
-          retention-days: 1  # retention-class: handoff
-          overwrite: false
-          include-hidden-files: true
-          if-no-files-found: warn
