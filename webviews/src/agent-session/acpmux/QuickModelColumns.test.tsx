@@ -1179,7 +1179,10 @@ test("the chat's tab listing other models but not the running one toggles the se
 
 test("the inline accounts view lists active and other accounts, and Add account opens inline inside the model picker", async () => {
   const calls = await openMenu();
-  await click(profileFooter()!);
+  const account = profileFooter()!;
+  expect(account.closest(".acpmux-cols-rail")).toBeNull();
+  expect(account.closest('[role="listbox"]')).not.toBeNull();
+  await click(account);
   const panel = accountsPanel()!;
   expect(panel).not.toBeNull();
   expect(panel.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("Max");

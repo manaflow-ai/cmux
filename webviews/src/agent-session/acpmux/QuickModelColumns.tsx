@@ -1,8 +1,7 @@
 // The model button's menu as columns (Lucas 2026-11-03, the omni picker's "Col · Profile"), left to
 // right in the order choices narrow: harness rail (Starred, then each model family), the family's
-// models, then the shown model's settings (effort levels, Fast). An avatar above the rail, like a
-// browser's profile button, shows the family's account with the family's mark at its corner; a click
-// opens a card that switches it.
+// models, then the shown model's settings (effort levels, Fast). The center model list also carries
+// the shown family's account switcher; a click opens the inline account card.
 // A click on a model, level, provider or account applies at once and the menu stays open, as the Fast
 // switch, a star, the search and the rail do; a press outside or Escape closes it
 // (https://github.com/manaflow-ai/cmux/issues/50998: "the model picker should not disappear until i
@@ -1828,7 +1827,7 @@ function Columns({
     else setAccountView("accounts");
   };
   /// An account switches in place: the model columns come back at once with the picked account
-  /// in the footer, and a failed switch opens the accounts view again with its error.
+  /// in the center account row, and a failed switch opens the accounts view again with its error.
   // The harness the picker shows now: a failure that lands after the person moved to another tab
   // leaves that tab alone.
   const shownOwner = useRef(owner?.id);
@@ -1923,7 +1922,7 @@ function Columns({
   const harnessLoading = otherHarness && !accounts.list;
   const accountsLoading = (showAccountsForOwner || otherHarness) && !!account && !accounts.list;
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
-  // Add account stays in the footer at every account count, so the footer reads the same everywhere.
+  // Add account stays in the center account row at every account count, so it reads the same everywhere.
   const showDirectFooterAdd = avatarShown && canAdd;
   const addMethodsHint = "Browser, CLI, or API key";
   const addRowLabel =
@@ -2790,6 +2789,86 @@ function Columns({
                         <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
                       </div>
                     )}
+                    <hr className="acpmux-cols-sep" />
+                    <div
+                      className="acpmux-cols-profile-foot"
+                      data-split={showDirectFooterAdd ? "" : undefined}
+                      data-unsigned={unsigned ? "" : undefined}
+                    >
+                      {avatarShown ? (
+                        showDirectFooterAdd ? (
+                          <>
+                            <div className="acpmux-cols-profile-foot-main">
+                              <button
+                                type="button"
+                                className="acpmux-cols-profile-bar"
+                                aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
+                                title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
+                                onPointerDown={(event) => event.preventDefault()}
+                                onClick={openAccountsFromFooter}
+                              >
+                                <span className="acpmux-cols-profile-lead">
+                                  <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                                    {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                                  </span>
+                                  {showFooterHarness && (
+                                    <span className="acpmux-cols-profile-harness">{ownerName}</span>
+                                  )}
+                                  <span className="acpmux-cols-profile-name">{faceName}</span>
+                                  <ChevronRightIcon />
+                                </span>
+                              </button>
+                            </div>
+                            <div className="acpmux-cols-profile-foot-add">
+                              <span className="acpmux-cols-profile-divider" aria-hidden="true" />
+                              <button
+                                type="button"
+                                className="acpmux-cols-profile-add"
+                                onPointerDown={(event) => event.preventDefault()}
+                                onClick={() => openAdd("models")}
+                              >
+                                <PlusIcon size={12} />
+                                <span>{t("picker.addAccount")}</span>
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="acpmux-cols-profile-bar"
+                            aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
+                            title={`${ownerName} ${faceName}`}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={openAccountsFromFooter}
+                          >
+                            <span className="acpmux-cols-profile-lead">
+                              <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                                {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                              </span>
+                              {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
+                              <span className="acpmux-cols-profile-name">{faceName}</span>
+                            </span>
+                            <span className="acpmux-cols-profile-right">
+                              {visibleAccountCount > 1 && (
+                                <span className="acpmux-cols-profile-count">{visibleAccountCount} accounts</span>
+                              )}
+                              <ChevronRightIcon />
+                            </span>
+                          </button>
+                        )
+                      ) : (
+                        <span className="acpmux-cols-profile-bar" data-placeholder="">
+                          <span className="acpmux-cols-profile-lead">
+                            <span className="acpmux-cols-profile-icon" data-empty="" aria-hidden="true">
+                              <UserIcon size={14} />
+                            </span>
+                            <span className="acpmux-cols-profile-name">
+                              {owner ? t("picker.notSignedIn") : t("picker.account")}
+                            </span>
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </DrivenList>
                 </div>
 
@@ -2881,84 +2960,6 @@ function Columns({
                     </div>
                   )}
                 </div>
-              </div>
-              <hr className="acpmux-cols-sep" />
-              <div
-                className="acpmux-cols-profile-foot"
-                data-split={showDirectFooterAdd ? "" : undefined}
-                data-unsigned={unsigned ? "" : undefined}
-              >
-                {avatarShown ? (
-                  showDirectFooterAdd ? (
-                    <>
-                      <div className="acpmux-cols-profile-foot-main">
-                        <button
-                          type="button"
-                          className="acpmux-cols-profile-bar"
-                          aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                          title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={openAccountsFromFooter}
-                        >
-                          <span className="acpmux-cols-profile-lead">
-                            <span className="acpmux-cols-profile-icon" aria-hidden="true">
-                              {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
-                            </span>
-                            {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
-                            <span className="acpmux-cols-profile-name">{faceName}</span>
-                            <ChevronRightIcon />
-                          </span>
-                        </button>
-                      </div>
-                      <div className="acpmux-cols-profile-foot-add">
-                        <span className="acpmux-cols-profile-divider" aria-hidden="true" />
-                        <button
-                          type="button"
-                          className="acpmux-cols-profile-add"
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => openAdd("models")}
-                        >
-                          <PlusIcon size={12} />
-                          <span>{t("picker.addAccount")}</span>
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="acpmux-cols-profile-bar"
-                      aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                      title={`${ownerName} ${faceName}`}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={openAccountsFromFooter}
-                    >
-                      <span className="acpmux-cols-profile-lead">
-                        <span className="acpmux-cols-profile-icon" aria-hidden="true">
-                          {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
-                        </span>
-                        {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
-                        <span className="acpmux-cols-profile-name">{faceName}</span>
-                      </span>
-                      <span className="acpmux-cols-profile-right">
-                        {visibleAccountCount > 1 && (
-                          <span className="acpmux-cols-profile-count">{visibleAccountCount} accounts</span>
-                        )}
-                        <ChevronRightIcon />
-                      </span>
-                    </button>
-                  )
-                ) : (
-                  <span className="acpmux-cols-profile-bar" data-placeholder="">
-                    <span className="acpmux-cols-profile-lead">
-                      <span className="acpmux-cols-profile-icon" data-empty="" aria-hidden="true">
-                        <UserIcon size={14} />
-                      </span>
-                      <span className="acpmux-cols-profile-name">
-                        {owner ? t("picker.notSignedIn") : t("picker.account")}
-                      </span>
-                    </span>
-                  </span>
-                )}
               </div>
               {menu.updates ? (
                 <HarnessUpdatesSection
