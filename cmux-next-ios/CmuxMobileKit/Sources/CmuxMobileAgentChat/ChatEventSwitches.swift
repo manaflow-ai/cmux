@@ -22,6 +22,15 @@ enum ChatEventSwitches {
         return UserDefaults.standard.string(forKey: DevSwitches.key("chat.findClose")) == "resign"
     }
 
+    /// `devswitch.chat.pressureSpill` is `sides` (`CMUX_MOBILE_CHAT_PRESSURE_SPILL` says it for one
+    /// launch). Read at each memory warning.
+    static var pressureSpillsBySide: Bool {
+        #if DEBUG
+        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PRESSURE_SPILL"] { return bench == "sides" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.pressureSpill")) == "sides"
+    }
+
     #if DEBUG
     /// The bench's record of the switches a launch runs with, as the app reads them: the trial's gauge
     /// (one bit a fix in `ZeroTrial.fixes`' order; 0 is today's behavior) and every `devswitch.`

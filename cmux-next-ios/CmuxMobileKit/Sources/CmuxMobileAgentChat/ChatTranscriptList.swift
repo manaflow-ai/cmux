@@ -2213,8 +2213,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if store.isLoadingEarlier || store.isLoadingNewer { ChatPerfSignal.count("chat.pressureLoading") }
         }
         #endif
+        // `chat.pressureSpill` `sides`: a memory warning's spill waits a side at a time too, as the
+        // spill at rest below does. One turn waiting above (the first turns of a long chat) then no
+        // longer keeps every turn below the reader in memory.
+        let sides = keeping != nil && ChatEventSwitches.pressureSpillsBySide
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              keeping != nil || Self.spillWaitsForAll ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
+              (keeping != nil && !sides) || Self.spillWaitsForAll ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
               let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
         let began = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
@@ -2224,11 +2228,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Each side waits only for its own turns: a page waiting above for its heights does not
         // keep the turns far below the reader in memory (a jump to the top of a long chat on a
         // phone had a page waiting at every reload, and held every turn it passed).
-        if keeping != nil || (steadyWaitingBelow == 0 && shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor) {
-            store.spillNewer(below: seen.last, keeping: keeping ?? AgentChatStore.newerKeep)
+        if (keeping != nil && (!sides || steadyWaitingBelow == 0)) || (steadyWaitingBelow == 0 && shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor) {
+            let went = store.spillNewer(below: seen.last, keeping: keeping ?? AgentChatStore.newerKeep)
+            if keeping != nil { ChatPerfSignal.count("chat.pressureSpilledNewer", Double(went)) }
         }
         let keepAbove = keeping ?? AgentChatStore.windowKeep
-        if keeping != nil || (steadyWaitingTurns == 0 && first - shown.startIndex > AgentChatStore.windowTrigger * factor), first - keepAbove > shown.startIndex {
+        if (keeping != nil && (!sides || steadyWaitingTurns == 0)) || (steadyWaitingTurns == 0 && first - shown.startIndex > AgentChatStore.windowTrigger * factor), first - keepAbove > shown.startIndex {
             store.spillOlder(keeping: 0, protecting: shown[first - keepAbove].id)
         }
     }

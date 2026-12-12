@@ -101,5 +101,6 @@ extension DevSwitches {
         .chatTailPicture,
         .chatHostedWarm,
         .chatSendSwap,
+        .chatPressureSpill,
     ]
 }
