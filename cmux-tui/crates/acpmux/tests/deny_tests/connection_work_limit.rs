@@ -1,8 +1,6 @@
 //! A single client cannot create unbounded request work or starve another client.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, ProfileSources, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::Message;

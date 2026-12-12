@@ -32,6 +32,7 @@ import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
+import { ANCHORED_COLLAPSE_EVENT, atFoldBottom } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
@@ -1142,6 +1143,36 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       readingAnchorRef.current = captureReadingAnchor(el);
     }
   }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor]);
+
+  const declareMove = useListLayoutWatch(scroller, { rows, working });
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const holdDisclosure = (event: Event) => {
+      const opening = (event as CustomEvent<unknown>).detail;
+      const header = event.target;
+      if (!(header instanceof Element) || header.closest(".acpmux-scroll") !== el) return;
+      const rowId = header.closest<HTMLElement>(".acpmux-row")?.dataset.rowId;
+      if (rowId !== undefined) declareMove(rowId);
+      // Keep the pre-direction event contract for keyboard and older callers that only ask the
+      // transcript to hold a disclosure. Typed events below add the opening/closing decision.
+      if (opening == null) {
+        event.preventDefault();
+        return;
+      }
+      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
+      // Release follow before an open is measured, so the hold and the bottom pin never compete.
+      if (opening) {
+        stopFollowing();
+      } else if (atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
+        // A close at the bottom lets the list pin the end. The header moves with the rows above it.
+        event.preventDefault();
+      }
+    };
+    el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
+    return () => el.removeEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
+  }, [declareMove, stopFollowing]);
 
   // Reset per-session state on chat switch.
   const pendingLatestRef = useRef<{ focused: boolean } | null>(null);
@@ -2542,7 +2573,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => () => jumpShownReport.current?.(false), []);
 
   // Unread divider ("New since you looked"), Jump up, layout watch, and hover turn pointer.
-  useListLayoutWatch(scroller, { rows, working });
   const since = useListSince({ rows, sessionId, sinceKey, working, following });
   const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
   const up = useListJumpUp(adapter, scroller, {
@@ -2673,9 +2703,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const handleToggleActivity = useCallback(
     (id: string) => {
+      const current = rowsRef.current;
+      const index = rowIndexOf(current, id);
+      const open = (index === undefined ? undefined : current[index]?.foldOpen) ?? expanded.has(id);
+      if (!open && followingRef.current && !pendingScrollRef.current) stopFollowing();
       runDisclosure(id, () => onToggleActivity?.(id));
     },
-    [runDisclosure, onToggleActivity],
+    [expanded, stopFollowing, runDisclosure, onToggleActivity],
   );
 
   const scrollTopNow = virtualizer.scrollOffset ?? 0;

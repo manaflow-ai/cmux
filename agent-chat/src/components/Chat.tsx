@@ -52,7 +52,13 @@ function useRestoreModelScopedOptions({
 function useStickToBottom(scrollRef: RefObject<HTMLDivElement | null>, stickRef: RefObject<boolean>, blocks: unknown[], running: boolean) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stickRef.current) return;
+    // Streaming and Chromium resize can trigger several layout passes for the
+    // same frame. Avoid writing scrollTop when we are already at the target:
+    // those redundant writes restart native scroll anchoring and make the
+    // jump-to-bottom affordance flicker while the user scrolls.
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) > 1) el.scrollTop = target;
   }, [blocks, running, scrollRef, stickRef]);
 }
 

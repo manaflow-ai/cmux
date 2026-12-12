@@ -6,7 +6,6 @@
 //! sessions here; with no hub nothing changes; no loop calls a failing or impatient hub in a busy
 //! loop, and the relay ends when the daemon stops; a refusal from the mesh hub only pauses it.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

@@ -321,8 +321,19 @@ impl RegistryConnection {
                 }
             }
         });
+        let connection = Arc::new(ReentrantMutex::new(connection));
+        if let Some(durability) = durability.as_ref() {
+            // The syncer's checkpoint of a WAL the commits outrun holds this
+            // lock, so no commit lands while it copies (`wal_durability`).
+            let gate = Arc::downgrade(&connection);
+            durability.set_writer_gate(move |wait| {
+                let connection = gate.upgrade()?;
+                let held = connection.try_lock_arc_for(wait)?;
+                Some(Box::new(held) as Box<dyn std::any::Any>)
+            });
+        }
         Arc::new(Self {
-            connection: Arc::new(ReentrantMutex::new(connection)),
+            connection,
             readers,
             point_reader,
             write_path_stats: crate::diagnostics::WritePathStats::default(),

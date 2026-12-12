@@ -1258,11 +1258,8 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
     assert!(!odd.contains("<script>"));
     assert!(odd.contains("&lt;script&gt;"));
     // The colors are the web sign-in page's own (web/app/globals.css), light and dark.
-    let globals = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../web/app/globals.css"
-    ))
-    .expect("web/app/globals.css");
+    let globals = std::fs::read_to_string(crate::manifest_path("/../../../web/app/globals.css"))
+        .expect("web/app/globals.css");
     let token = |block: &str, name: &str| -> String {
         let start = globals.find(block).expect(block);
         let rest = &globals[start..];
@@ -1282,7 +1279,7 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
     };
     let own = css_of(include_str!("oauth.rs"));
     let other = "Native/OptChat/optchat-chief/src/mcp_hub/oauth.rs";
-    let path = format!("{}/../../../{other}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../../{other}", crate::manifest_dir());
     let text = std::fs::read_to_string(&path).expect(other);
     assert_eq!(css_of(&text), own, "{other} drifted from the sign-in page styles");
     if let Ok(dir) = std::env::var("CHATGPT_CALLBACK_PAGE_DUMP") {

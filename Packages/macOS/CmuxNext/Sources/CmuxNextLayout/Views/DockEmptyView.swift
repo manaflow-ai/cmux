@@ -106,6 +106,12 @@ public final class DockEmptyView: NSView {
         applyColors()
     }
 
+    /// A theme change does not reach a hidden view (a hidden dock), so the colors are read again when it shows.
+    override public func viewDidUnhide() {
+        super.viewDidUnhide()
+        applyColors()
+    }
+
     /// Colors resolve in this view's theme scope (its workspace's theme), and again when the theme or window changes.
     private func applyColors() {
         performWithTheme {

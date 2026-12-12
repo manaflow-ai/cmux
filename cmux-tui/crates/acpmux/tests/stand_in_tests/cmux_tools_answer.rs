@@ -6,7 +6,6 @@
 //! `cmux_tools_answer` unit tests), and a chat started on the machine itself has none (its own
 //! file applies).
 
-use crate::daemon_env;
 // This process runs a stand-in agent (tests/fake_agent.py).
 
 use acpmux::config::{Config, StoreMode};

@@ -59,6 +59,32 @@ class PickTest(unittest.TestCase):
         self.assertEqual(ios_sim_udid.pick(devices, [], set()), "NEW")
 
 
+class MakeTargetTest(unittest.TestCase):
+    """2026-12-04, a fleet Mac's guest user: iOS runtimes present, no iPhone in the user's device set: make one."""
+
+    @staticmethod
+    def runtime(ident: str, build: str, phones: list[str], available: bool = True) -> dict:
+        types = [{"identifier": f"com.apple.CoreSimulator.SimDeviceType.{p}", "productFamily": "iPhone"} for p in phones]
+        types.append({"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro", "productFamily": "iPad"})
+        return {"identifier": ident, "buildversion": build, "isAvailable": available, "supportedDeviceTypes": types}
+
+    def test_the_pinned_runtime_and_its_newest_iphone(self) -> None:
+        rs = [self.runtime(R26, "23F77", ["iPhone-17", "iPhone-16"]), self.runtime(R27, "24A434", ["iPhone-17"])]
+        self.assertEqual(ios_sim_udid.make_target(rs, {"23F77"}),
+                         ("com.apple.CoreSimulator.SimDeviceType.iPhone-17", R26))
+
+    def test_with_no_pin_the_newest_available_runtime(self) -> None:
+        rs = [self.runtime(R26, "23F77", ["iPhone-17"]), self.runtime(R27, "24A434", ["iPhone-17"], available=False)]
+        self.assertEqual(ios_sim_udid.make_target(rs, set())[1], R26)
+
+    def test_nothing_to_make_without_an_ios_runtime_with_iphones(self) -> None:
+        self.assertIsNone(ios_sim_udid.make_target([self.runtime(R27, "24A434", [])], set()))
+        self.assertIsNone(ios_sim_udid.make_target([], set()))
+
+    def test_the_made_name_is_picked_next_time(self) -> None:
+        self.assertTrue(ios_sim_udid.MADE_NAME.startswith("iPhone"))
+
+
 class CallersTest(unittest.TestCase):
     def test_no_caller_pins_a_major_ios_version(self) -> None:
         for rel in CALLERS:

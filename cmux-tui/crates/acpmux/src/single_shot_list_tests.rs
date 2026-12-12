@@ -104,7 +104,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
 
 fn repo_root() -> PathBuf {
     // cmux-tui/crates/acpmux
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap().to_path_buf()
+    Path::new(crate::manifest_dir()).ancestors().nth(3).unwrap().to_path_buf()
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn the_hub_machines_read_is_named_once() {
 const SERVES_THE_METHODS: &[&str] = &["server/", "hub/"];
 
 fn crate_sources() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = Path::new(crate::manifest_dir()).join("src");
     sources_from(&src, std::slice::from_ref(&src))
 }
 

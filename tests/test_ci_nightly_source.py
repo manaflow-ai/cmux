@@ -39,12 +39,13 @@ SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
 SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
-INFRA_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 
 
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
+
+MIRROR_MODE = "mirror()" in SCRIPT.read_text()
 
 class PackUnpack(unittest.TestCase):
     def setUp(self) -> None:
@@ -156,6 +157,34 @@ exec "{real}" "$@"
         self.assertIn("undoing the unpack", out)
         self.assertFalse((ws / ".git").exists(), "the stopped unpack removes the .git it made")
 
+    # The mirror mode lives in cmux-infra (cmux-infra#6126, RFD 0284); cmux's pinned CI copy gets it with the next
+    # ci-stable sync. Until then the nightly step finds no mode and the download serves the source.
+    @unittest.skipUnless(MIRROR_MODE, "this scripts/ci/nightly-source.sh has no mirror mode yet (cmux-infra sync pending)")
+    def test_mirror_checkout_borrows_the_mirror_and_matches_the_unpack(self) -> None:
+        mirror = self.tmp / "mirror.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.src), str(mirror)], check=True)
+        pack, ws_pack, ws, out = self.pack("p5"), self.tmp / "ws5p", self.tmp / "ws5", self.tmp / "out5"
+        self.assertEqual(self.run_script(str(pack / "unpack.sh"), "unpack", self.sha, str(pack), workspace=ws_pack).returncode, 0)
+        done = self.run_script(str(SCRIPT), "mirror", self.sha, str(mirror), workspace=ws, out=out)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("github.com git fetches this job: 0", done.stdout)
+        self.assertEqual(out.read_text().strip(), "ok=true")
+        self.assertEqual(git(ws, "rev-parse", "HEAD"), self.sha)
+        self.assertEqual(self.files(ws), self.files(ws_pack))
+        self.assertEqual((ws / ".git/objects/info/alternates").read_text().split(), [f"{mirror}/objects"])
+        self.assertEqual(git(ws, "status", "--porcelain"), "")
+
+    # The mirror mode lives in cmux-infra (cmux-infra#6126, RFD 0284); cmux's pinned CI copy gets it with the next
+    # ci-stable sync. Until then the nightly step finds no mode and the download serves the source.
+    @unittest.skipUnless(MIRROR_MODE, "this scripts/ci/nightly-source.sh has no mirror mode yet (cmux-infra sync pending)")
+    def test_mirror_without_the_commit_leaves_nothing(self) -> None:
+        mirror, ws, out = self.tmp / "empty.git", self.tmp / "ws6", self.tmp / "out6"
+        subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+        done = self.run_script(str(SCRIPT), "mirror", self.sha, str(mirror), workspace=ws, out=out)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(out.exists())
+        self.assertFalse((ws / ".git").exists())
+
 
 class Wiring(unittest.TestCase):
     def test_every_build_ref_checkout_follows_the_unpack(self) -> None:
@@ -164,7 +193,7 @@ class Wiring(unittest.TestCase):
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
             guarded: set[str] = set()  # ids of build-ref checkouts that follow the unpack
-            first = None  # a retry checkout ("once more, in a clean workspace", "retry") follows the job's first one
+            primary = None
             for i, step in enumerate(steps):
                 uses = str(step.get("uses") or "")
                 ref = str((step.get("with") or {}).get("ref") or "")
@@ -175,21 +204,34 @@ class Wiring(unittest.TestCase):
                 # A retry of a guarded checkout runs only when that one failed, so only when the unpack did not.
                 retry_of = next((g for g in guarded if str(step.get("if")) == f"steps.{g}.outcome == 'failure'"), None)
                 if retry_of:
+                    with self.subTest(job=job_id):
+                        primary_index, primary_id = primary or (-1, None)
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", str(step.get("if") or ""))
                     continue
                 if step.get("id"):
                     guarded.add(step["id"])
-                if first is not None:
-                    with self.subTest(job=job_id, step=step.get("name")):
-                        self.assertGreater(i, first)
-                    continue
-                first = i
                 consumers += 1
-                # cmux-infra's script overlay (#78289) runs once per job, after its last checkout; skip it.
-                before = [s for s in steps[:i] if s.get("name") != INFRA_STEP]
+                before = steps[:i]
                 with self.subTest(job=job_id):
-                    self.assertEqual(before[-1].get("id"), "nightly-source")
-                    self.assertEqual(before[-2].get("id"), "nightly-source-get")
-                    self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
+                    condition = str(step.get("if") or "")
+                    if primary is None:
+                        before = steps[:i]
+                        self.assertEqual(before[-1].get("id"), "nightly-source")
+                        self.assertEqual(before[-2].get("id"), "nightly-source-get")
+                        # mirror, then the two downloads, then the unpack, in a row before the checkout; a served
+                        # mirror skips the downloads.
+                        self.assertEqual([s.get("id") for s in before[-4:-2]],
+                                         ["nightly-source-mirror", "nightly-source-get-first"])
+                        self.assertIn("steps.nightly-source-mirror.outputs.ok != 'true'", str(before[-3].get("if")))
+                        self.assertIn("steps.nightly-source.outputs.ok != 'true'", condition)
+                        primary = (i, step.get("id"))
+                    else:
+                        primary_index, primary_id = primary
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", condition)
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
