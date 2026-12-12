@@ -361,6 +361,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                         .foregroundStyle(theme.colors.label)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        // A measure that breaks a two-line title evenly, not one word on its own line.
+                        .frame(maxWidth: 320)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
                         .accessibilityAddTraits(.isHeader)
