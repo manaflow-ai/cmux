@@ -140,7 +140,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-ask"}))
         .await
         .unwrap_err();
-    assert!(denied.contains("approve this on the Mac app"), "{denied}");
+    // An unproved pane is refused by the general mode gate before the OpenCode handler.
+    assert!(denied.contains("only the person sets it"), "{denied}");
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "approve-all");
 
     // A deny-all chat cannot be widened by a stale synthetic full-access menu item.
     owner
@@ -152,6 +155,7 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap_err();
     assert!(denied.contains("different permission policy"), "{denied}");
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "deny-all");
 
     // MDM's full-access bound also rejects the synthetic full-access choice.
     owner
@@ -171,6 +175,7 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap_err();
     assert!(denied.contains("sessions.allowFullAccess"), "{denied}");
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "ask");
     let _ = std::fs::remove_file(calls);
 }
 
