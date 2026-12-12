@@ -19,6 +19,11 @@ import Testing
 /// shows it: its hide is owed while the hold keeps the browser's view, and applied when that view goes, at the hold's
 /// limit at the latest. Every other switch hides the page in its own turn, as before. Runs a real `PaneController`
 /// in a window, with a browser page that records what the content lifecycle tells it.
+///
+/// A close is the same wait: Cmd-W on a web tab onto a tab that has not painted kept nothing of the closed tab, so
+/// the pane's page area was empty until the next tab drew (film of 2026-12-07). The pane now keeps a closed tab it
+/// still shows (`PaneController.keepsClosed`): its page stays with its toolbar until the next tab's first frame, and
+/// what takes its content away (here: asking the page to close) runs after that, once.
 @Suite(.closesItsWindows, .inTreePagesOff)
 @MainActor struct LeavingBrowserPageStaysWithItsToolbarTests {
     final class Provider: InternalPageProvider {
@@ -29,6 +34,9 @@ import Testing
         var web: PageWebView?
         func makeView(for key: String, in window: WindowController?) -> NSView { web ?? NSView() }
     }
+
+    /// How often a closure ran.
+    private final class Count { var value = 0 }
 
     private final class Rig {
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -80,6 +88,25 @@ import Testing
             provider.web = nil
             pane.syncStripFromStore()
             return (key, web)
+        }
+
+        /// A page tab the pane never showed: its view is made, with a page that has not drawn, when the pane shows it
+        /// (a Markdown file or a chat not selected since launch).
+        func coldPageTab() throws -> (key: String, web: PageWebView) {
+            let web = try #require(PageWebView(descriptor: .files, routes: []))
+            pages.append(web)
+            provider.web = web // taken when the view is made
+            let key = services.pages.open(provider.page, in: pane.paneKey, of: services.daemon.store)
+            pane.syncStripFromStore()
+            return (key, web)
+        }
+
+        /// The local half of a close of browser tab `key`, as in the key's turn: the tab leaves the strip, and `next` is
+        /// the tab selected in its place. The pane's show of it is still to come (`showSelected`).
+        func closeLocally(_ key: String, selecting next: String) {
+            state.localBrowserTabs[pane.paneKey].removeAll { $0.id == key }
+            pane.syncStripFromStore()
+            pane.applySelection(StripTabID(next))
         }
 
         func select(_ key: String) {
@@ -254,8 +281,9 @@ import Testing
         #expect(!rows.contains { $0.hasPrefix("page-hide applied by=limit") }, "the bound hid the page during the run: \(rows)")
     }
 
-    /// A tab that left the strip (it is closing) is never the page a hold keeps: its page hides in the turn the pane
-    /// shows the next tab, as before, and its toolbar leaves with it (a hold keeps a browser's view only with its page).
+    /// A tab that left the strip (it is closing) and that its pane does not keep (`keepsClosed`: its page was asked to
+    /// close already, and is going) is never the page a hold keeps: its page hides in the turn the pane shows the next
+    /// tab, as before, and its toolbar leaves with it (a hold keeps a browser's view only with its page).
     @Test(.timeLimit(.minutes(1)))
     func aBrowserTabThatLeftTheStripIsHiddenInTheSameTurn() throws {
         let rig = try Rig()
@@ -273,5 +301,150 @@ import Testing
         #expect(!rig.owed.owes(browser.key), "a closing tab's page was kept on screen")
         #expect(rig.pane.view.paintHold.kept !== chrome, "the closing tab's toolbar was kept over its emptied page")
         #expect(browser.page.isContentHidden || rig.services.cache.existingBrowser(browser.key) == nil, "the page neither hid nor closed")
+    }
+
+    /// Cmd-W on a web tab onto a tab that has not painted: the pane keeps the closed tab, page and toolbar, until the
+    /// next tab's first frame, and the work that takes its content away (asking its page to close) runs 0 times while
+    /// it shows and once after. Before, the page hid and the toolbar left in the turn the pane showed the next tab, and
+    /// the pane's page area was empty until that tab drew.
+    @Test(.timeLimit(.minutes(1)))
+    func aClosedBrowserTabItsPaneKeepsStaysWithItsPageUntilTheNextTabPaints() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        // Both limits on clocks that never move: the hold's short limit is a few frames of real time, which a loaded
+        // run passed before the next tab painted here, so the hold ended by its limit and the work ran early.
+        rig.pane.closedKeeps.clock = ManualClock()
+        rig.pane.view.paintHold.clock = ManualClock()
+        let browser = rig.browserTab("closing")
+        let notes = try rig.coldPageTab()
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key && !browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
+        let told = browser.page.commands.count
+        let asked = Count()
+
+        rig.closeLocally(browser.key, selecting: notes.key)
+        try #require(rig.pane.currentTabKey == browser.key, "setup: the pane swapped before its next frame")
+        let keeps = rig.pane.keepsClosed(browser.key, web: true, then: { asked.value += 1 })
+        try #require(keeps, "the pane keeps nothing of a closed tab it still shows")
+        rig.pane.showSelected() // the pane's next frame
+
+        try #require(rig.pane.currentTabKey == notes.key)
+        #expect(rig.pane.view.paintHold.kept === chrome, "the pane kept nothing of the closed tab for a page that has not painted")
+        #expect(!browser.page.isContentHidden, "the closed tab's page was hidden while its view still showed")
+        #expect(rig.owed.owes(browser.key))
+        for _ in 0..<50 { await Task.yield() }
+        #expect(asked.value == 0, "the closed tab's content was taken away while the pane still showed it")
+
+        notes.web.notePainted()
+
+        #expect(rig.pane.view.paintHold.kept == nil)
+        #expect(browser.page.isContentHidden, "the page stayed shown after the view that showed it left")
+        let hides = browser.page.commands.dropFirst(told).filter { $0 == .occlude(true) }.count
+        #expect(hides == 1, "the page was told hidden \(hides) times")
+        #expect(asked.value == 0, "the work ran inside the step that ended the hold")
+        for _ in 0..<2_000 where asked.value == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(asked.value == 1, "the work ran \(asked.value) times after the next tab painted")
+        #expect(!rig.pane.closedKeeps.keeps(browser.key))
+    }
+
+    /// A close onto a tab that is ready: the pane shows it in the key's turn, nothing shows the closed tab any more, and
+    /// nothing is kept or made to wait (as before).
+    @Test(.timeLimit(.minutes(1)))
+    func aClosedTabItsPaneNoLongerShowsIsNotKept() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let browser = rig.browserTab("closing")
+        let notes = try rig.pageTab(painted: true)
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key)
+
+        rig.closeLocally(browser.key, selecting: notes.key)
+        rig.pane.showSelected()
+
+        try #require(rig.pane.currentTabKey == notes.key)
+        let asked = Count()
+        let keeps = rig.pane.keepsClosed(browser.key, web: true, then: { asked.value += 1 })
+        #expect(!keeps, "a close waits for a pane that no longer shows the closed tab")
+        #expect(asked.value == 0, "work of a tab that was not kept ran from the pane: the caller runs it")
+        #expect(!rig.pane.closedKeeps.keeps(browser.key))
+    }
+
+    /// A pane nobody sees keeps nothing: a close of its shown tab goes on at once, as before.
+    @Test(.timeLimit(.minutes(1)))
+    func aPaneThatIsNotOnScreenKeepsNothing() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let browser = rig.browserTab("closing")
+        let notes = try rig.coldPageTab()
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key)
+
+        rig.window.orderOut(nil)
+        rig.closeLocally(browser.key, selecting: notes.key)
+
+        let keeps = rig.pane.keepsClosed(browser.key, web: true)
+        #expect(!keeps, "a close waits for a pane that is not on screen")
+    }
+
+    /// A web tab whose close asks its page nothing (a page with nothing to decide, an engine that never asks: the app
+    /// closes the tab itself) is kept as every other tab is. The count: what takes its content away (the daemon half
+    /// of the close) runs 0 times while the pane still shows the tab and once after the next tab's first frame.
+    /// Before, that close kept only a tab with no page: the page went in the close's own turn, the pane's next frame
+    /// had nothing to keep (`show pane ... from=-`, no hold) and the page area was empty until the next tab drew
+    /// (a take of 2026-12-08: 7 refreshes).
+    @Test(.timeLimit(.minutes(1)))
+    func aWebTabClosedWithoutAskingItsPageStaysUntilTheNextTabPaints() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.pane.closedKeeps.clock = ManualClock()
+        rig.pane.view.paintHold.clock = ManualClock()
+        let browser = rig.browserTab("closing")
+        let notes = try rig.coldPageTab()
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key && !browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
+        let sent = Count()
+
+        rig.closeLocally(browser.key, selecting: notes.key)
+        try #require(rig.pane.currentTabKey == browser.key, "setup: the pane swapped before its next frame")
+        // As the close's daemon half asks (`PaneController.send`): not told that the tab is a web tab.
+        let keeps = rig.pane.keepsClosed(browser.key, then: { sent.value += 1 })
+        #expect(keeps, "the pane keeps nothing of a closed web tab whose page was not asked")
+        rig.pane.showSelected() // the pane's next frame
+
+        try #require(rig.pane.currentTabKey == notes.key)
+        #expect(rig.pane.view.paintHold.kept === chrome, "the pane kept nothing of the closed tab for a page that has not painted")
+        #expect(!browser.page.isContentHidden, "the closed tab's page was hidden while its view still showed")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(sent.value == 0, "the closed tab's content was taken away while the pane still showed it")
+
+        notes.web.notePainted()
+
+        #expect(rig.pane.view.paintHold.kept == nil)
+        for _ in 0..<2_000 where sent.value == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(sent.value == 1, "the daemon half ran \(sent.value) times after the next tab painted")
+        #expect(!rig.pane.closedKeeps.keeps(browser.key))
+    }
+
+    /// A web tab whose page is gone already (it closed itself, or answered a person's close by closing) has nothing
+    /// to keep: its close goes on at once, as before.
+    @Test(.timeLimit(.minutes(1)))
+    func aWebTabWhosePageIsGoneIsNotKept() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let browser = rig.browserTab("closing")
+        let notes = try rig.coldPageTab()
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key)
+
+        browser.page.close()
+        rig.closeLocally(browser.key, selecting: notes.key)
+
+        let sent = Count()
+        let keeps = rig.pane.keepsClosed(browser.key, then: { sent.value += 1 })
+        #expect(!keeps, "a close waits for a page that is gone")
+        #expect(sent.value == 0, "work of a tab that was not kept ran from the pane: the caller runs it")
+        #expect(!rig.pane.closedKeeps.keeps(browser.key))
     }
 }
