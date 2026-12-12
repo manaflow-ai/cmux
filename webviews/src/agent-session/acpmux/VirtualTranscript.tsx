@@ -2143,6 +2143,10 @@ function TranscriptView({
       // whole rise would move the rows up, then back down as the room lands (Leo, 2026-12-12: "the layout
       // moves as one, not multiple motions"; detector: layout/oneMotion.ts `judgeOneMotion`).
       if (blankUnderRef.current > 0.5) return false;
+      // A shrink never rides ahead: the list may keep its end where the stack's room was (a floor), and the
+      // rows that rode down with the field went back up 9 px and glided home. Taken at once instead, the
+      // rows move only by what the room moved, on the field's clock.
+      if (rise < 0) return false;
       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
       if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
       const stack = dock.getBoundingClientRect();

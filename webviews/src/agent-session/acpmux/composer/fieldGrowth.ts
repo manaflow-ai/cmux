@@ -107,14 +107,34 @@ type Motion = {
  *  event runs in the frame's steps before paint, so the reset lands in the frame it would have
  *  drawn. Mid-move the text fits the height it lands on, so the person's own scroll has nowhere to
  *  go. */
-function holdBottom(field: HTMLElement): () => void {
+///
+/// The text is lifted on `translate` by what the field has yet to grow, on the field's own keyframes and
+/// clock, instead of by the field's scroll: a scroll offset lands on whole pixels, so the text held by it
+/// sat up to 0.7 px off its place each frame and stepped back as the field landed (-23 px, then +0.7 px:
+/// two motions for one line; composer-moves-as-one-browser.test.ts, Leo 2026-12-12: "the layout moves as
+/// one, not multiple motions"). The lift is exact to the subpixel and ends at 0 where the field lands.
+function holdBottom(
+  field: HTMLElement,
+  text: HTMLElement,
+  keyframes: Keyframe[],
+  timing: KeyframeAnimationOptions,
+  startTime: CSSNumberish | null,
+  to: number,
+): () => void {
+  const lift = text.animate(
+    keyframes.map((frame) => ({ translate: `0 ${Number.parseFloat(String(frame.height)) - to}px` })),
+    timing,
+  );
+  if (startTime !== null) lift.startTime = startTime;
   const hold = () => {
-    const end = field.scrollHeight - field.clientHeight;
-    if (Math.abs(field.scrollTop - end) > 0.5) field.scrollTop = end;
+    if (field.scrollTop !== 0) field.scrollTop = 0;
   };
   hold();
   field.addEventListener("scroll", hold, { passive: true });
-  return () => field.removeEventListener("scroll", hold);
+  return () => {
+    field.removeEventListener("scroll", hold);
+    lift.cancel();
+  };
 }
 
 /** While a growth on a field that grows downward holds its text on the fixed top edge, keeps the
@@ -401,7 +421,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           if (started !== null) again.startTime = started;
           // A reveal keeps the scroll it drew with; a growth that holds the text's end keeps it at the
           // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
-          field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
+          field.scrollTop = running.reveal ? scrolled : 0;
           run(field, running, again);
           if (afterLayout) holdFirstFrame(field, from / scale);
           return;
@@ -472,7 +492,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
           unwatch: watchMotionGate(field, () => land(field)),
           // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
           // which reaches 0 as the field lands; a shrink (and New Tab's growth) holds it on the top.
-          release: reveal ? () => {} : holdsTop ? holdTop(field) : holdBottom(field),
+          release: reveal
+            ? () => {}
+            : holdsTop
+              ? holdTop(field)
+              : holdBottom(field, view.dom, keyframes, timing, animation.startTime, to / scale),
         };
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
