@@ -3,7 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { toOptions } from "../apps/machine/src/agents/options.ts";
-import { CODEX_ROUTE_PROVIDER, HARNESSES, codexRouteArgs, harnessCommand } from "../apps/machine/src/agents/registry.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { CODEX_ROUTE_PROVIDER, HARNESSES, CI_MODEL_STUB_FILE, codexRouteArgs, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import { modelRoute } from "../server/control/src/features/model-route.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -140,4 +143,16 @@ test("a Codex thread started on the person's own login runs on the route, named 
   expect(put.status).toBe(200);
   expect((await call()).status).toBe(200);
   expect(seen.at(-1)).toMatchObject({ path: "/chatgpt/responses", headers: { authorization: "Bearer plan-token-SECRET", "chatgpt-account-id": "acct_9" } });
+});
+
+test("the proof's loopback model stub keeps the machine's own Codex provider over the route (run 48545134288)", () => {
+  const home = mkdtempSync(join(tmpdir(), "codex-stub-home-"));
+  const env = { OPENAI_BASE_URL: ROUTE, OPENAI_API_KEY: TOKEN, HOME: home };
+  expect(codexRouteArgs(env)).not.toEqual([]);
+  mkdirSync(dirname(join(home, CI_MODEL_STUB_FILE)), { recursive: true });
+  writeFileSync(join(home, CI_MODEL_STUB_FILE), "http://127.0.0.1:41095\n");
+  expect(codexRouteArgs(env)).toEqual([]);
+  // A marker naming anything off the machine is no stub: the route stays.
+  writeFileSync(join(home, CI_MODEL_STUB_FILE), "https://example.com:443\n");
+  expect(codexRouteArgs(env)).not.toEqual([]);
 });

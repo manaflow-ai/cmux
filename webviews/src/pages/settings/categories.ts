@@ -5,6 +5,7 @@
 // ids (`app settings <section>`, `#/settings/rooms`): each category lists them as `aliases`.
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
 import { PHASE1_LAYOUT } from "./phase1Overhaul";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -115,8 +116,11 @@ export type SidebarSection = { id: string; title: LocalizedText | null; collapse
 export const sidebarSections: readonly SidebarSection[] = schema.page.sidebar_sections;
 
 /** The sections this build shows, each with its shown categories; a section left empty is dropped. */
-export function shownSidebarSections(devBuild: boolean): Array<{ section: SidebarSection; categories: Category[] }> {
-  const shownList = shownCategories(devBuild);
+export function shownSidebarSections(
+  devBuild: boolean,
+  anyRelease = false,
+): Array<{ section: SidebarSection; categories: Category[] }> {
+  const shownList = shownCategories(devBuild, anyRelease);
   const shown = new Map(shownList.map((category) => [category.id, category]));
   const order = PHASE1_LAYOUT.sidebarOrder;
   if (order && order.length > 0) {
@@ -150,17 +154,25 @@ export function shownSidebarSections(devBuild: boolean): Array<{ section: Sideba
 
 /** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
 const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
+/** cmux Cloud's categories (Cloud, and Projects: its Environments), hidden while it is off by release flag. */
+const CLOUD_CATEGORIES: ReadonlySet<string> = new Set(["cloud", "projects"]);
+
+/** Whether category `id` is hidden now: always for HIDDEN_CATEGORIES, cmux Cloud's while its release flag is off
+ *  (unless `anyRelease`: what the page shows with every release flag on, for caches built once). */
+export function categoryHidden(id: string, anyRelease = false): boolean {
+  return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
+}
 
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
-export function shownCategories(devBuild: boolean): readonly Category[] {
-  return categories.filter((category) => !HIDDEN_CATEGORIES.has(category.id) && (devBuild || !category.devOnly));
+export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
+  return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
  * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  if (HIDDEN_CATEGORIES.has(category.id)) return defaultCategory;
+  if (categoryHidden(category.id)) return defaultCategory;
   return category.devOnly && !devBuild ? defaultCategory : section;
 }
 

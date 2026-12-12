@@ -43,7 +43,7 @@ final class AgentPanePageSettings {
         // `agentPane.needsYou.enabled` (App Store): read as each new agent page is made.
         AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.snapshot.agentPaneNeedsYouEnabled ?? false }
         previewObservation = observe({ settings.snapshot.previewFeatures }, push: push) { $0.previewFeatures = $1 }; liveTreeObservation = observe({ settings.snapshot.liveTree }, push: push) { $0.liveTree = $1 }
-        experimentsObservation = observe({ settings.snapshot.experimentSwitches }, push: push) { $0.experiments = $1 }
+        experimentsObservation = observe({ settings.snapshot.experimentSwitches.merging(DesignSettings.shared.effectiveReleaseGates) { _, gate in gate } }, push: push) { $0.experiments = $1 }  // + the server release gates (cloudRelease, …), live
         editedFilesObservation = observe({ settings.snapshot.agentPaneEditedFiles }, push: push) { $0.editedFiles = $1 }
         zoomObservation = observe({ settings.snapshot.agentPaneZoom }, push: push) { $0.zoom = $1 }
         composerObservation = Task { [weak self] in

@@ -54,6 +54,7 @@ pub(super) fn dispatch(mux: &Mux, request: &ParsedResourceRequest) -> Result<Val
                     expected_revision(fields)?,
                     selectors,
                     message,
+                    request.phone_lane.as_deref(),
                 )
                 .map_err(state_error)?;
             state_result(mux, commit)

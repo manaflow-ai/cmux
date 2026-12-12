@@ -400,7 +400,7 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
     let base = json!({
         "case": "runAction", "id": "x", "session": null, "environment": null, "handoff": null, "app": null,
         "repo": null, "returnTo": null, "org": null, "mode": null, "queued": null, "hasDraft": null,
-        "sessions": null, "priority": null,
+        "sessions": null, "priority": null, "section": null, "team": null, "settingsRoute": null,
     });
     assert_eq!(ask("action.run", json!({"id": "x"})), base);
     refused("action.run", json!({}));
@@ -471,6 +471,63 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
         (json!("manaflow-ai/cmux"), Value::Null, json!("cmux://x"))
     );
     assert_eq!(ask("action.run", json!({"id": "x", "repo": "a/b"}))["repo"], Value::Null);
+}
+
+#[test]
+fn open_settings_preserves_the_project_focus_and_team() {
+    let settings = ask(
+        "action.run",
+        json!({
+            "id": "openSettings", "section": "projects",
+            "environment": "repo__owner__project-secrets", "team": "team-ab_12",
+            "route": "#/settings/developer",
+        }),
+    );
+    assert_eq!(settings["case"], "runAction");
+    assert_eq!(settings["section"], "projects");
+    assert_eq!(settings["environment"], "repo__owner__project-secrets");
+    assert_eq!(settings["team"], "team-ab_12");
+    assert_eq!(
+        settings["settingsRoute"],
+        "#/settings/projects?focus=repo__owner__project-secrets&team=team-ab_12"
+    );
+
+    let machine_size = ask("action.run", json!({"id": "openSettings", "section": "machineSize"}));
+    assert_eq!(machine_size["section"], "machineSize");
+    assert_eq!(machine_size["team"], Value::Null);
+    assert_eq!(machine_size["settingsRoute"], "#/settings/machines?focus=cloud.defaultMachineSize");
+
+    for (params, route) in [
+        (json!({"id": "openSettings", "section": "projects"}), "#/settings/projects"),
+        (
+            json!({"id": "openSettings", "section": "projects", "environment": "env_abc"}),
+            "#/settings/projects?focus=env_abc",
+        ),
+        (
+            json!({"id": "openSettings", "section": "projects", "team": "team-ab_12"}),
+            "#/settings/projects?team=team-ab_12",
+        ),
+        (json!({"id": "openSettings", "section": "connections"}), "#/settings/integrations"),
+        (json!({"id": "openSettings", "section": "cloud"}), "#/settings/cloud"),
+        (json!({"id": "openSettings", "section": "unknown"}), "#/settings/cloud"),
+        (json!({"id": "openSettings"}), "#/settings/cloud"),
+    ] {
+        assert_eq!(ask("action.run", params)["settingsRoute"], route);
+    }
+
+    for params in [
+        json!({"id": "newCloudMachine", "section": "projects", "environment": "env_abc"}),
+        json!({"id": "newCloudMachine", "team": "team-ab_12"}),
+        json!({"id": "openSettings", "team": "team-ab_12"}),
+        json!({"id": "openSettings", "section": "#/settings/developer"}),
+        json!({"id": "openSettings", "section": "cloud", "team": "team-ab_12"}),
+        json!({"id": "openSettings", "section": "projects", "environment": "bad focus"}),
+        json!({"id": "openSettings", "section": "projects", "team": "team&focus=other"}),
+        json!({"id": "openSettings", "section": "projects", "team": "a".repeat(129)}),
+        json!({"id": "openSettings", "section": "projects", "team": false}),
+    ] {
+        refused("action.run", params);
+    }
 }
 
 #[test]

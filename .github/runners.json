@@ -64,7 +64,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-4vcpu-ubuntu-2404",
         "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
@@ -75,7 +74,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -106,7 +104,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-8vcpu-ubuntu-2404",
         "cmux-linux-8vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -291,7 +288,10 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "auto-resume-nightly-notarization.yml#generate-deltas": "apple-app-build",
+    "auto-resume-nightly-notarization.yml#generate-deltas": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "auto-resume-nightly-notarization.yml#staple-outer": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -333,7 +333,8 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-next-base-autofix.yml#action-exports": {
-      "class": "apple-app-build"
+      "class": "apple-app-build",
+      "placement_followup": "CI v2 step 9 (#75263): attempt 1 asks the CI controller for cmux-mac + cmux-gui-ready; a rerun falls back to vars.CI_SIDE_LANE_RUNNER, the pool picker is gone."
     },
     "cmux-next-batch.yml#build": {
       "class": "apple-app-build",
@@ -355,42 +356,13 @@
     },
     "cmux-next-fast-tier-seed.yml#seed": "apple-app-build",
     "cmux-next-live-code-seed.yml#seed": "apple-app-build",
-    "cmux-next-frame-pacing.yml#bench": "apple-gui",
+    "cmux-next-frame-pacing.yml#bench": {
+      "class": "apple-gui",
+      "picker_followup": "CI v2 step 9 (#75263): the CI controller places cmux-mac + cmux-gui-ready (one GUI user session, never a whole Mac); no picker."
+    },
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
-    "cmux-next-ios-energy-nightly.yml#bench": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-iphone-clips.yml#record": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-media.yml#tour": "apple-gui",
-    "cmux-next-tab-switch.yml#frames": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-perf-bench.yml#bench": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-web-perf.yml#stress-measure": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-agent-conn-chaos.yml#chaos-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "screen-stream-eval.yml#eval": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-perf-budgets.yml#blacksmith-mac": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-perf-budgets.yml#measure": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -409,10 +381,6 @@
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-tip-test-compile.yml#compile-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next.yml#cmux-scheme-compile": "apple-app-build",
     "cmux-next.yml#daemon-test": "apple-swift-tests",
     "cmux-next.yml#dev-landing-compile": "apple-app-build",
@@ -422,10 +390,6 @@
     "cmux-next.yml#release-compile-fast": "apple-app-build",
     "cmux-next.yml#swift-canary": "apple-app-build",
     "cmux-next.yml#swift-test": "apple-swift-tests",
-    "cmux-tui-artifacts.yml#compile-check-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-tui-artifacts.yml#macos-cross-runtime-x86_64": {
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
@@ -513,7 +477,10 @@
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly-next-launch-smoke.yml#smoke": "apple-gui",
+    "nightly-next-launch-smoke.yml#smoke": {
+      "class": "apple-gui",
+      "placement_followup": "CI v2 step 9 (#75263): attempt 1 asks the CI controller for cmux-mac + cmux-gui-ready; a rerun falls back to vars.CI_SIDE_LANE_RUNNER, the pool picker is gone."
+    },
     "nightly-next-train.yml#build": "apple-app-build",
     "nightly.yml#build-nightly-app": "apple-app-build",
     "nightly.yml#macos-matrix-nightly": {
@@ -534,9 +501,6 @@
     "nightly.yml#republish-nightly-next": {
       "class": "portable-checks"
     },
-    "nightly.yml#runner-preflight": {
-      "class": "portable-checks"
-    },
     "nightly.yml#decide": {
       "class": "portable-checks"
     },
@@ -546,11 +510,14 @@
     "nightly.yml#await-release-surface-ack": {
       "class": "portable-checks"
     },
-    "nightly.yml#retry-nightly-next": {
-      "class": "portable-checks"
+    "nightly-close-failure-issue.yml#close-nightly-failure-issue": {
+      "class": "apple-signing-release"
     },
-    "nightly.yml#close-nightly-failure-issue": {
-      "class": "portable-checks"
+    "nightly-classic-handoff.yml#nightly-handoff-gate": {
+      "class": "apple-signing-release"
+    },
+    "nightly.yml#supersede-queued-nightly-next": {
+      "class": "apple-signing-release"
     },
     "nightly.yml#pick-nightly-build-runner": {
       "class": "portable-checks"
@@ -577,13 +544,12 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-app-build",
-    "nightly.yml#generate-nightly-deltas": "apple-app-build",
-    "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
-    "nightly.yml#promote-nightly-next": {
+    "nightly.yml#generate-nightly-deltas": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#publish-nightly": {
+    "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
+    "nightly.yml#promote-nightly-next": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -651,7 +617,7 @@
     },
     "stable-next.yml#smoke-26": {
       "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "stable-next.yml#smoke-27": {
       "class": "apple-gui",
@@ -661,19 +627,7 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "test-feed-reply-providers.yml#full-text": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "test-feed-reply-providers.yml#verify": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "test-ios.yml#ios-simulator-build": "apple-ios",
-    "auto-journey.yml#journey": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-pr-pipeline-mac-batch.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -682,36 +636,8 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-head-compile.yml#compile-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-ios-keyboard-motion.yml#bench": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-pair-e2e-vm.yml#pair-e2e": {
       "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next.yml#fast-tier-mac-fleet": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers notes."
-    },
-    "cmux-next.yml#swift-test-fleet": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next.yml#daemon-test-fleet": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next.yml#release-compile-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next.yml#dev-release-fleet": {
-      "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-tui-team-signed.yml#build-helper": {
@@ -752,18 +678,6 @@
       "class": "apple-gui",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "acpmux-harness-parity-nightly.yml#parity-fleet": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "auto-journey.yml#nightly-journal-recovery": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
-    "bench-baselines-nightly.yml#record-mac-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "chat-move-nightly-readback.yml#readback-fleet": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
@@ -772,48 +686,12 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "mac-move-matrix.yml#matrix-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-crash-notice.yml#notice": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-fast-tier-batch.yml#swift-fleet": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-ios-gestures.yml#gestures-fleet": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-ios-kit.yml#kit-sim-pool-mac": {
       "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-ios-verify-auto.yml#verify-fleet": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-scale-fixture.yml#measure-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-sidebar-bench.yml#bench-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-split-table.yml#measure-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "first-run-setup-check.yml#walk-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "fleet-compile-check.yml#compile-check": {
-      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "ios-link-ffi-cache-seed.yml#seed": {
@@ -828,32 +706,12 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-review-gate.yml#gate-products-fleet": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-sim-linux-build.yml#build-fleet": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-sim-linux-build.yml#shots-fleet": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "ios-sim-screenshot-loop.yml#loop": {
       "class": "apple-ios",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "nightly-interaction-latency.yml#benches-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "nightly-next-update-e2e.yml#update": {
       "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "nightly-pr-build.yml#swift-fleet": {
-      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#resolve-nightly-ghostty-cli-helper": {
@@ -868,7 +726,9 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#nightly-next-deltas": "apple-app-build",
+    "nightly.yml#nightly-next-deltas": {
+      "class": "apple-signing-release"
+    },
     "nightly.yml#published-build": {
       "class": "portable-checks"
     },
@@ -879,33 +739,13 @@
     "pr-pipeline.yml#ios-fast": {
       "class": "apple-ios"
     },
-    "rivals-nightly.yml#record-rivals-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "stable-next-update-e2e.yml#update": {
       "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-cef-shim-compile.yml#shim-compile-fleet": {
-      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-next-ios-pagedlist-stress.yml#stress": {
       "class": "apple-ios",
       "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75212)."
-    },
-    "cmux-next-pane-transport-bench.yml#bench-fleet": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-ui-shells.yml#build-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "first-run-decisions-check.yml#app-fleet": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
     },
     "first-run-decisions-check.yml#walk": {
       "class": "apple-gui",
@@ -948,7 +788,18 @@
     "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
     "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
-    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests"
+    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "Needs the Mac gateway itself, not a Linux runner: it watches the Linux gate labels, so a dead Linux label must not also stop the watcher (cmux-next-stalled-gate-redispatch.yml, #80189). mac-gateway is a fixed label by design."
+    },
+    "nightly.yml#runner-preflight": {
+      "class": "portable-checks"
+    },
+    "screen-share-ultra-presented.yml#presented-fleet": {
+      "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    }
   },
   "hosted_light_jobs": {
     "$comment": [

@@ -74,6 +74,8 @@ struct MachineRegistryLookupTests {
         let fixture = try Fixture(remotes: 8, tabs: 2_000)
         let machines = fixture.services.machines
         let tabs = fixture.localTabs + fixture.remoteTabs
+        machines.local.store.resetSurfaceLookupReads()
+        for remote in fixture.remotes { remote.daemon.store.resetSurfaceLookupReads() }
         func before(_ tab: TabModel) -> DaemonService {
             for daemon in machines.remoteDaemons where daemon.store.tab(surface: tab.surface) === tab { return daemon }
             return machines.local
@@ -86,10 +88,29 @@ struct MachineRegistryLookupTests {
             }
         }
         _ = measure(before)
-        let old = measure(before), new = measure { machines.daemon(forTab: $0) }
-        print("MachineRegistryLookup duress: 8 remotes, \(tabs.count) tabs x 20 rounds under observation: before \(old), after \(new)")
+        let old = measure(before)
+        let beforeIndexedReads = machines.local.store.surfaceLookupReads + fixture.remotes.reduce(0) { $0 + $1.daemon.store.surfaceLookupReads }
+        let new = measure { machines.daemon(forTab: $0) }
+        let afterIndexedReads = machines.local.store.surfaceLookupReads + fixture.remotes.reduce(0) { $0 + $1.daemon.store.surfaceLookupReads }
+        print("MachineRegistryLookup duress: 8 remotes, \(tabs.count) tabs x 20 rounds under observation: before \(old), after \(new), indexed reads before \(beforeIndexedReads), after \(afterIndexedReads)")
         for tab in tabs { #expect(machines.daemon(forTab: tab) === before(tab)) }
         #expect(new < old)
+        #expect(afterIndexedReads == beforeIndexedReads, "owner metadata should avoid new surface-index reads")
+    }
+
+    @Test func removedTabOwnerFallsBackThroughIdentityLookup() throws {
+        let fixture = try Fixture(remotes: 1, tabs: 1)
+        let machines = fixture.services.machines
+        let remote = try #require(fixture.remotes.first)
+        let removed = try #require(fixture.remoteTabs.first)
+        remote.daemon.store.apply(snapshot: DaemonTree(workspaces: []))
+        machines.local.store.resetSurfaceLookupReads()
+        remote.daemon.store.resetSurfaceLookupReads()
+
+        // The old model is no longer indexed, so its direct owner is cleared and routing must
+        // take the identity fallback instead of returning the removed remote daemon.
+        #expect(machines.daemon(forTab: removed) === machines.local)
+        #expect(machines.local.store.surfaceLookupReads + remote.daemon.store.surfaceLookupReads > 0)
     }
 
     /// `workspace(id:)` and `daemon(session:)` resolve a remote's model the same way, building no `remoteDaemons` or

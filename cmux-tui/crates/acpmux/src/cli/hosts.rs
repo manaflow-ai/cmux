@@ -8,8 +8,8 @@
 //! (`host self-update`) is in `host_auto_update.rs`, and the lock that keeps
 //! two updates of one host apart in `host_lock.rs`.
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -1241,7 +1241,7 @@ pub(crate) fn install_daemon(
     let home = run(r, "echo $HOME")?;
     // A LaunchAgent a cmux app runs stays the app's (`daemon_service::launchd_program`): a
     // rewrite back to ~/.local/bin would only have the app take it over again.
-    use crate::cli::daemon_service;
+    use crate::daemon_service;
     let existing = run(r, "cat ~/Library/LaunchAgents/com.acpmux.daemon.plist 2>/dev/null; true")?;
     let held = daemon_service::plist_program(&existing).filter(|program| {
         daemon_service::app_bin_dir(program).is_some()

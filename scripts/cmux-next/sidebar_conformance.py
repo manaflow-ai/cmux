@@ -40,6 +40,10 @@ fronted, and only processes the harness started are ended (by PID).
 from __future__ import annotations
 
 import json, random, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control_settings  # noqa: E402  (settings.set with the wait for the settings writer)
 
 # (id, capability, how it is exercised, how it is checked). "0 diffs" is the oracle above; "expect" names a shown value.
 # `auto`: A the app lane (this file), P the package tests (SidebarConformanceTests), - not automated (NOT_AUTOMATED says why).
@@ -142,7 +146,8 @@ class Sidebar:
         return self.arm.act(action, target=target, focus=focus, **args)
 
     def setting(self, path, value):
-        return self.call("settings.set", {"path": path, "value": value})
+        # A new app answers before its settings writer connects ("unavailable"): control_settings retries that.
+        return control_settings.settings_set(lambda method, params: self.call(method, params), path, value)
 
     def id(self, ref):
         """The id a workspace's row has (the daemon's workspace id) for its public id (`ws_…`, what an action answers

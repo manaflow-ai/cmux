@@ -1649,7 +1649,9 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual([g[0] for g in gallops], legs, skipped)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        # A Linux probe's title carries the checkout version (pmb.probe_prefix): one without it predates the pool
+        # mirror honoring the requested SHA and is not read as this gallop's green.
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=pmb.probe_prefix("pr-pipeline-linux", "linux-1") + f"{1:040x}")
         gallops, skipped = go([green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)

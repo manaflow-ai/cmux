@@ -1412,6 +1412,8 @@ name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -2372,6 +2374,10 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "cmux-github-refs"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-health-core"

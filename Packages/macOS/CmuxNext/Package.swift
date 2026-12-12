@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 7eda5ffe9a27b279fcdb8fc6f79818cd03025208a968f3c200a6627c606dade2
+// app-ffi-pin-checksum: 557717fd301d6ed91ba2f8e30e2e6b0f42a7dbf37d77a9458f386890daffe0c7
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -511,6 +511,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalFind",
                 "CmuxNextTerminalGeometry",
                 "CmuxNextTerminalSharing",
+                "CmuxNextUpdatedCard",
                 "CmuxNextUpdater",
                 "CmuxNextVSCodeServer",
                 "CmuxNextWakeups",
@@ -1195,6 +1196,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextFiles",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextLayout",
                 "CmuxNextTerminalFind",
                 "CmuxNextWakeups",
@@ -1337,6 +1339,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextErrorJournal",
                 "CmuxNextFiles",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
@@ -1360,6 +1363,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextPages",
                 "CmuxNextPagesTestSupport",
                 "CmuxNextSettings",
@@ -1693,6 +1697,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextBrowserTabs",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
                 "CmuxNextBrowser",
                 "CmuxNextDaemon",
                 "CmuxNextSettings",
@@ -1755,6 +1760,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextBrowser",
                 "CmuxNextDesign",
+                "CmuxNextDesignTestSupport",
                 "CmuxNextPopups",
                 "CmuxNextTestSupport",
             ],
@@ -2017,13 +2023,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             swiftSettings: uiSwiftSettings
         ),
         // The workspace checklist's strings (the Todo page and its refusals), kept out of the App.
+        // Not main-actor by default: Xcode 26.4 generates the catalog's string symbols with a
+        // `private let resourceBundle = Bundle.module` that a `nonisolated let` reads, which is an
+        // error ("main actor-isolated default value in a nonisolated context") under
+        // .defaultIsolation(MainActor.self). Everything here is nonisolated already.
         .target(
             name: "CmuxNextChecklist",
             dependencies: ["CmuxNextCompat"],
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: daemonSwiftSettings
         ),
         // Remote desktop pane (plans/cmux-next/remote-desktop.md section 7):
         // VideoToolbox decode, presenter variants, chrome A, input capture and
@@ -2266,6 +2276,20 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // The sidebar's native update surfaces ("Updated to Nightly" card, its hover notes popover,
+        // and the staged "Restart to Update" highlights popover).
+        .target(
+            name: "CmuxNextUpdatedCard",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextDesignTokens",
+                "CmuxNextSidebar",
+                "CmuxNextUpdater",
+                "CmuxNextWakeups",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // Live code in the app: loads a patch of the app's own Swift functions without a rebuild or
         // a relaunch, and redraws its windows (Sources/CmuxNextLiveCode/LiveCode.swift). The engine
         // is Packages/Shared/CmuxLiveCode, which the iPhone app runs in the iOS Simulator too.
@@ -2403,6 +2427,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             ],
             swiftSettings: uiSwiftSettings
+        ),
+        // The first-party page table (FirstPartyPages): its own leaf so a new page recompiles its two users, not
+        // every module that imports CmuxNextCompat.
+        .target(
+            name: "CmuxNextFirstPartyPages",
+            swiftSettings: daemonSwiftSettings
         ),
         // Back-ports of newer system APIs so that cmux-next runs on macOS 14
         // (plans/cmux-next/macos-floor.md): Mutex (os_unfair_lock) and Atomic
@@ -2581,6 +2611,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextDesignTestSupport",
                 "CmuxNextDesignTokens",
                 "CmuxNextIcons",
                 "CmuxNextTestSupport",
@@ -3120,6 +3151,16 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         // Helpers test targets share, linked into no product: FrameBudgetCalibration, which
         // scales a main-thread frame budget to the runner a suite runs on. CmuxNextTestExitTrace
         // holds the window census `.closesItsWindows` reads, so every target that has the trait links it.
+        // The design settings singleton's guard for tests that change it (`.designSettingsHeld`).
+        .target(
+            name: "CmuxNextDesignTestSupport",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextDesign",
+                "CmuxNextTestSupport",
+            ],
+            path: "Tests/CmuxNextDesignTestSupport",
+            swiftSettings: uiSwiftSettings
+        ),
         .target(
             name: "CmuxNextTestSupport",
             dependencies: ["CmuxNextTestExitTrace"],
@@ -3165,6 +3206,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemonRecovery",
                 "CmuxNextDaemonService",
                 "CmuxNextDesign",
+                "CmuxNextDesignTestSupport",
                 "CmuxNextDiff",
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",
@@ -3216,6 +3258,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalSharing",
                 "CmuxNextTestExitTrace",
                 "CmuxNextTestSupport",
+                "CmuxNextUpdatedCard",
                 "CmuxNextUpdater",
                 "CmuxNextVSCodeServer",
                 "CmuxNextWakeups",

@@ -70,7 +70,7 @@ def run_guard(failing: set[str]) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "guard.sh"
         script.write_text(guard_script(failing), encoding="utf-8")
-        return subprocess.run(["bash", str(script)], capture_output=True, text=True, env=fixture_env())
+        return subprocess.run(["bash", str(script)], capture_output=True, text=True, env=fixture_env(), stdin=subprocess.DEVNULL)
 
 
 def job_and_log(failing: set[str], other_test: bool = False) -> tuple[dict, str]:
@@ -112,7 +112,7 @@ class EveryCheckRuns(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "guard.sh"
             script.write_text(source, encoding="utf-8")
-            out = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=fixture_env()).stdout
+            out = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=fixture_env(), stdin=subprocess.DEVNULL).stdout
         self.assertIn("test runner-guard/check_hosted_ci.yml_job ... FAILED\n", out)
 
     def test_each_failed_check_and_finding_is_an_error_line(self):

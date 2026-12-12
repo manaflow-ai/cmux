@@ -3,15 +3,15 @@ import AppKit
 import Foundation
 import Testing
 
-/// The Dock and menu bar during onboarding (Leo: "the dock sometimes opening there in the immersive onboarding...
-/// is that ok? or do we want to adjust that too?"): hidden outright while the stage is in front, the person's own
-/// options back at every hand-off, on finish and on skip, and never saved as hidden.
+/// The Dock and menu bar during onboarding: auto-hidden while the stage is in front so AppKit keeps
+/// `NSWindow.performMiniaturize` and the yellow minimize traffic light enabled (`.hideDock` greys it out),
+/// while the person's own options come back at every hand-off, on finish and on skip, and are never saved as hidden.
 struct ImmersiveStagePresentationTests {
     typealias Options = NSApplication.PresentationOptions
 
-    @Test func stageHidesTheDockAndMenuBarOutright() {
-        #expect(StagePresentation.stage == [.hideDock, .hideMenuBar])
-        #expect(StagePresentation.stage.isDisjoint(with: [.autoHideDock, .autoHideMenuBar]), "auto-hide lets an edge hover pull the Dock up")
+    @Test func stageAutoHidesDockAndMenuBarWithoutDisablingMinimize() {
+        #expect(StagePresentation.stage == [.autoHideDock, .autoHideMenuBar])
+        #expect(!StagePresentation.stage.contains(.hideDock), ".hideDock disables the yellow minimize traffic light in AppKit")
         let shown = StagePresentation.target(stageInFront: true, saved: [], current: [])
         #expect(shown == StagePresentation.stage)
     }

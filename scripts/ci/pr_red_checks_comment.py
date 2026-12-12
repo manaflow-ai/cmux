@@ -396,6 +396,7 @@ def git_head(pr, remote=None):
     """The pull request's head commit from `git ls-remote` (no API call), or None when git cannot say."""
     remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
     try:
+        # pr-head-ref: a ref read (ls-remote), not a fetch
         out = subprocess.run(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
                              text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError, ValueError):

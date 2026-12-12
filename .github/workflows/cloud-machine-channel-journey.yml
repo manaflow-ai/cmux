@@ -84,6 +84,12 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         continue-on-error: true
@@ -158,7 +164,7 @@ jobs:
     name: Cloud machine channel journey (verdict)
     if: inputs.phase == 'after'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -186,6 +192,12 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -237,7 +249,7 @@ jobs:
     continue-on-error: true
     # No group per ref (NO_RUN_CANCEL, see the baseline): its one channel write, the rollback, goes through
     # cmux-machine-channel-point.sh, whose compare-and-swap keeps it apart from every other writer.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     permissions:
       contents: read
@@ -246,6 +258,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 402
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh

@@ -114,3 +114,55 @@ grep -q "needs AWS_ACCESS_KEY_ID" <<<"$out" || fail "seed without credentials: $
 [[ ! -e "$WORK/unseeded/.git/modules/ghostty-next" ]] || fail "seed fetched with no way to save"
 
 echo "PASS: init-submodule cache (exact, prefix, miss, keep, name, off, seed)"
+
+# A second guard can see ghostty-next/.git before its first clone has a HEAD.
+# Pause a real Git transport at that point and check the initializer owns
+# the per-worktree lock until both writers can read the expected commit.
+if [[ "$OSTYPE" == darwin* ]] || { [[ "$OSTYPE" == linux* ]] && command -v flock >/dev/null 2>&1; }; then
+  superproject "$WORK/parallel" ghostty-next "ssh://fixture.invalid$WORK/remote" "$new_pin"
+  INIT_SUBMODULE_CACHE_URL= python3 - "$SCRIPT" "$WORK" "$new_pin" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import select
+import shlex
+import subprocess
+import sys
+
+script, work, pin = sys.argv[1:]
+work = Path(work)
+repo = work / "parallel"
+ready_read, ready_write = os.pipe()
+resume_read, resume_write = os.pipe()
+ssh = work / "pause-upload-pack"
+ssh.write_text(
+    f"#!/bin/sh\nprintf 'ready\\n' >&{ready_write}\n"
+    f"read -r resume <&{resume_read}\n"
+    f"exec git-upload-pack {shlex.quote(str(work / 'remote'))}\n"
+)
+ssh.chmod(0o700)
+env = dict(os.environ, GIT_SSH_COMMAND=shlex.quote(str(ssh)), GIT_SSH_VARIANT="simple")
+args = ["bash", script, "ghostty-next"]
+owner = subprocess.Popen(args, cwd=repo, env=env, pass_fds=(ready_write, resume_read))
+try:
+    assert select.select([ready_read], [], [], 15)[0], "clone did not start"
+    assert os.read(ready_read, 32) == b"ready\n"
+    assert (repo / "ghostty-next" / ".git").is_file()
+    with (repo / ".git/cmux-submodule-locks/ghostty-next/init.lock").open("r+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError("another initializer can enter during an incomplete clone")
+    contender = subprocess.Popen(args, cwd=repo, env=env)
+finally:
+    os.write(resume_write, b"resume\n")
+    assert owner.wait(timeout=30) == 0, "first initializer failed"
+assert contender.wait(timeout=30) == 0, "second initializer failed"
+assert subprocess.check_output(
+    ["git", "-C", "ghostty-next", "rev-parse", "HEAD"], cwd=repo, text=True
+).strip() == pin
+print("PASS: concurrent init-submodule reaches the expected pin")
+PY
+fi

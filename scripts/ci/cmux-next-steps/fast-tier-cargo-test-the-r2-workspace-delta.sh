@@ -8,7 +8,7 @@ bash scripts/ci/tests/cargo-target-delta.test.sh
 bash scripts/ci/tests/r2-cache-multipart.test.sh
 # A restore killed by its step timeout left half a cargo target in place (machine channel run 46003645716).
 bash scripts/ci/tests/r2-cache-restore.test.sh
-# One download per object per metal host, every runner slot reading the host's copy (own-stack F).
+# One download per object per metal host, every runner slot reading the host's copy (fleet infra item F).
 bash scripts/ci/tests/r2-cache-host-store.test.sh
 # Why: 2026-11-29-at-land-2.md
 bash scripts/ci/tests/cargo-groups-memory.test.sh

@@ -47,16 +47,20 @@ import Testing
             case labelWidths = "label_widths", appHeights = "app_heights", iconWidths = "icon_widths"
         }
 
-        func layouts(look: SectionsLookVariant, width: CGFloat) -> (rust: SidebarRegionLayout, swift: SidebarRegionLayout) {
-            let collapsed = Set(collapsed.map(LayoutSectionID.init))
-            let labels = Dictionary(uniqueKeysWithValues: labelWidths.map { (LayoutItemID($0.key), $0.value) })
-            let apps = Dictionary(uniqueKeysWithValues: appHeights.map { (LayoutSectionID($0.key), $0.value) })
-            let icons = Dictionary(uniqueKeysWithValues: iconWidths.map { (LayoutItemID($0.key), $0.value) })
-            let rust = SidebarRegionLayout.make(sections: sections, width: width, look: look, collapsed: collapsed,
-                                                metrics: metrics.value, labelWidths: labels, appHeights: apps, iconWidths: icons)
-            let swift = LegacySidebarRegion.make(sections: sections, width: width, look: look, collapsed: collapsed,
-                                                 metrics: metrics.value, labelWidths: labels, appHeights: apps, iconWidths: icons)
-            return (rust, swift)
+        private var collapsedIDs: Set<LayoutSectionID> { Set(collapsed.map(LayoutSectionID.init)) }
+        private var labels: [LayoutItemID: CGFloat] { Dictionary(uniqueKeysWithValues: labelWidths.map { (LayoutItemID($0.key), $0.value) }) }
+        private var apps: [LayoutSectionID: CGFloat] { Dictionary(uniqueKeysWithValues: appHeights.map { (LayoutSectionID($0.key), $0.value) }) }
+        private var icons: [LayoutItemID: CGFloat] { Dictionary(uniqueKeysWithValues: iconWidths.map { (LayoutItemID($0.key), $0.value) }) }
+
+        func rustLayout(look: SectionsLookVariant, width: CGFloat) -> SidebarRegionLayout {
+            SidebarRegionLayout.make(sections: sections, width: width, look: look, collapsed: collapsedIDs,
+                                     metrics: metrics.value, labelWidths: labels, appHeights: apps, iconWidths: icons)
+        }
+
+        func swiftLayout(look: SectionsLookVariant, width: CGFloat, iconOnlyListRows: Bool) -> SidebarRegionLayout {
+            LegacySidebarRegion.make(sections: sections, width: width, look: look, collapsed: collapsedIDs,
+                                     metrics: metrics.value, labelWidths: labels, appHeights: apps, iconWidths: icons,
+                                     iconOnlyListRows: iconOnlyListRows)
         }
     }
 
@@ -79,26 +83,40 @@ import Testing
         enum CodingKeys: String, CodingKey { case regions, bandHeights = "band_heights" }
     }
 
-    static func vectors() throws -> Vectors {
+    private static var repositoryRoot: URL {
         // Tests/CmuxNextAppTests/<file> -> repository root.
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { url.deleteLastPathComponent() }
-        let file = url.appending(path: "schemas/sidebar-region-layout/vectors.json")
+        return url
+    }
+
+    static func vectors() throws -> Vectors {
+        let file = repositoryRoot.appending(path: "schemas/sidebar-region-layout/vectors.json")
         return try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+    }
+
+    private static func pinSupportsIconOnlyListRows() throws -> Bool {
+        struct Pin: Decodable { var url: URL }
+        let file = repositoryRoot.appending(path: "Packages/macOS/CmuxNext/app-ffi-pin.json")
+        let pin = try JSONDecoder().decode(Pin.self, from: Data(contentsOf: file))
+        // This release predates the icon-only list rows in #79021. The Rust suite needs
+        // the updated vectors to pass before the app FFI release can move past this pin.
+        return pin.url.deletingLastPathComponent().lastPathComponent != "cmux-app-ffi-130d608c671b99356072bcbfa61b93b7b233f8cc"
     }
 
     @Test func everyVectorLaysOutAsTheSwiftDidInEveryLookAndWidth() throws {
         let vectors = try Self.vectors()
+        let iconOnlyListRows = try Self.pinSupportsIconOnlyListRows()
         #expect(vectors.regions.count > 100)
         for (index, region) in vectors.regions.enumerated() {
             let look = try #require(SectionsLookVariant(rawValue: region.look), "vector \(index) look \(region.look)")
-            let own = region.layouts(look: look, width: region.width)
-            #expect(own.rust == region.reply.layout.swiftValue, "vector \(index): the Rust layout is not the golden reply")
-            #expect(own.rust == own.swift, "vector \(index): the Rust layout is not the Swift one")
+            let current = region.swiftLayout(look: look, width: region.width, iconOnlyListRows: true)
+            #expect(current == region.reply.layout.swiftValue, "vector \(index): the current Swift layout differs from the golden reply")
             for other in SectionsLookVariant.allCases {
                 for width in [0, 48, 120.5, region.width, 333] as [CGFloat] {
-                    let pair = region.layouts(look: other, width: width)
-                    #expect(pair.rust == pair.swift, "vector \(index) in \(other) at \(width): the Rust layout is not the Swift one")
+                    let rust = region.rustLayout(look: other, width: width)
+                    let swift = region.swiftLayout(look: other, width: width, iconOnlyListRows: iconOnlyListRows)
+                    #expect(rust == swift, "vector \(index) in \(other) at \(width): the pinned Rust layout differs from its Swift reference")
                 }
             }
         }

@@ -7,6 +7,7 @@ import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
 import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
 import { createPricingTranslate } from "./strings";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 const CloudPricingOps = {
   ready: "cmux.cloudPricing.ready",
@@ -21,6 +22,11 @@ export function CloudPricingSheetPage({ client }: { client: PageClient | null })
   const [error, setError] = useState<string | undefined>(undefined);
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryButtonRef = useRef<HTMLButtonElement>(null);
+  // Pricing off by release flag: the sheet draws nothing and asks the host to close it.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  useEffect(() => {
+    if (!pricingOn) void client?.call(CloudPricingOps.close, {}).catch(() => undefined);
+  }, [pricingOn, client]);
 
   useLayoutEffect(() => {
     const reportSize = () => {
@@ -68,6 +74,7 @@ export function CloudPricingSheetPage({ client }: { client: PageClient | null })
       });
   };
 
+  if (!pricingOn) return null;
   return (
     <CloudPricingCards
       t={t}

@@ -53,7 +53,11 @@ pub(super) fn handle_resource_line(
         .and_then(|actor| crate::resource_router::validate_resource_envelope(envelope, actor));
     crate::debug_spans::mark("origin.admitted");
     match admitted {
-        Ok(request) => handle_resource_connection_message(mux, client, request, writer),
+        Ok(mut request) => {
+            // A paired phone's daemon lane: what the request hands an acpmux chat goes as the phone.
+            request.phone_lane = mux.control_clients().phone_lane_device(client);
+            handle_resource_connection_message(mux, client, request, writer)
+        }
         Err(error) => {
             if operation == ResourceOperation::HistoryTrailRecord {
                 // The trail's failure log (cx-hnmbt.14): an origin refusal

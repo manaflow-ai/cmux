@@ -72,6 +72,13 @@ class Logs(unittest.TestCase):
         self.assertEqual(bench.pct([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], .9), 9)
         self.assertIsNone(bench.pct([], .5))
 
+    def test_named_prompts_are_bounded_and_distinct(self):
+        sizes = ["small", "medium", "large", "duress"]
+        self.assertEqual(set(sizes), set(bench.SIZE_PROMPTS))
+        lengths = [len(bench.SIZE_PROMPTS[size].encode()) for size in sizes]
+        self.assertEqual(lengths, sorted(lengths))
+        self.assertGreater(lengths[-1], lengths[0] * 50)
+
 
 if __name__ == "__main__":
     unittest.main()

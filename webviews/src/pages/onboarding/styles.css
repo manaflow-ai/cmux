@@ -221,8 +221,15 @@
 .onb-agent-detail {
   color: var(--page-text-2);
 }
-.onb-agent-detail.is-error {
-  color: var(--ds-color-danger);
+/* "More agents": the heading over the agents cmux can install that are not on this Mac. */
+.onb-agents-more {
+  margin: var(--ds-space-4) 0 var(--ds-space-2);
+  padding-inline: var(--ds-space-4);
+  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--weight-emphasis);
 }
 .onb-agent-trailing {
   display: inline-flex;

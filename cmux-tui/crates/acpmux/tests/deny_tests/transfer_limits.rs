@@ -3,8 +3,6 @@
 
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use base64::Engine as _;

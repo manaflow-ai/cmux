@@ -1,6 +1,6 @@
 title: The Updated card shows its title as soon as it appears
 category: improved
-docs: https://cmux.com/docs/next/updates
+docs: https://cmux.com/next/docs/updates
 gallery: pages.changelog.update-surfaces/card-loading-dots
 before: pages.changelog.update-surfaces/card-loading-before
 

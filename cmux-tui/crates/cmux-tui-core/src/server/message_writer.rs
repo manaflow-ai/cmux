@@ -197,6 +197,15 @@ pub(super) struct MessageWriter {
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
     /// 0 whole, 1 without empty fields, 2 slim.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
+    /// The `list-workspaces` snapshot this connection took last (`list-workspaces-snapshot-v1`,
+    /// server/list_workspaces_snapshot.rs): its next one replaces it. It outlives the
+    /// connection until its age, for the reader's next connection to go on from.
+    pub(super) list_snapshots:
+        Arc<super::list_workspaces_page::list_workspaces_snapshot::ListSnapshots>,
+    /// The connection declared `list-workspaces-snapshot-v1`: it reads a long list as snapshot
+    /// pages, so a whole-tree `list-workspaces` reply past the frame cap is answered `too_large`
+    /// instead (cmd_workspaces::cap_whole_list_reply).
+    pub(super) whole_list_capped: Arc<AtomicBool>,
 }
 
 impl MessageWriter {
@@ -207,6 +216,16 @@ impl MessageWriter {
             1 => super::tree_json::RowShape::OmitEmpty,
             _ => super::tree_json::RowShape::Full,
         }
+    }
+
+    /// Whether a whole-tree `list-workspaces` reply to this connection is capped
+    /// (`list-workspaces-snapshot-v1` declared).
+    pub(super) fn whole_list_capped(&self) -> bool {
+        self.whole_list_capped.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_whole_list_capped(&self, capped: bool) {
+        self.whole_list_capped.store(capped, Ordering::Release);
     }
 
     pub(super) fn set_row_shape(&self, shape: super::tree_json::RowShape) {
@@ -240,6 +259,8 @@ impl MessageWriter {
             kind: Arc::default(),
             long: Arc::default(),
             row_shape: Arc::default(),
+            list_snapshots: Arc::default(),
+            whole_list_capped: Arc::default(),
         }
     }
 

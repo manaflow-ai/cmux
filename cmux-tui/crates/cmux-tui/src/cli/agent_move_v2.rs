@@ -124,7 +124,17 @@ pub(super) fn read_answer(code: Option<i32>, on: &str, stdout: &str, stderr: &st
         };
     }
     let code = error.get("code").and_then(Value::as_str).unwrap_or("move.cloud_v2_failed");
-    Answer::Failed(json!({"code": code, "message": message, "details": {}, "retryable": false}))
+    // The server's own details (a Cloud refusal's route facts) go along; timings are the bridge's.
+    let mut details = match error.get("details") {
+        Some(Value::Object(server)) => Value::Object(server.clone()),
+        _ => json!({}),
+    };
+    if let Some(steps) = value.get("steps") {
+        details.set("timings", json!({"steps": steps, "bridge_ms": value.get("totalMs")}));
+    }
+    Answer::Failed(
+        json!({"code": code, "message": message, "details": details, "retryable": false}),
+    )
 }
 
 /// One line for a person.

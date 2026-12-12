@@ -48,7 +48,7 @@ const USAGE: &str = "usage: (every verb takes --json, --jsonl or --quiet)
                                                address; else the machine catalog, `cmux machine ls`)
        cmux device SELECTOR show --catalog     (the machine catalog only)
        cmux device revoke|rotate ID|NAME       (a machine that joined with a pasted line)
-       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can)
+       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can; no MACHINE: this one, on a Mac with its iPhone path too; cmux phone doctor: the iPhone path only)
 
   cmux device add HOST (no --yes) opens Add Device in the cmux app. With --yes it adds HOST as a
   direct ssh peer, which copies this cmux. With --yes --hub, signed in to cmux, it joins HOST

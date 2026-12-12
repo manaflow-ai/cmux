@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 @testable import CmuxNextPages
 import Testing
+import CmuxNextFirstPartyPages
 
 /// Production pages share code on disk, while keeping their own origins and private roots.
 struct PageSharedAssetsTests {

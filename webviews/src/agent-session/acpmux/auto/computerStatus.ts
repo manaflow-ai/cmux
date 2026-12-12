@@ -2,6 +2,7 @@
 // and the pure functions that turn it into words. React only draws what these return; the daemon
 // (acpmux, Rust) owns the state itself. Every word comes from the pane's string table.
 import type { StringKey, Translate } from "../i18n";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 export type ComputerHome = "this_mac" | "cloud" | "peer";
 export type ComputerPhase =
@@ -152,8 +153,11 @@ export function elapsedSeconds(status: ComputerStatus, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - (status.phase_since_ms ?? nowMs)) / 1000));
 }
 
+/// No Upgrade or Raise limit while pricing is off by release flag.
 function actions(t: Translate, ids: StatusActionId[]): StatusAction[] {
-  return ids.map((id) => ({ id, label: t(ACTION_KEY[id]) }));
+  return ids
+    .filter((id) => (id !== "upgrade" && id !== "raise_limit") || releaseFlagOn("pricingRelease"))
+    .map((id) => ({ id, label: t(ACTION_KEY[id]) }));
 }
 
 /// What the status line says and offers. Undefined while the chat simply runs where it is: the line

@@ -448,7 +448,7 @@ fn check(
         settings: settings.as_ref(),
         managed_forced: &managed.forced,
         env: &env,
-        release_build: crate::version_report::RELEASE_STAMPED,
+        release_build: crate::version_report::release_stamped(),
         bundle: bundle_id.as_deref().map(|id| (id, feed.as_deref())),
         app_session,
     };

@@ -63,7 +63,7 @@ FREESTYLE_LINUX = "cmux-freestyle-linux-x64"
 PERSISTENT_LINUX = "cmux-linux"
 
 TOKEN = re.compile(
-    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>&&|\|\||==|!=|<=|>=|[!(),<>])|(?P<prop>\.[A-Za-z_][A-Za-z0-9_]*)"
+    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>&&|\|\||==|!=|<=|>=|[!(),<>\[\]])|(?P<prop>\.[A-Za-z_][A-Za-z0-9_]*)"
     r"|(?P<num>-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)|(?P<ident>[A-Za-z_][A-Za-z0-9_.*-]*))"
 )
 
@@ -188,8 +188,15 @@ class _Parser:
                         self.take()
                 self.take(")")
                 node = ("call", value.lower(), args)
-                while self.peek() and self.peek()[0] == "prop":
-                    node = ("prop", node, self.take()[1][1:])
+                while self.peek() and (self.peek()[0] == "prop" or self.peek() == ("op", "[")):
+                    token = self.take()
+                    if token[0] == "prop":
+                        node = ("prop", node, token[1][1:])
+                    else:
+                        # fromJSON(vars.CI_LINUX_SPLIT || '{}')['job']: a key read, as unknown as a property.
+                        key = self.primary()
+                        self.take("]")
+                        node = ("prop", node, key[1])
                 return node
             return ("ctx", value)
         raise ValueError(f"unexpected {value!r}")
@@ -425,6 +432,54 @@ ONE_LABEL_FORK_BRANCH = ("github.event_name == 'pull_request' && github.event.pu
 def without_fork_branch(runs_on):
     """`runs_on` with the one-label fork pull request branch taken out: what every own-branch run can take."""
     return runs_on.replace(ONE_LABEL_FORK_BRANCH, "") if isinstance(runs_on, str) else runs_on
+
+
+# The Linux overflow switch's read (#75392, #76204): a credential-free own-branch job reads vars.CI_OVERFLOW_LINUX
+# just before the one label, so the switch moves it to a vendor Linux runner while the owned pool is saturated; unset,
+# it takes cmux-linux. Secret-bearing jobs keep the plain label (their line says `# owned-only`).
+OVERFLOW_LINUX_READ = "vars.CI_OVERFLOW_LINUX || "
+_ONE_LABEL_TAIL = f"'{ONE_LINUX_LABEL}' }}}}"
+
+
+def one_linux_label_forms(canonical: str | None = None) -> tuple[str, str]:
+    """The one Linux label expression (scripts/ci/one_linux_label.py CANONICAL, or `canonical`) without the overflow
+    switch read, and the same expression reading it first. Both are the one label: no size, no pool variable. CANONICAL
+    itself reads the switch since #76204; an owned-only job (its line says `# owned-only`) keeps the plain form."""
+    if canonical is None:
+        import one_linux_label  # scripts/ci, on sys.path above
+        canonical = one_linux_label.CANONICAL
+    assert canonical.endswith(_ONE_LABEL_TAIL), canonical
+    plain = canonical[: -len(_ONE_LABEL_TAIL)].removesuffix(OVERFLOW_LINUX_READ) + _ONE_LABEL_TAIL
+    return plain, plain[: -len(_ONE_LABEL_TAIL)] + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL
+
+
+def _default_one_linux_label_forms() -> tuple[str, ...]:
+    """one_linux_label_forms() of CANONICAL, and of CANONICAL with a fork pull request on a GitHub-hosted runner
+    instead of the RFD 0272 fork pool pick: both send a fork to a throwaway runner, never an owned host."""
+    import one_linux_label  # scripts/ci, on sys.path above
+    hosted_fork = one_linux_label.CANONICAL.replace(one_linux_label.FORK_POOL_PICK, "'ubuntu-24.04'")
+    return one_linux_label_forms(one_linux_label.CANONICAL) + one_linux_label_forms(hosted_fork)
+
+
+# An owner-only job (its `if` already requires manaflow-ai/cmux) names the label alone, or behind the switch.
+OWNED_ONE_LINUX_LABEL_FORMS = (ONE_LINUX_LABEL, "${{ " + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL)
+
+
+def runs_on_value(runs_on: str) -> str:
+    """A runs-on value from a parsed job or a raw `runs-on:` line: the key and a trailing `# comment` dropped."""
+    value = str(runs_on).strip().removeprefix("runs-on:").strip()
+    if value.startswith("${{"):
+        end = value.find("}}")
+        return value[: end + 2] if end >= 0 else value
+    return value.split(" #", 1)[0].strip()
+
+
+def is_one_linux_label(runs_on, canonical: str | None = None, owner_only: bool = False) -> bool:
+    """True when `runs_on` (a value or a raw `runs-on:` line) is the one Linux label, with or without the overflow
+    switch read: what every test that pins "the one Linux label" means, whatever the switch sweep wrote."""
+    value = runs_on_value(runs_on)
+    forms = _default_one_linux_label_forms() if canonical is None else one_linux_label_forms(canonical)
+    return value in forms or (owner_only and value in OWNED_ONE_LINUX_LABEL_FORMS)
 
 
 def disallowed_labels(runs_on, variables: Mapping[str, Iterable[str]] | None = None,

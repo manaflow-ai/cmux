@@ -494,6 +494,23 @@ await requireBrowserLane("chief-web-contract-browser.test.ts", async () => {
     }
   });
 
+  test("Chief composer draft survives a reload and clears after send", async () => {
+    const fixture = await open();
+    try {
+      const composer = fixture.page.getByRole("textbox", { name: "Message your Chief" });
+      await composer.fill("keep this Chief draft");
+      await fixture.page.reload();
+      const reloadedComposer = fixture.page.getByRole("textbox", { name: "Message your Chief" });
+      await reloadedComposer.waitFor();
+      expect(await reloadedComposer.inputValue()).toBe("keep this Chief draft");
+      await fixture.page.getByRole("button", { name: "Send", exact: true }).click();
+      expect(await reloadedComposer.inputValue()).toBe("");
+      expect(fixture.messages).toHaveLength(1);
+    } finally {
+      await fixture.page.close();
+    }
+  });
+
   test("live reply tokens update their mounted row and survive resync until the exact committed reply", async () => {
     const fixture = await open();
     try {

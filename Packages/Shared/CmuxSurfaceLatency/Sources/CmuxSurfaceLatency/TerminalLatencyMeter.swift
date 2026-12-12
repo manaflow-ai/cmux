@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Terminal latency of one terminal page, measured with a handful of timestamps.
 ///

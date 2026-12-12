@@ -67,8 +67,7 @@ final class OnboardingPageProvider: PageProvider {
             }
             spentGesture = event
         }
-        guard let reply = try await signIn.run(action, params) else { throw PageError.invalidParams("unknown action") }
-        return reply
+        return try await signIn.forward(params)
     }
 
     /// One gesture on the model. A step's own op runs only while the window shows that step (an
