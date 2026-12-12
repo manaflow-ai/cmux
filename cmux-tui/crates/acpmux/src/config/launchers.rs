@@ -383,6 +383,22 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
 mod tests {
     use super::{native_install_from, which_in};
 
+    #[test]
+    fn grok_is_found_before_its_public_link_appears() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".grok/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["grok", "agent"] {
+            let file = bin.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let find = |name| super::native_install_in(Some(home.path()), &[], name);
+        assert_eq!(find("grok"), Some(bin.join("grok").to_string_lossy().into_owned()));
+        assert_eq!(find("agent"), None);
+    }
+
     /// A launchd app's bare PATH and a scratch `$HOME` (a from-zero side copy): a CLI in the account's
     /// own `~/.local/bin` is still found, and Homebrew's too.
     #[test]

@@ -748,9 +748,9 @@ async function runSetup(answers: unknown[], install: boolean) {
     root = createRoot(container);
     root.render(<SetupStatus />);
     startHarnessSetup(
-      { harness: "codex", name: "Codex", model: "test" },
+      { harness: "grok", name: "Grok", model: "test" },
       {
-        ...(install ? { install: "install" } : { login: "codex login" }),
+        ...(install ? { install: "install" } : { login: "grok login --device-auth" }),
         native: async (method) => {
           if (method === "shell.run") return { id: "run" };
           if (method === "shell.read") return { exit: { code: 0 } };
@@ -773,7 +773,7 @@ async function runSetup(answers: unknown[], install: boolean) {
 for (const health of [
   null,
   new Error("offline"),
-  { id: "codex", verdict: "missing" },
+  { id: "grok", verdict: "missing" },
   { id: "other", auth: "signedIn" },
 ]) {
   test(`installer exit zero needs a matching rescan: ${String(health)} ${JSON.stringify(health)}`, async () => {
@@ -782,7 +782,7 @@ for (const health of [
 }
 
 test("a fresh install can still need sign-in", async () => {
-  expect(await runSetup([{ id: "codex", verdict: "installed-signed-out", login: "codex login" }], true)).toBe("signIn");
+  expect(await runSetup([{ id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" }], true)).toBe("signIn");
 });
 
 for (const auth of ["unknown", "signedIn"]) {
@@ -790,11 +790,15 @@ for (const auth of ["unknown", "signedIn"]) {
     expect(
       await runSetup(
         [
-          { id: "codex", auth: "signedOut" },
-          { id: "codex", auth },
+          { id: "grok", auth: "signedOut" },
+          { id: "grok", auth },
         ],
         false,
       ),
     ).toBe(auth === "signedIn" ? "ready" : "signIn");
   });
 }
+
+test("an install waits for discovery when the first rescan is still missing", async () => {
+  expect(await runSetup([{id:"grok", verdict:"missing"}, {id:"grok", verdict:"installed-signed-out", login:"grok login --device-auth"}], true)).toBe("signIn");
+});
