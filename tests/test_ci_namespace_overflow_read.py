@@ -187,7 +187,9 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
             for number, line in enumerate(lines, 1):
                 if not re.match(r"^\s*runs-on:", line):
                     continue
-                if "# frozen-label:" in line:  # a credentialed job frozen to one label, said on the line
+                # A credentialed job frozen to one label, or a root/secret job that needs a fresh one-job VM, said on
+                # the line (the same marks scripts/ci/check_runs_on_pools.py EPHEMERAL_MARK reads; #81086, RFD 0185).
+                if re.search(r"#\s*(?:frozen-label|ephemeral-required):", line):
                     continue
                 # A block-list runs-on continues on deeper-indented `- label` lines.
                 block = [line.split(" #", 1)[0]]
