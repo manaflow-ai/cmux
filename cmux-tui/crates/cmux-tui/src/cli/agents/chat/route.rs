@@ -47,6 +47,7 @@ impl ChatRoute {
             || (global.app_socket.is_none()
                 && !chief_owner_fallback
                 && matches!(&daemon, Ok((_, false))));
+        let app_only = global.app_socket.is_some() && !daemon_named;
         let needs_daemon = match target {
             ChatTarget::ExistingChat => true,
             ChatTarget::NewChat { in_existing_workspace } => in_existing_workspace,
@@ -68,11 +69,12 @@ impl ChatRoute {
                 return Ok(route);
             }
             Err(error)
-                if global.app_socket.is_some()
-                    && matches!(
-                        error.get("code").and_then(Value::as_str),
-                        Some("app.transport" | "app.unreachable")
-                    ) =>
+                if app_only
+                    || (global.app_socket.is_some()
+                        && matches!(
+                            error.get("code").and_then(Value::as_str),
+                            Some("app.transport" | "app.unreachable")
+                        )) =>
             {
                 return Err(CallFailure {
                     kind: FailureKind::NotRun,
@@ -82,18 +84,28 @@ impl ChatRoute {
             }
             Err(_) => return Ok(route),
         };
-        route.acpmux = other_acpmux(&answer);
+        let reported_acpmux = acpmux_path(&answer);
+        if app_only && !reported_acpmux.as_ref().is_some_and(|path| path.is_absolute()) {
+            return Err(CallFailure::local(
+                FailureKind::NotRun,
+                "app.no_acpmux",
+                "the selected cmux app did not report its acpmux socket",
+            ));
+        }
+        route.acpmux = reported_acpmux.filter(|path| !same_socket(&acp::own_socket(), path));
+        let no_daemon = || {
+            CallFailure::local(
+                FailureKind::NotRun,
+                "socket.no_daemon",
+                "the selected cmux app has no connected local daemon",
+            )
+        };
         if let Some(value) = answer.get("daemon_socket_path") {
-            let path =
-                value.as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or_else(
-                    || {
-                        CallFailure::local(
-                            FailureKind::NotRun,
-                            "socket.no_daemon",
-                            "the selected cmux app has no connected local daemon",
-                        )
-                    },
-                )?;
+            let path = value
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(no_daemon)?;
             if daemon_named {
                 let (named, _) = daemon.map_err(|error| CallFailure {
                     kind: FailureKind::NotRun,
@@ -113,6 +125,8 @@ impl ChatRoute {
                 not_run("socket.invalid", error.to_string(), json!({"daemon_socket_path": path}))
             })?;
             route.global.paired_daemon_socket = Some(path);
+        } else if app_only && needs_daemon {
+            return Err(no_daemon());
         }
         Ok(route)
     }
@@ -127,16 +141,15 @@ fn same_socket(left: &Path, right: &Path) -> bool {
         )
 }
 
-fn other_acpmux(answer: &Value) -> Option<PathBuf> {
-    let app = PathBuf::from(answer.get("socket_path")?.as_str().filter(|path| !path.is_empty())?);
-    (!same_socket(&acp::own_socket(), &app)).then_some(app)
+fn acpmux_path(answer: &Value) -> Option<PathBuf> {
+    answer.get("socket_path")?.as_str().filter(|path| !path.is_empty()).map(PathBuf::from)
 }
 
 /// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
 /// answers and it is not the one `cmux acp` reaches from here; None otherwise.
 pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
     let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None).ok()?;
-    other_acpmux(&answer)
+    acpmux_path(&answer).filter(|path| !same_socket(&acp::own_socket(), path))
 }
 
 pub(super) fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {
