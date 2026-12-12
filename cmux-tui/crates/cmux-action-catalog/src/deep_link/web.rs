@@ -49,21 +49,13 @@ pub fn app_link(url: &str, link_scheme: &str, has_chief: bool) -> Option<DeepLin
 /// lowercase segments (`cmux-nightly`, `cmux-rc`, `cmux-dev`, `cmux-dev-<tag>`, `cmux.<name>`), the
 /// webview's `CMUX_SCHEME` (`guest/appLink.ts`).
 pub fn is_build_scheme(scheme: &str) -> bool {
-    let Some(mut rest) = scheme.strip_prefix(CHIEF_SCHEME) else { return false };
-    while !rest.is_empty() {
-        let Some(after) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('.')) else {
-            return false;
-        };
-        let end = after.find(['-', '.']).unwrap_or(after.len());
-        let segment = &after[..end];
-        if segment.is_empty()
-            || !segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        {
-            return false;
-        }
-        rest = &after[end..];
-    }
-    true
+    let Some(rest) = scheme.strip_prefix(CHIEF_SCHEME) else { return false };
+    let Some(tail) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('.')) else {
+        return rest.is_empty();
+    };
+    tail.split(['-', '.']).all(|segment| {
+        !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
 }
 
 /// The cloud group link an https URL names (`https://cloud-api.cmux.dev/g/grp_…[/w/ws_…]`).

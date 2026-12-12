@@ -117,12 +117,12 @@ fn agent(tab: &Value) -> &Value {
 /// `is_build_scheme` and the webview's `CMUX_SCHEME`. A link any build minted names the same tab.
 pub(crate) fn is_build_scheme(scheme: &str) -> bool {
     let Some(rest) = scheme.strip_prefix("cmux") else { return false };
-    rest.is_empty()
-        || (rest.starts_with(['-', '.'])
-            && rest[1..].split(['-', '.']).all(|segment| {
-                !segment.is_empty()
-                    && segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            }))
+    let Some(tail) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('.')) else {
+        return rest.is_empty();
+    };
+    tail.split(['-', '.']).all(|segment| {
+        !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
 }
 
 /// Older snapshots carry an acp: prefix and no top-level agent object.

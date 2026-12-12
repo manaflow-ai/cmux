@@ -68,9 +68,9 @@ fn bound(answer: &mut Value) {
         for key in ["name", "title", "host_name"] {
             if let Some(field) = row.get_mut(key)
                 && let Some(s) = field.as_str()
-                && let Some((end, _)) = s.char_indices().nth(120)
+                && s.chars().nth(120).is_some()
             {
-                *field = json!(format!("{}…", &s[..end]));
+                *field = json!(format!("{}…", s.chars().take(120).collect::<String>()));
                 clipped += 1;
             }
         }
