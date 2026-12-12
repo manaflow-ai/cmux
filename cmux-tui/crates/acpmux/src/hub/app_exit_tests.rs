@@ -254,17 +254,3 @@ async fn a_live_app_reopens_its_closed_chat_unless_stopped_this_run() {
     }
     let _ = std::fs::remove_dir_all(&config);
 }
-
-#[test]
-fn workspace_roster_forgets_a_bridged_terminal_when_its_process_exits() {
-    let id = "workspace-roster-bridged-test";
-    let driver = (42, Some(100));
-    let mut state = Followed::default();
-    state.procs.insert(driver);
-    state.placement = Some((driver, "ws".into(), "tab".into()));
-    followed().insert(id.into(), state);
-    assert_eq!(placement(id), Some(("ws".into(), "tab".into())));
-    followed().get_mut(id).unwrap().procs.remove(&driver);
-    assert_eq!(placement(id), None);
-    followed().remove(id);
-}

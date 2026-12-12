@@ -139,16 +139,7 @@ fn brief_row(row: &Value, list: usize, field: usize, cut: &mut usize) -> Value {
     if !row.is_object() {
         return row.clone();
     }
-    let mut brief = brief_value(row, list, field, cut);
-    // Shorten display text only. A clipped session id can address another chat.
-    if let Some(obj) = brief.as_object_mut() {
-        for key in ["agent_link", "tab_link"] {
-            if let Some(link) = row.get(key) {
-                obj.insert(key.into(), link.clone());
-            }
-        }
-    }
-    brief
+    brief_value(row, list, field, cut)
 }
 
 /// The daemon's answer under `MAX_CHARS`: the `lines` summary with its rows, each row clipped

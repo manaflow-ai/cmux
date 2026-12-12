@@ -173,7 +173,6 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_WARM,
     method::MUX_WATCH,
     method::MUX_WHO_ELSE,
-    method::MUX_WORKSPACE_ROSTER,
     method::MUX_WORKFLOWS,
     method::MUX_WORKTREE_CLEAN,
     method::MUX_WORKTREE_REPORT,

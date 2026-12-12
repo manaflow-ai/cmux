@@ -31724,12 +31724,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/workspace_roster": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/workspace_roots_set": {
       "/*untyped*": {
         "ty": "json",
@@ -43836,12 +43830,6 @@
       }
     },
     "response:_acpmux/workspace_purge": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
-    "response:_acpmux/workspace_roster": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

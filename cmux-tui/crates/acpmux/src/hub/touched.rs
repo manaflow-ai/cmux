@@ -332,15 +332,8 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let q = self.who_else_query(params, local)?;
         let now = crate::store::now_ms();
-        let mut rows: Vec<Value> = self
-            .candidates()
-            .iter()
-            .filter_map(|(session, candidate)| {
-                let mut row = tf::row(&q, candidate, now)?;
-                crate::prompt_provenance::links::attach(&mut row, &session.meta_shared());
-                Some(row)
-            })
-            .collect();
+        let mut rows: Vec<Value> =
+            self.candidates().iter().filter_map(|(_, c)| tf::row(&q, c, now)).collect();
         let mut unreached: Vec<Value> = vec![];
         let ask_peers = !from_peer && params.get("peers").and_then(Value::as_bool) != Some(false);
         if ask_peers {

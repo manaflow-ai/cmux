@@ -24,8 +24,7 @@ fn every_tool_schema_fits_its_byte_budget() {
         // The list grew 6 B more on the base while it waited (12-02): worktree_add's own text was cut
         // by 8 B to fit, the budget kept. machine_resize (12-03, 519 B; Leo: "they shuold be able
         // to" resize their own VM): its own text cut to 519 B, the budget grew by its size.
-        // workspace_roster (339 B) lets an agent find its neighbors and resolve a tab link.
-        ("acpmux", tools(), 32 * 1024 + 429 + 519 + 339),
+        ("acpmux", tools(), 32 * 1024 + 429 + 519),
         ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
     ] {
         let mut total = 0;
