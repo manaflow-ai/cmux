@@ -1346,8 +1346,10 @@ jobs:
             echo "warm=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Every event: Install headless engines runs scripts/ci/playwright-install.sh, which only this overlay carries.
+      # Laid on pull requests alone (the receipt's gate), every feat-cmux-next batch run failed that step and
+      # published no webview results (2026-12-11 13Z to 12-12; tests/test_ci_overlay_lay_every_event.py).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (vars.CI_REACT_SHARD_RECEIPT || '1') != '0'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
