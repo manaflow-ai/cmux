@@ -1,0 +1,18 @@
+{
+  "id": "chief-message-cell-builds-what-it-shows",
+  "title": "A message cell in a Chief conversation builds only the views its row shows (the reply arrow, the not-delivered badge, the quote, the avatar, the poll card and the lines under a bubble are made on first use), and what it makes later sits in the same order as before",
+  "source": ["aziz:conversation-late-frames"],
+  "kit": ["CmuxMobileChiefTests/ConversationCellPartsTests"],
+  "ui": [],
+  "swift": [],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPolls.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationDynamicType.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationAccessibility.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageActionOverlay.swift"
+  ]
+}

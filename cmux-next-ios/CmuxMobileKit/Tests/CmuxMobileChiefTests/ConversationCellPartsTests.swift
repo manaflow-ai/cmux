@@ -42,11 +42,14 @@ struct ConversationCellPartsTests {
     }
 
     @Test func aReplyShowsItsQuoteAboveTheSendersNameAndUnderTheAvatar() async throws {
-        var reply = Host.text(2, "the reply")
+        // A reply shows its quote when another message came between it and what it answers.
+        var reply = Host.text(3, "the reply")
         reply.replyToID = "m1"
-        let host = try await Host(messages: [Host.text(1, "the first message", mine: true), reply], group: true)
+        let host = try await Host(
+            messages: [Host.text(1, "the first message", mine: true), Host.text(2, "something else", mine: true), reply], group: true
+        )
         defer { host.close() }
-        let cell = try #require(host.cell("m2"))
+        let cell = try #require(host.cell("m3"))
         let quote = try #require(cell.quoteIfLoaded)
         #expect(!quote.bubble.isHidden && !quote.label.isHidden)
         #expect(quote.label.text == "the first message")
@@ -60,12 +63,14 @@ struct ConversationCellPartsTests {
     }
 
     @Test func aCellThatShowedAReplyHidesTheQuoteForARowWithoutOne() async throws {
-        var reply = Host.text(2, "the reply")
+        var reply = Host.text(3, "the reply")
         reply.replyToID = "m1"
-        let host = try await Host(messages: [Host.text(1, "the first message", mine: true), reply])
+        let host = try await Host(
+            messages: [Host.text(1, "the first message", mine: true), Host.text(2, "something else", mine: true), reply]
+        )
         defer { host.close() }
-        let cell = try #require(host.cell("m2"))
-        let plain = try #require(host.cell("m1")), model = try #require(plain.model), layout = try #require(plain.cellLayout)
+        let cell = try #require(host.cell("m3"))
+        let plain = try #require(host.cell("m2")), model = try #require(plain.model), layout = try #require(plain.cellLayout)
         // The cell is reused for the row without a quote.
         cell.prepareForReuse()
         cell.configure(model: model, layout: layout, text: plain.textLabel.attributedText ?? NSAttributedString())
