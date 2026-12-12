@@ -53,13 +53,13 @@ fn a_calm_host_is_within_budget() {
 
 #[test]
 fn the_incident_is_over_on_every_count_and_says_so_in_one_line() {
-    let v = evaluate("cosmic-gray", &incident(), Some(900.0), &Budget::default());
+    let v = evaluate("host-a", &incident(), Some(900.0), &Budget::default());
     assert!(!v.ok);
     assert_eq!(v.over, ["CPU 99% busy >= 90%", "memory pressure warn", "swap +900 MB/min"]);
     assert_eq!(
         v.warning.as_deref(),
         Some(
-            "host-budget: cosmic-gray over its CPU/RAM budget: CPU 99% busy >= 90%; \
+            "host-budget: host-a over its CPU/RAM budget: CPU 99% busy >= 90%; \
              memory pressure warn; swap +900 MB/min"
         )
     );
@@ -120,15 +120,15 @@ fn the_file_overrides_defaults_then_the_host_entry_overrides_the_file() {
     let file = br#"{
         "enforce": true,
         "formula": {"cpu_busy_pct": 80, "swap_growth_mb_per_min": 128},
-        "hosts": {"cosmic-gray": {"cpu_busy_pct": 50}, "huge-blue": {"cpu_busy_pct": 95}}
+        "hosts": {"host-a": {"cpu_busy_pct": 50}, "host-b": {"cpu_busy_pct": 95}}
     }"#;
-    let b = parse_budget(Some(file), "cosmic-gray");
+    let b = parse_budget(Some(file), "host-a");
     assert!(b.enforce);
     assert_eq!(b.formula.cpu_busy_pct, 50.0);
     assert_eq!(b.formula.swap_growth_mb_per_min, 128.0);
     assert_eq!(b.formula.sample_seconds, 3.0);
-    assert_eq!(evaluate("cosmic-gray", &calm(), None, &b).cpu_limit_pct, 50.0);
-    assert_eq!(parse_budget(Some(file), "air-blue").formula.cpu_busy_pct, 80.0);
+    assert_eq!(evaluate("host-a", &calm(), None, &b).cpu_limit_pct, 50.0);
+    assert_eq!(parse_budget(Some(file), "host-c").formula.cpu_busy_pct, 80.0);
 }
 
 #[test]
