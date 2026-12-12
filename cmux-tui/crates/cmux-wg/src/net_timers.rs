@@ -204,9 +204,10 @@ impl Driver {
         }
         let Some(auto) = self.auto.as_mut() else { return };
         let sample = self.underlay.take_loss();
+        let now = Instant::now();
         let resent = self.pacer.take_resent();
         let was_on = auto.is_on();
-        let changed = auto.observe(Instant::now(), sample, resent);
+        let changed = auto.observe(now, sample, resent);
         if !changed {
             return;
         }

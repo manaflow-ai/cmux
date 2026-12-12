@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );

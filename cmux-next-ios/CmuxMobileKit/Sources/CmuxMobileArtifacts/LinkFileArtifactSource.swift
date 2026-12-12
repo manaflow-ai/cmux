@@ -118,7 +118,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
         do {
             // New service negotiates the size header explicitly. Old hosts refuse the
             // service instead of having arbitrary file bytes mistaken for metadata.
-            channel = try await link.openChannel(service: "file-preview", args: ["path": path])
+            channel = try await link.openBodyChannel(service: "file-preview", args: ["path": path])
         } catch let error as LinkError {
             throw Self.unavailable(error, path: path, macName: macName)
         }

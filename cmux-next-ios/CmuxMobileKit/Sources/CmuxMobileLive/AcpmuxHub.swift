@@ -133,6 +133,8 @@ public final class AcpmuxHub {
                 if open == self.openTold { break }
                 self.openTold = open
                 _ = try? await connection.request(Self.openChatsMethod, .object(["sessionIds": .array(open.sorted().map(JSONValue.string))]))
+                // The channel read that hint: the chats it left on the wrong connection move.
+                self.moveChats()
             }
             self?.tellingOpen = false
         }
@@ -288,6 +290,23 @@ public final class AcpmuxHub {
         case sessionsRead([AcpmuxSession])
     }
 
+    /// The bound channel when it gives the open chats a connection of their own. It reads
+    /// which chats are open from ``openChatsChanged(again:)``'s own message.
+    @ObservationIgnored private var onScreenChannel: (any OnScreenChats)?
+
+    /// The chats the channel says are on the wrong connection attach again from their last
+    /// record (``AcpmuxSessionSource/refill()``): that attach moves a chat's records to the
+    /// connection for open chats, or back, with none lost, doubled or out of order
+    /// (cmux-mobile-link `chat_split`, "Handover").
+    private func moveChats() {
+        guard let channel = onScreenChannel else { return }
+        Task { [weak self] in
+            let moved = Set(await channel.chatsToMove())
+            guard let self, self.onScreenChannel === channel, !moved.isEmpty else { return }
+            for source in self.liveSources where moved.contains(source.sessionID) { source.refill() }
+        }
+    }
+
     private struct WeakSource { weak var source: AcpmuxSessionSource? }
     /// A chat with an expired replay cache may still have an open reader. Keep routing
     /// to it while a new reader loads its own complete snapshot from the Mac.
@@ -334,6 +353,7 @@ public final class AcpmuxHub {
         refusedBind = nil
         downByRestart = false
         for source in liveSources { source.linkDown() }
+        onScreenChannel = channel as? any OnScreenChats
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
         self.connection = connection

@@ -413,7 +413,7 @@ extension LiveCoordinator {
         // This link binds its own channel: a recovery left from the last one stops.
         session.agentsKeeper.stop()
         do {
-            let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
+            let channel = try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
             guard session.currentLink === link else {
                 await channel.close(code: "eof", reason: "link replaced")

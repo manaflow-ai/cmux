@@ -135,7 +135,8 @@ public enum LinkUpload {
         if let cwd, cwd.hasPrefix("/") { args["cwd"] = cwd }
         let channel: any LinkChannel
         do {
-            channel = try await link.openChannel(service: "upload", args: args)
+            // On the lane for large bodies: an attachment on its way up holds back no prompt, stop or answer.
+            channel = try await link.openBodyChannel(service: "upload", args: args)
         } catch let error as LinkError {
             throw Failure(code: error.code, message: error.message)
         }
