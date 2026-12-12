@@ -41,7 +41,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
-        didSet { tab.pageResources = resources.map { answer in { url, range in CEFPageResponse(await answer(url, range)) } } }
+        didSet { tab.answerPages(with: resources) }
     }
 
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
@@ -49,7 +49,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     }
 
     var detachedResources: (@MainActor (URL, String?) -> (@Sendable () async -> PageChromiumResponse)?)? {
-        didSet { tab.detachedPageResource = detachedResources.map { hook in { @MainActor url, range in hook(url, range).map(CEFPageResponse.detached) } } }
+        didSet { tab.answerDetached(with: detachedResources) }
     }
 
     private func listen() {
