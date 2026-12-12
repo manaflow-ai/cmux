@@ -141,7 +141,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }

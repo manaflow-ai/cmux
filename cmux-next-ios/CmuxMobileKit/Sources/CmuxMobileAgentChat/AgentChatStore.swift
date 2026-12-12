@@ -613,8 +613,8 @@ public final class AgentChatStore {
         if reading, !was { source.markSeen() }
         if !reading, was { source.stoppedReading() }
         if reading != was {
-            ChatPerfSignal.event("chat.reading", reading ? "on" : "off")
-            if reading { ChatPerfSignal.count("chat.markSeenSent") }
+            Self.perfEvent("chat.reading", reading ? "on" : "off")
+            if reading { Self.perfCount("chat.markSeenSent", 1) }
         }
     }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
@@ -629,14 +629,14 @@ public final class AgentChatStore {
         // status (a turn finished, a permission asked) is marked with who read it.
         let statusBefore = summary.status
         defer {
-            ChatPerfSignal.count(reading ? "chat.eventsRead" : "chat.eventsUnread")
+            Self.perfCount(reading ? "chat.eventsRead" : "chat.eventsUnread", 1)
             if summary.status != statusBefore {
-                ChatPerfSignal.event("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
+                Self.perfEvent("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
             }
         }
         #endif
         // Read as it arrives: the person is at the newest row (the source sends each seq once).
-        defer { if reading { source.markSeen(); ChatPerfSignal.count("chat.markSeenSent") } }
+        defer { if reading { source.markSeen(); Self.perfCount("chat.markSeenSent", 1) } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -715,9 +715,12 @@ public final class AgentChatStore {
     /// `denyingPermission`: the message is "Reply instead" for the pending
     /// permission (SPEC 6.5): deny it so the agent goes on, and send the
     /// message as guidance. A plain message while a permission waits queues.
-    public func send(prompt: String, attachments: [AgentAttachment] = [], steer: Bool = false, denyingPermission: Bool = false) {
+    /// - Returns: the message's prompt id (the one its turn, steer or queue row carries, shown at
+    ///   once and again in the Mac's record of it), nil when there was nothing to send.
+    @discardableResult
+    public func send(prompt: String, attachments: [AgentAttachment] = [], steer: Bool = false, denyingPermission: Bool = false) -> String? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachments.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
         clientError = nil
         if denyingPermission, let permission = pendingPermission {
             let options = permission.request.options
@@ -735,7 +738,13 @@ public final class AgentChatStore {
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+        lastSent = (promptID, (lastSent?.serial ?? 0) + 1)
+        return promptID
     }
+
+    /// The message `send` sent last and how many it has sent: a caller that cannot keep `send`'s
+    /// result reads whether its call sent one (the serial moved) and under which prompt id.
+    @ObservationIgnored public private(set) var lastSent: (promptID: String, serial: Int)?
 
     /// Whether `text` is one of a Claude agent's own slash commands (`commands`, its
     /// `available_commands_update`: built-ins, skills, plugin commands such as `/loop`), the Mac's
@@ -959,7 +968,10 @@ public final class AgentChatStore {
         let text = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !turn.attachments.isEmpty else { return }
         withAttachments(of: turn) { store, attachments in
-            guard model != store.currentModelID else { return store.send(prompt: text, attachments: attachments) }
+            guard model != store.currentModelID else {
+                store.send(prompt: text, attachments: attachments)
+                return
+            }
             store.clientError = nil
             let promptID = UUID().uuidString.lowercased()
             store.keepSent(attachments, promptID: promptID)
@@ -1886,6 +1898,14 @@ public final class AgentChatStore {
     private static func perfCount(_ name: String, _ by: Double) {
         #if DEBUG
         NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// A marker on the developer performance dashboard's timeline (the transcript's
+    /// `ChatPerfSignal.event`, which is iOS only; this file also builds for the Mac's tests).
+    private static func perfEvent(_ name: String, _ detail: String) {
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": name, "detail": detail])
         #endif
     }
 

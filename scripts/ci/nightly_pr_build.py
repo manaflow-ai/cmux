@@ -88,10 +88,14 @@ HELPER_RECIPES = (
 HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
                 for helper in HELPER_RECIPES)
 
-# What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
-# and this check itself. The key is these paths' object ids at the commit.
+# What the helpers compile from: their trees, the cmux-tui crates they use by path, the files outside those
+# trees the crates compile in (include_str!, build.rs reads; cmux tests/test_nightly_pr_build.py lists them
+# against the helpers job's sparse checkout), the toolchain pins and this check itself. The key is these
+# paths' object ids at the commit.
 HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
+    "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )
@@ -106,6 +110,7 @@ SWIFT_INPUTS = (
     "scripts/cmux-next/check-release-compile.sh", "scripts/cmux-next/lib/*", "scripts/ci/xcode-pins.txt",
     "scripts/select-ci-xcode.sh", "scripts/ci/nightly_pr_build.py", "scripts/ci/job_input_fingerprint.py",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py", "scripts/ci/timeout.sh",
     "scripts/ci/cmux_next_route.py", WORKFLOW,
 )
 
@@ -178,7 +183,7 @@ def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-        )
+         start_new_session=True)
         assert process.stdout is not None
         for line in process.stdout:
             print(f"[{name}] {line}", end="", flush=True)

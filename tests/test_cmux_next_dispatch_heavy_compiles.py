@@ -82,8 +82,9 @@ router_at = route_text.find("python3 scripts/ci/cmux_next_route.py")
 check(router_at != -1 and block is not None and route_text.find(block.group(0)) > router_at,
       "the override must come after cmux_next_route.py writes the outputs")
 
-if failures:
-    for failure in failures:
-        print(f"FAIL: {failure}")
-    sys.exit(1)
-print("ok: a working-branch dispatch skips the scheme and Release compiles unless full=true")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        for failure in failures:
+            print(f"FAIL: {failure}")
+        sys.exit(1)
+    print("ok: a working-branch dispatch skips the scheme and Release compiles unless full=true")
