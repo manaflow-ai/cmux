@@ -2869,6 +2869,9 @@
         "Sign a copy on the fleet's sign workers (shadow)": {
           "nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"
         },
+        "Finish signer shadow upload before secrets": {
+          "nightly_only": "joins the fleet sign-worker upload that the shadow step above started under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint; continue-on-error, so it never gates the publish"
+        },
         "Refuse stray processes before the Sparkle key": {
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
         },

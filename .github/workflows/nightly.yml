@@ -1337,8 +1337,8 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    # Why: docs/ci/nightly-workflow-notes/timeout-minutes-14.md
-    timeout-minutes: ${{ 14 }}
+    # Why: docs/ci/nightly-workflow-notes/timeout-minutes-16.md
+    timeout-minutes: ${{ 16 }}
     permissions:
       actions: read
       contents: read
