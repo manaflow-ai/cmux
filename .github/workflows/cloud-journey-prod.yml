@@ -273,6 +273,10 @@ jobs:
         with:
           save-if: false
           workspaces: cmux-tui
+          shared-key: cloud-journey-cmux-tui-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          # Keep pool runners on one cache key. Their rustup toolchain lists differ, while this build is pinned by
+          # cmux-tui/rust-toolchain.toml and its dependency lockfiles.
+          add-rust-environment-hash-key: false
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
           # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
