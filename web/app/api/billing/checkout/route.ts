@@ -71,6 +71,7 @@ import {
 import { teamPortalSession } from "../../../../services/billing/teamPortal";
 import {
   isNextPlanId,
+  nextPlanId,
   nextPlanPriceId,
   nextPlanRank,
   type NextPlanId,
@@ -176,28 +177,45 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!app || !isStripeBillingConfigured()) return nativeCheckoutError("billing_unavailable");
     const attribution = nativeCheckoutAttribution();
     const scheme = validatedNativeCallbackScheme(typeof body.cmux_scheme === "string" ? body.cmux_scheme : null, request);
-    const response = await stripePersonalCheckout(request, app, plan, "month", scheme, attribution, user.id);
-    const destination = response.headers.get("location");
-    if (!destination) throw new Error("Checkout destination is unavailable");
-    const url = new URL(destination);
-    if (url.pathname === "/api/billing/portal" && url.origin === requestOrigin(request)) {
-      const portal = await personalPortalSession({ userId: user.id, origin: requestOrigin(request), target: plan, attribution });
-      return NextResponse.json({ url: portal.url, plan: plan, flow: "portal" });
+    if (isNextPlanId(plan)) {
+      return await stripeNextPlanCheckout(request, app, plan, scheme, attribution, user.id);
     }
-    if (url.searchParams.has("billing")) return nativeCheckoutError("billing_unavailable");
-    if (url.pathname === "/dashboard/billing" && url.origin === requestOrigin(request)) {
-      return NextResponse.json({ url: destination, plan: plan, flow: "dashboard" });
-    }
-    return NextResponse.json({ url: destination, plan: plan, flow: url.searchParams.has("welcome") ? "already_active" : "checkout" });
+    return await nativePersonalCheckout(request, app, plan, scheme, attribution, user.id);
   } catch (error) {
     captureBillingError(error, { route: "/api/billing/checkout", method: "POST" });
     return nativeCheckoutError("billing_unavailable");
   }
 }
 
-function nativeCheckoutPlan(body: unknown): PersonalPlanId | "team" | null {
+async function nativePersonalCheckout(
+  request: NextRequest,
+  app: CheckoutStackServerApp,
+  plan: PersonalPlanId,
+  scheme: string,
+  attribution: CheckoutAttribution,
+  userId: string,
+): Promise<NextResponse> {
+  const response = await stripePersonalCheckout(request, app, plan, "month", scheme, attribution, userId);
+  const destination = response.headers.get("location");
+  if (!destination) throw new Error("Checkout destination is unavailable");
+  const url = new URL(destination);
+  const origin = requestOrigin(request);
+  if (url.pathname === "/api/billing/portal" && url.origin === origin) {
+    const portal = await personalPortalSession({ userId, origin, target: plan, attribution });
+    return NextResponse.json({ url: portal.url, plan, flow: "portal" });
+  }
+  if (url.searchParams.has("billing")) return nativeCheckoutError("billing_unavailable");
+  if (url.pathname === "/dashboard/billing" && url.origin === origin) {
+    return NextResponse.json({ url: destination, plan, flow: "dashboard" });
+  }
+  return NextResponse.json({ url: destination, plan, flow: url.searchParams.has("welcome") ? "already_active" : "checkout" });
+}
+
+function nativeCheckoutPlan(body: unknown): PersonalPlanId | NextPlanId | "team" | null {
   const plan = body && typeof body === "object" ? (body as { plan?: unknown }).plan : null;
-  return plan === "go" || plan === "pro" || plan === "max" || plan === "team" ? plan : null;
+  return plan === "go" || plan === "pro" || plan === "max" || plan === "team"
+    ? plan
+    : nextPlanId(plan);
 }
 
 function nativeCheckoutAttribution(): CheckoutAttribution {
@@ -470,6 +488,51 @@ function nextPlanUnavailableRedirect(request: NextRequest): NextResponse {
   return NextResponse.redirect(new URL("/dashboard/billing?billing=plan_unavailable", requestOrigin(request)));
 }
 
+function nativeNextPlanUnavailable(): NextResponse {
+  return NextResponse.json({
+    error: "plan_unavailable",
+    actionCode: "plan_unavailable",
+    action: "https://cmux.com/dashboard/billing",
+  }, { status: NATIVE_CHECKOUT_ERRORS.plan_unavailable.status });
+}
+
+function nextCheckoutDestination(
+  authenticatedUserId: string | undefined,
+  url: string | URL,
+  plan: NextPlanId,
+  flow: "already_active" | "checkout" | "dashboard" | "portal",
+): NextResponse {
+  return authenticatedUserId
+    ? NextResponse.json({ url: url.toString(), plan, flow })
+    : NextResponse.redirect(url);
+}
+
+async function nextPlanUpgradeResponse(
+  request: NextRequest,
+  userId: string,
+  activePlan: NextPlanId,
+  plan: NextPlanId,
+  attribution: CheckoutAttribution,
+  authenticatedUserId?: string,
+): Promise<NextResponse> {
+  const origin = requestOrigin(request);
+  const upgrade = await nextPlanUpgradeSession(userId, origin).catch((error: unknown) => {
+    captureBillingError(error, { route: "/api/billing/checkout", stackUserId: userId, plan });
+    return null;
+  });
+  if (upgrade?.url) {
+    captureCheckoutDecision(userId, plan, activePlan, "manage_billing", attribution, CHECKOUT_BILLING_INTERVAL);
+    return nextCheckoutDestination(authenticatedUserId, upgrade.url, plan, "portal");
+  }
+  if (authenticatedUserId) {
+    return nextCheckoutDestination(authenticatedUserId, new URL("/dashboard/billing", origin), plan, "dashboard");
+  }
+  const portalURL = new URL("/api/billing/portal", origin);
+  forwardCheckoutAttribution(request.nextUrl.searchParams, portalURL);
+  captureCheckoutDecision(userId, plan, activePlan, "manage_billing", attribution, CHECKOUT_BILLING_INTERVAL);
+  return NextResponse.redirect(portalURL);
+}
+
 /**
  * Checkout for a cmux NEXT Cloud plan: a monthly subscription of its own on
  * the person's billing customer, next to any classic plan they hold. A NEXT
@@ -483,14 +546,21 @@ async function stripeNextPlanCheckout(
   plan: NextPlanId,
   callbackScheme: string,
   attribution: CheckoutAttribution,
+  authenticatedUserId?: string,
 ): Promise<NextResponse> {
   const interval = CHECKOUT_BILLING_INTERVAL;
   // A cmux NEXT plan without its Price id configured is not for sale yet.
-  if (!nextPlanPriceId(plan)) return nextPlanUnavailableRedirect(request);
+  const unavailable = () => authenticatedUserId ? nativeNextPlanUnavailable() : nextPlanUnavailableRedirect(request);
+  if (!nextPlanPriceId(plan)) return unavailable();
   try {
-    const user = await stackServerApp.getUser({ or: "return-null" });
-    if (!user || user.isAnonymous) return checkoutSignInRedirect(request);
-    if (isAccountDeletionInProgress(user)) return accountDeletionCheckoutRedirect(request);
+    const user = authenticatedUserId ? await stackServerApp.getUser(authenticatedUserId) :
+      await stackServerApp.getUser({ or: "return-null" });
+    if (!user || user.isAnonymous) {
+      return authenticatedUserId ? nativeCheckoutError("unauthorized") : checkoutSignInRedirect(request);
+    }
+    if (isAccountDeletionInProgress(user)) {
+      return authenticatedUserId ? nativeCheckoutError("billing_unavailable") : accountDeletionCheckoutRedirect(request);
+    }
     const stackUserId = checkoutPrincipalId(user.id, "user");
     captureCheckoutAuthenticated(request, user.id, plan, attribution);
 
@@ -506,22 +576,11 @@ async function stripeNextPlanCheckout(
     const activeNextPlan = await activeNextPlanForUser(cloudDb(), stackUserId);
     if (activeNextPlan && nextPlanRank(activeNextPlan) >= nextPlanRank(plan)) {
       captureCheckoutDecision(user.id, plan, activeNextPlan, "already_active", attribution, interval);
-      return NextResponse.redirect(new URL("/dashboard/billing?welcome=active", requestOrigin(request)));
+      return nextCheckoutDestination(authenticatedUserId, new URL("/dashboard/billing?welcome=active", requestOrigin(request)), plan, "already_active");
     }
     if (activeNextPlan) {
       // An upgrade switches the one NEXT subscription in the portal's plan-switch flow.
-      const upgrade = await nextPlanUpgradeSession(stackUserId, requestOrigin(request)).catch((error: unknown) => {
-        captureBillingError(error, { route: "/api/billing/checkout", stackUserId, plan });
-        return null;
-      });
-      if (upgrade?.url) {
-        captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-        return NextResponse.redirect(upgrade.url);
-      }
-      const portalURL = new URL("/api/billing/portal", requestOrigin(request));
-      forwardCheckoutAttribution(request.nextUrl.searchParams, portalURL);
-      captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-      return NextResponse.redirect(portalURL);
+      return await nextPlanUpgradeResponse(request, stackUserId, activeNextPlan, plan, attribution, authenticatedUserId);
     }
 
     const price = await resolveNextPlanPrice(plan);
@@ -565,11 +624,12 @@ async function stripeNextPlanCheckout(
       existingStripeCustomer: Boolean(stripeBillingStatus.customerId),
       ...checkoutLivemode(session),
     }));
-    return NextResponse.redirect(session.url);
+    return nextCheckoutDestination(authenticatedUserId, session.url, plan, "checkout");
   } catch (error) {
-    if (error instanceof NextPlanUnavailableError) return nextPlanUnavailableRedirect(request);
+    if (error instanceof NextPlanUnavailableError) return unavailable();
     captureBillingError(error, { route: "/api/billing/checkout", plan, interval });
-    return NextResponse.redirect(new URL("/pricing?billing=error", requestOrigin(request)));
+    return authenticatedUserId ? nativeCheckoutError("billing_unavailable") :
+      NextResponse.redirect(new URL("/pricing?billing=error", requestOrigin(request)));
   }
 }
 
