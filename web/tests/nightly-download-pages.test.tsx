@@ -170,6 +170,21 @@ describe("nightly and NEXT landing pages", () => {
     expect(meta.title).toBe(messagesByLocale.ja.next.metaTitle);
     expect(meta.description).toBe(messagesByLocale.ja.next.metaDescription);
     expect(meta.openGraph.title).toBe(messagesByLocale.ja.next.metaTitle);
+    expect(meta.openGraph.images).toEqual([
+      {
+        url: "https://cmux.com/next/og.png",
+        width: 2400,
+        height: 1260,
+        type: "image/png",
+        alt: messagesByLocale.ja.next.metaTitle,
+      },
+    ]);
+    expect(meta.twitter.images).toEqual([
+      {
+        url: "https://cmux.com/next/og.png",
+        alt: messagesByLocale.ja.next.metaTitle,
+      },
+    ]);
     expect(meta.alternates.canonical).toBe("https://cmux.com/ja/");
     expect(meta.robots).toBeUndefined();
   });
