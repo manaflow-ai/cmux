@@ -63,6 +63,10 @@
 //! payment page), on Cloud's mount of the API: it answers `{status, body}` for every status, and
 //! the app reads a refusal ([`account`]).
 //!
+//! `owner.flags` is cmux-next's feature flags: the evaluation, its exposures and product events,
+//! answered as `{status, body}`. It is the one call that runs signed out (an empty credential
+//! sends no `Authorization`; [`flags`]).
+//!
 //! An answer is `Ok(body)` or a [`Failure`]; [`answer_line`] writes `{"ok": true, "body": B}` or
 //! `{"ok": false, "error": E}`, where `E.kind` is `timed_out` (with `path`), `transport`
 //! (`message`), `no_backend`, `http` (`status`, `code`, `message`, `action`, `trace_id`),
@@ -89,6 +93,7 @@ mod chat_secrets;
 pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
+mod flags;
 mod fork_runs;
 mod http;
 mod machine;
@@ -158,10 +163,11 @@ pub fn parse(input: &[u8]) -> Result<(Request, Zeroizing<Vec<u8>>), String> {
 /// Runs one call.
 pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Value, Failure> {
     // The GitHub App status, repository list and clone token send Authorization alone: their team
-    // is in the query or the body. Connect GitHub names its team in the team header, as every op
+    // is in the query or the body. The feature flags send no team: the app's flags are the
+    // install's and the person's, never a team's. Connect GitHub names its team in the team header, as every op
     // does: `team` when given, else the request's.
     let http = match request.call.as_str() {
-        "owner.github_app" | "owner.github_repos" | "owner.github_clone_token" => {
+        "owner.github_app" | "owner.github_repos" | "owner.github_clone_token" | "owner.flags" => {
             Http::new(&Request { team: None, ..request.clone() })?
         }
         "owner.github_connect" if request.args.contains_key("team") => {
@@ -204,6 +210,7 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
         "owner.slack" => slack::slack(&http, args).await,
         "owner.slack_awake" => slack::slack_awake(&http, args).await,
         "owner.account" => account::run(&http, args).await,
+        "owner.flags" => flags::run(&http, args).await,
         "owner.turn_checkpoint" | "owner.turn_rewind" | "owner.turns" => {
             turns::run(&http, request.call.as_str(), args).await
         }
@@ -245,7 +252,7 @@ pub fn answer_line(result: &Result<Value, Failure>) -> String {
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 55] = [
+pub const CALLS: [&str; 56] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -286,6 +293,7 @@ pub const CALLS: [&str; 55] = [
     "owner.slack",
     "owner.slack_awake",
     "owner.account",
+    "owner.flags",
     "owner.turn_checkpoint",
     "owner.turn_rewind",
     "owner.turns",

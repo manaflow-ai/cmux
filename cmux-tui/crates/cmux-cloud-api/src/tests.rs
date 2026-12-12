@@ -2246,6 +2246,7 @@ mod turn_checkpoints {
 }
 
 mod account;
+mod flags;
 mod fork_runs;
 mod machine_fork;
 mod slack;
