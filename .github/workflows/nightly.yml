@@ -3017,8 +3017,8 @@ jobs:
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
 
 
+  # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant*.md
   prepare-nightly-variant-primary:
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-1.md
     needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-prepare-nightly-variant-primary-comments.md
     if: "!cancelled() && needs.decide.result == 'success' && needs.build-nightly-ghostty-cli-helper.result == 'success' && needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true'"
@@ -3098,7 +3098,6 @@ jobs:
         run: bash scripts/ci/nightly-steps/put-llvm-lipo-on-path.sh
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-5.md
       - &older-tree-step-scripts
         name: Add the workflow commit's new step scripts to an older build tree
         if: ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == '') && !env.LEFT_SLOT
@@ -3141,7 +3140,6 @@ jobs:
           path: nightly-inputs/ghostty
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-4.md
       - &download-nightly-ghostty-license-trees
         name: Download the Ghostty dependency license trees (cmux-next)
         if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') }}
@@ -3186,7 +3184,6 @@ jobs:
 
       - &thin-bundle-to-the-variant-arch
         name: Thin bundle to the variant architecture
-        # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-2.md
         if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (matrix.variant != 'universal') }}
         run: bash scripts/ci/nightly-steps/prepare-thin-bundle.sh
 
@@ -3222,7 +3219,6 @@ jobs:
         if: *same-if-18
         run: bash scripts/ci/nightly-steps/browser-data-proof-finish.sh
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-3.md
       - &upload-prepared-app-for-signin
         id: upload-prepared-app-for-signing
         continue-on-error: true
@@ -3251,10 +3247,8 @@ jobs:
           overwrite: true
 
 
-  # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-4.md
   prepare-nightly-variant:
     needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, prepare-nightly-variant-primary]
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-2.md
     # All RC variants are required. Successful primary preparation already uploaded every signing input.
     if: always() && (needs.prepare-nightly-variant-primary.result == 'failure' || (needs.prepare-nightly-variant-primary.result == 'success' && (needs.decide.outputs.track != 'rc' || needs.decide.outputs.optional_variants != ''))) && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true'
     permissions:
@@ -3313,7 +3307,6 @@ jobs:
 
 
       - *older-tree-step-scripts
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-reuse-a-successful-primary-preparati-3.md
       - *download-signing-inputs-paralle
 
 
@@ -3326,7 +3319,6 @@ jobs:
       - *download-universal-ghostty-cli
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-reuse-a-successful-primary-preparati-4.md
       - *download-nightly-ghostty-license-trees
 
       - *restore-unsigned-nightly-produ
@@ -3337,7 +3329,6 @@ jobs:
       - *inject-universal-ghostty-cli-he
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-reuse-a-successful-primary-preparati-2.md
       - *inject-nightly-ghostty-licenses
 
       - *require-the-cmux-tui-client-bu
@@ -3346,7 +3337,6 @@ jobs:
       - *thin-bundle-to-the-variant-arch
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-1.md
       - *verify-shipped-libintl-has-its
 
 
@@ -3354,7 +3344,6 @@ jobs:
 
       - *package-prepared-app-for-signi
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-reuse-a-successful-primary-preparati-5.md
       - *record-prepared-app-digest
 
       - *finish-the-browser-data-import
@@ -3364,19 +3353,17 @@ jobs:
       - *upload-prepared-app-for-signin-retry
 
 
+  # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly*.md
   build-sign-notarize-nightly:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-sign-notarize-nightly-comments.md
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly.md
     environment: ${{ needs.decide.outputs.environment }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-sign-notarize-nightly-comments.md
     needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, prepare-nightly-variant-primary, prepare-nightly-variant, admit-manual-nightly-next-source]
     if: "!cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && (needs.prepare-nightly-variant.result == 'success' || (needs.decide.outputs.track == 'rc' && needs.decide.outputs.optional_variants == '' && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant.result == 'skipped')) && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && (needs.decide.outputs.manual_source_admission != 'true' || needs.admit-manual-nightly-next-source.result == 'success' && needs.admit-manual-nightly-next-source.outputs.attempt != '' && needs.admit-manual-nightly-next-source.outputs.published != 'true')"
     outputs:
       already_published: ${{ steps.manual-source-fence.outputs.published }}
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-4.md
       notary_pending: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.submission_pending || '' }}
       stapled_app_fallback_id: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-3.md
     permissions:
       contents: read
       actions: read
@@ -3384,7 +3371,6 @@ jobs:
     runs-on: &shared-runs-on-13 ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
     # Why: docs/ci/nightly-workflow-notes.md#note-4
     timeout-minutes: ${{ needs.decide.outputs.notary_test == 'true' && 235 || 160 }}
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-5.md
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
     env:
@@ -3408,7 +3394,6 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
       - *hold-the-whole-mac
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -3435,7 +3420,6 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-checkout-build-ref.md
           submodules: false
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-1.md
       - name: Checkout trusted signing controls
         uses: *a-checkout
         with:
@@ -3501,7 +3485,6 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty-next
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
       - &x55
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
@@ -3614,7 +3597,6 @@ jobs:
         run: s=scripts/ci/nightly-steps/sign-embed-ssh-daemon-manifest.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash -e "$s"
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-restore-pinned-node-22-23-4-from-4.md
       - &x60
         name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
@@ -3630,7 +3612,6 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-restore-pinned-node-22-23-4-from-3.md
       - &x61
         name: Import signing cert
         if: ${{ !env.LEFT_SLOT }}
@@ -3640,7 +3621,6 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh create
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-restore-pinned-node-22-23-4-from-6.md
       - &x62
         name: Embed channel provisioning profile
         if: needs.decide.outputs.profile_channel != '' && !env.LEFT_SLOT
@@ -3681,7 +3661,6 @@ jobs:
             "$APPLE_SIGNING_IDENTITY"
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-upload-the-chromium-runtime-pack.md
       - name: Upload the Chromium runtime pack
         id: upload-the-chromium-runtime-pack
         continue-on-error: true
@@ -3704,7 +3683,6 @@ jobs:
           retention-days: 7  # retention-class: publish
           overwrite: true
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-upload-the-language-packs.md
       - name: Upload the language packs
         id: upload-the-language-packs
         continue-on-error: true
@@ -3753,7 +3731,6 @@ jobs:
           echo "### nightly-next notarization paused (NIGHTLY_NEXT_NOTARY_PAUSED=1): no notary submission, nothing published" >> "$GITHUB_STEP_SUMMARY"
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-stop-before-notarization-nightly.md
       - &x67
         name: Import signing cert for the DMG signature
         if: ${{ !env.LEFT_SLOT }}
@@ -3865,7 +3842,6 @@ jobs:
         run: s=scripts/ci/nightly-steps/prepare-notarization-recovery.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-download-the-cmux-next-source-ar.md
       - name: Download the cmux-next source archive for recovery
         if: always() && steps.prepare-notarization-recovery.outcome == 'success' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1'
         uses: *a-download
