@@ -22,6 +22,9 @@ import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard_delta  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 # https://docs.github.com/actions/reference/limits#workflow-file-size: "500 KB".
@@ -63,12 +66,28 @@ def largest_pieces(text: str, top: int = 3) -> list[tuple[int, str, int]]:
     return sorted(pieces, key=lambda p: -p[2])[:top]
 
 
-def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN) -> list[str]:
+def blob_sizes(base: str) -> dict[str, int]:
+    tree = guard_delta.git(ROOT, "ls-tree", "-r", "-l", "-z", base, "--", ".github/workflows")
+    if tree is None:
+        raise RuntimeError(f"Cannot read workflow sizes at {base}")
+    sizes = {}
+    for entry in tree.decode(errors="surrogateescape").split("\0"):
+        if entry:
+            metadata, name = entry.split("\t", 1)
+            mode, kind, _, size = metadata.split()
+            if kind == "blob" and mode != "120000":
+                sizes[name] = int(size)
+    return sizes
+
+
+def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN,
+              base_sizes: dict[str, int] | None = None) -> list[str]:
     findings = []
     for path in sorted(paths):
         size = path.stat().st_size
-        if size > limit - margin:
-            rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        base_size = (base_sizes or {}).get(rel.as_posix(), 0)
+        if size > max(limit - margin, base_size):
             state = ("over the limit: GitHub refuses it before any job starts"
                      if size > limit else f"within {margin:,} bytes of the limit")
             findings.append(
@@ -85,7 +104,8 @@ class WorkflowFileSize(unittest.TestCase):
     def test_every_workflow_is_under_the_limit_with_room(self) -> None:
         paths = [*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]
         self.assertTrue(paths)
-        findings = oversized(paths)
+        base = guard_delta.base_commit(ROOT)
+        findings = oversized(paths, base_sizes=blob_sizes(base) if base else None)
         self.assertEqual(findings, [], "\n" + "\n".join(findings))
 
     def test_a_file_near_or_over_the_limit_is_named_with_its_size(self) -> None:
@@ -102,6 +122,20 @@ class WorkflowFileSize(unittest.TestCase):
         self.assertIn("near.yml: 480,001 bytes, within 32,000 bytes of the limit", findings[0])
         self.assertIn("over.yml: 512,001 bytes, over the limit", findings[1])
         self.assertIn("docs/ci/over-workflow-notes/", findings[1])
+
+    def test_a_pr_can_shrink_an_inherited_oversize_file_but_cannot_grow_it(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "near.yml"
+            base_size = LIMIT - MARGIN + 2
+            base_sizes = {path.as_posix(): base_size}
+            for size in (base_size - 1, base_size):
+                path.write_bytes(b"#" * size)
+                self.assertEqual(oversized([path], base_sizes=base_sizes), [])
+                self.assertEqual(len(oversized([path])), 1)
+            path.write_bytes(b"#" * (base_size + 1))
+            self.assertEqual(len(oversized([path], base_sizes=base_sizes)), 1)
+            self.assertEqual(len(oversized([path], base_sizes={})), 1)
 
     def test_the_largest_run_block_and_comment_are_named_first(self) -> None:
         text = ("on: push\n# a\n# b\n# c\n# d\njobs:\n  j:\n    steps:\n"
