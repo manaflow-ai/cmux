@@ -156,13 +156,15 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
             misses += run_misses(load(wf), wf.name)
         self.assertEqual(misses, [])
 
-    def test_changed_tests_runs_the_pr_checkout_without_an_overlay(self) -> None:
+    def test_changed_tests_uses_the_overlay_for_scripts_and_keeps_its_tests(self) -> None:
         text = (WORKFLOWS / "changed-tests.yml").read_text(encoding="utf-8")
         doc = load(WORKFLOWS / "changed-tests.yml")
         job = doc["jobs"]["changed-tests"]
-        self.assertNotIn("ci-infra-overlay", text)
-        self.assertNotIn("actions/download-artifact", text)
-        self.assertNotIn("needs", job)
+        self.assertIn("ci-infra-overlay", text)
+        self.assertEqual(job["needs"], "ci-infra-overlay")
+        self.assertIn(LAY_SCRIPTS, text)
+        self.assertNotIn(LAY_TESTS, text)
+        self.assertNotIn(RERUN, text)
 
     def test_the_guard_sees_each_miss(self) -> None:
         checkout = {"uses": "actions/checkout@abc"}
