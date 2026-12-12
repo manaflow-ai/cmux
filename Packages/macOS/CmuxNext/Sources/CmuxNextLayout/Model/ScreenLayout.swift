@@ -155,6 +155,12 @@ public nonisolated enum ScreenLayout: Hashable, Sendable {
         }
     }
 
+    /// Whether `next` lacks a pane this layout has: a close, or a pane moved off this screen (with no zoom or unzoom
+    /// in the change, a close's grown pane draws nothing ahead: `PaneCommitSurface.commitWillResize(by:closing:ready:)`).
+    public func losesPanes(to next: ScreenLayout) -> Bool {
+        !Set(next.panes).isSuperset(of: panes)
+    }
+
     /// Same panes, splits and columns in the same places; ratios and widths
     /// may differ. Treats provisional synthetic `ColumnID`/`RowID` (`>= 1 << 62`) handoffs preserving exact pane sets
     /// as the same structure so daemon echoes never cancel in-flight commit motion.

@@ -37,6 +37,14 @@ import Testing
             self.ready = ready
         }
 
+        /// For each ask, whether its change takes a pane out (``PaneCommitSurface/commitWillResize(by:closing:ready:)``).
+        private(set) var closings: [Bool] = []
+
+        func commitWillResize(by change: CGSize, closing: Bool, ready: @escaping @MainActor () -> Void) {
+            closings.append(closing)
+            commitWillResize(by: change, ready: ready)
+        }
+
         /// How many times a change that still waited for this surface asked it at a frame tick
         /// (``PaneCommitSurface/commitStillAwaited(showsNow:)``), and how many of those said the change shows now.
         private(set) var awaitedAsks = 0

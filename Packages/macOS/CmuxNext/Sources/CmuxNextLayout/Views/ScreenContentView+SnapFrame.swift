@@ -31,8 +31,8 @@ extension ScreenContentView {
     /// resize press's (Reduce Motion, pane animations off; RESIZE P0 13, KEY SNAP GRID): each size drawn ahead takes its
     /// grid to the program in the key's turn, as a key spring's first refresh does (RESIZE P0 11), so the program redraws
     /// before the tick shows the press. A structural change's (a split, a close, a zoom) is render only: its grid goes
-    /// when it shows.
-    func holdsSnapForContent(keyPress: Bool = false) -> Bool {
+    /// when it shows. `closing`: the change takes a pane out (``PaneCommitSurface/commitWillResize(by:closing:ready:)``).
+    func holdsSnapForContent(keyPress: Bool = false, closing: Bool = false) -> Bool {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         let strip = stripShift, scale = self.scale
         var resized = false
@@ -65,7 +65,7 @@ extension ScreenContentView {
                 frameInput.commitSurfaces[pane] = nil
                 continue
             }
-            askSurfaces(surfaces, of: pane, change: change)
+            askSurfaces(surfaces, of: pane, change: change, closing: closing)
             frameInput.commitAwaited.insert(pane)
         }
         // A pane the waiting change resized and this one does not (a change taken back in the same wait): its surfaces
@@ -92,12 +92,12 @@ extension ScreenContentView {
 
     /// Tells `surfaces` of `pane` that the pane's next commit changes their size by `change`, and notes the reports
     /// they owe: the pane's entry stays until each of them reported (``commitSurfaceIsReady(_:_:of:)``).
-    private func askSurfaces(_ surfaces: [any PaneCommitSurface], of pane: PaneID, change: CGSize) {
+    private func askSurfaces(_ surfaces: [any PaneCommitSurface], of pane: PaneID, change: CGSize, closing: Bool = false) {
         frameInput.commitGeneration &+= 1
         let generation = frameInput.commitGeneration
         frameInput.commitSurfaces[pane] = (generation, Array(repeating: false, count: surfaces.count), surfaces.map { ScreenFrameInput.Asked(surface: $0) })
         for (index, surface) in surfaces.enumerated() {
-            surface.commitWillResize(by: change) { [weak self] in self?.commitSurfaceIsReady(pane, index, of: generation) }
+            surface.commitWillResize(by: change, closing: closing) { [weak self] in self?.commitSurfaceIsReady(pane, index, of: generation) }
         }
     }
 

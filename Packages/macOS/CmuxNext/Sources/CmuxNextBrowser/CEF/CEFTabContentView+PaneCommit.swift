@@ -20,6 +20,12 @@ import CmuxNextDesign
 /// A pane that gets smaller keeps its own picture through its motion and takes its size at the end
 /// (`PaneCommitMotionPicture`), so nothing is drawn ahead for it. Only the fence's path makes main wait for a page.
 ///
+/// A close (or a pane moved off the screen) draws nothing ahead either (U-39): the pane that goes still shows until the
+/// commit, so the page's frame at its grown size, which Chromium shows whenever it comes (no fence), showed inside the old
+/// pane, cut at its edge, with the pane that goes still beside it (a split's top pane closing: the bottom page laid out for
+/// the whole height, its composer below the window). The page takes its size with its pane, in the pass that shows the
+/// close, and trails it there as any page that lays out late (the user's rule, 2026-11-28).
+///
 /// A pane that gets at most ``commitAheadLeastGrowth`` larger on each side (a swap or a move between the halves of an
 /// odd width: 683 and 684 points) draws nothing ahead either: its old picture covers the new area but for that one
 /// point, beside the page's own backdrop, as a pane that gets one point smaller cuts one point off it. Drawn ahead, the
@@ -42,6 +48,10 @@ extension CEFTabContentView: PaneCommitSurface {
     }
 
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void) {
+        commitWillResize(by: change, closing: false, ready: ready)
+    }
+
+    func commitWillResize(by change: CGSize, closing: Bool, ready: @escaping @MainActor () -> Void) {
         // A later change replaces an earlier one, whose report is void.
         commitWait?.cancel()
         commitWait = nil
@@ -53,7 +63,7 @@ extension CEFTabContentView: PaneCommitSurface {
         // Only a page that can join the fence owes its resize to it; any other draws ahead below.
         hosting.paneCommitWillResize(change != .zero && hosting.joinsResizeFence)
         let size = CGSize(width: bounds.width + change.width, height: bounds.height + change.height)
-        guard !hosting.joinsResizeFence, Self.drawsAhead(for: change),
+        guard !hosting.joinsResizeFence, !closing, Self.drawsAhead(for: change),
               let scale = window?.backingScaleFactor, scale > 0,
               // Another hold (a drag's, a key resize's, a spring's rest) keeps the size it holds.
               heldPageSize == nil || commitAheadSize != nil, pageMotionHold == nil, !pageRestHold,

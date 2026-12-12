@@ -57,4 +57,23 @@ extension CEFDeferredTabShowTests {
         #expect(page.layer?.masksToBounds == false)
         #expect(ready == 1)
     }
+
+    /// A close that grows the page's pane (U-39: a split's top pane closing, the bottom page growing to the whole height)
+    /// draws nothing ahead: the closed pane still shows until the commit, and the page's frame at the grown size showed
+    /// inside its old pane, cut at its edge, before the pane moved. The page takes its size with its pane, and its
+    /// commit waits for nothing.
+    @Test(arguments: [CGSize(width: 0, height: 300), CGSize(width: 480, height: 0)])
+    func aClosingCommitDrawsNothingAhead(change: CGSize) throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (host, first, window, answers, _) = try Self.zoomablePage(runtime)
+        defer { window.closeAfterTest() }
+
+        var ready = 0
+        first.container.commitWillResize(by: change, closing: true) { ready += 1 }
+        #expect(ready == 1, "a close waited for the page")
+        #expect(host.hostView.frame.size == CGSize(width: 400, height: 300), "a close sized the page ahead: \(host.hostView.frame)")
+        #expect(first.container.heldPageSize == nil, "a close left the page holding a size")
+        #expect(answers.asked.isEmpty)
+    }
 }

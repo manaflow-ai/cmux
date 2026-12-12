@@ -35,6 +35,13 @@ public protocol PaneCommitSurface: NSView {
     ///     then on, or in this call (one already shows, or the surface trails its pane, as a Chromium page does).
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void)
 
+    /// ``commitWillResize(by:ready:)`` for a change that takes a pane out (a close, or a pane moved off the screen):
+    /// this view's pane grows into the place the pane that went leaves. A producer that shows a picture drawn ahead
+    /// before its pane's commit shows (a Chromium page) draws nothing ahead for it: the pane that went still shows
+    /// until that commit, so a picture at the grown size would show inside the old pane, cut at its edge, before the
+    /// pane moves (U-39). It takes its size with its pane. By default the same as any other change.
+    func commitWillResize(by change: CGSize, closing: Bool, ready: @escaping @MainActor () -> Void)
+
     /// A frame tick came while the pane's change still waits for this surface's report (at most
     /// `ScreenContentView.commitBound` of them per change). A surface that learns of its picture only by looking (a
     /// terminal: its renderer draws on its own thread) looks here and reports. `showsNow`: the change shows in this
@@ -65,6 +72,9 @@ public protocol PaneCommitSurface: NSView {
 }
 
 public extension PaneCommitSurface {
+    func commitWillResize(by change: CGSize, closing: Bool, ready: @escaping @MainActor () -> Void) {
+        commitWillResize(by: change, ready: ready)
+    }
     func commitStillAwaited(showsNow: Bool) {}
     func commitDidShow() {}
     var commitAwaitsFirstPicture: Bool { false }
