@@ -9782,7 +9782,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }
     setCloudStart((current) => cloudV2ConsentAgreed(current, sessionId));
     const cwd = isAgentHome(summary?.cwd) ? undefined : summary?.cwd;
-    // The card (now Retry) stays when the new chat did not open: the Agree press may be spent by then.
+    // Best effort: the Agree press's one grant usually went to the agreement, so this open is refused and the card
+    // stays as a ready Retry (`CLOUD_START_READY`), whose click opens the chat. Never drawn as a failed start.
     void openCloudChatWith({ prompt: start.task, ...(cwd ? { cwd } : {}) }).then(dismissCloudFailure, () => undefined);
   });
   useEffect(() => {

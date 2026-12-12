@@ -106,6 +106,17 @@ export function cloudV2TurnRefusal(
 /// This Mac sends it to a chat here.
 export const CLOUD_V2_REFUSED_KEY = "v2-refused-";
 
+/// The late card's code once nothing is left to fix (a model connected, shared-data mode agreed): the start did not
+/// fail, it waits for the person's Retry click, which opens the new Cloud chat (an open needs a click of its own, so
+/// the press that connected or agreed cannot also open it). CloudStartView draws it as ready, never as a failed
+/// machine start: no red "Set up a Cloud machine" step, no alert.
+export const CLOUD_START_READY = "cloud_start_ready";
+
+/// A card that waits only for its Retry (`CLOUD_START_READY`).
+export function cloudStartReady(start: CloudStartProgress | undefined): boolean {
+  return start?.state === "failed" && start.code === CLOUD_START_READY;
+}
+
 export function cloudV2RefusedKey(sessionId: string | null | undefined): string {
   return `${CLOUD_V2_REFUSED_KEY}${sessionId ?? ""}`;
 }
@@ -137,7 +148,7 @@ export function cloudV2RefusedConnected(start: CloudStartProgress | undefined): 
   const begun = cloudStartBegun(start.key, start.task, undefined);
   return cloudStartEnded(begun, start.key, {
     ok: false,
-    code: "cloud_start_failed",
+    code: CLOUD_START_READY,
     message: translate("cloudStart.connectedRetry", { name: cloudSetupName(start.cloudSetup.family) }),
     details: { retryable: true },
   });
@@ -175,8 +186,9 @@ export function cloudV2ConsentCard(start: CloudStartProgress | undefined): start
 }
 
 /// The consent card once the person agreed: nothing failed and nothing is left to set up, so it offers Retry (a new
-/// Cloud chat with the kept prompt, as `cloudV2RefusedConnected`'s) under words that say what changed. The app
-/// sends the prompt again itself from the Agree press; this is the card that stays when that press could not.
+/// Cloud chat with the kept prompt, as `cloudV2RefusedConnected`'s) under words that say what changed. The app tries
+/// the new chat itself after Agree, but the Agree press's one grant is spent on the agreement, so that open is
+/// usually refused and this card is what the person sees: a ready card (`CLOUD_START_READY`), not a failed start.
 export function cloudV2ConsentAgreed(
   start: CloudStartProgress | undefined,
   sessionId: string | null | undefined,
@@ -185,7 +197,7 @@ export function cloudV2ConsentAgreed(
   const key = start.key.startsWith(CLOUD_V2_REFUSED_KEY) ? start.key : cloudV2RefusedKey(sessionId);
   return cloudStartEnded(cloudStartBegun(key, start.task, undefined), key, {
     ok: false,
-    code: "cloud_start_failed",
+    code: CLOUD_START_READY,
     message: translate("cloudIncluded.agreedRetry"),
     details: { retryable: true },
   });
