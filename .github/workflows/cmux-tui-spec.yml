@@ -217,6 +217,7 @@ jobs:
   # and jobs ran cmux's own scripts/ci: remote-web-interop failed on a missing scripts/ci/playwright-install.sh that
   # only ci-stable carries. Called from pr-router, the caller's overlay uploads first and this one's 409 keeps it.
   ci-infra-overlay:
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-spec
@@ -689,7 +690,13 @@ jobs:
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    # Declares its memory (RFD 0106): class l, the owned l pool (cmux-need-l: 8 cores, 32 GiB ceiling, admitted by its
+    # measured profile), as acpmux simulation does. Measured (.github/job-size-classes.json): protocol IR 25.0 GiB p95,
+    # acpmux tests 27.1 GiB p95 (4 OOM kills in 65 runs), both class l. The bare cmux-lane-host-linux label named no
+    # size, so a slot was sized from that host's own rows: on 2026-12-12 job 150557965434 (base 179cc826973e) got a
+    # unit where cargo-mem-jobs.sh chose CARGO_BUILD_JOBS=2 and the acpmux rustc was SIGKILLed at 11.9 GiB RSS (exit
+    # -9), a red NOW blamed on that Swift-only commit. While the overflow switch is on it takes the l overflow pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
     # A cold build of acpmux's lib test target does not fit 25 min, and a cold build is this job's usual case, not a
     # rare one. 2026-12-06: no GitHub cache entry named cmux-tui-acpmux-* existed (the store sat at 11.9 GB, over its
     # 10 GB cap, so saves are evicted), and the R2 target key is per workspace path, which differs per elastic slot
@@ -936,7 +943,13 @@ jobs:
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    # Declares its memory (RFD 0106): class l, the owned l pool (cmux-need-l: 8 cores, 32 GiB ceiling, admitted by its
+    # measured profile), as acpmux simulation does. Measured (.github/job-size-classes.json): protocol IR 25.0 GiB p95,
+    # acpmux tests 27.1 GiB p95 (4 OOM kills in 65 runs), both class l. The bare cmux-lane-host-linux label named no
+    # size, so a slot was sized from that host's own rows: on 2026-12-12 job 150557965434 (base 179cc826973e) got a
+    # unit where cargo-mem-jobs.sh chose CARGO_BUILD_JOBS=2 and the acpmux rustc was SIGKILLed at 11.9 GiB RSS (exit
+    # -9), a red NOW blamed on that Swift-only commit. While the overflow switch is on it takes the l overflow pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
     # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
@@ -1565,8 +1578,10 @@ jobs:
     # While the overflow switch is on it reads its class pool (RUNNER_POOLS.overflow_linux_l, RFD 0185 5.12 step 2): the
     # owned-only set had no overflow arm, so on 2026-12-09 run 48238956641 waited 3.5 h behind full owned hosts (their
     # ticks: "behind an older job that does not fit", backfill, pressure) and was cancelled, while every cmux-linux job
-    # beside it overflowed. Switch off, or the key missing, it keeps the owned set.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || fromJSON('["cmux-linux","cmux-l"]') }}
+    # beside it overflowed. Switch off, or the key missing, it takes the owned l pool, cmux-need-l. The set
+    # [cmux-linux, cmux-l] had no runner behind it (0 online carried cmux-l): on 2026-12-09 job 148708349163 of run
+    # 48408549645 waited past 2 h on it, alone in that label's queue.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -2147,7 +2162,7 @@ jobs:
     # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'clippy') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-16x32') }} # owned-only: needs a secret that must not reach a vendor runner
     # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
     # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
     # so the R2 save never ran and every pull request clippy built cold again: 46 of 67 pull request clippy jobs
@@ -2491,10 +2506,16 @@ jobs:
       # verdict. The fleet's clippy-changed step (feat-parity-check.sh) has read this seed since 2026-11-21; this job
       # never did. The seed's own path and CARGO_INCREMENTAL=0 (as it was built); cmux-tui/target stays for the frame
       # work contracts and the batch's R2 save. A miss leaves the clippy steps on cmux-tui/target as before.
+      # Every event, not only pull requests, and on a pool slot whose tree missed too (only a pool hit, a recorded
+      # tree, skips it): base runs (the post-merge batch, the spec inventory dispatch) land on fresh cmux-runner-pool
+      # slots, missed the slot tree ("warm target: miss (empty sticky disk); cold build"), skipped this seed, and
+      # clippy rechecked all 228 workspace crates (08:21-08:50Z) before the frame work contracts' cold test build ran
+      # past the 70-minute budget: clippy red on 11 of 12 spec inventory runs 2026-11-29..12-12 (job 150557965419 at
+      # 179cc826973e). The seed is the base's own clippy build (cmux-tui-clippy-seed.yml), so a base run reads it too.
       # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
-        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         run: |

@@ -45,6 +45,9 @@
   "workflows": {
     "nightly.yml": {
       "check-nightly-app-store-shelf": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -560,6 +563,9 @@
         }
       },
       "build-nightly-remote-daemon": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -595,14 +601,17 @@
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
-        "Check out RC inputs from the host's git mirror": {
+        "Check out shared inputs from the host's git mirror": {
           "plumbing": true
         },
-        "Confirm the exact RC input source": {
+        "Confirm the exact shared input source": {
           "plumbing": true,
-          "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
+          "note": "Only suppresses source transport after matching the mirror receipt and checked-out HEAD to the exact resolved build commit"
         },
         "Drop the mirror-borrowing git store": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -644,6 +653,9 @@
         }
       },
       "check-nightly-webviews": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -770,6 +782,9 @@
         }
       },
       "prepare-nightly-variant-primary": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -835,6 +850,9 @@
         }
       },
       "prepare-nightly-variant": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -900,7 +918,16 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Refuse stray processes before the manual signing reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
         "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -1013,6 +1040,9 @@
         }
       },
       "verify-signed-nightly": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1065,6 +1095,9 @@
       },
       "verify-final-dmg-nightly": {
         "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -1270,6 +1303,12 @@
       "publish-nightly": {
         "Restore RC DMG aliases for publication": {
           "plumbing": true
+        },
+        "Refuse stray processes before the manual publication reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before publishing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
@@ -2491,6 +2530,30 @@
           "nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"
         }
       },
+      "admit-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Reserve this Nightly build source and check its appcasts": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        }
+      },
+      "release-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        },
+        "Release the manual build source after split publication": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        }
+      },
       "nightly-next-one": {
         "Resolve the iPhone host build identity": {
           "plumbing": true
@@ -2842,6 +2905,9 @@
         "Sign a copy on the fleet's sign workers (shadow)": {
           "nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"
         },
+        "Finish signer shadow upload before secrets": {
+          "nightly_only": "joins the fleet sign-worker upload that the shadow step above started under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint; continue-on-error, so it never gates the publish"
+        },
         "Refuse stray processes before the Sparkle key": {
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
         },
@@ -3098,6 +3164,9 @@
         },
         "Build the deltas without the key": {
           "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+        },
+        "Yield the signer Mac to the nightly-next build loop": {
+          "nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"
         }
       },
       "published-in": {

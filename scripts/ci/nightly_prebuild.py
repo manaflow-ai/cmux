@@ -77,6 +77,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_refusal import describe, refusal  # noqa: E402
 import gh_http  # noqa: E402
 import nightly_prebuild_r2 as r2_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
 # Every job that takes the app: today's one job, and the signer visit once the publication leaves the signer.
@@ -318,7 +319,7 @@ class R2Handoff:
             path = handoff.parent / name
             if not path.is_file():
                 raise R2Miss(f"the handoff has no {path}")
-            subprocess.run(
+            run_bounded(
                 [sys.executable, str(uploader), "--file", str(path), "--endpoint-url", endpoint,
                  "--bucket", bucket, "--key", f"{self.prefix}/{name}", "--cache-control", cache_control,
                  "--content-type", types[name], "--write-once"],
@@ -714,7 +715,7 @@ def source_sha() -> str:
     if sha:
         return sha
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
                               timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -904,9 +905,20 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
             if not local:
                 helper = peer.lan_helper()
                 if helper is None:
+                    helper_path = getattr(peer, "LAN_FETCH_HELPER", None)
+                    detail = f"no trusted LAN helper at {helper_path}" if helper_path else "no trusted LAN helper on this runner"
+                    # A warning, not a notice, on an owned Mac: there the helper is expected, and without it the
+                    # signer silently reads the hand-off from GitHub's artifact service, minutes slower than the LAN.
+                    owned = cache.OWNED_RUNNER.fullmatch(os.environ.get("RUNNER_NAME", "").strip())
+                    level = "warning" if owned else "notice"
+                    fix = (" (install it: glaeda scripts/glaeda-seed-lan helper-install HOST --apply, then fleet-sudo)"
+                           if owned else "")
+                    print(f"::{level} title=nightly prebuild::direct LAN handoff skipped ({detail}){fix}")
                     return None
                 result = peer.lan_fetch_exact(identity, destination, helper)
                 if not result.get("hit"):
+                    print(f"::notice title=nightly prebuild::direct LAN handoff miss "
+                          f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s)")
                     return None
             source = destination / "app-host-products.tar.gz"
             if not source.is_file():
@@ -920,7 +932,9 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
                 print(f"::notice title=nightly prebuild::direct LAN handoff hit from {result.get('lan_peer') or 'peer'} "
                       f"({result.get('bytes_transferred', 0)} bytes in {result.get('lan_seconds', 0)} s)")
             return download
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError) as error:
+        print(f"::warning title=nightly prebuild::direct LAN handoff unavailable ({type(error).__name__}: {error})",
+              file=sys.stderr)
         return None
 
 
@@ -987,7 +1001,7 @@ def service_download(run_id: str, download: Path, timeout: float) -> bool:
     if not (os.environ.get("ACTIONS_RUNTIME_TOKEN") and os.environ.get("ACTIONS_RESULTS_URL")):
         return False
     try:
-        done = subprocess.run(
+        done = run_bounded(
             [sys.executable, str(Path(__file__).with_name("fetch_run_artifact.py")), "--name", artifact_name(run_id),
              "--dest", str(download), "--budget", str(max(30, int(timeout) - 10))],
             check=False, timeout=timeout, env={**os.environ, "TMPDIR": str(download)},
@@ -1059,7 +1073,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                     if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
                         shutil.rmtree(download, ignore_errors=True)
                         Path(download).mkdir()
-                    subprocess.run(
+                    run_bounded(
                         [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
                          "--name", artifact_name(run_id), "--out", download],
                         check=True, timeout=remaining("REST artifact download"), env={**os.environ, "TMPDIR": download},

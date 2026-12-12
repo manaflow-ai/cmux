@@ -194,8 +194,9 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule', 'check_run', 'check_suite',
+# 'workflow_run') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 

@@ -128,6 +128,13 @@ fn is_default_shaped(path: &Path, env: &impl Fn(&str) -> Option<OsString>) -> bo
     env("XDG_RUNTIME_DIR").is_some_and(|dir| folder == xdg_folder(&dir))
 }
 
+/// Whether `path` has the per-user default's shape in this process's
+/// environment: a pin acpmux or an old environment left, which no app's
+/// provider dials.
+pub fn is_default_shaped_current(path: &Path) -> bool {
+    is_default_shaped(path, &|name: &str| std::env::var_os(name).filter(|v| !v.is_empty()))
+}
+
 /// The per-user default's folder under `$XDG_RUNTIME_DIR`.
 fn xdg_folder(runtime_dir: &std::ffi::OsStr) -> PathBuf {
     Path::new(runtime_dir).join("cmux")
