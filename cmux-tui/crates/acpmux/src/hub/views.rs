@@ -783,7 +783,7 @@ impl Hub {
 
     /// Whether `fork_through.rs` and `fork.rs` fork this chat through any completed turn: its
     /// profile cuts a conversation at a turn (`config::turn_cut`), by kind, not by family name (a
-    /// Claude Code profile named `claude-sr2` with that family is Claude Code too). None (unknown)
+    /// Claude Code profile under a family name of its own is Claude Code too). None (unknown)
     /// while the configuration is being written: a config write emits session events under its
     /// lock, and a summary built then must not say false, which would take Fork and Edit off a
     /// Claude or Codex chat.
@@ -1104,6 +1104,11 @@ impl Hub {
         // The branch its folder has checked out now (`git_watch.rs`); null on
         // a detached HEAD or outside a repository.
         extras.push(("gitBranch", json!(self.git_branch_now(&m))));
+        // The account's plan usage limits as its harness last reported them (Claude Code's
+        // rate_limit_event, Codex's rateLimits; `{windows: [{id, usedPercent, resetsAt?}], plan?,
+        // credits?}`), null before one: the daemon's chat list and the extensions' usage meter
+        // read them from the list, without a detail read per chat. No credential or email.
+        extras.push(("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null)));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
@@ -1583,14 +1588,14 @@ mod forks_any_turn_tests {
     #[test]
     fn a_claude_code_profile_under_any_family_forks_every_turn() {
         let mut config: crate::config::Config = serde_json::from_value(json!({"harnesses": {
-            "claude-sr2": {"argv": ["claude-sr2"], "kind": "claude-stdio", "family": "claude-sr2"},
+            "my-claude": {"argv": ["my-claude"], "kind": "claude-stdio", "family": "my-claude"},
             "codex": {"argv": ["codex-acp"]},
             "opencode": {"argv": ["opencode", "acp"], "family": "opencode"},
         }}))
         .unwrap();
         config.store.mode = crate::config::StoreMode::Memory;
         let hub = crate::hub::Hub::new(config, Box::new(crate::store::MemoryStore::default()));
-        assert_eq!(hub.forks_any_turn(&meta("claude-sr2")), Some(true));
+        assert_eq!(hub.forks_any_turn(&meta("my-claude")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("codex")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("opencode")), Some(false));
         assert_eq!(hub.forks_any_turn(&meta("gone")), Some(false));
