@@ -511,3 +511,35 @@ fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_ter
         assert_eq!(saved.account_directory, None);
     }
 }
+
+#[test]
+fn classic_terminal_providers_keep_live_and_ended_ids_but_never_replay_launchers() {
+    for kind in [
+        "claude", "codex", "muse", "antigravity", "grok", "pi", "omp", "campfire", "amp", "cursor",
+        "gemini", "kiro", "opencode", "rovodev", "hermes-agent", "copilot", "codebuddy", "factory",
+        "qoder", "kimi", "ollama", "custom",
+    ] {
+        let binding = json!({"source": "agent-hook", "kind": kind, "checkpointId": "saved-id"});
+        let agent = json!({"kind": kind, "sessionId": "saved-id",
+            "launchCommand": {"executablePath": "/ignored", "arguments": ["--ignored"]}});
+        let snapshot = decode_one(json!({"panels": [
+            terminal("live", json!({"agent": agent, "resumeBinding": binding,
+                "wasAgentRunning": true, "scrollback": "previous output"})),
+            terminal("ended", json!({"resumeBinding": binding})),
+        ]}));
+        let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[0].scrollback.as_deref(), Some("previous output"));
+        assert!(!serde_json::to_string(&snapshot).unwrap().contains("ignored"));
+        for (index, tab) in tabs.iter().enumerate() {
+            if matches!(kind, "ollama" | "custom") {
+                assert!(tab.agent.is_none());
+                continue;
+            }
+            let saved = tab.agent.as_ref().unwrap();
+            assert_eq!(saved.harness, kind);
+            assert_eq!(saved.session_id, "saved-id");
+            assert_eq!(saved.auto_resume, index == 0);
+        }
+    }
+}

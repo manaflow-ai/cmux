@@ -478,7 +478,7 @@ fn account_directory(value: &Map<String, Value>, kind: &str) -> Option<String> {
 }
 
 fn terminal_harness(value: &Map<String, Value>) -> Option<&str> {
-    value.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex" | "antigravity"))
+    value.get("kind")?.as_str().filter(|kind| crate::model::terminal_resume(kind).is_some())
 }
 
 fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
