@@ -324,6 +324,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
                                                    UnsafePointer<Int32>?, Int32, UnsafeMutablePointer<Double>?) -> Int32
     let omniboxPreloadOpened: @convention(c) (Int32, UnsafePointer<CChar>?, Int32) -> Int32
     let setOmniboxPrerender: @convention(c) (Int32) -> Void
+    let setDecommitReleasesPages: @convention(c) (Int32) -> Void
     // Popup windows (fork API 11): exposed for the popup panel; not enabled yet.
     let setPopupWindowsEnabled: @convention(c) (Int32) -> Void
     let popupWindowBounds: @convention(c) (Int32, UnsafeMutablePointer<Int32>?, UnsafeMutablePointer<Int32>?,
@@ -535,6 +536,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         omniboxPreloadTextChanged = try r("cmux_shim_omnibox_preload_text_changed")
         omniboxPreloadOpened = try r("cmux_shim_omnibox_preload_opened")
         setOmniboxPrerender = try r("cmux_shim_set_omnibox_prerender")
+        setDecommitReleasesPages = try r("cmux_shim_set_decommit_releases_pages")
         setPopupWindowsEnabled = try r("cmux_shim_set_popup_windows_enabled")
         popupWindowBounds = try r("cmux_shim_popup_window_bounds")
         popupWindowAttach = try r("cmux_shim_popup_window_attach")

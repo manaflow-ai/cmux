@@ -728,6 +728,9 @@ CMUX_SHIM_EXPORT int cmux_shim_omnibox_preload_text_changed(int browser_id, cons
 CMUX_SHIM_EXPORT int cmux_shim_omnibox_preload_opened(int browser_id, const char* opened_url, int learn);
 // Omnibox prerender on (1) or off (0, Chromium-in-CEF's default) for every tab.
 CMUX_SHIM_EXPORT void cmux_shim_set_omnibox_prerender(int enabled);
+// PartitionAlloc decommit unmaps its pages on macOS, so they leave RSS, not only the footprint (fork API 38; off by
+// default). A no-op on an older fork.
+CMUX_SHIM_EXPORT void cmux_shim_set_decommit_releases_pages(int enabled);
 
 // Chromium never shows a window of its own (fork API 8). The handler
 // chooses where each window request goes; without one the fork uses the
