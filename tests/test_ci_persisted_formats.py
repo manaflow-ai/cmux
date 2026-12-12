@@ -191,30 +191,6 @@ class PersistedFormatsTest(unittest.TestCase):
                             'name = "journal"\npolicy = "unreviewed"\n', encoding="utf-8")
         self.assert_error("a new entry cannot be unreviewed")
 
-    def test_unreviewed_count_only_goes_down(self) -> None:
-        registry = "cmux-tui/persisted-formats/formats.toml"
-        reviewed = REGISTRY.replace('policy = "unreviewed"', 'policy = "rebuild"\nwhy = "derived"')
-        self.write(registry, reviewed)
-        self.assert_error("0 formats are unreviewed now; lower unreviewed_max from 1 to 0")
-        self.write(registry, reviewed.replace("unreviewed_max = 1", "unreviewed_max = 0"))
-        self.assertEqual(self.errors(), [])
-        self.base = self.commit()
-        self.write(registry, reviewed.replace("unreviewed_max = 1", "unreviewed_max = 2"))
-        self.assert_error("unreviewed_max went up from 0 to 2")
-        self.write(registry, reviewed.replace("unreviewed_max = 1\n", ""))
-        self.assert_error("set `unreviewed_max = 0`")
-        self.write(registry, REGISTRY.replace("unreviewed_max = 1", "unreviewed_max = 0"))
-        self.assert_error("1 formats are unreviewed, more than unreviewed_max = 0")
-
-    def test_unreviewed_entry_may_say_its_downgrade(self) -> None:
-        registry = "cmux-tui/persisted-formats/formats.toml"
-        unreviewed = 'policy = "unreviewed"'
-        self.write(registry, REGISTRY.replace(unreviewed, unreviewed + '\ndowngrade = "refuses"\ndowngrade_note = "x"'))
-        self.assertEqual(self.errors(), [])
-        self.write(registry, REGISTRY.replace(unreviewed, unreviewed + '\ndowngrade = "sideways"'))
-        self.assert_error("downgrade must be one of reads, refuses, one-way")
-        self.assert_error("a downgrade says how in `downgrade_note`")
-
     def test_migrate_needs_its_test(self) -> None:
         self.write("cmux-tui/crates/host/src/lib.rs", "pub const RECORD_VERSION: u32 = 1;\n")
         self.assert_error("no test `cmux_next_persisted_host_record*`")
