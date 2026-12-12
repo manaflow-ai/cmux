@@ -285,7 +285,10 @@ final class PaletteContentView: NSView {
 
     #if DEBUG
     var captureDebugDescription: String {
-        "content=\(frame) search=\(searchBar.frame)/hidden=\(searchBar.isHidden) \(searchBar.captureDebugDescription) listHost=\(listHost.frame)/hidden=\(listHost.isHidden) \(list.captureDebugDescription)"
+        let bodyChildren = body.subviews.map {
+            "\(type(of: $0)):\($0.frame)/hidden=\($0.isHidden)/alpha=\($0.alphaValue)/layer=\($0.wantsLayer)"
+        }.joined(separator: ",")
+        return "content=\(frame) body=\(body.frame)/alpha=\(body.alphaValue) children=[\(bodyChildren)] search=\(searchBar.frame)/hidden=\(searchBar.isHidden) \(searchBar.captureDebugDescription) listHost=\(listHost.frame)/hidden=\(listHost.isHidden) \(list.captureDebugDescription)"
     }
 
     /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
