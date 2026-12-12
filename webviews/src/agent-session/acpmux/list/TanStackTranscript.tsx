@@ -106,6 +106,7 @@ import { useClearTop, useListBox, useListDock, useRetryTarget } from "./useListV
 import { useSentPrompts } from "./useSentPrompts";
 import { useTurnPointer } from "./useTurnPointer";
 import { VirtualListAdapter } from "./virtualAdapter";
+import { scrollWarmWindow, type RowWindow } from "./listPlacement";
 
 const NO_RANGES: readonly { first: number; last: number }[] = [];
 const EMPTY_GAPS = new Float64Array(0);
@@ -348,6 +349,18 @@ function rangesOfVirtualItems(items: readonly VirtualItem[]): { first: number; l
   return ranges;
 }
 
+function mergeMountedRanges(ranges: readonly RowWindow[]): RowWindow[] {
+  if (ranges.length <= 1) return ranges.length === 1 ? [{ ...ranges[0]! }] : [];
+  const sorted = [...ranges].filter((range) => range.first < range.last).sort((a, b) => a.first - b.first);
+  const merged: RowWindow[] = [];
+  for (const range of sorted) {
+    const previous = merged.at(-1);
+    if (previous && range.first <= previous.last) previous.last = Math.max(previous.last, range.last);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
 /// Projects the initial scroll offset and visible `[first, last)` range directly from the
 /// current measurements so a chat open or switch mounts only target-window rows on its first commit.
 function projectWindow(
@@ -584,6 +597,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const writeGracePendingRef = useRef(false);
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
+  const scrollLeadRef = useRef({ delta: 0, at: 0 });
   const recordProgrammaticWrite = useCallback((landed: number) => {
     const now = performance.now();
     const ring = recentWritesRef.current;
@@ -2002,6 +2016,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (subpixelLiftRef.current !== 0) applySubpixelLift(0);
         if (delta < -0.5) scrollIntentDirRef.current = "up";
         else if (delta > 0.5) scrollIntentDirRef.current = "down";
+        if (Math.abs(delta) > 0.5) scrollLeadRef.current = { delta, at: now };
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
         // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
@@ -2477,7 +2492,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (pendingScroll) {
       return projectWindow(virtualizer.measurementsCache, rows, openAt, contentStart, totalSize, box.height).range;
     }
-    return rangesOfVirtualItems(virtualItems);
+    const visible = rangesOfVirtualItems(virtualItems);
+    const scrollTop = virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0;
+    const recentDelta = performance.now() - scrollLeadRef.current.at <= 120 ? scrollLeadRef.current.delta : 0;
+    const warm = scrollWarmWindow(placedLayout.geometry, scrollTop, box.height, recentDelta);
+    return mergeMountedRanges([...visible, warm]);
   }, [
     released,
     pendingScroll,
@@ -2488,6 +2507,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     totalSize,
     box.height,
     virtualItems,
+    virtualizer.scrollOffset,
+    placedLayout,
   ]);
 
   const mountedWindow = useMemo(
