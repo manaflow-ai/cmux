@@ -427,6 +427,9 @@
         "Fetch the resolved cmux-tui tree companions": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -517,6 +520,9 @@
         "Look up the nightly app compiled on the same inputs": {
           "nightly_only": "reuses only records of nightly-next push runs; a pull request never reads or writes them (tests/test_nightly_release_product_reuse.py)"
         },
+        "Look up nightly-next arm64 app for RC reuse": {
+          "nightly_only": "reuses the arm64 nightly-next product for an RC build; pull requests do not publish nightly products"
+        },
         "Stop when the run can no longer publish (before the compile)": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly build stops once its run cannot publish"
         },
@@ -592,6 +598,9 @@
         },
         "Sign the SSH daemon provenance offline": {
           "nightly_only": "signs the daemon assets' build provenance with the run's OIDC identity (attest-offline/sign.mjs); a pull request has no id-token to sign with"
+        },
+        "Mint the cmux-bot token for the daemon attestation": {
+          "nightly_only": "mints the GitHub App token used to store the daemon attestation; pull requests write no attestation"
         },
         "Store the daemon attestation (one try, no budget wait)": {
           "nightly_only": "stores the signed bundle through the attestations API with a write token (attest-store.sh); a pull request writes no attestation"
@@ -770,8 +779,8 @@
         "Record pending tree dependency": {
           "nightly_only": "records the selected nightly build's attempt-scoped cmux-tui tree dependency for publication recovery; pull requests do not select or publish a nightly tree"
         },
-        "Take a CI pool token over the routing App (choose-read-token)": {
-          "nightly_only": "picks a CI pool token from repository secrets by its remaining rate limit; pull requests read no secrets"
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
         },
         "Mint the glaeda read token for the build-commit choice": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
@@ -1601,6 +1610,12 @@
         "Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next build takes an idle owned Mac or a moving Blacksmith label"
         },
+        "Pick an idle xl builder for an Intel RC": {
+          "nightly_only": "selects an idle Intel builder for RC compilation; pull requests do not run the nightly RC route"
+        },
+        "Mint the Intel RC xl-pick token": {
+          "nightly_only": "mints the routing App token used to select an Intel RC builder; pull requests do not run the nightly RC route"
+        },
         "Mint the owned-pool routing token": {
           "nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs (any attempt) with owned pools on; its guard is checked by tests/test_nightly_build_runner.py"
         },
@@ -2014,6 +2029,9 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2179,6 +2197,12 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the arm64 nightly product for later RC reuse; pull requests do not publish nightly-next products"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2277,6 +2301,13 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
         }
       },
       "release-unadopted-nightly-next-source": {
@@ -2414,6 +2445,12 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the arm64 nightly product for later RC reuse; pull requests do not publish nightly-next products"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2512,6 +2549,13 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
         }
       },
       "place-nightly-next-hedge": {
@@ -2743,6 +2787,9 @@
         },
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
+        },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
         },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
@@ -3111,6 +3158,9 @@
         },
         "Start the language packs beside the download publish": {
           "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
+        },
+        "Pack the one-job build source for the shelf": {
+          "nightly_only": "packs the one-job nightly build source for the shelf; pull requests do not publish the nightly source shelf"
         }
       },
       "published-build": {
@@ -3430,6 +3480,11 @@
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {
           "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
+        }
+      },
+      "nightly-shipping-summary": {
+        "Summarize this attempt's shipping result": {
+          "nightly_only": "summarizes the publication attempt and feed verification outputs from nightly jobs; pull requests do not run the nightly shipping graph"
         }
       }
     },
