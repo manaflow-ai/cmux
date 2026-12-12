@@ -329,10 +329,11 @@ impl Hub {
         // the model: set after `initialize` it cost one `apply_flag_settings` round trip
         // (213-271 ms on a Linux lane VM) before the chat could take its first prompt. Anything
         // else (another harness, "default", Ultracode) is still set live below.
-        meta.effort_request = effort
-            .clone()
-            .filter(|_| profile.kind == crate::config::HarnessKind::ClaudeStdio)
-            .filter(|e| crate::claude_stdio::takes_effort_at_spawn(e));
+        meta.effort_request = effort.clone().filter(|e| {
+            (profile.kind == crate::config::HarnessKind::ClaudeStdio
+                && crate::claude_stdio::takes_effort_at_spawn(e))
+                || super::muse_effort::start(&profile.argv, model.as_deref(), e)
+        });
         meta.credential_connection =
             credential.as_ref().and_then(|c| c.connection().map(str::to_owned));
         if meta.credential_connection.is_some() {
@@ -369,6 +370,10 @@ impl Hub {
         // at start. Each unmet rule is named (`startPoolWhy`: what kept a Cloud start off it).
         let failed: Vec<&str> = [
             (fixed_id.is_some(), "fixed_id"),
+            (
+                meta.effort_request.is_some() && super::muse_effort::native(&profile.argv),
+                "muse_effort",
+            ),
             (adopt.is_some(), "adopt"),
             (starter.is_some() && !opened_for_person, "agent_starter"),
             (
