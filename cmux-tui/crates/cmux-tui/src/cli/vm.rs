@@ -507,6 +507,41 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     Some(rewritten)
 }
 
+/// `cloud open VM:port/PORT[/PATH]` is the retired spelling of the browser action. Keep the
+/// command working for scripts while the app's action catalog uses `open-browser`.
+pub(super) fn cloud_open_alias(args: &[String]) -> Option<Vec<String>> {
+    let (_, at) = scope_at(args, |word| word == "cloud")?;
+    let after = args.get(at.checked_add(1)?..)?;
+    let [verb, endpoint, rest @ ..] = after else { return None };
+    if verb != "open" {
+        return None;
+    }
+    let (selector, port_and_path) = endpoint.split_once(":port/")?;
+    let selector = super::vm_words::bare_id(selector);
+    if selector.is_empty() {
+        return None;
+    }
+    let (port, path) = match port_and_path.split_once('/') {
+        Some((port, path)) => (port, Some(format!("/{path}"))),
+        None => (port_and_path, None),
+    };
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+
+    let mut rewritten = args.get(..=at)?.to_vec();
+    rewritten.extend([
+        "open-browser".to_owned(),
+        "--target".to_owned(),
+        format!("machine:{selector}"),
+        "--port".to_owned(),
+        port.to_string(),
+    ]);
+    if let Some(path) = path {
+        rewritten.extend(["--path".to_owned(), path]);
+    }
+    rewritten.extend(rest.iter().cloned());
+    Some(rewritten)
+}
+
 /// `words` (a Cloud verb and its words) with `--yes` (`-y`), every delete's yes (`vm rm dev
 /// --yes`), as the `--confirm` the app's Cloud actions read. Only a verb that deletes gets it
 /// (anywhere else a `--yes` is a value, as in `start-chat --prompt --yes`); from `--` on, words

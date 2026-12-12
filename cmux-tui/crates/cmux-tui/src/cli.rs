@@ -1070,6 +1070,16 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
             }
         }
     };
+    #[cfg(unix)]
+    let cloud_open_args;
+    #[cfg(unix)]
+    let args = match vm::cloud_open_alias(args) {
+        Some(rewritten) => {
+            cloud_open_args = rewritten;
+            cloud_open_args.as_slice()
+        }
+        None => args,
+    };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]
     let list_args;
