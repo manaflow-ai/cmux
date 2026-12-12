@@ -76,6 +76,9 @@ fn resolve_socket_inner(
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
     cloud_socket: impl FnOnce() -> Option<PathBuf>,
 ) -> anyhow::Result<(PathBuf, bool)> {
+    if let Some(path) = &global.paired_daemon_socket {
+        return Ok((path.clone(), true));
+    }
     if let Some(path) = &global.socket {
         return Ok((path.clone(), false));
     }
