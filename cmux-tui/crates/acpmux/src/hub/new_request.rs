@@ -219,6 +219,10 @@ pub struct NewRequest {
     /// `_meta.acpmux.tags.priority` (`asked_tag`): kept on the chat before
     /// its agent first spawns, so its first process already runs at that class.
     pub priority: Option<String>,
+    /// `_meta.acpmux.pinHere`: the caller named this machine (`acpmux new --machine NAME`, so
+    /// `lane-place --machine`), so the chat is pinned here and no wake or rebalance moves it
+    /// (`wake_place.rs` `pinned`). Absent (Auto, or no choice): it stays movable.
+    pub pin_here: bool,
 }
 
 /// Why the Claude conversation `sid` cannot be resumed on `profile` (None:

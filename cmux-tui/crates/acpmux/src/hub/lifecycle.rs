@@ -127,6 +127,7 @@ impl Hub {
             start_mode_ask,
             placed_by,
             priority,
+            pin_here,
         } = req;
         // A create sent again after a restart cut its reply: the session the first one made
         // answers it, on this daemon or the one before (`create_key.rs`).
@@ -358,6 +359,7 @@ impl Hub {
         meta.subsession = subsession;
         meta.lineage = lineage;
         meta.created_by = created_by;
+        meta.place_mode = crate::place_pin::for_create(pin_here, super::host_label());
         self.stamp_chief_owner(&mut meta);
         meta.tools
             .off

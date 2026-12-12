@@ -333,6 +333,16 @@ pub fn rearms(peers: &Value, host: &str) -> bool {
 /// refused, not a person's or a last-resort machine, not held, with room for a lane. Most room
 /// first, then the verdict's order.
 pub fn targets(verdict: &Value, registry: Option<&Value>, here: &str) -> Vec<Target> {
+    targets_with(verdict, registry, here, crate::placement_deny::refuses)
+}
+
+/// [`targets`], with `paused` saying which hosts the placement deny list refuses.
+pub fn targets_with(
+    verdict: &Value,
+    registry: Option<&Value>,
+    here: &str,
+    paused: impl Fn(&str) -> bool,
+) -> Vec<Target> {
     let here = crate::placement::canonical(here);
     let mut out: Vec<Target> = verdict
         .get("hosts")
@@ -347,7 +357,9 @@ pub fn targets(verdict: &Value, registry: Option<&Value>, here: &str) -> Vec<Tar
             (room >= 1.0
                 && crate::placement::canonical(name) != here
                 && crate::placement::auto_move_refusal(registry, name).is_none()
-                && crate::placement::held(registry, name).is_none())
+                && crate::placement::held(registry, name).is_none()
+                // A host the placement deny list refuses takes no moved chat (`placement_deny.rs`).
+                && !paused(name))
             .then(|| Target { name: name.to_owned(), room, rearm: false })
         })
         .collect();
