@@ -90,7 +90,6 @@ pub(super) async fn run_daemon(
                 daemon_fingerprint: auth.identity().fingerprint(),
                 routes: Vec::new(),
                 direct_websocket: None,
-                iroh_node_id: None,
                 lifecycle_id: Some(lifecycle_id.clone()),
                 replaceable_sidecar: options.replaceable_sidecar,
             },
@@ -172,29 +171,6 @@ pub(super) async fn run_daemon(
                 )?);
             }
 
-            #[cfg(not(feature = "iroh-transport"))]
-            if options.iroh {
-                return Err(anyhow!("Iroh transport is not included in this cmux-tui build"));
-            }
-            #[cfg(feature = "iroh-transport")]
-            let iroh = match options.iroh {
-                true => {
-                    let config = IrohProviderConfig {
-                        secret_key: Some(load_or_create_iroh_secret(&state_dir.join("iroh.key"))?),
-                        ..IrohProviderConfig::default()
-                    };
-                    Some(tokio::select! {
-                        result = IrohListener::bind(daemon.clone(), config) => result?,
-                        _ = wait_for_shutdown(&mut startup_shutdown) => {
-                            return Err(anyhow!("remote daemon startup was cancelled"));
-                        }
-                    })
-                }
-                false => None,
-            };
-            #[cfg(not(feature = "iroh-transport"))]
-            let iroh = None::<()>;
-
             let mut routes = Vec::new();
             for route in &options.advertised_routes {
                 push_unique_route(&mut routes, route.clone());
@@ -219,28 +195,6 @@ pub(super) async fn run_daemon(
             } else {
                 None
             };
-            #[cfg(feature = "iroh-transport")]
-            let iroh_node_id = if let Some(listener) = &iroh {
-                let route = listener.route().await?;
-                let hints = route.routing_hints();
-                let mut route_url = Url::parse(&format!("iroh://{}", route.node_id()))?;
-                {
-                    let mut query = route_url.query_pairs_mut();
-                    if let Some(relay) = hints.get(cmux_remote::provider::ROUTING_RELAY_URL) {
-                        query.append_pair("relay_url", relay);
-                    }
-                    if let Some(addresses) = hints.get(cmux_remote::provider::ROUTING_DIRECT_ADDRS)
-                    {
-                        query.append_pair("direct_addrs", addresses);
-                    }
-                }
-                push_unique_route(&mut routes, route_url.to_string());
-                Some(route.node_id().to_string())
-            } else {
-                None
-            };
-            #[cfg(not(feature = "iroh-transport"))]
-            let iroh_node_id = None;
             if let Some(route) = websocket_route {
                 push_unique_route(&mut routes, route);
             }
@@ -266,15 +220,14 @@ pub(super) async fn run_daemon(
                 daemon_fingerprint: auth.identity().fingerprint(),
                 routes,
                 direct_websocket: websocket.as_ref().map(|server| server.local_addr()),
-                iroh_node_id,
                 lifecycle_id: Some(lifecycle_id.clone()),
                 replaceable_sidecar: options.replaceable_sidecar,
             };
             persist_runtime_info(&state_dir, &info)?;
-            Ok((unix, websocket, workspace_http, relays, iroh, admin, info))
+            Ok((unix, websocket, workspace_http, relays, admin, info))
         }
         .await;
-        let (unix, websocket, workspace_http, relays, _iroh, admin, info) = match transport_setup {
+        let (unix, websocket, workspace_http, relays, admin, info) = match transport_setup {
             Ok(transports) => transports,
             Err(error) => {
                 return finalize_daemon_authorization(auth, state_dir, lifecycle_id, vec![error])
@@ -316,13 +269,6 @@ pub(super) async fn run_daemon(
         {
             shutdown_failures
                 .push(anyhow::Error::new(error).context("workspace HTTP shutdown failed"));
-        }
-        #[cfg(feature = "iroh-transport")]
-        if let Some(listener) = _iroh
-            && let Err(error) = listener.shutdown().await
-        {
-            shutdown_failures
-                .push(anyhow::Error::new(error).context("Iroh listener shutdown failed"));
         }
         for registration in relays {
             shutdown_relay(registration).await;

@@ -695,9 +695,8 @@ regex = "1"
 fancy-regex = "0.16"
 # A cache the caller owns (`cmux-local-url`): `regex::Regex` keeps one per thread that ever searched.
 regex-automata = "0.4"
-# reqwest and time are already in the dependency graph via iroh; declaring
-# them here adds no new transitive code. chatmux-relay uses reqwest for the
-# single pairing bootstrap POST and time for enrollment expiry parsing.
+# chatmux-relay uses reqwest for the single pairing bootstrap POST and time
+# for enrollment expiry parsing.
 # rustls-no-provider: ride the ring provider the tree already enables via
 # tungstenite instead of pulling in aws-lc-rs (cmake/nasm native builds).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
@@ -732,13 +731,9 @@ hyper-util = { version = "0.1", features = ["service", "tokio"] }
 # the cross-platform fs-event backend for the fs_watch stream family.
 ignore = "0.4"
 notify = "8"
-# platform-verifier: iroh-relay verifies relay TLS against the OS trust store
-# (Apple Security.framework, Windows, Linux native roots), not its compiled-in
-# webpki list, which still trusted the leaked emSign (eMudhra) roots (#25452).
-iroh = { version = "1.0.3", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-ring", "platform-verifier"] }
 subtle = "2.6.1"
 parking_lot = "0.12"
-# One-load published snapshots (cmux-tui-core `published.rs`, R-DAEMON-STATE); already in the tree through iroh-dns.
+# One-load published snapshots (cmux-tui-core `published.rs`, R-DAEMON-STATE).
 arc-swap = "1.9"
 # Persistent maps: the peers' rows (acpmux `hub/remote_rows.rs`) clone in O(1), so a writer
 # changes a structurally shared copy while readers hold a published snapshot (`remote_table.rs`).

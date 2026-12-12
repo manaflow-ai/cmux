@@ -3,9 +3,9 @@
 //! registered the same slot (the relay replaces the old registration) or [`HANDOVER_BOUND`] passed.
 //!
 //! The old carrier frees what the next one needs at once ([`super::begin_handover`]): the key
-//! lock (its [`super::KeyLease`]), the direct port and the iroh endpoint. It goes on serving on the
-//! Noise key alone, as it does where the cmux link holds the key. Its circuits bridge to the
-//! WebSocket listener the old daemon handed over (`daemon/listener_handover.rs`), whose queue the
+//! lock (its [`super::KeyLease`]) and the direct port. It goes on serving on the Noise key alone,
+//! as it does where the cmux link holds the key. Its circuits bridge to the WebSocket listener the
+//! old daemon handed over (`daemon/listener_handover.rs`), whose queue the
 //! next daemon serves: a phone dialing meanwhile reaches the next daemon through the old carrier,
 //! and never sees the machine go offline.
 

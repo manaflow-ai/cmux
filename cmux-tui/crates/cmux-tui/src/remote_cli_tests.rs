@@ -153,14 +153,8 @@ async fn rpc_stdin_wait_stops_when_remote_runtime_finishes_without_eof() {
 
 fn test_provider_registry() -> Arc<cmux_remote::provider::ProviderRegistry> {
     Arc::new(
-        client_provider_registry(
-            SshProviderConfig::default(),
-            BTreeMap::new(),
-            IrohPathMode::Auto,
-            None,
-            false,
-        )
-        .unwrap(),
+        client_provider_registry(SshProviderConfig::default(), BTreeMap::new(), None, false)
+            .unwrap(),
     )
 }
 
@@ -235,45 +229,13 @@ fn ssh_forced_command_reaches_the_bootstrap_and_refuses_upgrade() {
 }
 
 #[test]
-fn iroh_url_query_becomes_non_secret_routing_hints() {
-    let mut url =
-        Url::parse("iroh://abc?relay=https%3A%2F%2Frelay.example&direct=127.0.0.1%3A1234").unwrap();
-    let mut routing = BTreeMap::new();
-    extract_iroh_routing(&mut url, &mut routing).unwrap();
-    assert_eq!(url.as_str(), "iroh://abc");
-    assert_eq!(routing[ROUTING_RELAY_URL], "https://relay.example");
-    assert_eq!(routing[ROUTING_DIRECT_ADDRS], "127.0.0.1:1234");
-}
-
-#[cfg(feature = "iroh-transport")]
-#[test]
-fn iroh_route_candidates_keep_query_hints_isolated() {
-    let routes = [
-        "iroh://first?relay=https%3A%2F%2Ffirst-relay.example&direct=127.0.0.1%3A1111".to_string(),
-        "iroh://second?relay=https%3A%2F%2Fsecond-relay.example&direct=127.0.0.1%3A2222"
-            .to_string(),
-    ];
-
-    let candidates =
-        resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry()).unwrap();
-
-    assert_eq!(candidates[0].endpoint.as_str(), "iroh://first");
-    assert_eq!(candidates[0].routing[ROUTING_RELAY_URL], "https://first-relay.example");
-    assert_eq!(candidates[0].routing[ROUTING_DIRECT_ADDRS], "127.0.0.1:1111");
-    assert_eq!(candidates[1].endpoint.as_str(), "iroh://second");
-    assert_eq!(candidates[1].routing[ROUTING_RELAY_URL], "https://second-relay.example");
-    assert_eq!(candidates[1].routing[ROUTING_DIRECT_ADDRS], "127.0.0.1:2222");
-}
-
-#[test]
 fn unsupported_future_route_does_not_block_supported_fallback() {
     let routes = [
         "future+quic://user:secret@future.example/capability?ticket=secret".to_string(),
         "wss://supported.example/v1/link".to_string(),
     ];
 
-    let candidates =
-        resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry()).unwrap();
+    let candidates = resolve_route_candidates(&routes, &test_provider_registry()).unwrap();
 
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].endpoint.as_str(), "wss://supported.example/v1/link");
@@ -287,7 +249,7 @@ fn unsupported_routes_report_schemes_without_endpoint_secrets() {
         "next+tcp://other.example/another-secret".to_string(),
     ];
 
-    let error = resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry())
+    let error = resolve_route_candidates(&routes, &test_provider_registry())
         .expect_err("unsupported routes should fail");
     let message = error.to_string();
 
@@ -302,17 +264,19 @@ fn unsupported_routes_report_schemes_without_endpoint_secrets() {
 fn malformed_route_errors_do_not_echo_credentials() {
     let routes = ["wss://dont-leak-me@[".to_string()];
 
-    let error = resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry())
+    let error = resolve_route_candidates(&routes, &test_provider_registry())
         .expect_err("malformed route should fail");
 
     assert!(!error.to_string().contains("dont-leak-me"));
 }
 
+/// A stored `iroh://` route from an older build is refused as an unsupported scheme, and the
+/// refusal does not echo its query.
 #[test]
 fn unsupported_route_parameters_do_not_echo_query_credentials() {
     let routes = ["iroh://node?query-secret-marker=value".to_string()];
 
-    let error = resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry())
+    let error = resolve_route_candidates(&routes, &test_provider_registry())
         .expect_err("unsupported route parameter should fail");
 
     assert!(!error.to_string().contains("query-secret-marker"));
@@ -322,7 +286,7 @@ fn unsupported_route_parameters_do_not_echo_query_credentials() {
 fn generic_route_resolution_rejects_option_like_ssh_destinations() {
     let routes = ["ssh://-Fvalidation@localhost".to_string()];
 
-    let error = resolve_route_candidates(&routes, &BTreeMap::new(), &test_provider_registry())
+    let error = resolve_route_candidates(&routes, &test_provider_registry())
         .expect_err("option-like SSH destination should fail");
 
     assert!(error.to_string().contains("safe OpenSSH destination"));
@@ -477,26 +441,16 @@ fn carrier_flag_is_off_by_default_and_needs_no_value() {
         parse_connect_flags(&["ws://10.0.0.5:1337/v1/link".into(), "--carrier".into()]).unwrap();
     assert!(carrier.carrier);
     assert_eq!(carrier.route.as_deref(), Some("ws://10.0.0.5:1337/v1/link"));
-    let registry = client_provider_registry(
-        SshProviderConfig::default(),
-        BTreeMap::new(),
-        IrohPathMode::Auto,
-        None,
-        true,
-    )
-    .unwrap();
+    let registry =
+        client_provider_registry(SshProviderConfig::default(), BTreeMap::new(), None, true)
+            .unwrap();
     assert_eq!(
         registry.supported_client_auth("ws").unwrap(),
         SupportedClientAuthModes::DeviceOrCarrier
     );
-    let registry = client_provider_registry(
-        SshProviderConfig::default(),
-        BTreeMap::new(),
-        IrohPathMode::Auto,
-        None,
-        false,
-    )
-    .unwrap();
+    let registry =
+        client_provider_registry(SshProviderConfig::default(), BTreeMap::new(), None, false)
+            .unwrap();
     assert_eq!(registry.supported_client_auth("ws").unwrap(), SupportedClientAuthModes::DeviceOnly);
 }
 
@@ -584,24 +538,6 @@ fn connection_json_diagnostics_require_headless_mode() {
     .unwrap();
     assert!(flags.headless);
     assert!(flags.json);
-}
-
-#[test]
-fn parses_explicit_iroh_path_policy() {
-    for (value, expected) in [
-        ("auto", IrohPathMode::Auto),
-        ("direct-only", IrohPathMode::DirectOnly),
-        ("relay-only", IrohPathMode::RelayOnly),
-    ] {
-        let flags =
-            parse_connect_flags(&["iroh://node".into(), "--iroh-path".into(), value.into()])
-                .unwrap();
-        assert_eq!(flags.iroh_path, expected);
-    }
-    assert!(
-        parse_connect_flags(&["iroh://node".into(), "--iroh-path".into(), "direct".into(),])
-            .is_err()
-    );
 }
 
 #[test]
@@ -1402,7 +1338,6 @@ fn remote_client_locale_fixture() {
         vec!["--reconnect-attempts", "0"],
         vec!["--reconnect-jitter", "invalid"],
         vec!["--relay-ticket-command-arg", "value"],
-        vec!["--iroh-path", "invalid"],
         vec!["--port", "invalid"],
         vec!["--unknown"],
         vec!["first", "second"],
@@ -1611,7 +1546,6 @@ fn remote_stop_refuses_embedded_server_with_canonical_owner_command() {
             daemon_fingerprint: "embedded-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some("embedded-lifecycle".into()),
             replaceable_sidecar: false,
         })
@@ -1659,7 +1593,6 @@ fn legacy_sidecar_process_fixture() {
         daemon_fingerprint: "legacy-daemon".into(),
         routes: vec![format!("unix://{}", link_socket.display())],
         direct_websocket: None,
-        iroh_node_id: None,
         lifecycle_id: lifecycle_id.clone(),
         replaceable_sidecar: true,
     };
@@ -2020,7 +1953,6 @@ fn remote_stop_explicitly_acknowledges_inactive_legacy_authorization_state() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -2076,7 +2008,6 @@ fn remote_stop_acknowledges_matching_stale_runtime_finalization() {
             daemon_fingerprint: "stopped-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some(lifecycle_id.into()),
             replaceable_sidecar: true,
         })
@@ -2132,7 +2063,6 @@ fn remote_stop_acknowledgement_uses_recorded_custom_sockets() {
             daemon_fingerprint: "stopped-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some(lifecycle_id.into()),
             replaceable_sidecar: true,
         })
@@ -2186,7 +2116,6 @@ fn remote_stop_acknowledges_stale_failed_runtime_finalization() {
             daemon_fingerprint: "stopped-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some("runtime-lifecycle".into()),
             replaceable_sidecar: true,
         })
@@ -2241,7 +2170,6 @@ fn remote_stop_refuses_recovery_while_recorded_socket_is_active() {
             daemon_fingerprint: "active-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some("active-lifecycle".into()),
             replaceable_sidecar: true,
         })
@@ -2289,7 +2217,6 @@ fn remote_stop_refuses_legacy_acknowledgement_while_recorded_socket_is_active() 
             daemon_fingerprint: "active-legacy-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: None,
             replaceable_sidecar: true,
         })
@@ -2454,7 +2381,6 @@ fn remote_stop_acknowledges_unclean_runtime_without_current_failure_outcome() {
                 daemon_fingerprint: "unclean-daemon".into(),
                 routes: Vec::new(),
                 direct_websocket: None,
-                iroh_node_id: None,
                 lifecycle_id: Some(lifecycle_id),
                 replaceable_sidecar: true,
             })

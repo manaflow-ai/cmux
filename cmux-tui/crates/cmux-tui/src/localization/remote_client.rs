@@ -323,7 +323,7 @@ pub(super) const ENGLISH: RemoteClientMessages = RemoteClientMessages {
     connect_help: r#"USAGE: cmux remote connect [ROUTE] [OPTIONS]
 
 ROUTES:
-  unix:///ABSOLUTE/PATH | ssh://[USER@]HOST[:PORT] | ws:// | wss:// | iroh://
+  unix:///ABSOLUTE/PATH | ssh://[USER@]HOST[:PORT] | ws:// | wss://
   relay+ws:// | relay+wss:// | relay+https:// | relay+do://
 
 IDENTITY AND SESSION:
@@ -345,8 +345,7 @@ TRANSPORT:
 --relay-ticket-file PATH or --relay-ticket-command PROGRAM.
   For fallbacks, repeat up to four --relay-route ROUTE, --relay-slot SLOT,
 and credential-source groups in occurrence order.
-  --relay-ticket-command-arg ARG  --iroh-relay URL  --iroh-address ADDR
-  --iroh-path auto|direct-only|relay-only
+  --relay-ticket-command-arg ARG
   --wireguard-config PATH  dial ws routes inside that tunnel's AllowedIPs
 through an in-process WireGuard peer (owner-only wg-quick file; no root)
   --wireguard-hub PATH  dial ws routes through a running `cmux wg hub` socket
@@ -421,7 +420,7 @@ and tries again, within a redial budget; it never exits on its own.
 
 OPTIONS:
   --host HOST  --listen ADDR  --scheme http|https
-  All identity, transport, SSH, relay, Iroh, and reconnect options accepted by
+  All identity, transport, SSH, relay, and reconnect options accepted by
   `cmux remote connect` are also accepted.
 "#,
     dial_tcp_help: r#"USAGE: cmux remote dial-tcp [ROUTE] --port PORT [OPTIONS]
@@ -436,7 +435,7 @@ OPTIONS:
   --host HOST  a loopback address on the remote machine (default 127.0.0.1)
   --workspace-root PATH  the remote directory the route is scoped to
   (default /)
-  All identity, transport, SSH, relay, Iroh, and reconnect options accepted by
+  All identity, transport, SSH, relay, and reconnect options accepted by
   `cmux remote connect` are also accepted, except those that read stdin.
 "#,
     rpc_help: r#"USAGE: cmux remote rpc [ROUTE] [OPTIONS]
@@ -446,7 +445,7 @@ per line. --request JSON sends one request and exits.
 
 OPTIONS:
   --request WORKSPACE_REQUEST_JSON
-  All identity, transport, SSH, relay, Iroh, and reconnect options accepted by
+  All identity, transport, SSH, relay, and reconnect options accepted by
   `cmux remote connect` are also accepted.
 "#,
     enroll_help: r#"USAGE: cmux remote enroll ACTION [OPTIONS]
@@ -580,7 +579,7 @@ OPTIONS:
   --tty, -t  run under a terminal sized like this one (80x24 when stdout is
   not a terminal), with TERM from here; puts a local terminal in raw mode
   --timeout-seconds N  the remote daemon ends the command after N seconds
-  All identity, transport, SSH, relay, Iroh, and reconnect options accepted by
+  All identity, transport, SSH, relay, and reconnect options accepted by
   `cmux remote connect` are also accepted.
 
 EXAMPLES:
@@ -606,7 +605,7 @@ keeps its mode, narrowed to that, never widened.
 
 OPTIONS:
   --json  print {"bytes","seconds","mib_per_s"} as one JSON line when done
-  All identity, transport, SSH, relay, Iroh, and reconnect options accepted by
+  All identity, transport, SSH, relay, and reconnect options accepted by
   `cmux remote connect` are also accepted.
 
 EXAMPLES:
@@ -634,7 +633,7 @@ pub(super) const JAPANESE: RemoteClientMessages = RemoteClientMessages {
     connect_help: r#"使用方法: cmux remote connect [ルート] [オプション]
 
 ルート:
-  unix:///絶対パス | ssh://[ユーザー@]ホスト[:ポート] | ws:// | wss:// | iroh://
+  unix:///絶対パス | ssh://[ユーザー@]ホスト[:ポート] | ws:// | wss://
   relay+ws:// | relay+wss:// | relay+https:// | relay+do://
 
 ID とセッション:
@@ -655,8 +654,7 @@ ID とセッション:
   単一の明示的なリレールートでは --relay-slot スロットと、
 --relay-ticket-file パスまたは --relay-ticket-command プログラムを指定します。
   代替ルートでは --relay-route、--relay-slot、認証情報の組を出現順に最大 4 回指定します。
-  --relay-ticket-command-arg 引数  --iroh-relay URL  --iroh-address アドレス
-  --iroh-path auto|direct-only|relay-only
+  --relay-ticket-command-arg 引数
   --wireguard-config パス  そのトンネルの AllowedIPs 内の ws ルートを
 プロセス内 WireGuard ピア経由で接続します（所有者のみ読める wg-quick ファイル、root 不要）
   --wireguard-hub パス  実行中の `cmux wg hub` ソケット経由で ws ルートに接続します。
@@ -729,7 +727,7 @@ cmux NEXT 内では `cmux ssh [ユーザー@]ホスト` はその SSH ホスト�
 
 オプション:
   --host ホスト  --listen アドレス  --scheme http|https
-  `cmux remote connect` の ID、トランスポート、SSH、リレー、Iroh、再接続の
+  `cmux remote connect` の ID、トランスポート、SSH、リレー、再接続の
   全オプションも使用できます。
 "#,
     dial_tcp_help: r#"使用方法: cmux remote dial-tcp [ルート] --port ポート [オプション]
@@ -743,7 +741,7 @@ cmux NEXT 内では `cmux ssh [ユーザー@]ホスト` はその SSH ホスト�
 オプション:
   --host ホスト  リモートマシンのループバックアドレス (既定値 127.0.0.1)
   --workspace-root パス  ルートを結び付けるリモートのディレクトリ (既定値 /)
-  `cmux remote connect` の ID、トランスポート、SSH、リレー、Iroh、再接続の
+  `cmux remote connect` の ID、トランスポート、SSH、リレー、再接続の
   全オプションも使用できます (標準入力を読むものを除く)。
 "#,
     rpc_help: r#"使用方法: cmux remote rpc [ルート] [オプション]
@@ -753,7 +751,7 @@ cmux NEXT 内では `cmux ssh [ユーザー@]ホスト` はその SSH ホスト�
 
 オプション:
   --request WORKSPACE_REQUEST_JSON
-  `cmux remote connect` の ID、トランスポート、SSH、リレー、Iroh、再接続の
+  `cmux remote connect` の ID、トランスポート、SSH、リレー、再接続の
   全オプションも使用できます。
 "#,
     enroll_help: r#"使用方法: cmux remote enroll 操作 [オプション]
@@ -885,7 +883,7 @@ N で終了したときは 128+N、接続やこの CLI が失敗したときは 
   --tty, -t  この端末と同じ大きさの端末で実行します (標準出力が端末でない
   ときは 80x24)。TERM はここの値を使い、ローカル端末を raw モードにします
   --timeout-seconds N  リモートデーモンが N 秒後にコマンドを終了します
-  `cmux remote connect` の ID、トランスポート、SSH、リレー、Iroh、再接続の
+  `cmux remote connect` の ID、トランスポート、SSH、リレー、再接続の
   全オプションも使用できます。
 
 例:
@@ -911,7 +909,7 @@ N で終了したときは 128+N、接続やこの CLI が失敗したときは 
 
 オプション:
   --json  完了時に {"bytes","seconds","mib_per_s"} を JSON 1 行で出力します
-  `cmux remote connect` の ID、トランスポート、SSH、リレー、Iroh、再接続の
+  `cmux remote connect` の ID、トランスポート、SSH、リレー、再接続の
   全オプションも使用できます。
 
 例:

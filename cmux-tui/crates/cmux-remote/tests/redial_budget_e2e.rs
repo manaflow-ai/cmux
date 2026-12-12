@@ -545,8 +545,8 @@ async fn a_suspected_link_is_replaced_before_it_is_dropped() {
 }
 
 /// A link the heartbeat declares dead has its carrier dropped before the first redial, so the
-/// redial dials fresh: an iroh connection kept would hold the redial's stream on the dead path
-/// until its 15 s path idle timeout (a ~30 s reconnect in the black-hole bench, 4.2 s without).
+/// redial dials fresh: a carrier connection kept would hold the redial's stream on the dead path
+/// until its path idle timeout (a ~30 s reconnect in the black-hole bench, 4.2 s without).
 #[tokio::test(start_paused = true)]
 async fn a_dead_link_drops_its_carrier_before_the_redial() {
     let h = harness(policy()).await;
@@ -961,8 +961,8 @@ async fn a_dead_standby_costs_its_stagger() {
     assert_eq!(h.source.as_ref().unwrap().calls.load(Ordering::Acquire), 1, "one pass behind it");
 }
 
-/// A standby whose transport moved it onto the path the link died on (iroh can select the
-/// same address for both) is not tried: it is closed, and the redial goes on at once instead
+/// A standby whose transport moved it onto the path the link died on (a transport can select
+/// the same address for both) is not tried: it is closed, and the redial goes on at once instead
 /// of spending the standby's bound on a black hole.
 #[tokio::test(start_paused = true)]
 async fn a_standby_on_the_failed_path_is_closed_not_tried() {

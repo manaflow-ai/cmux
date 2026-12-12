@@ -1851,10 +1851,6 @@ pub struct Config {
     /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_port: Option<u16>,
-    /// `irohDirect`: the carrier's QUIC path for peers without a private route. Unset follows
-    /// `directPort`; `false` disables it. See `hub_carrier_iroh.rs` and [`Self::iroh_on`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub iroh_direct: Option<bool>,
     /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
     /// entry a fleet tool wrote) also takes the hub carrier to the machine the hub lists under
     /// the same name, relay first, its `ssh://` URL kept as the fallback that idles once the

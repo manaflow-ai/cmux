@@ -36,7 +36,9 @@ typedef void (*CmuxTerminalClientOutputCallback)(
 // be NULL; when non-null with nonzero capacity it receives a truncated, valid
 // UTF-8, NUL-terminated error. cmux_terminal_client_connect, and a timeout of 0,
 // use the default deadline: one reconnect attempt (15 s) plus the daemon's
-// approval window (5 min), since these always enroll with an invitation.
+// approval window (5 min), since these always enroll with an invitation. They
+// dial the invitation's first ws:// or wss:// route hint (the daemon's
+// --remote-ws listener).
 CmuxTerminalClient *cmux_terminal_client_connect(
     const char *invitation_uri,
     const char *terminal_id,
@@ -49,7 +51,7 @@ CmuxTerminalClient *cmux_terminal_client_connect_with_timeout(
     size_t error_capacity,
     uint64_t timeout_milliseconds);
 // Connects by route with a persistent device identity and no terminal
-// attached. route is ws://, wss://, or iroh://. state_dir holds this device's
+// attached. route is ws:// or wss://. state_dir holds this device's
 // key and its enrolled daemons (created 0700 when missing). invitation_uri
 // enrolls on first contact and may be NULL afterwards, when the enrolled key is
 // used; a NULL invitation with no enrolled daemon for the route fails.

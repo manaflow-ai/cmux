@@ -1628,24 +1628,6 @@ jobs:
           # The same script runs the filter on macOS (`macos` job), cx-jcfoz.
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
-      - name: Optional Iroh route and auth tests
-        timeout-minutes: 15
-        # Runs after a red `cargo test` step too, so one run shows every red,
-        # but not when setup failed before `cargo test` ran.
-        if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
-        working-directory: cmux-tui
-        shell: bash
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          for test_name in \
-            remote_cli::tests::iroh_route_candidates_keep_query_hints_isolated \
-            remote_runtime::tests::route_auth_capability_is_derived_from_the_local_provider_registry
-          do
-            cargo test --locked -p cmux-tui-lib --lib --features iroh-transport \
-              "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/iroh-feature-test.log"
-            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/iroh-feature-test.log"
-          done
-
       - name: crossterm parser tests
         timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,

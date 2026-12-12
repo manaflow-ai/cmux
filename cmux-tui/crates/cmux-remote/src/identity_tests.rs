@@ -328,19 +328,15 @@ fn credential_free_routes_preserve_only_reconnect_material() {
     assert!(unix.query().is_none());
     assert!(unix.fragment().is_none());
 
-    let iroh = url::Url::parse(
-        &credential_free_route_hint(
-            "iroh://node-id?direct=127.0.0.1%3A7777&relay=\
-                 https%3A%2F%2Fuser%3Apassword%40relay.test%2Fprivate%3Fticket%3Dsecret&\
-                 ticket=drop-me",
-        )
-        .unwrap(),
+    // A route hint an older build stored for a transport this build no longer has still loads,
+    // with nothing past its host kept.
+    let old_iroh = credential_free_route_hint(
+        "iroh://node-id?direct=127.0.0.1%3A7777&relay=\
+             https%3A%2F%2Fuser%3Apassword%40relay.test%2Fprivate%3Fticket%3Dsecret&\
+             ticket=drop-me",
     )
     .unwrap();
-    let routing = iroh.query_pairs().into_owned().collect::<HashMap<_, _>>();
-    assert_eq!(routing["direct"], "127.0.0.1:7777");
-    assert_eq!(routing["relay"], "https://relay.test/");
-    assert!(!routing.contains_key("ticket"));
+    assert_eq!(old_iroh, "iroh://node-id");
 }
 
 fn invitation_with(via_machine: Option<String>) -> EnrollmentInvitation {

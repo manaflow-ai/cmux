@@ -17,7 +17,6 @@ impl HubCarrier {
         let slot = match path {
             Path::Relay => self.kept.slot(daemon, lane),
             Path::Direct(_) | Path::Punched => self.direct.kept.slot(daemon, lane),
-            Path::Iroh => self.iroh.kept.slot(daemon, lane),
         };
         let mut why = String::new();
         for _ in 0..2 {
@@ -221,49 +220,6 @@ impl HubCarrier {
         }
     }
 
-    /// The iroh path's answer for a dial to `daemon` (`hub_carrier_iroh.rs`), once its kept
-    /// circuit is open: a stream on it, or the far machine's own refusal. None (iroh off, the
-    /// circuit still opening beside this dial, or the path failed, which holds the machine off
-    /// it a while): the relay.
-    pub(super) async fn iroh_open(
-        &self,
-        daemon: &str,
-        lane: CircuitLane,
-        hello: Bytes,
-        early: &[u8],
-        report: &mut DialReport,
-    ) -> Option<KeptOpen> {
-        if !self.iroh_ready(daemon, lane).await {
-            return None;
-        }
-        match self.kept_open(daemon, lane, hello, early, report, Path::Iroh).await {
-            KeptOpen::Stream(stream) => {
-                report.via = self.iroh.via(daemon);
-                Some(KeptOpen::Stream(stream))
-            }
-            KeptOpen::Refused(refusal) if refusal.reason != "service.unknown" => {
-                Some(KeptOpen::Refused(refusal))
-            }
-            KeptOpen::Lost(why) => {
-                tracing::info!("hub carrier iroh: failed ({why}) after early bytes");
-                self.iroh.miss(daemon);
-                Some(KeptOpen::Lost(why))
-            }
-            KeptOpen::Refused(refusal) => {
-                tracing::debug!("hub carrier iroh: refused: {refusal}; the relay");
-                self.iroh.miss(daemon);
-                *report = DialReport::default();
-                None
-            }
-            KeptOpen::Failed(why) | KeptOpen::Plain(why) => {
-                tracing::info!("hub carrier iroh: failed ({why}); the relay");
-                self.iroh.miss(daemon);
-                *report = DialReport::default();
-                None
-            }
-        }
-    }
-
     /// Open a kept circuit to `daemon`: a circuit whose first record is the `mux` hello, its
     /// dialer's end running. The answer comes on `said` (a machine whose acpmux predates kept
     /// circuits refuses it, `service.unknown`, and closes the circuit).
@@ -277,7 +233,6 @@ impl HubCarrier {
         let (secure, stages) = match path {
             Path::Relay => self.open_circuit(daemon).await?,
             Path::Direct(address) => self.open_direct(daemon, address).await?,
-            Path::Iroh => self.open_iroh(daemon).await?,
             Path::Punched => self.open_punched(daemon, lane).await?,
         };
         secure.send(mux::mux_hello()).await.map_err(|e| e.to_string())?;
@@ -324,14 +279,8 @@ impl HubCarrier {
         // Machines with nothing kept go first, so the map is only those with something to keep.
         self.kept.prune();
         self.direct.kept.prune();
-        self.iroh.kept.prune();
-        let slots: Vec<_> = self
-            .kept
-            .to_reopen()
-            .into_iter()
-            .chain(self.direct.kept.to_reopen())
-            .chain(self.iroh.kept.to_reopen())
-            .collect();
+        let slots: Vec<_> =
+            self.kept.to_reopen().into_iter().chain(self.direct.kept.to_reopen()).collect();
         let opened =
             futures::future::join_all(slots.into_iter().map(|(daemon, lane, slot)| async move {
                 self.reopen(&daemon, lane, &slot).await
@@ -464,7 +413,7 @@ impl HubCarrier {
         if silent < mux::ANSWER_SUSPECT {
             return 0;
         }
-        let dead: Vec<_> = [&self.kept, &self.direct.kept, &self.iroh.kept]
+        let dead: Vec<_> = [&self.kept, &self.direct.kept]
             .into_iter()
             .flat_map(|kept| kept.silent_for(daemon, silent))
             .collect();
@@ -491,7 +440,7 @@ impl HubCarrier {
         silent: Duration,
     ) -> Result<HubStream, String> {
         let stalled = silent >= mux::ANSWER_SUSPECT
-            && [&self.kept, &self.direct.kept, &self.iroh.kept]
+            && [&self.kept, &self.direct.kept]
                 .into_iter()
                 .any(|kept| !kept.silent_for(daemon, silent).is_empty());
         if !stalled {

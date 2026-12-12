@@ -1253,8 +1253,8 @@ pub fn default_state_dir() -> Option<PathBuf> {
 /// Normalizes a reconnect route before identity state persists it.
 ///
 /// Carrier credentials, fragments, and capability-bearing network paths are
-/// removed. SSH usernames, Unix socket paths, Iroh node IDs, and Iroh's
-/// explicitly non-secret routing hints remain because reconnect needs them.
+/// removed. SSH usernames and Unix socket paths remain because reconnect needs
+/// them.
 pub fn credential_free_route_hint(route: &str) -> Result<String, IdentityError> {
     let mut endpoint = url::Url::parse(route)
         .map_err(|_| IdentityError::Invalid("route hint is not a valid URL".into()))?;
@@ -1270,30 +1270,6 @@ pub fn credential_free_route_hint(route: &str) -> Result<String, IdentityError> 
         "unix" => {
             clear_url_username(&mut endpoint)?;
             endpoint.set_query(None);
-        }
-        "iroh" => {
-            clear_url_username(&mut endpoint)?;
-            let routing = endpoint
-                .query_pairs()
-                .filter_map(|(key, value)| {
-                    let key = key.into_owned();
-                    let value = value.into_owned();
-                    match key.as_str() {
-                        "node_id" | "direct" | "direct_addrs" => Some((key, value)),
-                        "relay" | "relay_url" => {
-                            sanitize_nested_route(&value).map(|route| (key, route))
-                        }
-                        _ => None,
-                    }
-                })
-                .collect::<Vec<_>>();
-            endpoint.set_query(None);
-            if !routing.is_empty() {
-                let mut query = endpoint.query_pairs_mut();
-                for (key, value) in routing {
-                    query.append_pair(&key, &value);
-                }
-            }
         }
         _ => {
             clear_url_username(&mut endpoint)?;
@@ -1360,20 +1336,6 @@ fn clear_url_password(endpoint: &mut url::Url) -> Result<(), IdentityError> {
             .map_err(|_| IdentityError::Invalid("route hint user information is invalid".into()))?;
     }
     Ok(())
-}
-
-fn sanitize_nested_route(route: &str) -> Option<String> {
-    let mut endpoint = url::Url::parse(route).ok()?;
-    if !endpoint.username().is_empty() && endpoint.set_username("").is_err() {
-        return None;
-    }
-    if endpoint.password().is_some() && endpoint.set_password(None).is_err() {
-        return None;
-    }
-    endpoint.set_path("");
-    endpoint.set_query(None);
-    endpoint.set_fragment(None);
-    Some(endpoint.to_string())
 }
 
 fn route_debug_labels(routes: &[String]) -> Vec<String> {

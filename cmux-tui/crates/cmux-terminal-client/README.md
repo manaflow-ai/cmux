@@ -8,11 +8,11 @@ the parts a caller has to get right.
 ## Two ways to connect
 
 `cmux_terminal_client_connect` is the original demo entry point: an invitation
-URI, an `iroh://` route hint inside it, a fresh device key every run, and one
-terminal attached immediately.
+URI, a `ws://` or `wss://` route hint inside it (the daemon's `--remote-ws`
+listener), a fresh device key every run, and one terminal attached immediately.
 
 `cmux_terminal_client_connect_route` is the app entry point. It takes the route
-itself (`ws://`, `wss://`, or `iroh://`), a state directory, a device name, an
+itself (`ws://` or `wss://`), a state directory, a device name, an
 optional invitation, and an optional WireGuard tunnel. It attaches nothing; the
 caller lists or creates a terminal and attaches it afterwards.
 

@@ -28,7 +28,7 @@ pub struct EchoRounds {
     /// Each round trip on the one stream, in the order they ran; never empty.
     pub round_trips: Vec<Duration>,
     /// The paths the kept circuits to the machine ran on just after, each once and sorted:
-    /// `relay`, `iroh`, `punched` or `direct ADDRESS`.
+    /// `relay`, `punched` or `direct ADDRESS`.
     pub paths: Vec<String>,
 }
 
@@ -79,7 +79,6 @@ impl HubCarrier {
             .map(|(_, _, path, _)| match path {
                 Path::Relay => "relay".to_owned(),
                 Path::Punched => "punched".to_owned(),
-                Path::Iroh => "iroh".to_owned(),
                 Path::Direct(address) => format!("direct {address}"),
             })
             .collect::<std::collections::BTreeSet<_>>()

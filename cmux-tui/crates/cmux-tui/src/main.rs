@@ -620,7 +620,6 @@ pub(crate) const REMOTE_START_OPTIONS: &[&str] = &[
     "--relay-ticket-command",
     "--relay-ticket-command-arg",
     "--carrier-grant-config",
-    "--iroh",
     "--advertise",
     "--remote-local-socket",
 ];
@@ -683,7 +682,6 @@ struct Args {
     relay_slots: Vec<String>,
     relay_credentials: Vec<RelayCredentialArg>,
     carrier_grant_config: Option<PathBuf>,
-    iroh: bool,
     advertised_routes: Vec<String>,
     term: Option<String>,
     agent_browser_provider: bool,
@@ -806,7 +804,6 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
         relay_slots: Vec::new(),
         relay_credentials: Vec::new(),
         carrier_grant_config: None,
-        iroh: false,
         advertised_routes: Vec::new(),
         term: None,
         agent_browser_provider: false,
@@ -1091,10 +1088,6 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
                         usage_exit("--relay-ticket-command-arg must follow --relay-ticket-command")
                     }
                 }
-                out.remote = true;
-            }
-            "--iroh" => {
-                out.iroh = true;
                 out.remote = true;
             }
             "--advertise" => {
@@ -1787,8 +1780,7 @@ fn is_cli_invocation(args: &[String]) -> bool {
             | "--link-entry"
             | "--remote"
             | "--remote-ws-insecure-bind"
-            | "--remote-ws-trusted-carrier"
-            | "--iroh" => index += 1,
+            | "--remote-ws-trusted-carrier" => index += 1,
             "-h" | "--help" | "help" => return true,
             "attach" => return false,
             value if cli::is_public_scope(value) => return true,
@@ -2930,7 +2922,6 @@ fn run_server(
                 workspace_http: remote_workspace_http,
                 relays: remote_relays,
                 carrier_grant_config: args.carrier_grant_config,
-                iroh: args.iroh,
                 advertised_routes: args.advertised_routes,
                 resume_lease: std::time::Duration::from_secs(args.remote_resume_lease_seconds),
                 replaceable_sidecar: false,
@@ -3268,7 +3259,6 @@ fn reject_unsupported_remote_options(args: &Args) -> anyhow::Result<()> {
         || !args.relay_endpoints.is_empty()
         || !args.relay_slots.is_empty()
         || !args.relay_credentials.is_empty()
-        || args.iroh
         || !args.advertised_routes.is_empty();
     if requested {
         anyhow::bail!(

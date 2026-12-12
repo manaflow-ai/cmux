@@ -78,8 +78,6 @@ hub-carrier = [
     "dep:cmux-remote-protocol",
     "dep:async-trait",
     "dep:url",
-    "dep:iroh",
-    "cmux-remote/iroh-transport",
 ]
 # The heap by allocation site (dhat) for the god-fixture profile (`tests/god_daemon.rs`): the
 # binary's allocator records every block and writes `ACPMUX_DHAT_OUT` when the daemon stops
@@ -331,8 +329,6 @@ cmux-remote = { workspace = true, optional = true }
 cmux-remote-protocol = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
-# The hub carrier's iroh path (`hub_carrier_iroh.rs`), on where `irohDirect` or `directPort` is set.
-iroh = { workspace = true, optional = true }
 
 # Windows: the daemon socket is `cmux::local_socket` (AF_UNIX with its
 # same-user checks); the detached start (CreateProcess with a handle list),

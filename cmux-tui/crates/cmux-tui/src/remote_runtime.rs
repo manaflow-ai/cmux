@@ -37,15 +37,11 @@ use cmux_remote::identity::{
 };
 use cmux_remote::observability::ClientConnectionSnapshot;
 use cmux_remote::provider::{
-    ConnectRequest, Dialer, DirectWebSocketProvider, IrohPathMode, LinkGroup, ProviderError,
-    RelayClientConfig, RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration,
-    RelayProvider, SshProvider, SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode,
-    TailnetDialer, TailnetHints, TransportProvider, UnixProvider, sanitized_route,
-    sanitized_route_text, spawn_relay_daemon_registration,
-};
-#[cfg(feature = "iroh-transport")]
-use cmux_remote::provider::{
-    IrohListener, IrohProvider, IrohProviderConfig, load_or_create_iroh_secret,
+    ConnectRequest, Dialer, DirectWebSocketProvider, LinkGroup, ProviderError, RelayClientConfig,
+    RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration, RelayProvider, SshProvider,
+    SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode, TailnetDialer, TailnetHints,
+    TransportProvider, UnixProvider, sanitized_route, sanitized_route_text,
+    spawn_relay_daemon_registration,
 };
 use cmux_remote::secure_directory::{DirectoryAccess, ensure_secure_directory};
 use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
@@ -305,7 +301,6 @@ pub struct DaemonRuntimeOptions {
     /// `cmux_remote::grant::GrantConfig`); without it the daemon refuses
     /// every grant.
     pub carrier_grant_config: Option<PathBuf>,
-    pub iroh: bool,
     pub advertised_routes: Vec<String>,
     pub resume_lease: Duration,
     pub replaceable_sidecar: bool,
@@ -332,7 +327,6 @@ impl fmt::Debug for DaemonRuntimeOptions {
             .field("trusted_carrier_websocket", &self.trusted_carrier_websocket)
             .field("workspace_http", &self.workspace_http)
             .field("relays", &self.relays)
-            .field("iroh", &self.iroh)
             .field("advertised_routes", &advertised_routes)
             .field("resume_lease", &self.resume_lease)
             .field("replaceable_sidecar", &self.replaceable_sidecar)
@@ -350,7 +344,6 @@ pub struct DaemonRuntimeInfo {
     pub daemon_fingerprint: String,
     pub routes: Vec<String>,
     pub direct_websocket: Option<SocketAddr>,
-    pub iroh_node_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle_id: Option<String>,
     #[serde(default)]
@@ -370,7 +363,6 @@ impl fmt::Debug for DaemonRuntimeInfo {
             .field("daemon_fingerprint", &self.daemon_fingerprint)
             .field("routes", &routes)
             .field("direct_websocket", &self.direct_websocket)
-            .field("iroh_node_id", &self.iroh_node_id)
             .field("lifecycle_id", &self.lifecycle_id)
             .field("replaceable_sidecar", &self.replaceable_sidecar)
             .finish()
@@ -518,14 +510,12 @@ impl TransportProvider for RoutedRelayProvider {
 pub fn client_provider_registry(
     ssh: SshProviderConfig,
     relay_routes: BTreeMap<String, RelayClientOptions>,
-    iroh_path: IrohPathMode,
     direct_dialer: Option<Arc<dyn Dialer>>,
     direct_carrier_auth: bool,
 ) -> Result<cmux_remote::provider::ProviderRegistry, ProviderError> {
     client_provider_registry_with_tailnet(
         ssh,
         relay_routes,
-        iroh_path,
         direct_dialer,
         direct_carrier_auth,
         TailnetCarrierMode::Off,
@@ -540,7 +530,6 @@ pub fn client_provider_registry(
 pub fn client_provider_registry_with_tailnet(
     ssh: SshProviderConfig,
     relay_routes: BTreeMap<String, RelayClientOptions>,
-    iroh_path: IrohPathMode,
     direct_dialer: Option<Arc<dyn Dialer>>,
     direct_carrier_auth: bool,
     tailnet_mode: TailnetCarrierMode,
@@ -563,12 +552,6 @@ pub fn client_provider_registry_with_tailnet(
     providers.register(Arc::new(UnixProvider::new(MAX_CARRIER_FRAME_BYTES)))?;
     providers.register(Arc::new(SshProvider::new(ssh)?))?;
     providers.register(Arc::new(RoutedRelayProvider { routes: relay_routes }))?;
-    #[cfg(feature = "iroh-transport")]
-    providers.register(Arc::new(IrohProvider::new(
-        IrohProviderConfig::default().with_path_mode(iroh_path),
-    )?))?;
-    #[cfg(not(feature = "iroh-transport"))]
-    let _ = iroh_path;
     Ok(providers)
 }
 

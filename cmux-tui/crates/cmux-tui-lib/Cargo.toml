@@ -20,7 +20,6 @@ workspace = true
 
 [features]
 default = []
-iroh-transport = ["cmux-remote/iroh-transport"]
 # Windows only (cx-w0uha): build cmux-tui.exe as a thin launcher that loads
 # the whole program from cmux_tui.dll beside it. The DLL is the library
 # target built with `cargo rustc -p cmux-tui-lib --lib --crate-type cdylib`.

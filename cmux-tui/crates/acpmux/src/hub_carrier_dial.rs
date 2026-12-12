@@ -121,12 +121,6 @@ impl HubCarrier {
             Some(KeptOpen::Lost(e)) => return Err(e),
             _ => {}
         }
-        match self.iroh_open(daemon, lane, hello.clone(), early, report).await {
-            Some(KeptOpen::Stream(stream)) => return Ok(stream),
-            Some(KeptOpen::Refused(refusal)) => return Err(refusal.to_string()),
-            Some(KeptOpen::Lost(e)) => return Err(e),
-            _ => {}
-        }
         match self.kept_open(daemon, lane, hello.clone(), early, report, Path::Relay).await {
             KeptOpen::Stream(stream) => return Ok(stream),
             KeptOpen::Refused(refusal) => return Err(refusal.to_string()),
@@ -184,11 +178,6 @@ impl HubCarrier {
                 let mut report = DialReport::default();
                 if let Some(KeptOpen::Stream(stream)) =
                     self.direct_open(daemon, lane, hello.clone(), &[], &mut report).await
-                {
-                    return Ok(stream);
-                }
-                if let Some(KeptOpen::Stream(stream)) =
-                    self.iroh_open(daemon, lane, hello.clone(), &[], &mut report).await
                 {
                     return Ok(stream);
                 }

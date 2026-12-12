@@ -17,8 +17,8 @@ use cmux_remote::identity::{
     credential_free_route_hint,
 };
 use cmux_remote::provider::{
-    ConnectRequest, Dialer, DirectWebSocketProvider, IrohProvider, IrohProviderConfig, OsTcpDialer,
-    ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID, ROUTING_RELAY_URL, TransportProvider, WireGuardDialer,
+    ConnectRequest, Dialer, DirectWebSocketProvider, OsTcpDialer, TransportProvider,
+    WireGuardDialer,
 };
 use cmux_remote::service::{EndpointRole, ServiceMultiplexer, ServiceStream};
 use cmux_remote_protocol::{
@@ -67,7 +67,9 @@ const TERMINAL_RECONNECT_MAX_DELAY: StdDuration = StdDuration::from_secs(4);
 pub struct CmuxTerminalClient {
     runtime: Runtime,
     connection: Arc<ClientConnection>,
-    transport: ClientTransport,
+    /// The direct WebSocket provider the client's links were dialed over, held for the client's
+    /// life. It owns nothing past its links, so disconnecting closes only the connection.
+    _provider: Arc<DirectWebSocketProvider>,
     multiplexer: Arc<ServiceMultiplexer>,
     state: Arc<Mutex<ClientState>>,
     updates: Arc<ClientUpdates>,
@@ -78,22 +80,6 @@ pub struct CmuxTerminalClient {
     /// Read when an attach begins; see `TerminalOpenOptions`.
     viewer_size_priority: AtomicBool,
     viewer_size_priority_unsupported: Arc<AtomicBool>,
-}
-
-/// The carrier a client was connected over. Iroh owns an endpoint that must
-/// be closed; a direct WebSocket provider owns nothing past its links.
-enum ClientTransport {
-    Iroh(Arc<IrohProvider>),
-    Direct(Arc<DirectWebSocketProvider>),
-}
-
-impl ClientTransport {
-    async fn close(&self) {
-        match self {
-            Self::Iroh(provider) => provider.close().await,
-            Self::Direct(_) => {}
-        }
-    }
 }
 
 /// An in-process WireGuard tunnel shared by any number of clients. The
@@ -611,7 +597,7 @@ unsafe fn connect_terminal_client(
             Box::into_raw(Box::new(CmuxTerminalClient {
                 runtime,
                 connection,
-                transport: ClientTransport::Iroh(provider),
+                _provider: provider,
                 multiplexer,
                 state,
                 updates,
@@ -816,7 +802,6 @@ pub unsafe extern "C" fn cmux_terminal_client_disconnect(client: *mut CmuxTermin
             }
             client.multiplexer.shutdown().await;
             let _ = client.connection.close().await;
-            client.transport.close().await;
         });
     });
 }
@@ -1219,7 +1204,7 @@ struct RouteConnectOptions<'a> {
 }
 
 struct RouteConnection {
-    transport: ClientTransport,
+    provider: Arc<DirectWebSocketProvider>,
     connection: Arc<ClientConnection>,
     multiplexer: Arc<ServiceMultiplexer>,
     state: Arc<Mutex<ClientState>>,
@@ -1246,7 +1231,7 @@ unsafe fn required_str_from_ffi<'a>(value: *const c_char, what: &str) -> Result<
 
 /// Connects to a daemon by route with a persistent device identity.
 ///
-/// `route` is `ws://`, `wss://`, or `iroh://`. `state_dir` holds this device's
+/// `route` is `ws://` or `wss://`. `state_dir` holds this device's
 /// key and the daemons it has enrolled with (created 0700 when missing).
 /// `invitation_uri` enrolls on first contact and may be NULL afterwards, when
 /// the enrolled key is used. `wireguard` may be NULL; when set, addresses
@@ -1377,13 +1362,13 @@ unsafe fn connect_route_from_ffi(
         .unwrap_or_else(|| default_connect_timeout(invitation_uri.is_some()));
     let connected = runtime.block_on(connect_with_timeout(connect, timeout));
     match connected {
-        Ok(RouteConnection { transport, connection, multiplexer, state }) => {
+        Ok(RouteConnection { provider, connection, multiplexer, state }) => {
             let updates = Arc::new(ClientUpdates::default());
             spawn_diagnostics(&runtime, &connection, &state, &updates);
             Box::into_raw(Box::new(CmuxTerminalClient {
                 runtime,
                 connection,
-                transport,
+                _provider: provider,
                 multiplexer,
                 state,
                 updates,

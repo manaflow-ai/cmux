@@ -6,8 +6,8 @@ use super::*;
 /// Receive complete JSON protocol messages from one transport.
 ///
 /// Message framing belongs to the transport adapter: Unix sockets and SSH
-/// relays use JSON lines, while WebSocket and future Iroh adapters can use
-/// their native message boundaries.
+/// relays use JSON lines, while WebSocket adapters can use their native
+/// message boundaries.
 pub trait RemoteMessageReader: Send {
     fn receive(&mut self) -> io::Result<Option<String>>;
 

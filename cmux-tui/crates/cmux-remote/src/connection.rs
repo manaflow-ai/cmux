@@ -213,7 +213,7 @@ impl ReconnectPolicy {
 
 /// Supplies a fresh transport group after the current route fails. The
 /// authentication/session layer stays above this interface, so cycling from a
-/// direct socket to Iroh or a relay cannot change daemon authority.
+/// direct socket to a relay cannot change daemon authority.
 #[async_trait]
 pub trait ReconnectGroupSource: Send + Sync {
     /// Bounds transport discovery separately from carrier authentication and
@@ -238,8 +238,8 @@ pub trait ReconnectGroupSource: Send + Sync {
 
     /// How many routes other than a link's own this source can hand a redial (`None`: it does
     /// not say). A redial races that many behind its first route and no more: a second dial of
-    /// one route gains nothing, and on a provider that keeps socket state per peer (iroh) it
-    /// disturbs the first. A source that does not say is not raced.
+    /// one route gains nothing, and on a provider that keeps socket state per peer it disturbs
+    /// the first. A source that does not say is not raced.
     fn alternates(&self) -> Option<usize> {
         None
     }
@@ -1310,9 +1310,9 @@ impl ClientConnection {
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
             group.transport_snapshot().await.selected_path.and_then(|path| path.remote);
-        // The link this recovery replaces failed: its QUIC connection would hold the next
-        // stream on the dead path until iroh's 15 s path idle timeout (then a 10 s close), the
-        // ~30 s reconnect the black-hole bench measured. A fresh dial takes one handshake.
+        // The link this recovery replaces failed: a carrier kept from it could hold the next
+        // stream on the dead path until a path idle timeout (the ~30 s reconnect the black-hole
+        // bench measured). A fresh dial takes one handshake.
         group.abandon();
         if let Some(source) = &self.reconnect_groups {
             source.begin_resolution().await;

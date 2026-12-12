@@ -16,7 +16,6 @@ workspace = true
 default = []
 # The library's features (crates/cmux-tui-lib/Cargo.toml documents them).
 # `hotpatch` is the library package's: `dx serve --hot-patch -p cmux-tui-lib --bin cmux-tui-hotpatch`.
-iroh-transport = ["cmux-tui-lib/iroh-transport"]
 windows-thin-exe = ["cmux-tui-lib/windows-thin-exe"]
 dhat-heap = ["cmux-tui-lib/dhat-heap"]
 # Bench only, never in a shipped build: mimalloc with the musl packages' options (src/bin/cmux-tui.rs)
