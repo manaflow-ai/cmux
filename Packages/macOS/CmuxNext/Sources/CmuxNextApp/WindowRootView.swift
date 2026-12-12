@@ -116,7 +116,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
                                            DesignSettings.shared.titlebarButtons == .hover ? 1 : 0,
                                            DesignSettings.shared.sidebarSections.hidesControlsUntilHover ? 1 : 0,
                                            DesignSettings.shared.sidebarSections.floatOnHover ? 1 : 0,
-                                           DesignSettings.shared.tabBarPosition == .bottom ? 1 : 0] }) {
+                                           DesignSettings.shared.tabBarPosition == .bottom ? 1 : 0, OmnibarPlacement.current == .compact ? 1 : 0] }) {
                 self?.applyTokens()
                 self.map { $0.applyTitlebarButtonsMode(); TitlebarBandButton.relayoutAll(in: $0) } // a look's button gap and corner too
             }
@@ -181,9 +181,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Called from layout when the band's presence changed, so strips under
     /// the top row recompute their inset in the same layout pass.
     var onToolbarBandPresenceChange: (() -> Void)?
-    /// The toolbar band at its fully open width in window coordinates, at the last layout
-    /// (`titlebarAccessoryReserve`): where a hover opens it to, also while it is closed.
-    var toolbarBandReserve: CGRect?
+    /// The toolbar band at its widest in window coordinates, at the last layout (`titlebarAccessoryReserve`): where a
+    /// hover opens it to, also while it is closed (`TitlebarBandTrail.reach`).
+    var toolbarBandReserve: CGRect? { didSet { if toolbarBandReserve != oldValue { onToolbarBandPresenceChange?() } } } // the address field's layout changed: what keeps clear places again
     /// The main pane card moved or resized (every frame of a sidebar slide, its last included).
     var onMainPaneMove: (() -> Void)?
 
@@ -234,21 +234,21 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
         }
         if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
-        let presence = toolbarBandPresence
+        let presence = toolbarBandPresence, trail = OmnibarPlacement.bandTrailPresence(band: presence, sidebar: sidebar.onScreenShare)
         let bandHeight = TopRowSpacing.buttonSide
         let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,
                               width: toolbarBand.slots().width, height: bandHeight)
-        let presenceChanged = toolbarBand.presence != presence
-        toolbarBand.presence = presence
+        let presenceChanged = toolbarBand.presence != presence || toolbarBand.trail.presence != trail
+        (toolbarBand.presence, toolbarBand.trail.presence, toolbarBand.trail.showsWithSidebar) = (presence, trail, OmnibarPlacement.current == .compact)
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         toolbarBand.frame = WindowTitlebar.alignedFrame(CGRect(x: lightsMaxX + lead * presence, y: fullBand.minY,
-                                                              width: fullBand.width * presence, height: bandHeight),
+                                                              width: toolbarBand.trail.bandWidth(toolbarBand.slots(), band: presence), height: bandHeight),
                                                        scale: targetScale)
         // A right sidebar's header is clear of the traffic lights and the band.
         // The reserve is the full band, so the header does not reflow while
         // the sidebar slides out.
         let alignedFullBand = WindowTitlebar.alignedFrame(fullBand, scale: targetScale), fullBandMaxX = alignedFullBand.maxX
-        toolbarBandReserve = convert(alignedFullBand, to: nil)
+        toolbarBandReserve = convert(alignedFullBand.divided(atDistance: TitlebarBandTrail.reach(toolbarBand.slots(), sidebarHidden: sidebarHidden), from: .minXEdge).slice, to: nil)
         let (left, bandEdge) = (sidebarSide == .left, convert(toolbarBand.frame, to: nil).maxX + Metrics.space2) // the band's edge as it closes up
         sidebar.sidebarView.followToolbarBand(windowControls: left, reserve: left ? fullBandMaxX + Metrics.space2 : Metrics.space3, edgeInWindow: left ? bandEdge : nil)
         if presenceChanged { onToolbarBandPresenceChange?() }

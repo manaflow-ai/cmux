@@ -83,7 +83,7 @@ enum DebugPaneChrome {
                     "sidebar_hidden": .bool(controller.root.sidebarHidden),
                     "toggle_symbol": .string(controller.root.toolbarBand.sidebarToggle.symbol),
                     "toggle_icon": .string(SidebarToggleIcon.tunable.value.rawValue),
-                    "band_presence": .number(Double(controller.root.toolbarBand.presence)),
+                    "band_presence": .number(Double(controller.root.toolbarBand.presence)), "band_trail_presence": .number(Double(controller.root.toolbarBand.trail.presence)),
                     "band_frame": rect(controller.root.toolbarBand.frame),
                     "first_responder": .string(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"),
                 ]),
