@@ -508,6 +508,10 @@ export function VideoThumbnail({
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
       else reveal();
     };
+    const handleExitFailure = () => {
+      if (fullscreenElement()) exitPending = false;
+      else finishExit();
+    };
     const takeOver = () => {
       const fullscreen = fullscreenElement();
       if (!fullscreen || !video.current?.contains(fullscreen)) {
@@ -518,13 +522,13 @@ export function VideoThumbnail({
       exitPending = true;
       video.current.pause();
       try {
-        if (document.exitFullscreen) void document.exitFullscreen().then(finishExit, finishExit);
+        if (document.exitFullscreen) void document.exitFullscreen().then(finishExit, handleExitFailure);
         else {
           (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
           finishExit();
         }
       } catch {
-        finishExit();
+        handleExitFailure();
       }
     };
     document.addEventListener("fullscreenchange", takeOver);

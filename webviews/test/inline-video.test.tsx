@@ -245,6 +245,44 @@ describe("the inline player", () => {
     }
   });
 
+  test("retries fullscreen takeover after a rejected exit", async () => {
+    const { container, video } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
+    const doc = dom!.window.document as unknown as {
+      fullscreenElement: Element | null;
+      exitFullscreen: () => Promise<void>;
+    };
+    let exits = 0;
+    let rejectExit: ((reason?: unknown) => void) | undefined;
+    doc.exitFullscreen = () => {
+      exits += 1;
+      return new Promise<void>((_resolve, reject) => {
+        rejectExit = reject;
+      });
+    };
+
+    doc.fullscreenElement = video;
+    await act(async () => document.dispatchEvent(new dom!.window.Event("fullscreenchange")));
+    rejectExit!(new Error("fullscreen exit failed"));
+    await act(async () => await Promise.resolve());
+    expect(exits).toBe(1);
+    expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+
+    doc.fullscreenElement = video;
+    await act(async () => document.dispatchEvent(new dom!.window.Event("fullscreenchange")));
+    expect(exits).toBe(2);
+    expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+    rejectExit!(new Error("fullscreen exit failed again"));
+    await act(async () => await Promise.resolve());
+
+    doc.fullscreenElement = null;
+    await act(async () => {
+      document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+  });
+
   function hover(container: HTMLElement, enter = true) {
     container
       .querySelector("button.cv-media__poster")!
