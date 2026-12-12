@@ -111,8 +111,8 @@ impl Queue {
         let nanos = i64::try_from(delay.as_nanos()).unwrap_or(i64::MAX);
         // SAFETY: DISPATCH_TIME_NOW is 0; the queue runs `run` once with the box.
         unsafe {
-            dispatch_after_f(dispatch_time(0, nanos), self.0, Box::into_raw(boxed).cast(), run)
-        };
+            dispatch_after_f(dispatch_time(0, nanos), self.0, Box::into_raw(boxed).cast(), run);
+        }
     }
 }
 
