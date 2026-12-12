@@ -88,4 +88,35 @@ struct SSHLinkReconnectingTests {
         #expect(await fixture.waitFor { $0 == .connected } == .connected)
         await fixture.remove()
     }
+
+    /// rs-int-19 run 3 (R10): an install over a live link ends with the link machine at `connecting` while the
+    /// same client keeps running, so no new client reports `linkUp` and its `connected` snapshots promote only
+    /// `reconnecting`. The machine read "connecting" for 12 minutes while terminals worked. The daemon's
+    /// reconnect after the install asks the link for its socket: that live socket is the link being up.
+    @Test func anInstallOverALiveLinkReadsConnectedAtTheDaemonsReconnect() async throws {
+        let fixture = try Fixture()
+        await fixture.link.handle(.connect)
+        let socket = try await fixture.link.socketPath()
+        #expect(await fixture.link.status == .connected)
+
+        await fixture.link.handle(.installStarted)
+        await fixture.link.handle(.installFinished(.success))
+        #expect(await fixture.link.status == .connecting)
+
+        #expect(try await fixture.link.socketPath() == socket, "the same client serves the reconnect")
+        #expect(await fixture.link.status == .connected, "a live client stays read as connecting after an install")
+        await fixture.remove()
+    }
+
+    /// The same rule for a person's Connect while the link client still runs (``SSHMachineSession/connect(deadline:)``).
+    @Test func aConnectOnALiveLinkReadsConnectedOnceTheSocketIsAskedFor() async throws {
+        let fixture = try Fixture()
+        await fixture.link.handle(.connect)
+        let socket = try await fixture.link.socketPath()
+        await fixture.link.handle(.connect)
+        #expect(await fixture.link.status == .connecting)
+        #expect(try await fixture.link.socketPath() == socket)
+        #expect(await fixture.link.status == .connected)
+        await fixture.remove()
+    }
 }
