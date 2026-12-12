@@ -1199,9 +1199,11 @@ impl Store for JournalStore {
             Store::seal(&self.inner.local);
         }
         self.inner.sealing.store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::daemon::hgd(format_args!("persist last-checkpoint"));
         self.inner.last_checkpoint();
         // Its threads end on their own (the drop joins them): the checkpointer and the folder
         // syncer have nothing left to do once the last checkpoint synced the logs and folders.
+        crate::daemon::hgd(format_args!("persist ckpt-done"));
         self.inner.timer.lock_or_recover().stop = true;
         self.inner.wake.notify_all();
         self.inner.new_folders.stop();
@@ -1213,6 +1215,7 @@ impl Store for JournalStore {
         // restart read the newest segment whole, up to 64 MiB: cmux-next-degenerate-lab's god
         // chat, 22.7 MB at store open for a 20.9 MB log).
         let compacted = if order.frozen || order.has_work() { 0 } else { order.checkpointed };
+        crate::daemon::hgd(format_args!("persist seal-compacted"));
         if let Err(error) = self.inner.journal.seal_compacted(SEAL_WAIT, compacted) {
             tracing::error!("seal the event journal: {error}");
             // Fail closed: a frozen store's record may not be durable.

@@ -216,10 +216,13 @@ impl Hub {
                     // It may append recovered events and save metadata: join that chat's
                     // restore before draining it. Shutdown prevents new restores under this
                     // lock, so earlier chats cannot start writing again before the seal.
+                    crate::daemon::hgd(format_args!("persist restore {}", session.id));
                     let _restored = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::daemon::hgd(format_args!("persist defer {}", session.id));
                     let _ = hub.store_deferred(&session);
                     // Every mutation already queued its snapshot. Wait for those writes;
                     // rewriting every unchanged chat adds one durable commit per chat.
+                    crate::daemon::hgd(format_args!("persist meta {}", session.id));
                     if let Err(error) = hub.meta_barrier(&session) {
                         tracing::error!(session = %session.id, "save meta at shutdown: {error}");
                     }
@@ -228,7 +231,9 @@ impl Hub {
                 // that writer after these updates, while the store seals independently.
                 lap("chat metadata");
                 let _ = metadata_done.send(());
+                crate::daemon::hgd(format_args!("persist seal"));
                 hub.store.seal();
+                crate::daemon::hgd(format_args!("persist flush"));
                 if let Err(error) = hub.store.flush() {
                     tracing::warn!("store flush failed: {error}");
                 }
@@ -274,6 +279,10 @@ impl Hub {
             at.elapsed()
         });
         let (store, ledger, audit) = tokio::join!(store, ledger, audit);
+        crate::daemon::hgd(format_args!(
+            "persist steps {:?} ledger {:?} audit {:?}",
+            store, ledger, audit
+        ));
         // Which writer held the home past the deadline: the next daemon waits on this lock.
         if tokio::time::Instant::now() > deadline {
             let mut phases = format!("store wait {} ms", store_wait.as_millis());

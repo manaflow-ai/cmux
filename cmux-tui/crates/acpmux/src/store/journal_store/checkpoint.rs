@@ -105,6 +105,7 @@ impl Inner {
         if self.order.lock_or_recover().sealed {
             return;
         }
+        crate::daemon::hgd(format_args!("persist ckpt-counted"));
         match self.checkpoint_counted() {
             Ok(()) => self.new_folders.synced_at_seal(),
             Err(error) => tracing::warn!("the event journal's last checkpoint: {error:#}"),
@@ -213,6 +214,12 @@ impl Inner {
         // this checkpoint writes no LSN past them, so the next daemon's open replays them into
         // the logs and the overlay without a sync per chat (`Inner::apply_metas`), and its
         // checkpointer makes them durable while it serves.
+        crate::daemon::hgd(format_args!(
+            "persist durable read={} meta={} dirty={}",
+            read.len(),
+            metas.len(),
+            dirty.len()
+        ));
         let leave_to_replay =
             (!metas.is_empty() || !dirty.is_empty()) && self.sealing.load(AtomicOrdering::SeqCst);
         // Each chat's newest image through `lsn` (the overlay held it when `lsn` was read): the
@@ -227,12 +234,14 @@ impl Inner {
         // pages that still read back, which no durable note of it may say (delta review 2 of
         // #35866, D2): the open's write marked the range dirty again, so this sync puts those
         // bytes on the disk either way.
+        crate::daemon::hgd(format_args!("persist sync-read"));
         if let Err(error) = self.sync_read_segments(&read) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
         }
         // Synced: no later checkpoint needs to sync them again (the list only shrinks after the
         // open, so these are exactly the ones the sync covered).
+        crate::daemon::hgd(format_args!("persist sync-read-done"));
         self.order.lock_or_recover().read_segments.retain(|path, _| !read.contains_key(path));
         if !leave_to_replay && let Err(error) = self.sync_logs(&dirty) {
             self.order.lock_or_recover().dirty.extend(dirty);
@@ -253,6 +262,7 @@ impl Inner {
         // failure froze the store (`counted_sync`), so the checkpoint waits for the syncs under
         // way now, then reads `frozen`. The wait is bounded by those syncs: one that begins later
         // cannot undo a sync this checkpoint saw end, and is not waited for.
+        crate::daemon::hgd(format_args!("persist syncs-wait"));
         self.syncs.wait_for_those_under_way();
         anyhow::ensure!(
             !self.order.lock_or_recover().frozen,
@@ -262,6 +272,7 @@ impl Inner {
             self.order.lock_or_recover().left_to_replay = true;
             return Ok(());
         }
+        crate::daemon::hgd(format_args!("persist write-ckpt"));
         write_checkpoint(&self.home, lsn)?;
         let damage = {
             let mut order = self.order.lock_or_recover();
