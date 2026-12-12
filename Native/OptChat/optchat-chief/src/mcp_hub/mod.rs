@@ -919,6 +919,18 @@ impl McpHub {
             return Err(format!("mcp remove: no server {name}"));
         }
         self.drop_live(&name);
+        // A removed server's sign-in is revoked at its service too, off the turn (best effort).
+        if let Some(tokens) = self.inner.dir.secrets(&name).oauth {
+            let _ = std::thread::Builder::new()
+                .name("mcp-revoke".into())
+                .spawn(move || {
+                    if let Err(why) = oauth::revoke(&tokens) {
+                        eprintln!(
+                            "mcp remove: the service kept the tokens until they expire: {why}"
+                        );
+                    }
+                });
+        }
         self.inner.dir.forget(&name);
         self.inner.written.lock().unwrap().remove(&name);
         let skills = self.write_prompt_skills(&name, &[]);

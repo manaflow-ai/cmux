@@ -36,7 +36,7 @@ pub struct Pending {
     pub redirect_uri: String,
     pub client_id: String,
     pub resource: String,
-    /// The registry's name for the server (`linear`), for the signed-in page; None off the registry.
+    /// The registry's title for the server (`Linear`), for the signed-in page; None off the registry.
     pub app: Option<String>,
 }
 
@@ -149,8 +149,10 @@ pub struct Known {
     pub scope_delimiter: Option<String>,
     /// The server signs in with a device code (RFC 8628) and `client_id`.
     pub device: bool,
-    /// The registry entry's name (`linear`): the app the signed-in page names.
+    /// The registry entry's name (`linear`).
     pub name: Option<String>,
+    /// The registry entry's title (`Linear`): the app the signed-in page names.
+    pub title: Option<String>,
 }
 
 /// An extra registry file (the builtin's shape) whose entries sign in like
@@ -184,6 +186,7 @@ impl Known {
             scope_delimiter: e.scope_delimiter.clone(),
             device: e.auth == cmux_mcp_connect::registry::AuthKind::Device,
             name: Some(e.name.clone()),
+            title: Some(e.title.clone()).filter(|t| !t.is_empty()),
         })
     }
 }
@@ -262,7 +265,7 @@ pub fn start(server_url: &str, www_authenticate: &str, known: &Known) -> Result<
             redirect_uri,
             client_id,
             resource,
-            app: known.name.clone(),
+            app: known.title.clone(),
         },
     })
 }
@@ -287,40 +290,49 @@ pub fn with_scope_delimiter(url: &str, delimiter: &str) -> String {
     u.to_string()
 }
 
-/// Where a finished browser sign-in lands: cmux.com's one "you're signed in, back to cmux" page
-/// (web/app/connected/route.ts), the same page the cloud's MCP callback ends on.
-pub const CONNECTED_PAGE_ORIGIN: &str = "https://cmux.com";
+/// The headers of every page the loopback serves: never cached, never framed, never indexed, no
+/// script or outside fetch (CSP), and no Referer, so the callback URL's code never leaves the tab.
+const PAGE_HEADERS: &str = "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\
+Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
+X-Robots-Tag: noindex\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; \
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n";
 
-/// `<origin>/connected?app=<name>&status=ok|error`. The name is the registry's (only registry
-/// servers have one), cut to `[a-z0-9-]`; anything else is `generic`, so no server-chosen text
-/// reaches the page's URL.
-pub fn connected_page_url(app: Option<&str>, ok: bool) -> String {
-    let app = app
-        .filter(|a| {
-            !a.is_empty()
-                && a.len() <= 64
-                && a.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        .unwrap_or("generic");
-    let status = if ok { "ok" } else { "error" };
-    format!("{CONNECTED_PAGE_ORIGIN}/connected?app={app}&status={status}")
-}
-
-/// The loopback's answer once the code is in hand: a 302 to the cmux.com page, with the inline
-/// page as the body for a browser that does not follow it.
-fn signed_in_response(app: Option<&str>) -> String {
-    let page = auth_page(
-        true,
-        "Signed in",
-        "cmux Chief is connecting the server. You can close this tab.",
-        None,
-    );
+/// A whole HTTP answer with `page` as its body.
+fn page_response(status: &str, page: &str) -> String {
     format!(
-        "HTTP/1.1 302 Found\r\nLocation: {}\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-        connected_page_url(app, true),
+        "HTTP/1.1 {status}\r\n{PAGE_HEADERS}Content-Length: {}\r\n\r\n{page}",
         page.len()
     )
+}
+
+/// The loopback's final page: "Linear connected, you can close this tab" (or why it was not). It
+/// is served here, on 127.0.0.1, with no hop to a website: the tab ends where the code came in,
+/// so no public page ever touches this machine's loopback and the browser asks nothing.
+/// `app` is the registry's title; a server off the registry reads "Connected".
+pub fn connected_page(app: Option<&str>, outcome: Result<(), &str>) -> String {
+    match outcome {
+        Ok(()) => page_response(
+            "200 OK",
+            &auth_page(
+                true,
+                &app.map_or_else(|| "Connected".to_owned(), |a| format!("{a} connected")),
+                "You can close this tab and return to cmux. Chief confirms it in your chat.",
+                None,
+            ),
+        ),
+        Err(why) => page_response(
+            "400 Bad Request",
+            &auth_page(
+                false,
+                &app.map_or_else(
+                    || "Not connected".to_owned(),
+                    |a| format!("{a} was not connected"),
+                ),
+                "You can close this tab. Return to cmux and ask Chief to try again.",
+                Some(why),
+            ),
+        ),
+    }
 }
 
 /// The cmux NEXT sign-in page's frame (web/app/handler: `cmux-sign-in.tsx`'s `Page` and
@@ -429,51 +441,47 @@ pub fn wait(started: Started) -> Result<OAuthTokens, String> {
         let _ = BufReader::new(&conn).read_line(&mut line);
         let path = line.split_whitespace().nth(1).unwrap_or("");
         let Some(query) = path.strip_prefix("/callback?") else {
-            let _ = conn.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+            let _ = conn.write_all(page_response("404 Not Found", "").as_bytes());
             continue;
         };
-        let code = pending.auth.callback_code(query, &pending.state);
-        let _ = match &code {
-            Ok(_) => conn.write_all(signed_in_response(pending.app.as_deref()).as_bytes()),
-            // A failure stays on the loopback: its detail (the server's error) is shown here
-            // and never leaves the machine in a URL.
-            Err(e) => {
-                let page = auth_page(
-                    false,
-                    "Sign-in failed",
-                    "Return to cmux and try again.",
-                    Some(&e.to_string()),
-                );
-                write!(
-                    conn,
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                    page.len()
-                )
-            }
-        };
-        let code = match code {
-            Ok(c) => c,
-            // A stray or forged request: keep waiting for the real one.
-            Err(e) if e.to_string().contains("state") => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        let form = discovery::token_form(
-            &code,
-            &pending.verifier,
-            &pending.redirect_uri,
-            &pending.client_id,
-            &pending.resource,
-        );
-        return token(
-            &pending.auth.token_endpoint,
-            &form,
-            &pending.client_id,
-            &pending.auth.issuer,
-            &pending.resource,
-            None,
-        );
+        // A stray or forged request (not this sign-in's state): say so, keep waiting.
+        let state = url::form_urlencoded::parse(query.as_bytes())
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        if !pkce::state_matches(&pending.state, &state) {
+            let why = "this page is not from the sign-in cmux is waiting for";
+            let _ = conn.write_all(connected_page(None, Err(why)).as_bytes());
+            continue;
+        }
+        let code = pending
+            .auth
+            .callback_code(query, &pending.state)
+            .map_err(|e| e.to_string());
+        // The tab waits for the token swap, so its page tells the real outcome. A failure's
+        // detail (the server's error) is shown here and never leaves the machine.
+        let result = code.and_then(|code| {
+            let form = discovery::token_form(
+                &code,
+                &pending.verifier,
+                &pending.redirect_uri,
+                &pending.client_id,
+                &pending.resource,
+            );
+            let mut tokens = token(
+                &pending.auth.token_endpoint,
+                &form,
+                &pending.client_id,
+                &pending.auth.issuer,
+                &pending.resource,
+                None,
+            )?;
+            tokens.revocation_endpoint = pending.auth.revocation_endpoint.clone();
+            Ok(tokens)
+        });
+        let outcome = result.as_ref().map(|_| ()).map_err(String::as_str);
+        let _ = conn.write_all(connected_page(pending.app.as_deref(), outcome).as_bytes());
+        return result;
     }
 }
 
@@ -540,6 +548,7 @@ pub(super) fn tokens_from(
         token_endpoint: endpoint.to_owned(),
         issuer: issuer.to_owned(),
         resource: resource.to_owned(),
+        revocation_endpoint: None,
     })
 }
 
@@ -552,14 +561,62 @@ pub fn refresh(old: &OAuthTokens) -> Result<OAuthTokens, String> {
         ("client_id", old.client_id.clone()),
         ("resource", old.resource.clone()),
     ];
-    token(
+    let mut tokens = token(
         &old.token_endpoint,
         &form,
         &old.client_id,
         &old.issuer,
         &old.resource,
         Some(r),
-    )
+    )?;
+    tokens.revocation_endpoint = old.revocation_endpoint.clone();
+    Ok(tokens)
+}
+
+/// The issuer's revocation endpoint, from its checked metadata.
+fn revocation_endpoint_of(issuer: &str) -> Result<String, String> {
+    if issuer.is_empty() {
+        return Err("the tokens name no issuer".into());
+    }
+    let url = discovery::auth_server_url(issuer).map_err(|e| e.to_string())?;
+    let auth = AuthServer::parse(&get_json(&url)?.to_string()).map_err(|e| e.to_string())?;
+    auth.check(issuer).map_err(|e| e.to_string())?;
+    auth.revocation_endpoint
+        .ok_or_else(|| "the server has no revocation endpoint".into())
+}
+
+/// Revokes a removed server's tokens at its authorization server (RFC 7009): the refresh token
+/// first (it revokes the access token with it at most servers), then the access token. Best
+/// effort: a server with no revocation endpoint keeps them until they expire. Blocks.
+pub fn revoke(tokens: &OAuthTokens) -> Result<(), String> {
+    // Tokens saved before the endpoint was kept, and device-code ones, look it up from the issuer.
+    let endpoint = match &tokens.revocation_endpoint {
+        Some(e) => e.clone(),
+        None => revocation_endpoint_of(&tokens.issuer)?,
+    };
+    let endpoint = endpoint.as_str();
+    cmux_mcp_connect::target::check_url(endpoint).map_err(|e| e.to_string())?;
+    let mut sent = Vec::new();
+    for (token, hint) in [
+        (tokens.refresh_token.as_deref(), "refresh_token"),
+        (Some(tokens.access_token.as_str()), "access_token"),
+    ] {
+        let Some(token) = token.filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        let form = [
+            ("token", token),
+            ("token_type_hint", hint),
+            ("client_id", tokens.client_id.as_str()),
+        ];
+        // RFC 7009: 200 for a token it revoked or never knew; anything else failed.
+        sent.push(match agent().post(endpoint).send_form(&form) {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(code, _)) => Err(format!("{hint}: HTTP {code}")),
+            Err(e) => Err(format!("{hint}: {e}")),
+        });
+    }
+    sent.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -584,35 +641,24 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_server_lands_on_its_named_signed_in_page() {
-        let k = Known::for_url("https://mcp.linear.app/mcp");
-        assert_eq!(k.name.as_deref(), Some("linear"));
+    fn a_registry_server_names_its_app_on_the_signed_in_page() {
         assert_eq!(
-            connected_page_url(k.name.as_deref(), true),
-            "https://cmux.com/connected?app=linear&status=ok"
+            Known::for_url("https://mcp.linear.app/mcp")
+                .title
+                .as_deref(),
+            Some("Linear")
         );
-        let off_registry = Known::for_url("https://mcp.example.invalid/mcp");
-        assert!(off_registry.name.is_none());
         assert_eq!(
-            connected_page_url(off_registry.name.as_deref(), true),
-            "https://cmux.com/connected?app=generic&status=ok"
+            Known::for_url("https://mcp.sentry.dev/mcp")
+                .title
+                .as_deref(),
+            Some("Sentry")
         );
-        for hostile in ["Linear", "a&b=c", "x/../y", "", &"a".repeat(65)] {
-            assert!(
-                connected_page_url(Some(hostile), false).ends_with("?app=generic&status=error"),
-                "{hostile}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_signed_in_answer_redirects_and_keeps_the_inline_page() {
-        let r = signed_in_response(Some("sentry"));
-        assert!(r.starts_with("HTTP/1.1 302 Found\r\n"), "{r}");
-        assert!(r.contains("\r\nLocation: https://cmux.com/connected?app=sentry&status=ok\r\n"));
-        let (head, body) = r.split_once("\r\n\r\n").unwrap();
-        assert!(head.contains(&format!("Content-Length: {}", body.len())));
-        assert!(body.contains("data-auth-state=\"ok\"") && body.contains("Signed in"));
+        assert!(
+            Known::for_url("https://mcp.example.invalid/mcp")
+                .title
+                .is_none()
+        );
     }
 
     #[test]
