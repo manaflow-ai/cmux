@@ -208,11 +208,10 @@ mod tests {
                         family: "claude".into(),
                         file,
                         offset,
-                        codex_items: false,
-                        open: None,
+                        ..Default::default()
                     });
                 }
-                hub.set_status(&s, SessionStatus::Closed);
+                hub.set_status(&s, NotWaiting::Closed);
                 assert_eq!(s.status(), SessionStatus::Closed);
                 s
             }
