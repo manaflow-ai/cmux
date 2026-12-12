@@ -819,7 +819,8 @@ relay was retired: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux-next/
   is dropped unused, as below); else when nothing from the peer authenticated 3 s
   after its tunnel started or after it roamed (TURN over TLS is already
   open by then: the dial races it from the start), when the phone's link
-  heard nothing for 16 s in the foreground, when its relay socket dies while
+  heard nothing for 16 s in the foreground (6 s when it has no route at
+  all, `RELAY_NO_ROUTE`: its own TURN over TLS had its turn by then), when its relay socket dies while
   the session needs it, or when the peer asks (`wg-relay`). A side that
   joins on its own asks the peer; one that heard the peer while its join
   ran drops the unused socket (an asked one too, once another route is

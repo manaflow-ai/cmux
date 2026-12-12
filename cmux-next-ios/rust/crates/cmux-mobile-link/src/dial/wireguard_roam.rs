@@ -115,6 +115,15 @@ pub(super) const RELAY_AFTER: Duration = Duration::from_secs(3);
 /// so it joins the relay and asks the Mac to. Longer than the 10 s
 /// keepalive beat and the route rules' 14 s silence.
 pub(super) const RELAY_SILENT: Duration = Duration::from_secs(16);
+/// The phone's link has no route it trusts (none, or its path selector gave
+/// every one up, 2.5 s after the last answer, and it sends on all of them
+/// again) and heard nothing authenticated this long:
+/// it does not wait [`RELAY_SILENT`] out. Its own TURN over TLS (3 s of no
+/// route, then [`RELAY_AFTER`] to carry a handshake, which
+/// [`RelayClock::turn_window`] holds this for) had its chance by then
+/// (2026-12-10, a phone in a moving car: 29 s without a path, 23 s of it
+/// after the Mac's TURN over TLS had already failed to help).
+pub(super) const RELAY_NO_ROUTE: Duration = Duration::from_secs(6);
 /// A join that failed is tried again after each of these (then the last,
 /// while the session still needs it); a refusal no retry changes (`403`,
 /// `404`, `503 relay_off`) is not.
@@ -144,6 +153,9 @@ pub(super) struct RelayShared {
     /// The underlay has a confirmed route other than the relay: the peer
     /// said our datagrams reach it there, and its own arrive (both ways).
     confirmed_elsewhere: AtomicBool,
+    /// The underlay has no route it trusts: none at all, or its path selector
+    /// gave every route up and it sends on all of them again.
+    no_route: AtomicBool,
     /// The held carrier's view of the peer's socket.
     peer_online: Mutex<Option<watch::Receiver<bool>>>,
     state: Mutex<RelayClock>,
@@ -217,6 +229,7 @@ impl Default for RelayShared {
             sticky: AtomicBool::new(false),
             on_relay: AtomicBool::new(true),
             confirmed_elsewhere: AtomicBool::new(false),
+            no_route: AtomicBool::new(false),
             peer_online: Mutex::new(None),
             state: Mutex::new(RelayClock {
                 lost: None,
@@ -279,6 +292,10 @@ impl RelayShared {
 
     pub(super) fn set_confirmed_elsewhere(&self, confirmed: bool) {
         self.confirmed_elsewhere.store(confirmed, Ordering::Relaxed);
+    }
+
+    pub(super) fn set_no_route(&self, no_route: bool) {
+        self.no_route.store(no_route, Ordering::Relaxed);
     }
 
     fn confirmed_elsewhere(&self) -> bool {
@@ -371,6 +388,14 @@ impl RelayShared {
             None if now.duration_since(clock.since) >= RELAY_AFTER => Some("nothing reached the peer"),
             Some(heard) if dialer && heard >= clock.since && now.duration_since(heard) >= RELAY_SILENT => {
                 Some("the link fell silent")
+            }
+            Some(heard)
+                if dialer
+                    && self.no_route.load(Ordering::Relaxed)
+                    && heard >= clock.since
+                    && now.duration_since(heard) >= RELAY_NO_ROUTE =>
+            {
+                Some("the link has no route")
             }
             _ => None,
         }
@@ -1514,6 +1539,30 @@ mod tests {
             serde_json::from_str::<RoamMessage>(r#"{"t":"reach"}"#).unwrap(),
             RoamMessage::Reach { from: None, via: None }
         );
+    }
+
+    /// A phone that heard its peer and then lost every route joins after
+    /// `RELAY_NO_ROUTE`; one that still has a route waits `RELAY_SILENT`; the
+    /// answering Mac never joins on silence alone.
+    #[test]
+    fn a_phone_with_no_route_joins_before_the_silence_bound() {
+        let quiet_for = |ago: Duration, no_route: bool| {
+            let shared = Arc::new(RelayShared::default());
+            let now = Instant::now();
+            {
+                let mut clock = lock(&shared.state);
+                clock.since = now.checked_sub(Duration::from_secs(120)).expect("clock");
+                clock.heard = Some(now.checked_sub(ago).expect("clock"));
+            }
+            shared.set_no_route(no_route);
+            shared
+        };
+        let between = RELAY_NO_ROUTE + Duration::from_secs(1);
+        assert_eq!(quiet_for(between, true).due(true), Some("the link has no route"));
+        assert_eq!(quiet_for(between, false).due(true), None);
+        assert_eq!(quiet_for(between, true).due(false), None);
+        assert_eq!(quiet_for(RELAY_NO_ROUTE / 2, true).due(true), None);
+        assert_eq!(quiet_for(RELAY_SILENT, false).due(true), Some("the link fell silent"));
     }
 
     /// A relay clock whose tunnel started `ago`, with nothing heard.
