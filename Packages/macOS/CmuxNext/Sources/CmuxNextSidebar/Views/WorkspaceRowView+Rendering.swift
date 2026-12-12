@@ -225,7 +225,10 @@ extension WorkspaceRowView {
             trailing = columns.trailingEdge(before: prBadge.frame)
         }
         let hoverCloses = isClosable
-        let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses && !renaming
+        // A row the daemon does not list yet (creating, moving, any placeholder) is never interactive: no hover ground,
+        // no ⋮, no pin, so no ✕ either. It drew the ✕ alone (its close finds no workspace), under a resting pointer as
+        // new rows pushed the list down.
+        let showClose = revealsHoverControls && !isPlaceholderRow && hoverCloses && !renaming
         let showMore = !isPlaceholderRow && onMore != nil && revealsHoverControls && !renaming
         // An end action owns the column. Tree controls and chips remain visible and clickable
         // to its left, even when an idle row has no status mark reserving that slot. A row with none
