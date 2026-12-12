@@ -206,6 +206,34 @@ test("the Options chip names one option and picks its choice through the config 
   expect(sent).toEqual(["thinking=on"]);
 });
 
+test("OpenCode's config-only Build and Plan use the access menu and write the mode option", async () => {
+  const sent: string[] = [];
+  const chat = (currentValue: string) => ({
+    sessionId: "s1",
+    harness: "opencode",
+    configOptions: [
+      {
+        id: "mode",
+        category: "mode",
+        name: "Session Mode",
+        currentValue,
+        options: ["build", "plan", "review"].map((value) => ({ value, name: value })),
+      },
+    ],
+  });
+  await render(chat("build"), sent);
+  expect(host.querySelector("[data-menu=options]")).toBeNull();
+  expect(host.querySelector(".acpmux-mode-text")?.textContent).toBe("Build");
+  const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
+  await act(async () => void openPicker("Mode"));
+  const rows = [...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-access-item")];
+  expect(rows.some((row) => row.textContent?.includes("review"))).toBe(true);
+  await act(async () => rows.find((row) => row.textContent?.includes("Plan"))!.click());
+  expect(sent).toEqual(["mode=plan"]);
+  await render(chat("plan"), sent);
+  expect(host.querySelector(".acpmux-mode-text")?.textContent).toBe("Plan");
+});
+
 test("Codex collaboration mode does not add a composer Options chip", async () => {
   await render(codex([option("collaboration_mode", ["default", "plan"], { name: "Collaboration mode" })]), []);
   expect(host.querySelector("[data-menu=options]")).toBeNull();

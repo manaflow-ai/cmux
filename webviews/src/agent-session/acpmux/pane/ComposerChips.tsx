@@ -225,7 +225,8 @@ function PickerChips({
           return;
         }
         start();
-        void callNative("chat.effort", { configId, value });
+        // The access menu waits for config-only mode picks so a refusal rolls back the chip.
+        return callNative("chat.effort", { configId, value });
       }}
       // A started chat whose host serves Continue In… but no in-place fork carries its conversation there
       // (Continue In…'s review) instead of starting blank (cmux#55750).

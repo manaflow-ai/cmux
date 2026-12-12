@@ -56,7 +56,7 @@ import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
 import { listedNoDefault } from "./newtab/chipDefaults";
-import { extraConfigOptions } from "./agentOptions";
+import { extraConfigOptions, openCodeModeOption } from "./agentOptions";
 import type { CatalogRefreshState, ModelCombo, ModelPickerProps, SetupRequest } from "./modelPickerLayout";
 import type { QuickSetup } from "./quickModelMenuModel";
 import {
@@ -1411,6 +1411,7 @@ export function ComposerPickers({
   // A local chat whose menu has a full-access row probes whether full access is managed off, and
   // re-probes on `_acpmux/start_mode_changed` (#23322). Options-chip choices count too: a harness
   // may offer full access only as a config option (review 48).
+  const configMode = opening || switching || startsChat || startsCloud ? undefined : openCodeModeOption(summary);
   const extraOptions = extraConfigOptions(summary);
   useFullAccessProbe(
     chipHarness,
@@ -1418,6 +1419,7 @@ export function ComposerPickers({
     !asksStart &&
       onThisMac &&
       (modes.some((choice) => unrestricted(choice.id)) ||
+        configMode?.options.some((choice) => unrestricted(choice.value)) ||
         extraOptions.some((option) => option.options.some((choice) => unrestricted(choice.value)))),
   );
   // Full access managed off bounds only chats this Mac's daemon runs (review 37).
@@ -1569,7 +1571,21 @@ export function ComposerPickers({
   // start mode it checks none and says "Mode", still a pick (Lucas 2026-10-24: a New Tab's "Mode"
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
   // Listed modes: this session's, except a Cloud start's own (pendingAccessModes).
-  const accessModes = cloudAsking ? [] : modes;
+  // Keep Plan in this menu. The separate Plan toggle only writes legacy session modes.
+  const accessModes = cloudAsking
+    ? []
+    : configMode
+      ? configMode.options.map(({ value, name, description }) => ({
+          id: value,
+          name:
+            value === "build" && name === "build"
+              ? t(PICKER_LABELS.build)
+              : value === "plan" && name === "plan"
+                ? t(PICKER_LABELS.plan)
+                : name || value,
+          ...(description ? { description } : {}),
+        }))
+      : modes;
   const pendingAccessModes: ModeChoice[] = (() => {
     // A New Tab with no snapshot harness still names one on its chips (the picker's face) and its pick
     // starts that one, so the chip is a live menu, never the inert placeholder (probe
@@ -2004,7 +2020,7 @@ export function ComposerPickers({
               label={t(PICKER_LABELS.mode)}
               modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
               current={
-                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
+                (cloudAsking ? undefined : configMode?.currentValue ?? planFace?.id ?? mode?.id) ??
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
@@ -2015,7 +2031,7 @@ export function ComposerPickers({
               help={t(PICKER_LABELS.modeHelp)}
               refusedReason={t(PICKER_LABELS.modeRefused)}
               approvesAll={summary?.enforcement?.policy === "approve-all"}
-              onMode={(modeId) => onMode(modeId, chipHarness)}
+              onMode={(modeId) => (configMode ? sendOption(configMode.id, modeId) : onMode(modeId, chipHarness))}
               {...(pendingMenu
                 ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
                 : {})}

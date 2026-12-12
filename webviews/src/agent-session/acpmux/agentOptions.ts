@@ -4,6 +4,16 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 /// One ACP session config option (`configOptions[]`), as the session summary carries it.
 export type ConfigOption = NonNullable<Summary["configOptions"]>[number];
 
+// OpenCode 1.19 reports Build, Plan and custom agents only as a mode select.
+// Older versions with session modes keep their existing session/set_mode path.
+export function openCodeModeOption(summary: AcpmuxSnapshot["summary"]): ConfigOption | undefined {
+  if (!summary?.sessionId || summary.modes?.availableModes.length) return;
+  if ((summary.family ?? summary.harness) !== "opencode") return;
+  return summary.configOptions?.find(
+    (option) => (option.id === "mode" || option.category === "mode") && option.options.length > 1,
+  );
+}
+
 function codexFamily(value: string | undefined): boolean {
   const id = (value ?? "").toLowerCase();
   return id === "codex" || id.startsWith("codex-") || id.startsWith("codex_");
@@ -21,7 +31,9 @@ function codexFamily(value: string | undefined): boolean {
 export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOption[] {
   const isCodex = codexFamily(summary?.family) || codexFamily(summary?.harness);
   const hasModes = (summary?.modes?.availableModes.length ?? 0) > 0;
+  const modeOption = openCodeModeOption(summary);
   return (summary?.configOptions ?? []).filter((option) => {
+    if (option === modeOption) return false;
     if (option.options.length < 2) return false;
     // A Cloud v2 chat's place options (machine size) are picks of the start, in the New Tab's Cloud menu: a
     // started chat's machine keeps its size, so the footer draws no picker for them.
