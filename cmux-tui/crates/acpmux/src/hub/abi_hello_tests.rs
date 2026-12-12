@@ -1,7 +1,10 @@
-use super::*;
+//! `abi_hello` against a served Hub; in the hub's tests since they build one (RFD 0280).
+
+use crate::abi_hello::*;
 use crate::client::Client;
 use crate::config::{Config, StoreMode};
 use crate::rpc::method;
+use serde_json::{Value, json};
 
 fn memory_hub() -> std::sync::Arc<crate::hub::Hub> {
     let mut cfg = Config::default();
@@ -127,9 +130,9 @@ fn every_in_tree_hello_carries_the_abi() {
 
 #[test]
 fn meta_reads_as_this_build() {
-    let hello = json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": super::meta()});
-    let read = super::read(&hello);
+    let hello = json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": crate::abi_hello::meta()});
+    let read = crate::abi_hello::read(&hello);
     assert_eq!(read.abi, Some(crate::protocol::ABI));
     assert_eq!(read.build.as_deref(), Some(crate::hub::build()));
-    assert_eq!(super::skew(read.abi), super::Skew::Same);
+    assert_eq!(crate::abi_hello::skew(read.abi), crate::abi_hello::Skew::Same);
 }

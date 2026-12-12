@@ -19,7 +19,7 @@
 use super::*;
 
 /// The `_meta.acpmux` field that asks for it.
-pub const FIELD: &str = "requireAsking";
+pub const FIELD: &str = crate::protocol::REQUIRE_ASKING_FIELD;
 /// The `initialize` feature that says this daemon refuses on [`FIELD`]: a client that needs
 /// it refuses to start against a daemon that would ignore it.
 pub const FEATURE: &str = "requireAsking";

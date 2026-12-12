@@ -35,7 +35,7 @@ pub fn stamp(meta: &mut serde_json::Map<String, Value>) {
         crate::protocol::range::ABI_MIN_FIELD.to_owned(),
         json!(crate::protocol::range::ABI_MIN),
     );
-    meta.insert("build".to_owned(), json!(crate::hub::build()));
+    meta.insert("build".to_owned(), json!(crate::build_info::build()));
 }
 
 /// A hello's `_meta` holding only [`stamp`]'s keys: what the daemon's own in-process and
@@ -142,7 +142,3 @@ pub fn status() -> Value {
         .collect();
     json!({"abi": crate::protocol::ABI, "peers": peers, "omitted": omitted})
 }
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "abi_hello_tests.rs"]
-mod tests;

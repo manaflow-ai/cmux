@@ -128,24 +128,3 @@ fn bounded_line_counts_in_the_daemon_wide_watch() {
     assert!(Message::notification("_acpmux/size_watch_test", near_line).bounded_line().is_ok());
     assert!(count("nearCap") > near);
 }
-
-/// `_acpmux/status` reports the counts as `largeMessages`.
-#[tokio::test]
-async fn daemon_status_reports_large_messages() {
-    global().observe(What::Method("_acpmux/size_watch_status_test"), pct(90));
-    let fake = crate::manifest_path("/tests/fake_agent.py");
-    let mut cfg: crate::config::Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake]}},
-        "defaultHarness": "fake",
-    }))
-    .unwrap();
-    cfg.store.mode = crate::config::StoreMode::Memory;
-    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    let hub = crate::hub::Hub::new(cfg, store);
-    let status = hub.status().await;
-    let large = &status["largeMessages"];
-    assert!(large["nearCap"].as_u64().is_some_and(|n| n >= 1), "{large}");
-    assert!(large["tooLarge"].as_u64().is_some(), "{large}");
-    assert_eq!(large["limit"], MAX_MESSAGE_BYTES);
-    assert!(large["lastBytes"].as_u64().is_some_and(|b| b >= pct(75) as u64), "{large}");
-}
