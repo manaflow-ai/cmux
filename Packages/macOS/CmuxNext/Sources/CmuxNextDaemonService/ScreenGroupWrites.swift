@@ -4,7 +4,8 @@ import Foundation
 /// Daemon write helpers for screen groups (`screen-groups-v1`): v2 state operations with
 /// idempotency keys when the daemon serves `state-resources-v1`, falling back to raw commands.
 @MainActor
-public enum ScreenGroupWrites {
+public struct ScreenGroupWrites {
+    public init() {}
     public static func change(_ label: String, _ state: ScreenGroupStateClient.Operation?, daemon: DaemonService,
                               raw: @escaping DaemonCommandBody) {
         guard let state, daemon.supports(DaemonCapability.stateResources.rawValue) else { return daemon.send(label, raw) }
