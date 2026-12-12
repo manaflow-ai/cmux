@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::cli::mcp::{self, CallFailure, FailureKind};
-use crate::cli::{GlobalArgs, app, wire};
+use crate::cli::{GlobalArgs, app, chief_target, wire};
 
 use super::{
     Chat, acp, not_run, session_snapshot, session_workspace_keys, shown_in_session, workspace_key,
@@ -21,9 +21,20 @@ impl ChatRoute {
         needs_daemon: bool,
     ) -> Result<Self, CallFailure> {
         let mut route = Self { global: global.clone(), acpmux: None };
-        let Ok(socket) = app::socket_path(global) else { return Ok(route) };
-        route.global.app_socket = Some(socket.clone());
         let daemon = wire::resolve_socket_with_origin(global);
+        // While Chief's app links are unavailable, its owner daemon and chats are still usable.
+        // Discovering the app by its build identity cannot make it the owner of those chats.
+        if global.app_socket.is_none()
+            && global.socket.is_none()
+            && global.session.is_none()
+            && let Ok((path, false)) = &daemon
+            && std::env::var_os(chief_target::OWNER_KEY)
+                .is_some_and(|owner| Path::new(&owner) == path)
+        {
+            return Ok(route);
+        }
+        let Ok(socket) = app::socket_path(global) else { return Ok(route) };
+        route.global.app_socket = Some(socket);
         // The existing resolver marks paths from terminal or Chief environments as
         // caller-managed. A named session is explicit even when its path was derived.
         let daemon_named = global.session.is_some()
@@ -37,11 +48,11 @@ impl ChatRoute {
             None,
         ) {
             Ok(answer) => answer,
-            // A headless caller can explicitly supply a daemon and a missing app socket.
+            // A named daemon remains reachable when the app is stopped or restarting.
             Err(error)
                 if error["code"] == "app.unreachable"
                     && daemon_named
-                    && matches!(socket.try_exists(), Ok(false)) =>
+                    && error["retryable"] == true =>
             {
                 return Ok(route);
             }

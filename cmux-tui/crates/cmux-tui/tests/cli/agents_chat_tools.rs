@@ -1005,7 +1005,7 @@ fn fake_app_with_acpmux(socket: &std::path::Path, acpmux: PathBuf, daemon: Optio
 #[test]
 fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let daemon = machine("chat-app-acpmux");
-    let workspace = workspace(&daemon);
+    let app_workspace = workspace(&daemon);
     let work = fs::canonicalize(daemon.dir.join("work")).unwrap();
     let app_socket = daemon.dir.join("app.sock");
     fake_app_with_acpmux(
@@ -1034,19 +1034,36 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let mut wrong = from_shell();
     wrong.arg("--socket").arg(&shell.socket);
     let (_, refused) =
-        chat_json(wrong, &["new", "--workspace", &workspace, "--", "this prompt must not run"]);
+        chat_json(wrong, &["new", "--workspace", &app_workspace, "--", "this prompt must not run"]);
     assert_eq!(error_of(&refused)["code"], "socket.app_daemon_mismatch", "{refused}");
     for machine in [&daemon, &shell] {
         let listed = Acp::connect(machine).call("session/list", json!({}));
         assert_eq!(listed["result"]["sessions"], json!([]), "{listed}");
     }
 
+    let owner_chat = chat(&shell, Some(&workspace(&shell)));
+    let mut chief_restarting = shell_command();
+    chief_restarting
+        .env("CMUX_SOCKET_PATH", &app_socket)
+        .env("CMUX_APP_DAEMON_SOCKET", shell.dir.join("unpublished.sock"))
+        .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
+    let (code, state) = chat_json(chief_restarting, &["state", &owner_chat]);
+    assert_eq!(code, Some(0), "{state}");
+    assert_eq!(state["result"]["chat"], owner_chat.as_str(), "{state}");
+
+    let stale_socket = shell.dir.join("stale-app.sock");
+    drop(UnixListener::bind(&stale_socket).unwrap());
+    let mut headless = shell_command();
+    headless.arg("--socket").arg(&shell.socket).arg("--app-socket").arg(&stale_socket);
+    let (code, page) = chat_json(headless, &["read", &owner_chat]);
+    assert_eq!(code, Some(0), "{page}");
+
     let (code, created) = chat_json(
         from_shell(),
         &[
             "new",
             "--workspace",
-            &workspace,
+            &app_workspace,
             "--cwd",
             work.to_str().unwrap(),
             "--",
