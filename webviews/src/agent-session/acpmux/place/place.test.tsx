@@ -16,6 +16,8 @@ import { EVACUATES, MOVES, PLACES, at, evacuateAt } from "./fixtures";
 import {
   elapsedNow,
   bringBackCount,
+  bridgesOfStep,
+  moveOf,
   evacuateCounts,
   evacuateElapsed,
   evacuateOf,
@@ -833,4 +835,34 @@ test("the dock's Upgrade asks for the row's plan, and a refusal is said", async 
   expect(calls).toHaveLength(2);
   expect(said).toEqual(["Checkout isn't available for this team."]);
   await act(async () => setExperimentSwitches({}));
+});
+
+test("sync's bridging steps are read from Rust's view, and a phase it does not know is dropped", () => {
+  const move = moveOf({
+    ...MOVES.moving,
+    bridges: [
+      { step: "sync", phase: "upload", state: "done", ms: 800, unit: "bytes", done: 10, total: 10 },
+      { step: "sync", phase: "teleport", state: "running", ms: 5 },
+      { step: "sync", phase: "checkout", state: "running", ms: 300, unit: "files", done: 2, total: 9, rate: 4000 },
+    ],
+  })!;
+  expect(bridgesOfStep(move).map((bridge) => bridge.phase)).toEqual(["upload", "checkout"]);
+  expect(bridgesOfStep(move, "carry")).toEqual([]);
+  expect(moveOf(MOVES.moving)!.bridges).toBeUndefined();
+});
+
+test("the card draws sync's bridging steps: each phase, its count, its time when done, a bar while it runs", async () => {
+  const container = await draw(
+    <MoveProgress move={MOVES.bridging} now={at(MOVES.bridging)} onCancel={noop} onRetry={noop} />,
+  );
+  const bridges = [...container.querySelectorAll('[data-testid="move-bridge"]')];
+  expect(bridges.map((bridge) => bridge.getAttribute("data-state"))).toEqual(["done", "running"]);
+  expect(bridges[0]!.textContent).toContain("Uploading");
+  expect(bridges[0]!.textContent).toContain("48 MB of 48 MB");
+  expect(bridges[0]!.textContent).toContain("0.8s");
+  expect(bridges[1]!.textContent).toContain("Checking out");
+  expect(bridges[1]!.textContent).toContain("1,830 of 4,120 files");
+  expect(bridges[1]!.querySelector("progress")).not.toBeNull();
+  expect(bridges[0]!.querySelector("progress")).toBeNull();
+  expect(container.querySelector('[aria-label="Folder copy"]')).not.toBeNull();
 });

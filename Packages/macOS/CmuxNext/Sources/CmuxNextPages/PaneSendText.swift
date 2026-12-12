@@ -3,7 +3,8 @@ import Foundation
 
 /// A Send to a terminal or Chief as text (the viewers' send dock and the browser's annotate dock): each
 /// field on one line with no control characters, and a terminal's whole text as one line.
-public enum PaneSendText {
+public struct PaneSendText {
+    public init() {}
     /// The longest line a terminal gets.
     public static let maximumTerminalLine = 16 * 1024
 
