@@ -53,6 +53,14 @@ fn any_launcher_plugin_session_start_claims_the_terminal_in_the_env_file() {
         fs::read_to_string(&file).unwrap_or_default(),
         format!("export {OWNER_ENV}=term_a/outer-1\n")
     );
+    claim_terminal("claude", "SessionStart", Some("outer-1"), env(&[plugin, here, envfile]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("export {OWNER_ENV}=term_a/outer-1\n"));
+    claim_terminal("claude", "SessionStart", Some("outer-2"), env(&[plugin, here, envfile]));
+    claim_terminal("claude", "SessionStart", Some("outer-2"), env(&[plugin, here, envfile]));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("export {OWNER_ENV}=term_a/outer-1\nexport {OWNER_ENV}=term_a/outer-2\n")
+    );
     // The installed or shim copy of SessionStart claims too.
     let installed_file = dir.path().join("installed.sh");
     let installed_path = installed_file.to_str().unwrap();
@@ -66,7 +74,7 @@ fn any_launcher_plugin_session_start_claims_the_terminal_in_the_env_file() {
         fs::read_to_string(&installed_file).unwrap_or_default(),
         format!("export {OWNER_ENV}=term_a/outer-1\n")
     );
-    fs::write(&file, "export KEEP=1\n").unwrap();
+    fs::write(&file, "export KEEP=1").unwrap();
     claim_terminal("claude", "SessionStart", Some("outer-1"), env(&[plugin, here, envfile]));
     // Not a SessionStart, not Claude, an id a shell would read as code, or
     // no session: nothing is written.

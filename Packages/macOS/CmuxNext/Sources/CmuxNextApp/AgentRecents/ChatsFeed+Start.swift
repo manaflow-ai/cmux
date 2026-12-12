@@ -24,8 +24,8 @@ extension ChatsFeed {
                                                                    peerSessionChanged: { [updates = services.daemonUpdates] in updates.peerSessionChanged($0, stale: $1) })
         AgentTurnStateFeed.shared = turns
         // A peer that connects, drops or is added reads Settings > Devices' list again: Move to… lists
-        // the acpmux peers from it (``CloudMoveTargets``). Reads are spaced; the Labs Hosts section hears it too.
-        SidebarMachineSections.bindPeerState(turns, sections: { [weak services] in services?.windows.controllers.map(\.sidebar.machineSections) ?? [] }) { [weak services] peer, state in
+        // the acpmux peers from it (``CloudMoveTargets``). Reads are spaced.
+        turns.peerStateChanged = { [weak services] peer, state in
             services?.agentTabs.machineLink.events.linkChanged(peer: peer, state: state)
             // At most one `device list` read per DeviceDirectory.peerReadEvery; a burst shares a trailing read.
             services?.devices.refreshForPeerChange()
