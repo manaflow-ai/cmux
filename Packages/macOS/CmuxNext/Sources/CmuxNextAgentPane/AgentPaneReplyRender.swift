@@ -42,38 +42,39 @@ nonisolated struct AgentPaneReplyRender {
         else { return .failure(.pathInvalid) }
         return .success(html)
     }
-}
 
-extension AgentPaneModel {
     /// `render.load {path}`: loads a local self-contained HTML page for a file-backed `render` card
     /// without passing the HTML through model tokens.
-    func loadReplyRender(_ text: String) async -> [String: Any] {
-        guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
-        let paths = replyPaths()
-        guard let resolved = paths.resolveRenderHTML(text) else { return Self.replyFailure(.pathInvalid) }
+    @MainActor static func load(
+        _ text: String,
+        paths: AgentPaneReplyPaths,
+        isElsewhere: @MainActor () -> Bool
+    ) async -> [String: Any] {
+        guard !isElsewhere() else { return AgentPaneModel.replyFailure(.pathOutsideRoots) }
+        guard let resolved = paths.resolveRenderHTML(text) else { return AgentPaneModel.replyFailure(.pathInvalid) }
         switch resolved.place {
-        case .denied: return Self.replyFailure(.pathDenied)
-        case .missing: return Self.replyFailure(.pathInvalid)
-        case .outside: return Self.replyFailure(.pathOutsideRoots)
+        case .denied: return AgentPaneModel.replyFailure(.pathDenied)
+        case .missing: return AgentPaneModel.replyFailure(.pathInvalid)
+        case .outside: return AgentPaneModel.replyFailure(.pathOutsideRoots)
         case .root: break
         }
-        guard !resolved.isFolder, AgentPaneReplyRender.isHTMLPath(resolved.path) else {
-            return Self.replyFailure(.pathInvalid)
+        guard !resolved.isFolder, isHTMLPath(resolved.path) else {
+            return AgentPaneModel.replyFailure(.pathInvalid)
         }
-        guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return Self.replyFailure(.pathInvalid) }
-        guard !paths.isDenied(canonical), AgentPaneReplyRender.isHTMLPath(canonical) else {
-            return Self.replyFailure(.pathDenied)
+        guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return AgentPaneModel.replyFailure(.pathInvalid) }
+        guard !paths.isDenied(canonical), isHTMLPath(canonical) else {
+            return AgentPaneModel.replyFailure(.pathDenied)
         }
         let accept: @Sendable (String) -> Bool = { real in
             !paths.isDenied(real) && paths.resolveRenderHTML(real)?.place == .root
         }
-        let result = await AgentPaneReplyRender.read(canonical, accept: accept)
-        guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
+        let result = await read(canonical, accept: accept)
+        guard !isElsewhere() else { return AgentPaneModel.replyFailure(.pathOutsideRoots) }
         switch result {
         case .success(let html):
             return AgentPaneReply.success(["html": html])
         case .failure(let error):
-            return Self.replyFailure(error)
+            return AgentPaneModel.replyFailure(error)
         }
     }
 }

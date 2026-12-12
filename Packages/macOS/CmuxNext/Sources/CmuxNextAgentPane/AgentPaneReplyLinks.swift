@@ -287,10 +287,8 @@ extension AgentPaneModel {
             return Self.replyResult(await openReplyPath(path, line: line))
         case .loadImage(let src, let auto):
             return await loadReplyImage(src, auto: auto)
-        case .loadMedia(let src, let auto):
-            return await loadReplyMedia(src, auto: auto)
-        case .loadRender(let path):
-            return await loadReplyRender(path)
+        case .loadMedia(let src, let auto): return await loadReplyMedia(src, auto: auto)
+        case .loadRender(let path): return await AgentPaneReplyRender.load(path, paths: replyPaths(), isElsewhere: { self.chatIsElsewhere })
         case .videoInfo(let src):
             return await videoInfo(src)
         case .videoProbes(let src):

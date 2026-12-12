@@ -56,6 +56,8 @@ describe("renderCall", () => {
     const rows: AcpmuxRow[] = [
       {
         id: "r1",
+        version: 1,
+        at: 0,
         kind: "activity",
         items: [
           {

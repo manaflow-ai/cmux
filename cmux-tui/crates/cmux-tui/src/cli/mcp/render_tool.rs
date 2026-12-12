@@ -47,10 +47,28 @@ pub(super) fn descriptor() -> Value {
 
 /// The receipt for a page the chat can show, or why it cannot.
 /// `renders` holds the ids this server returned; the page's own id joins it.
+pub(super) fn handle<B: super::Backend>(
+    server: &mut super::Server<B>,
+    arguments: &Map<String, Value>,
+) -> Value {
+    let resolved = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| server.chat_path(p));
+    match receipt(arguments, &mut server.renders, resolved.as_deref()) {
+        Ok(receipt) => super::success(receipt, false),
+        Err(message) => {
+            super::tool_error(super::envelope(super::v2_tools::invalid(message), "not_run", None))
+        }
+    }
+}
+
 pub(super) fn receipt(
     arguments: &Map<String, Value>,
     renders: &mut HashSet<String>,
-    resolve_path: impl Fn(&str) -> String,
+    resolved_path: Option<&str>,
 ) -> Result<Value, String> {
     if let Some(name) =
         arguments.keys().find(|name| !matches!(name.as_str(), "html" | "path" | "title" | "id"))
@@ -77,7 +95,7 @@ pub(super) fn receipt(
         if !(lower.ends_with(".html") || lower.ends_with(".htm")) {
             return Err("render path must name an .html or .htm file".into());
         }
-        let resolved = resolve_path(raw_path);
+        let resolved = resolved_path.unwrap_or(raw_path).to_owned();
         let file = Path::new(&resolved);
         let meta = std::fs::metadata(file)
             .map_err(|error| format!("render cannot read {resolved}: {error}"))?;
@@ -184,4 +202,65 @@ fn render_id(html: &str) -> String {
         .bytes()
         .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
     format!("r{hash:08x}{:x}", html.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn receipt_reads_local_html_file_by_path_without_returning_html() {
+        let dir = tempfile::tempdir().unwrap();
+        let html_file = dir.path().join("card.html");
+        let page = "<!doctype html><title>Live Card</title><div id=root>ok</div>";
+        std::fs::write(&html_file, page).unwrap();
+
+        let mut renders = HashSet::new();
+        let path_str = html_file.to_string_lossy().into_owned();
+        let out =
+            receipt(&args(json!({"path": path_str, "title": "Live Card"})), &mut renders, None)
+                .unwrap();
+        assert_eq!(out["rendered"], true);
+        assert_eq!(out["bytes"], page.len());
+        assert_eq!(out["path"], path_str);
+        assert!(out.get("html").is_none(), "receipt must not echo HTML back into model context");
+        let card_id = out["id"].as_str().unwrap().to_owned();
+
+        // Update same card in place using returned id
+        let html_file2 = dir.path().join("card2.html");
+        let page2 = "<!doctype html><title>Live Card v2</title><div id=root>v2</div>";
+        std::fs::write(&html_file2, page2).unwrap();
+        let updated = receipt(
+            &args(json!({"path": html_file2.to_string_lossy(), "id": card_id})),
+            &mut renders,
+            None,
+        )
+        .unwrap();
+        assert_eq!(updated["updated"], true);
+        assert_eq!(updated["id"], card_id);
+
+        // shown() preserves path metadata for code_mode transcript replay
+        let meta = shown(&args(json!({"path": path_str, "title": "Live Card"}))).unwrap();
+        assert_eq!(meta["path"], path_str);
+        assert!(meta.get("html").is_none());
+
+        // Reject both html and path, non-html extension, missing file, and > 1 MiB file
+        let txt_file = dir.path().join("notes.txt");
+        std::fs::write(&txt_file, "plain").unwrap();
+        let big_file = dir.path().join("big.html");
+        std::fs::write(&big_file, "x".repeat(MAX_HTML_BYTES + 1)).unwrap();
+        for bad in [
+            json!({"html": page, "path": path_str}),
+            json!({"path": txt_file.to_string_lossy()}),
+            json!({"path": dir.path().join("missing.html").to_string_lossy()}),
+            json!({"path": big_file.to_string_lossy()}),
+        ] {
+            let err = receipt(&args(bad.clone()), &mut renders, None);
+            assert!(err.is_err(), "expected error for {bad}");
+        }
+    }
 }

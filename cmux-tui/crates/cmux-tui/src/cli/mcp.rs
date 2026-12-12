@@ -1453,14 +1453,7 @@ impl<B: Backend> Server<B> {
             return Ok(self.call_slides(&arguments));
         }
         if name == render_tool::NAME {
-            return Ok(
-                match render_tool::receipt(&arguments, &mut self.renders, |p| self.chat_path(p)) {
-                    Ok(receipt) => success(receipt, false),
-                    Err(message) => {
-                        tool_error(envelope(v2_tools::invalid(message), "not_run", None))
-                    }
-                },
-            );
+            return Ok(render_tool::handle(self, &arguments));
         }
         if let Some(tool) = settings_tools::find(name) {
             return Ok(tool.call(&self.backend, &arguments));
