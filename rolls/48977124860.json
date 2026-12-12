@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48977124860",
+  "recorded_at": "2026-12-12T13:11:42Z",
+  "reason": "cmux-tui 32be124afdca changes the image's cmux-tui (pinned 01665e2f567f)",
+  "dry_run": false,
+  "cmux_tui": "32be124afdca2d83942cc6ad1f1d4c1477ed937d",
+  "fixes": [
+    {
+      "sha": "719a9c16c08295d95967d951a87eed1489d47dfc",
+      "mergedAt": "2026-12-12T03:58:14-08:00",
+      "subject": "acpmux: commit fork route before acknowledging Edit and Resend (#80684)"
+    },
+    {
+      "sha": "2e89e37ad5fdc789c70e126aab5a9d87968360a3",
+      "mergedAt": "2026-12-12T03:54:50-08:00",
+      "subject": "acpmux: preserve explicit child account choices during fork inheritance (#80661)"
+    },
+    {
+      "sha": "51fe8913b916573c3c57c5b9c92b9209bf9ae041",
+      "mergedAt": "2026-12-12T03:52:03-08:00",
+      "subject": "persisted formats: review unreviewed formats, keep newer projections on rollback, ratchet the unreviewed count to 16 (#68138)"
+    },
+    {
+      "sha": "f46272c699ed071891676dc02a64545c57987389",
+      "mergedAt": "2026-12-12T11:35:36Z",
+      "subject": "acpmux: preserve daemon and agent hosts across macOS loginwindow update SIGTERM (#81263)"
+    },
+    {
+      "sha": "cd8612a48e075fced7059b971e7c9f84915896c7",
+      "mergedAt": "2026-12-12T11:08:28Z",
+      "subject": "cmux-tui-hook: record session ledger and OSC 7577 for plugin streams (#81315)"
+    },
+    {
+      "sha": "17ec2b0336ca13fde8a328535a8d0c642950bbce",
+      "mergedAt": "2026-12-12T10:44:28Z",
+      "subject": "fix(model-picker,agent-icons): use Antigravity icon for Antigravity tab and harness (#81247)"
+    },
+    {
+      "sha": "82d207cfedf5eb893f13d3da8d6fc5469b9b6918",
+      "mergedAt": "2026-12-12T02:41:34-08:00",
+      "subject": "cmux-config: a default sidebar lists no machines (guard the daemon's embedded schema) (#81221)"
+    },
+    {
+      "sha": "2a4fe8271a461a135afa520e4fb1701ebb7fb4e6",
+      "mergedAt": "2026-12-12T02:32:12-08:00",
+      "subject": "acpmux: one model request per 429 probe (#75680)"
+    },
+    {
+      "sha": "f1c7cee41ba074317a62e649b0ce58aee5651efc",
+      "mergedAt": "2026-12-12T02:29:14-08:00",
+      "subject": "Resume a terminal's agent that ended while cmux restarted (#81212)"
+    },
+    {
+      "sha": "e9cbd0b13feb0c80b3f969d58d0d269c8081464a",
+      "mergedAt": "2026-12-12T10:27:07Z",
+      "subject": "cmux sessions: backfill OpenCode sessions from opencode.db SQLite store (#81288)"
+    },
+    {
+      "sha": "e90c4706c60c75b1f8cb2de002a1ebc5dad2e2af",
+      "mergedAt": "2026-12-12T10:26:51Z",
+      "subject": "Use bounded event waits for acpmux background tasks (#80327)"
+    },
+    {
+      "sha": "60472d51e85d4a32c1563af190516608f0e45b71",
+      "mergedAt": "2026-12-12T10:22:54Z",
+      "subject": "fix(model-picker,acpmux): prevent reasoning levels from collapsing to None (#81246)"
+    },
+    {
+      "sha": "883fff7a55c3610e191ec052597379130fab27fb",
+      "mergedAt": "2026-12-12T09:54:58Z",
+      "subject": "acpmux: a forked chat scrolls back through its fork lineage, each copied message once (#81128)"
+    },
+    {
+      "sha": "1488ee625af109106c6e3ad20de4f5ba0c961b5a",
+      "mergedAt": "2026-12-12T09:52:33Z",
+      "subject": "Rebase live agent chat controls onto current base (#80580)"
+    },
+    {
+      "sha": "9afc817145e3860c6c1ca9dec7c3196ebc0eb895",
+      "mergedAt": "2026-12-12T09:52:29Z",
+      "subject": "acpmux harness doctor: speak to a codex app-server profile through the Codex bridge (#81020)"
+    },
+    {
+      "sha": "d3c755792b493c61d0849529d3cc913b8e3a40c6",
+      "mergedAt": "2026-12-12T09:01:57Z",
+      "subject": "cmux-tui: compile the Windows cargo check again (#70474)"
+    },
+    {
+      "sha": "6bf3bedb5f7b98ebde5fdb3786564d8ecb67ad09",
+      "mergedAt": "2026-12-12T08:57:00Z",
+      "subject": "cmux-tui-hook: preserve OpenCode --model/-m on session resume (#81281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-12T13:11:42Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
