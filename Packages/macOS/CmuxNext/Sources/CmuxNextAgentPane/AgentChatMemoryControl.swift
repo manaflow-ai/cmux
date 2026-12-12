@@ -11,7 +11,7 @@ public struct AgentChatMemoryControl: Sendable {
     public nonisolated static let method = "agent.chat.memory"
 
     /// One open chat page: its machine and tab, the page, whether it is a New Tab page (a chat with nothing in it), and
-    /// why the hidden-page planner keeps or will let go of its page (`shown`, `agent_busy`, `remote`, `warm`, ...; nil
+    /// why the hidden-page planner keeps or will let go of its page (`shown`, `agent_busy`, `not_releasable`, `warm`, ...; nil
     /// when the App has no planner), so the doctor can count which reason holds the renderers (RFD 0242).
     public typealias Chat = (machine: String, tab: String, view: AgentPaneView, newTab: Bool, state: String?)
 

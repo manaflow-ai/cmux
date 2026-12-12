@@ -653,7 +653,7 @@ pub(super) fn processes(measured: &Measured) -> Value {
 }
 
 /// Why each open chat keeps its page (RFD 0242; the handover's per-chat `state` from the App's hidden-page planner):
-/// pages by state (`shown`, `agent_busy`, `remote`, `warm`, ...), frozen and New Tab pages, and how many WebContent
+/// pages by state (`shown`, `agent_busy`, `not_releasable`, `warm`, ...), frozen and New Tab pages, and how many WebContent
 /// processes hold them, with the most pages one process holds. A chat with no process (released, Chromium) counts in
 /// `by_state` and not in `processes`.
 pub(super) fn chat_pages(measured: &Measured) -> Value {
