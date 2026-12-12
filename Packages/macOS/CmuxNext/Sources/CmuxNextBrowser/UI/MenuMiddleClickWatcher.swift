@@ -8,6 +8,8 @@ import ObjectiveC
 /// highlighted row and the held modifiers to `onMiddleClick` and closes the menu. Chrome opens a
 /// middle-clicked row of its Back/Forward menus in a new tab (Leo, 2026-12-12: "when right clicking the
 /// forward back; we nede to be able to middle click the rows to have that open in new tabs").
+///
+/// A seam adapter: the event tap's and the timer's callbacks are the only places that enter the main actor.
 @MainActor final class MenuMiddleClickWatcher: NSObject, NSMenuDelegate {
     private let onMiddleClick: @MainActor (NSMenuItem, NSEvent.ModifierFlags) -> Void
     private weak var menu: NSMenu?
@@ -19,7 +21,8 @@ import ObjectiveC
     /// The row a middle click ran, so AppKit running the same row too (were it ever to) opens it once.
     private(set) var ranRow = false
 
-    nonisolated(unsafe) private static var key: UInt8 = 0
+    /// The associated-object key: a selector's address is fixed for the process's life.
+    private static var key: UnsafeRawPointer { unsafeBitCast(#selector(menuDidClose(_:)), to: UnsafeRawPointer.self) }
 
     private init(onMiddleClick: @escaping @MainActor (NSMenuItem, NSEvent.ModifierFlags) -> Void) {
         self.onMiddleClick = onMiddleClick
@@ -30,13 +33,13 @@ import ObjectiveC
         let watcher = MenuMiddleClickWatcher(onMiddleClick: onMiddleClick)
         watcher.menu = menu
         menu.delegate = watcher
-        objc_setAssociatedObject(menu, &key, watcher, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(menu, key, watcher, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     /// True when a middle click already ran a row of `menu` (its action then does nothing more).
     static func middleClickRan(in menu: NSMenu?) -> Bool {
         guard let menu else { return false }
-        return (objc_getAssociatedObject(menu, &key) as? MenuMiddleClickWatcher)?.ranRow ?? false
+        return (objc_getAssociatedObject(menu, key) as? MenuMiddleClickWatcher)?.ranRow ?? false
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -57,6 +60,7 @@ import ObjectiveC
             if type == .otherMouseUp, event.getIntegerValueField(.mouseEventButtonNumber) == 2, let refcon {
                 let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
                 let watcher = Unmanaged<MenuMiddleClickWatcher>.fromOpaque(refcon).takeUnretainedValue()
+                // main-proof: the tap's run-loop source is added to the main run loop only (start()).
                 MainActor.assumeIsolated { watcher.middleReleased(flags: flags) }
             }
             return Unmanaged.passUnretained(event)
@@ -71,6 +75,7 @@ import ObjectiveC
         }
         // The button's state as well: a tap this process may not create, or one the system turned off.
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            // main-proof: the timer is scheduled on RunLoop.main only.
             MainActor.assumeIsolated { self?.pollButton() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -101,7 +106,6 @@ import ObjectiveC
         ranRow = true
         stop()
         menu.cancelTracking()
-        // Once the menu has closed, as a row's own action runs.
-        DispatchQueue.main.async { [onMiddleClick] in MainActor.assumeIsolated { onMiddleClick(item, flags) } }
+        onMiddleClick(item, flags)
     }
 }
