@@ -112,6 +112,8 @@ test("single-login harnesses can sign in before health loads without overriding 
     ["gemini", "gemini"],
     ["pi", "pi-acp --terminal-login"],
     ["opencode", "opencode auth login"],
+    ["opencode-v2", "opencode2 auth login"],
+    ["cursor", "cursor-agent login"],
     ["kiro", "kiro-cli login"],
     ["openclaw", "openclaw onboard"],
     ["hermes", "hermes model"],

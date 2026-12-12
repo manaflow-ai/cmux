@@ -455,6 +455,7 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
         ("grok", "grok login --device-auth"),
         ("pi", "pi-acp --terminal-login"),
         ("opencode", "opencode auth login"),
+        ("opencode-v2", "opencode2 auth login"),
         ("antigravity", "agy acp --login"),
         ("kiro", "kiro-cli login"),
         ("openclaw", "openclaw onboard"),
@@ -464,4 +465,22 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
         assert_eq!(super::builtin_login(family), Some(command), "{family}");
     }
     assert_eq!(super::builtin_login("github-copilot"), None);
+}
+
+#[test]
+fn an_update_needs_a_newer_version_on_the_rescan() {
+    let old = Some("1.2.3");
+    for after in [None, Some(""), Some("0.0.0"), Some("1.2.3"), Some("1.2.2")] {
+        assert!(!super::probe::advanced(old, after));
+    }
+    assert!(super::probe::advanced(old, Some("1.2.4")));
+}
+
+#[test]
+fn opencode_updates_stay_in_the_installed_generation() {
+    for package in ["opencode-ai", "@opencode/cli", "opencode"] {
+        assert!(!super::probe::compatible_update(Some(package), Some("1.19.6"), Some("2.5.1")));
+        assert!(super::probe::compatible_update(Some(package), Some("2.5.0"), Some("2.5.1")));
+    }
+    assert!(super::probe::compatible_update(Some("openclaw"), Some("1.9"), Some("2.0")));
 }
