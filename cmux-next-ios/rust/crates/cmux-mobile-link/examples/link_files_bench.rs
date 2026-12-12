@@ -39,7 +39,7 @@ use bytes::Bytes;
 use cmux_mobile_link::dial::relay::RelayEndpoint;
 use cmux_mobile_link::dial::{self, SessionEvents};
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling, TestTurn, is_test_relay};
-use cmux_mobile_link::{ChannelEvent, DialOptions, Lane, LinkConfig, SignalingClient, TransportKind};
+use cmux_mobile_link::{ChannelEvent, DialOptions, LinkConfig, SignalingClient, TransportKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, UdpSocket};
 use tokio::sync::mpsc;
@@ -751,16 +751,16 @@ async fn main() {
             limit = began + Duration::from_secs(args.limit_s);
         }
         let link = connected.link.clone();
-        if args.chat_kbs > 0 {
-            if let Ok(channel) = link.open("chat", serde_json::json!({})).await {
-                let chat = Arc::clone(&chat);
-                tokio::spawn(async move {
-                    let (_sender, mut receiver) = channel.split();
-                    while let Some(ChannelEvent::Data(bytes)) = receiver.recv().await {
-                        chat.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                    }
-                });
-            }
+        if args.chat_kbs > 0
+            && let Ok(channel) = link.open("chat", serde_json::json!({})).await
+        {
+            let chat = Arc::clone(&chat);
+            tokio::spawn(async move {
+                let (_sender, mut receiver) = channel.split();
+                while let Some(ChannelEvent::Data(bytes)) = receiver.recv().await {
+                    chat.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                }
+            });
         }
         // What else waits: a small round trip on the main stream, four times a second.
         if let Ok(channel) = link.open("echo", serde_json::json!({})).await {

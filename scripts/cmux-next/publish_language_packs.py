@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-WORKERS = 4
+WORKERS = 16
 UPLOADER = Path(__file__).resolve().parents[1] / "ci" / "upload-r2-object.py"
 
 
