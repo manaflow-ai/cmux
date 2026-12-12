@@ -55,6 +55,8 @@ import idle_cost_load as load  # noqa: E402  (new_session, open_workspace, read_
 import bench_relaunch_reconnect as rr  # noqa: E402  (quit_app, replace_bundle, daemon_pids)
 
 AGENT = os.path.join(HERE, "chaos_agent.py")
+# How long a case keeps asking for its chat when the app does not open one at once.
+OPEN_RETRY_S = 150
 CASES = ["update-midturn", "daemon-sigterm", "daemon-sigkill", "app-sigkill", "sleep-wake-sim", "daemon-hung", "socket-gone",
          "ws-port-block"]
 # Seconds from the fault's end to a connected chat with its turn live or done (CONTRACT.md "Bounds").
@@ -414,7 +416,20 @@ def run_case(run: Run, case: str) -> dict:
     logged = run.daemon_log_size()
     before_processes, app_pid_before, case_started = run.processes(), run.pid, time.monotonic()
     session = load.new_session(run.app.cli_path, run.cli_env, f"chaos {case}")
-    if not session or not load.open_workspace(run.app, session):
+    opened = bool(session) and bool(load.open_workspace(run.app, session))
+    if session and not opened:
+        # The app did not open a new chat (run r15: for minutes after the update case, `agent.openSessionWorkspace`
+        # stayed in progress). Record why before anything else changes, then keep asking, so the report says how
+        # long a person could not open a chat, and the case still runs.
+        result["open_evidence"] = {"daemon_log": run.daemon_log_since({k: max(0, v - 20000) for k, v in logged.items()}), "processes": run.processes(),
+                                   "app_log": run.app_log(180)}
+        until = time.monotonic() + OPEN_RETRY_S
+        while not opened and time.monotonic() < until:
+            time.sleep(10)  # test script: a retry of the open, not a wait on a state the suite can observe
+            opened = bool(load.open_workspace(run.app, session))
+        if opened:
+            result["failures"].append(f"a new chat did not open for {time.monotonic() - case_started:.0f} s at the case's start")
+    if not opened:
         result["failures"].append("could not open a chat on the test agent")
         return result
     result["session"] = session
