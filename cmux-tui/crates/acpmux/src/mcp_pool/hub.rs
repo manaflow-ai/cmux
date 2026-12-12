@@ -28,9 +28,10 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-/// The setting that turns the hub on (a bool).
+/// The setting that turns the hub off (a bool; on when unset: Leo, 2026-12-06, "why not put it
+/// into the product? share the servers").
 pub const HUB_SETTING: &str = "agents.mcpServers.hub";
-/// The env over it: `1` on, `0` off.
+/// The env over it: `0` off, `1` on.
 pub const HUB_ENV: &str = "ACPMUX_MCP_HUB";
 /// The setting naming servers whose calls each run in a process of their own.
 pub const PER_CALL_SETTING: &str = "agents.mcpServers.perCall";
@@ -62,16 +63,17 @@ fn seats() -> &'static Mutex<HashMap<(String, String), Seat>> {
     SEATS.get_or_init(Mutex::default)
 }
 
-/// Whether the hub is on for a chat with profile env `env` and settings `settings`.
+/// Whether the hub is on for a chat with profile env `env` and settings `settings`: on unless
+/// the env or the setting turns it off.
 pub fn on(env: &BTreeMap<String, String>, settings: Option<&str>) -> bool {
     if let Some(v) = env.get(HUB_ENV).cloned().or_else(|| std::env::var(HUB_ENV).ok()) {
-        return matches!(v.trim(), "1" | "true" | "on");
+        return !matches!(v.trim(), "0" | "false" | "off");
     }
     settings
         .and_then(crate::user_settings::document)
         .and_then(|doc| crate::user_settings::value(&doc, HUB_SETTING))
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 /// Chat `session`'s seat at server `key`: a per-call server runs its calls with `per_call`.
