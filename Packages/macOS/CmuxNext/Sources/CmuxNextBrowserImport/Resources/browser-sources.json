@@ -50,6 +50,9 @@
       "bundleIDs": [
         "com.google.Chrome"
       ],
+      "appNames": [
+        "Google Chrome"
+      ],
       "dataDirectories": [
         "Library/Application Support/Google/Chrome"
       ],
