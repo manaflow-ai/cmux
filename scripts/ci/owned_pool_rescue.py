@@ -608,6 +608,9 @@ SIDE_WORKFLOW_PATHS = frozenset({
     # minutes starts a fresh attempt 1 on that same pool, so the rescue's re-run is the move off it
     # (feat-cmux-next tests/test_ci_runs_on_fallback.py, the owned gui label way-off rule).
     ".github/workflows/stable-next.yml",
+    # feat-cmux-next only: #81072 put the frame pacing bench on the owned GUI pool (mac-gui) again, on attempt 1
+    # while CI_PR_POOL_OWNED is 1, and the macos_26 pool after (#80900 had dropped it when it took no owned pool).
+    ".github/workflows/cmux-next-frame-pacing.yml",
 })
 # Side workflows whose Mac jobs take an owned label on every attempt (feat-cmux-next only), so no
 # re-run moves them off the minis (bot_rerun_leaves_owned()). This includes workflows whose
@@ -648,6 +651,10 @@ _GATEWAY_ONLY = (
     "feat-cmux-next only; its job runs on the frozen glaeda gateway label (cmux#54437: CI_COMPILE_CHECK_GATEWAY or CI_EVAL_STEP_GATEWAY written out as 'glaeda-gateway-xcode-26.6'), a thin cmux-ci client the gateway hook admits by job name (glaeda-cmux-runner-hook GATEWAY_JOBS) and no other runner may take, so no move off it exists: a person re-runs it"
 )
 UNRESCUED_WORKFLOW_PATHS = {
+    ".github/workflows/classic-pr-build.yml":
+        "app-compile-fleet runs on RFD 0185's frozen gateway label ('mac-gateway', cmux#54437), a thin cmux-ci "
+        "client the gateway hook admits by job name and no other runner may take, so no move off it exists; the job "
+        "is advisory and a person re-runs it",
     ".github/workflows/cmux-next-agent-conn-chaos.yml": _GATEWAY_ONLY,  # chaos-fleet
     ".github/workflows/cmux-next-fast-tier-batch.yml": _GATEWAY_ONLY,  # swift-fleet, only when the public route cannot serve
     ".github/workflows/cmux-next-head-compile.yml": _GATEWAY_ONLY,
