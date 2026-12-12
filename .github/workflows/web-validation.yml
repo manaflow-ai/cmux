@@ -100,6 +100,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: web-validation
