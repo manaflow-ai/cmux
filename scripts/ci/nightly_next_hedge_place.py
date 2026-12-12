@@ -22,7 +22,7 @@ a runner and needs a hedge, the hedge goes where the primary is not:
 
 Reads: this run attempt's jobs, every 30 seconds for assignment, then every two minutes for progress. The 45-minute
 watch keeps the worst-case number of reads within the prior 10-minute, 15-second assignment wait. It reads its own run
-as the job's GITHUB_TOKEN (actions: read) because nightly-next-one is still
+on the CI pool's tokens first and the job's GITHUB_TOKEN (actions: read) last because nightly-next-one is still
 running, so no needs output can carry its runner (tests/test_ci_no_github_token_own_run_reads.py lists it). A refusal
 is logged with GitHub's reason (github_refusal.describe). The script never fails its job.
 
@@ -36,6 +36,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -118,17 +119,36 @@ def primary_progress(job: Mapping[str, Any], now: datetime) -> tuple[str, str]:
     return "wait", ""
 
 
-def reader(token: str) -> Callable[[str], Any]:
-    """GET one api.github.com path as the job's token, bounded by pick.READ_TIMEOUT."""
+def reader(tokens: list[str]) -> Callable[[str], Any]:
+    """GET one api.github.com path, bounded by pick.READ_TIMEOUT, on the first token GitHub answers.
+
+    tokens: the CI pool's tokens (each its own installation hour) then the job's GITHUB_TOKEN last, so this poll stays
+    off the repository's shared job-token hour (Leo, 2026-12-12: "we shouldnt be hitting these with apps and better
+    routing"). A token refused with 401, 403 or 429 (expired, its hour spent) is passed over for the rest of the run."""
+    live = [token for token in tokens if token]
+
     def get(path: str) -> Any:
-        request = urllib.request.Request(f"https://api.github.com/{path}", headers={
-            "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-hedge-place"})
-        # One read a poll: wait_for_one asks again (MAX_FAILED_READS), so gh_http does not (tries=1, budget_s=0).
-        _, body, _ = gh_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True, tries=1,
-                                     budget_s=0)
-        return json.loads(body)
+        while True:
+            token = live[0] if live else ""
+            request = urllib.request.Request(f"https://api.github.com/{path}", headers={
+                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-hedge-place"})
+            try:
+                # One read a poll: wait_for_one asks again (MAX_FAILED_READS), so gh_http does not (tries=1).
+                _, body, _ = gh_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True,
+                                             tries=1, budget_s=0)
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 403, 429) and len(live) > 1:
+                    live.pop(0)
+                    continue
+                raise
+            return json.loads(body)
     return get
+
+
+def read_tokens(env: Mapping[str, str]) -> list[str]:
+    """POOL_TOKENS (space-separated, secrets.CI_POOL_TOKEN_*) first, then GITHUB_TOKEN."""
+    return [*(env.get("POOL_TOKENS") or "").split(), env.get("GITHUB_TOKEN", "")]
 
 
 def wait_for_one(get: Callable[[str], Any], repo: str, run_id: str, attempt: str,
@@ -180,7 +200,7 @@ def main(env: Mapping[str, str] = os.environ, get: Callable[[str], Any] | None =
     host = pin = ""
     try:
         picked = pick_outputs(env)
-        found, why = wait_for_one(get or reader(env.get("GITHUB_TOKEN", "")), env["GITHUB_REPOSITORY"],
+        found, why = wait_for_one(get or reader(read_tokens(env)), env["GITHUB_REPOSITORY"],
                                   env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT") or "1", sleep)
         if found:
             host, pin, placement = place(found, picked.get("host", ""), picked.get("pin", ""),
