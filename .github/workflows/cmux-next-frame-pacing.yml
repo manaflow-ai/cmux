@@ -171,7 +171,7 @@ jobs:
           set -uo pipefail
           if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$POOL_OWNED" = 1 ] && [ "$TRUSTED_REF" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "The build takes cmux-mac and the bench a GUI session (cmux-mac, cmux-gui-ready) from the CI controller."
+            echo "The build takes cmux-mac and the bench a GUI session (mac-gui, RFD 0185's GUI label)."
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
             reason="a re-run never takes an owned Mac"
@@ -199,7 +199,7 @@ jobs:
   bench:
     needs: [resolve-ref, desktop-input-key, gate, build]
     if: needs.gate.outputs.run == 'true' && github.run_attempt <= 2
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-gui-ready"]') }} # ephemeral-required: bench_memory.py uses sudo, which fails on an owned mini
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }} # ephemeral-required: bench_memory.py uses sudo, which fails on an owned mini
     # The GUI-token wait and bench step both fit in this job timeout.
     timeout-minutes: 45
     env:
@@ -266,6 +266,7 @@ jobs:
             scripts/cmux-next/window_look.py
             scripts/lib/stop-cmux-tui-owners.sh
             .gitmodules
+            scripts/cmux-next/idle_cost_load.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 

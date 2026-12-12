@@ -21,6 +21,8 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
 - Every other .github/workflows/nightly*.yml or nightly*.yaml is read for script-missing and action-missing too (sibling_findings):
   a PR that removes or moves a script any nightly workflow starts fails here, not at the next nightly.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
+- cms-default-keychain, git-net-unbounded (hazards.py): host-environment breaks in the text the steps run (a profile
+  decode that needs a default keychain; a git network read with no time bound in a step with no timeout-minutes).
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
   --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
 
@@ -41,6 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import expr  # noqa: E402
+import hazards  # noqa: E402
 import sim  # noqa: E402
 
 NEEDS_REF = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)(?:\.outputs\.([A-Za-z0-9_-]+))?")
@@ -178,11 +181,18 @@ def _script_repo_path(job: dict, step: dict, path: str) -> str | None:
                                 ".nightly-next-deltas/", ".nightly-signing-control/", "$PUBLISH_TOOLING/",
                                 "${PUBLISH_TOOLING}/"))
     directory = "" if absolute else _working_directory(job, step)
-    # ci-infra and red-checks scripts are laid into these workspace-local checkouts by an artifact step.
-    # They are intentionally absent from the repository tree, so the repository-path lint cannot judge them.
-    if directory in (".nightly-next-deltas", ".red-checks-src") or directory.startswith((
-            ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
-        return None
+    # A step that runs inside a checkout of this repository (actions/checkout `path:` with no `repository:`, as
+    # pr-router's route job does in .ci-sparse/pr-router-route) resolves from the repository root.
+    for co in sorted(_checkout_dirs(job), key=len, reverse=True):
+        if directory == co or directory.startswith(co + "/"):
+            directory = directory[len(co) + 1:]
+            break
+    else:
+        # ci-infra and red-checks scripts are laid into these workspace-local checkouts by an artifact step.
+        # They are intentionally absent from the repository tree, so the repository-path lint cannot judge them.
+        if directory in (".nightly-next-deltas", ".red-checks-src") or directory.startswith((
+                ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
+            return None
     return posixpath.normpath(posixpath.join(directory, rel)) if directory else rel
 
 
@@ -294,6 +304,17 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
             cache[uses] = wf_outputs
         outputs |= cache[uses]
     return outputs
+
+
+def _checkout_dirs(job: dict | None) -> set[str]:
+    """Workspace directories a job checks this repository out into (`actions/checkout` with `path:`)."""
+    out = set()
+    for st in (job or {}).get("steps") or []:
+        if isinstance(st, dict) and "checkout" in str(st.get("uses") or ""):
+            w = st.get("with") or {}
+            if w.get("path") and not w.get("repository"):
+                out.add(str(w["path"]).removeprefix("./").strip("/"))
+    return out
 
 
 def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
@@ -454,6 +475,7 @@ def main(argv=None) -> int:
         if live is None:
             print("label-not-live: not checked (gh could not list the repository's runners)", file=sys.stderr)
     findings = lint(wf, args.root.resolve(), live)
+    findings += hazards.hazards(wf, args.root.resolve())
     # The reusable workflows it calls, each read the same way.
     for job_name, job in wf["jobs"].items():
         uses = job.get("uses") if isinstance(job, dict) else None
