@@ -6,6 +6,8 @@ import Testing
 /// The measured iPhone Mirroring 2.0 window (2026-12-10, macOS 27): 353 x 778 points, the phone's screen
 /// opaque at (8, 38) 337 x 732, a 440 x 956 point phone.
 private let window = PhonePoint(x: 353, y: 778)
+/// The same size, for code inside a type with its own `window(...)` member, which hides the file's `window`.
+private let windowSize = window
 private let screen = PhoneRect(x: 8, y: 38, width: 337, height: 732)
 private let phone = PhonePoint(x: 440, y: 956)
 
@@ -265,7 +267,7 @@ private final class FakeLaunchingHost: MirroringHosting {
 
     static func window(prompt: String, launched: Bool) -> [String: Any] {
         ["pid": 42, "window": 7, "connected": prompt == "none", "prompt_kind": prompt, "launched": launched,
-         "frame": ["x": 2727, "y": 103, "width": window.x, "height": window.y]]
+         "frame": ["x": 2727, "y": 103, "width": windowSize.x, "height": windowSize.y]]
     }
 }
 
