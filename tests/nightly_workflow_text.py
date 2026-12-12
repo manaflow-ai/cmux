@@ -105,7 +105,17 @@ def write_out_step_aliases(text: str) -> str:
         return f"{indent}- " + NESTED_ANCHOR.sub(r"\1", anchors[name][1][len(indent) + 2:])
 
     text = re.sub(r"^( *)- \*([A-Za-z0-9_-]+)\n", alias, text, flags=re.MULTILINE)
-    return STEP_ANCHOR.sub(lambda m: f"{m.group(1)}- " + m.group(3)[len(m.group(1)) + 2:], text)
+    text = STEP_ANCHOR.sub(lambda m: f"{m.group(1)}- " + m.group(3)[len(m.group(1)) + 2:], text)
+    scalars = {
+        m.group(1): m.group(2)
+        for m in re.finditer(r"^[ \t]*(?:- )?[A-Za-z0-9_.-]+: &([A-Za-z0-9_-]+) ([^|>\n][^\n]*)$", text, re.MULTILINE)
+    }
+    return re.sub(
+        r"^([ \t]*(?:- )?[A-Za-z0-9_.-]+:) \*([A-Za-z0-9_-]+)[ \t]*$",
+        lambda m: f"{m.group(1)} {scalars[m.group(2)]}" if m.group(2) in scalars else m.group(0),
+        text,
+        flags=re.MULTILINE,
+    )
 
 
 if __name__ == "__main__":

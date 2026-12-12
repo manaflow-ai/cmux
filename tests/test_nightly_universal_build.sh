@@ -852,13 +852,16 @@ fi
 
 for expected in \
   'if: needs.decide.outputs.fast_build != '\''true'\''' \
-  'if: needs.decide.outputs.fast_build == '\''true'\''' \
-  'name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}'; do
+  'if: needs.decide.outputs.fast_build == '\''true'\'''; do
   if ! grep -Fq "$expected" "$WORKFLOW_FILE"; then
     echo "FAIL: fast build workflow is missing: $expected"
     exit 1
   fi
 done
+if ! grep -Eq 'name: (&[A-Za-z0-9_-]+ )?cmux-nightly-fast-\$\{\{ needs\.resolve-nightly-cmux-tui-client\.outputs\.build_short_sha \}\}' "$WORKFLOW_FILE"; then
+  echo 'FAIL: fast build workflow is missing: name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}'
+  exit 1
+fi
 
 if ! awk '
   /^  report-nightly-failure:/ { job="report"; next }
@@ -872,7 +875,7 @@ if ! awk '
   job == "close" && /needs\.published-build\.outputs\.publish_result == .success./ { saw_close_gate=1 }
   job == "close" && /state: .closed./ { saw_close=1 }
   END { exit !(saw_report_gate && saw_report_perm && saw_report_label && saw_close_gate && saw_close) }
-' "$WORKFLOW_FILE"; then
+' "$WORKFLOW_FILE" "$ROOT_DIR/.github/workflows/nightly-close-failure-issue.yml"; then
   echo "FAIL: a failing main nightly must open a nightly-failure issue and a successful publish must close it"
   exit 1
 fi
@@ -1072,7 +1075,7 @@ BUILD_GATE="needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && 
 # prefix only adds conjuncts, so the build_only exclusion still holds.
 # #80049: an rc-dry/** run signs and publishes nothing; the signer and publish-nightly lead with that conjunct.
 NOT_RC_DRY="needs.decide.outputs.rc_dry_run != 'true'"
-SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success'"
+SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && (needs.prepare-nightly-variant.result == 'success' || (needs.decide.outputs.track == 'rc' && needs.decide.outputs.optional_variants == '' && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant.result == 'skipped'))"
 # The build jobs and prepare start with !cancelled() and their own needs' success, so a timed-out
 # continue-on-error pick-nightly-build-runner cannot skip a started build (2026-11-12); these are
 # only more conjuncts, so the build_only exclusion still holds.
