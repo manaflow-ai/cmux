@@ -20,7 +20,18 @@ public final class SystemCrashForwarder: Sendable {
     public static let standardDirectory = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Logs/DiagnosticReports", directoryHint: .isDirectory)
     /// Reports larger than this are not read.
-    static let maxReportBytes = 8 << 20
+    public static let maxReportBytes = 8 << 20
+
+    /// What one report file means.
+    public enum Reading {
+        /// Events to send (none: a report of no interest, marked done).
+        case send([Event])
+        /// Not a whole report yet: macOS may still be writing it.
+        case incomplete
+    }
+
+    /// Reads one report's bytes (only called while reports are on).
+    public typealias Reader = @Sendable (Data) -> Reading
     /// A report that does not parse yet and is younger than this may still
     /// be in the writing: it stays pending (the watermark stops before it).
     static let writeGrace: TimeInterval = 60
@@ -34,8 +45,12 @@ public final class SystemCrashForwarder: Sendable {
 
     private let directory: URL
     private let stateFile: URL
-    private let bundlePath: String
-    private let mainExecutable: String?
+    /// Which file names in the folder are reports this forwarder reads.
+    private let isReport: @Sendable (String) -> Bool
+    private let maxBytes: Int
+    private let read: Reader
+    /// What the log calls a forwarded report.
+    private let kind: String
     /// False when crash reports are off this launch: reports are marked done
     /// without being sent, so turning reports on later never sends crashes
     /// from a time they were off.
@@ -45,16 +60,33 @@ public final class SystemCrashForwarder: Sendable {
     private let watcher = Mutex<(any DispatchSourceFileSystemObject)?>(nil)
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "crash")
 
-    public init(directory: URL = SystemCrashForwarder.standardDirectory, stateFile: URL, bundlePath: String,
-                mainExecutable: String?, sends: Bool = true,
-                // A clean scope: the app's breadcrumbs and contexts do not describe a helper's crash.
-                capture: @escaping @Sendable (Event) -> Void = { SentrySDK.capture(event: $0, scope: Scope()) }) {
+    public convenience init(directory: URL = SystemCrashForwarder.standardDirectory, stateFile: URL, bundlePath: String,
+                            mainExecutable: String?, sends: Bool = true,
+                            // A clean scope: the app's breadcrumbs and contexts do not describe a helper's crash.
+                            capture: @escaping @Sendable (Event) -> Void = { SentrySDK.capture(event: $0, scope: Scope()) }) {
+        self.init(directory: directory, stateFile: stateFile, kind: "crash report", sends: sends, capture: capture,
+                  isReport: { $0.hasSuffix(".ips") }) { data in
+            switch SystemCrashReport.contents(of: data) {
+            case .incomplete: .incomplete
+            case .crash(let report) where report.isHelper(ofBundle: bundlePath, mainExecutable: mainExecutable):
+                .send([SystemCrashEvent(report: report).event()])
+            default: .send([])
+            }
+        }
+    }
+
+    /// A forwarder of the reports in `directory` that `isReport` names, each read by `read`.
+    public init(directory: URL, stateFile: URL, kind: String, sends: Bool, maxBytes: Int = SystemCrashForwarder.maxReportBytes,
+                capture: @escaping @Sendable (Event) -> Void, isReport: @escaping @Sendable (String) -> Bool,
+                read: @escaping Reader) {
         self.directory = directory
         self.stateFile = stateFile
-        self.bundlePath = bundlePath
-        self.mainExecutable = mainExecutable
+        self.kind = kind
         self.sends = sends
+        self.maxBytes = maxBytes
         self.capture = capture
+        self.isReport = isReport
+        self.read = read
     }
 
     /// Sends every helper report written since the last run, now and each
@@ -65,6 +97,12 @@ public final class SystemCrashForwarder: Sendable {
             forwardNew(now: Date())
             watch()
         }
+    }
+
+    /// ``start()``, then the forwarder.
+    public func started() -> Self {
+        start()
+        return self
     }
 
     /// Sends the reports newer than the saved watermark and moves it.
@@ -78,9 +116,9 @@ public final class SystemCrashForwarder: Sendable {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
         var candidates: [(url: URL, time: Double)] = []
-        for url in files where url.pathExtension == "ips" {
+        for url in files where isReport(url.lastPathComponent) {
             guard let values = try? url.resourceValues(forKeys: keys), let modified = values.contentModificationDate,
-                  (values.fileSize ?? 0) <= Self.maxReportBytes else { continue }
+                  (values.fileSize ?? 0) <= maxBytes else { continue }
             let time = modified.timeIntervalSince1970
             if time > state.watermark || (time == state.watermark && !state.sentAtWatermark.contains(url.lastPathComponent)) {
                 candidates.append((url, time))
@@ -90,17 +128,16 @@ public final class SystemCrashForwarder: Sendable {
         var changed = false
         for candidate in candidates.sorted(by: { $0.time < $1.time }) {
             // Reports are off: never read, only marked done.
-            let contents: SystemCrashReport.Contents = !sends ? .other
-                : (try? Data(contentsOf: candidate.url)).map(SystemCrashReport.contents(of:)) ?? .incomplete
-            switch contents {
+            let reading: Reading = !sends ? .send([]) : (try? Data(contentsOf: candidate.url)).map(read) ?? .incomplete
+            switch reading {
             case .incomplete where now.timeIntervalSince1970 - candidate.time < Self.writeGrace:
                 // Still being written: retried at the next folder event or launch.
                 if changed { save(state) }
                 return sent
-            case .crash(let report) where report.isHelper(ofBundle: bundlePath, mainExecutable: mainExecutable):
-                capture(SystemCrashEvent(report: report).event())
+            case .send(let events) where !events.isEmpty:
+                events.forEach(capture)
                 sent.append(candidate.url)
-                logger.info("forwarded crash report process=\(report.processName, privacy: .public)")
+                logger.info("forwarded \(self.kind, privacy: .public) file=\(candidate.url.lastPathComponent, privacy: .public)")
             default:
                 break
             }

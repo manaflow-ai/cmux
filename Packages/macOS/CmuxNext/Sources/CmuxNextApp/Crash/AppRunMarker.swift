@@ -85,6 +85,8 @@ final class AppRunMarker {
 
     /// How this launch follows the previous run.
     let recovery: LaunchRecovery
+    /// The previous run's marker, also when `recovery` is clean (its out-of-memory report reads it: `PreviousRunEnd`).
+    let previousRun: PreviousRun?
 
     private var signalFile: URL { directory.appending(path: "run.signal") }
     private var exceptionFile: URL { directory.appending(path: "run.exception") }
@@ -105,6 +107,7 @@ final class AppRunMarker {
         file = RunMarkerFile(url: root.appending(path: "run.json"), signalURL: root.appending(path: "run.signal"))
         let previous = Self.readPrevious(marker: root.appending(path: "run.json"), signal: root.appending(path: "run.signal"),
                                          exception: root.appending(path: "run.exception"))
+        previousRun = previous
         recovery = LaunchRecovery.decide(previous: previous)
         marker = PreviousRun(pid: getpid(), launched: now, recovery: recovery.watchesForLoop,
                              survived: false, signal: nil, version: build.version, commit: build.commit)
@@ -225,11 +228,11 @@ final class AppRunMarker {
 
     /// The marker's bytes, made when the file asks for them: the context's footprint (a `task_info` that waits for
     /// the kernel's VM map) is read then, so the snapshot taken on the main actor never reads it.
-    nonisolated static func encoding(_ marker: PreviousRun, footprint: @escaping @Sendable () -> Int = { CrashContext.footprintMegabytes() },
+    nonisolated static func encoding(_ marker: PreviousRun, footprint: @escaping @Sendable () -> (now: Int, peak: Int) = { CrashContext.footprints() },
                                      logger: Logger = Logger(subsystem: "com.cmuxterm.app.next", category: "crash")) -> RunMarkerFile.Encode {
         {
             var marker = marker
-            marker.context?.footprintMegabytes = footprint()
+            marker.context?.measure(footprint())
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .secondsSince1970
             do { return try encoder.encode(marker) } catch {
