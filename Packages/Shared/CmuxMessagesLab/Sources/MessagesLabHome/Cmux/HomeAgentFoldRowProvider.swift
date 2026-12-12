@@ -66,9 +66,12 @@ final class HomeAgentFoldRowProvider: TranscriptCustomRowProvider {
     /// The registered provider (nil: fold rows stay text bubbles).
     static var installed: HomeAgentFoldRowProvider? { CustomRows.provider(kind) as? HomeAgentFoldRowProvider }
 
-    /// Registers the provider once per process.
+    /// Registers the provider (and the live Liquid Glass pill host on main) once per process.
     static func install() {
         if installed == nil { CustomRows.register(HomeAgentFoldRowProvider()) }
+        if Thread.isMainThread, CustomRows.host == nil {
+            CustomRows.host = HomeAgentPillGlassHost()
+        }
     }
 
     /// The part for an agents row or a status note as of `now`; nil for a message row, or when not installed.
@@ -209,6 +212,15 @@ final class HomeAgentFoldRowProvider: TranscriptCustomRowProvider {
 
     /// True for an agents row: the shipped look draws it as one pill per agent.
     static func drawsPills(_ payload: Payload) -> Bool { payload.role == "fold" }
+
+    /// The pill shape for `payload` if it renders as pills, else nil (notes, feed rows, non-pill playground styles).
+    static func pillShape(for payload: Payload) -> HomeAgentPills.Shape? {
+        guard drawsPills(payload) else { return nil }
+        #if DEBUG
+        if let style = HomeAgentFoldStyle.drawing(payload) { return style.pillShape }
+        #endif
+        return .pill
+    }
 
     func plainText(_ part: CustomPart) -> String? {
         guard let payload = Self.payload(part) else { return nil }

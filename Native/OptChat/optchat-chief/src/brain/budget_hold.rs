@@ -103,15 +103,26 @@ impl Brain {
         });
         // A `[no text]` note still queued (the turn's send waited in the
         // outbox and was refused after it ended): its ids wait the same way.
-        let mut held = Vec::new();
+        let mut had_no_text_note = false;
+        let mut fallback_ids = Vec::new();
         self.queue.retain(|q| {
-            let ids = matches!(q.source, Source::Note)
-                .then(|| super::spawn_text::no_text_ids(&q.text))
-                .flatten();
-            let keep = ids.is_none();
-            held.extend(ids.into_iter().flatten());
-            keep
+            let is_no_text =
+                matches!(q.source, Source::Note) && q.text.starts_with(super::NO_TEXT_TAG);
+            if is_no_text {
+                had_no_text_note = true;
+                if let Some(ids) = super::spawn_text::no_text_ids(&q.text) {
+                    fallback_ids.extend(ids);
+                }
+            }
+            !is_no_text
         });
+        let held = if !self.queued_no_text_spawns.is_empty() {
+            std::mem::take(&mut self.queued_no_text_spawns)
+        } else if had_no_text_note {
+            fallback_ids
+        } else {
+            Vec::new()
+        };
         for id in held {
             if !self.state.held_spawns.contains(&id) {
                 self.state.held_spawns.push(id);
@@ -163,10 +174,18 @@ impl Brain {
         let spawns = std::mem::take(&mut self.state.held_spawns);
         self.save();
         let untold: Vec<String> = if was_held {
-            self.state.untold.iter().map(|u| u.id.clone()).collect()
+            self.state
+                .untold
+                .iter()
+                .map(|u| self.sub_display_label(&u.id))
+                .collect()
         } else {
             Vec::new()
         };
+        let spawns: Vec<String> = spawns
+            .iter()
+            .map(|id| self.sub_display_label(id))
+            .collect();
         held_news(&untold, &spawns)
     }
 }
@@ -178,7 +197,7 @@ pub fn held_news(untold: &[String], spawns: &[String]) -> Option<String> {
     }
     let mut lines = vec![
         "<held-news>".to_owned(),
-        "The loop guard refused your messages until the person wrote this one, so they saw nothing you sent since. Put what is owed in this answer, one line each, naming each id:".to_owned(),
+        "The loop guard refused your messages until the person wrote this one, so they saw nothing you sent since. Put what is owed in this answer, one line each, naming each task by its workspace or tab title linked as [title](cmux://workspace/ws_…) or [title](cmux://tab/tab_…) (never an agent id like a12):".to_owned(),
     ];
     if !untold.is_empty() {
         lines.push(format!(

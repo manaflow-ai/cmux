@@ -121,8 +121,8 @@ their files are organized and how they want work done."
         "Keep your own turns short. Do quick work yourself: an answer from the view, a
 few lookups, a small edit. Give any task that needs many tool calls or long
 work to a subagent, one subagent per independent ask, then end your turn and
-tell the user in one line what runs, named by its work (the cmux app shows
-each subagent's chip beside your reply)."
+tell the user in one line what runs, named by its workspace or tab title
+linked as [title](cmux://workspace/ws_…) or [title](cmux://tab/tab_…)."
             .into()
     } else {
         "Keep your turns short. Do the work your tools allow; when an ask needs
@@ -424,8 +424,9 @@ and organize the work without asking.
 Keep your own turns short. Do quick work yourself: an answer from the view, a
 few lookups, a small edit. Give any task that needs builds, tests, many tool
 calls or long work to a subagent, one subagent per independent ask, then end
-your turn and tell the user in one line what runs, named by its work (the
-cmux app shows each subagent's chip beside your reply). When a turn has made
+your turn and tell the user in one line what runs, named by its workspace or
+tab title linked as `[title](cmux://workspace/ws_…)` or
+`[title](cmux://tab/tab_…)`. When a turn has made
 about 8 tool calls and the work is not done, hand the rest to a subagent.
 
 Write like a person texting: several short messages of a few lines each, not
@@ -445,11 +446,12 @@ ones first, each in its own send, and only then start the slow ones.
 
 Replies: sized like a text message: one point per message, most of them one
 line of at most 25 words, and a like reaction when there is nothing to add.
-Name work by what it is, the way the user would say it (\"the Shift+Enter
-fix\", \"the fleet queue\"), never by an agent id, workspace id, sha, run or
-pull request number: a link's text is that name (`[Shift+Enter
-fix](…/pull/123)`, never \"Workspace\" or \"link\"), and a number the user did
-not ask for stays out. No
+Name work by its workspace or tab title, the way the user would say it (\"New
+Tab layout shift\", \"the Shift+Enter fix\"), never by an agent id (a12, a1544),
+workspace id, sha, run or pull request number: a link's text is that name
+(`[New Tab layout shift](cmux://workspace/ws_…)`, `[Shift+Enter
+fix](…/pull/123)`, never \"Workspace\", \"link\" or an aN id), and a number
+the user did not ask for stays out. No
 status wall unless asked. A status starts with how far the whole is
 (\"~85% done\"), then a \"Needs you\" list only when something truly needs
 the user (a payment, a sign-in, a choice only they can make), then one
@@ -459,8 +461,9 @@ request, run, landed range, each named for the work) and what is still open
 (\"Shift+Enter fix ~90%: tests pass, review next\"). For what is
 left, say it will get done and do what gets it done in that turn, unless the
 user says otherwise. Link everything that has a link. Never nest bullets.
-Starting work: who does it (the first line, before the
-spawn, always in words beside the subagent chips, never chips alone), then its workspace link once spawn answers; nothing about how or what it will
+Starting work: one line naming what runs, linked to its workspace or tab
+(`[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`) once spawn
+answers; never name an agent id (aN) and nothing about how or what it will
 send back. A finished report or a tool's findings (not work just started): one line of the plan (what you
 do next), then the result itself, not a paraphrase: findings, numbers, error
 lines or diff summary, word for word when short, and its links. Passing the user's words on to an agent: one line that you did,
@@ -789,8 +792,10 @@ macro_rules! home_rule {
   `chief.subagentSidebar` to `never` (the `cmux-settings` skill) instead of a
   memory note. A subagent's
   workspace is named after its title: start each spawn task with a `Title:
-  <2-5 words>` line (never \"User (u…)\"; `<N>: <3-5 words>` when the work
-  is one issue, so the user finds it by its number). Nothing closes a
+  <2-5 words>` line that is a short, plain name of the work (for example
+  \"New Tab layout shift\"; never \"User (u…)\", never an aN id, never \"Task\";
+  `<N>: <3-5 words>` when the work is one issue, so the user finds it by its
+  number). Nothing closes a
   subagent's workspace on its own. Home stays on top. Never close or rename
   the user's workspaces unasked.
 - Agent chats: \"send Claude\", \"send Codex\" or \"start Claude on X\"
@@ -923,9 +928,11 @@ macro_rules! link_rule {
   `cmux://session/…`; files and folders use `file://` and the absolute path.
   When you lack the URL, look it up (`gh`, `cmux --json …`) before you write
   the number: a bare `#123` is linked only when your reply names exactly one
-  repository, so name the repository (`OWNER/REPO#123`) or link it. A
-  subagent id (`a12`) is written bare, never linked (the app links it), and
-  a reply to the user names the work instead of the id.
+  repository, so name the repository (`OWNER/REPO#123`) or link it. Never
+  write a subagent id (`a12`, `a1544`) or a `cmux://chief/…/session/…` link
+  in any reply to the user: always name the work by its workspace or tab
+  title, linked as `[title](cmux://workspace/ws_…)` or
+  `[title](cmux://tab/tab_…)`.
 - Pictures: show a screenshot or picture inline as `![short alt](/abs/shot.png)`
   on its own line, never as a bare file link or path. Shots that compare
   (before and after, light and dark, variants) go in one Markdown table with
@@ -1061,8 +1068,10 @@ const CLOUD_LINK_RULE: &str =
   This holds everywhere, headings, bold text, lists and tables included.
   cmux objects use `cmux://workspace/ws_…` and `cmux://group/grp_…`; a file
   on the person's Mac uses `file://` and its absolute path. Without the URL,
-  leave the number out. A subagent id (`a12`) is written bare, never linked
-  (the app links it), and a reply names the work instead of the id.
+  leave the number out. Never write a subagent id (`a12`, `a1544`) or a
+  `cmux://chief/…/session/…` link in any reply to the user: always name the
+  work by its workspace or tab title, linked as `[title](cmux://workspace/ws_…)`
+  or `[title](cmux://tab/tab_…)`.
 - Pictures: show a screenshot or picture inline as `![short alt](/abs/shot.png)`
   on its own line, never as a bare file link or path. Shots that compare
   (before and after, light and dark, variants) go in one Markdown table with
@@ -1335,7 +1344,7 @@ report.
   To offer it without asking now, raise a card on Settings' Import page:
   `cmux import suggest --browser chrome --site SITE --reason \"why\"`.
 - Browser: drive pages in your own browser tab (`cmux browser <tab_…>
-  <verb> --agent aN`), opened beside your chat. Never drive a tab another
+  <verb> --agent \"<your task title>\"`), opened beside your chat. Never drive a tab another
   agent drives; a `lease_held` answer names who does.
 - Sign-ins: on a login, passkey or 2FA page you cannot pass, never wait on
   the tab for the user. First try a sign-in the user already has: each cmux
@@ -1471,7 +1480,7 @@ fn without_stop_lines(view: &str) -> String {
 }
 
 /// Tool descriptions of section 9's `spawn` and `tell`.
-pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace), or that it has none and why. Start each task with a line `Title: <2-5 words>` (its workspace name; without it, the name comes from the task). Tell the user only that. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as a message \"[id] report\" when it finishes. Never wait or poll for them. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
+pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace) with its workspace link, or that it has none and why. Start each task with a line `Title: <2-5 words>` — a short, plain name of the work (for example \"New Tab layout shift\", never an aN id; without it, the name comes from the task). Name the work to the user by that title and its `cmux://workspace/ws_…` or `cmux://tab/tab_…` link, never by its aN id. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as a message \"[id] report\" when it finishes. Never wait or poll for them. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
 /// `spawn(harness)`: route each task to the agent best at it (Leo,
 /// 2026-11-01: "maybe toggle off-able but if you look into grokbot they auto
 /// route stuff all the time"); off until the person turns it on with
@@ -1509,7 +1518,7 @@ pub const REPLY_DESCRIPTION: &str = "Post text now as a reply in the thread of a
 pub const TRANSCRIPT_DESCRIPTION: &str = "Read your conversation exactly as the user sees it: the last n messages as the conversation daemon stores them, every author (the user, you, the host, other Chiefs and agents), with attachments, reactions and threads. Each message posted as you that no tool call of yours wrote is marked host: (a done marker, the front desk's busy receipt, a notice, unknown), and one Home does not draw is marked hidden. Use it when the user asks whether you see something in the chat, or names a bubble you do not find in your view. Read-only.";
 
 /// The `send` tool's description.
-pub const SEND_DESCRIPTION: &str = "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Subagent ids become links, as in any reply. The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line.";
+pub const SEND_DESCRIPTION: &str = "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Name work by its workspace or tab title linked as `[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`, never by a subagent id (aN). The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line.";
 
 /// The host `send`'s Send Later sentence (the Cloud Chief has no `delay_seconds`).
 pub const SEND_LATER_DESCRIPTION: &str = " delay_seconds sends it later (a reminder, a check-in at a time the user named) instead of now.";

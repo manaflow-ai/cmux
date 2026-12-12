@@ -162,6 +162,8 @@ import Testing
         controller.onAgentPill = { peer, _ in opened.append(peer) }
 
         let foldID = HomeMapping.id(fold, aliases: [:])
+        // Live Liquid Glass pills are mounted in the scroll document and still pass clicks through.
+        #expect(!controller.host.scrollView.document.subviews.isEmpty, "live Liquid Glass pill row should mount in document")
         let hit = try #require(pillCenter(in: controller, on: foldID, peer: "a931"), "no point is on a931's pill")
         controller.clicked(hit)
         #expect(opened == ["a931"])

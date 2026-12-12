@@ -974,8 +974,9 @@ impl Brain {
         key: String,
         name: String,
         ws: Option<String>,
+        tab: Option<String>,
     ) {
-        self.sub_workspace_opened(id, key, name, ws, true);
+        self.sub_workspace_opened(id, key, name, ws, tab, true);
     }
 
     /// Its workspace exists; `at_start`: the spawn opened it (a subagent
@@ -987,6 +988,7 @@ impl Brain {
         key: String,
         name: String,
         ws: Option<String>,
+        tab: Option<String>,
         at_start: bool,
     ) {
         // A later hide or failure can supersede an automatic open too.
@@ -1018,6 +1020,7 @@ impl Brain {
         let done = if let Some(sub) = self.state.sub_mut(id) {
             sub.workspace = Some(key);
             sub.ws_id = ws;
+            sub.tab_id = tab;
             sub.title = name;
             shown_session = sub.session_id.clone().filter(|_| sub.peer.is_none());
             matches!(sub.status, SubStatus::Done | SubStatus::Reported)
@@ -1059,6 +1062,7 @@ impl Brain {
             if sub.workspace.as_deref() == Some(key) {
                 sub.workspace = None;
                 sub.ws_id = None;
+                sub.tab_id = None;
             }
             if sub.workspace_slot.as_ref().is_some_and(|s| s.key == key) {
                 super::control::retire_slot_key(sub);
@@ -2259,14 +2263,17 @@ impl Brain {
             })
             .collect();
         for (id, text, floor, requires_approval, quiet) in done {
-            // A stopped run (the person's own stop) owes no outcome.
+            // A stopped run (the person's own stop) or exhausted retryable-error
+            // noise owes no user-facing outcome.
             if !quiet {
                 let (report, policy) = self
                     .state
                     .sub(&id)
                     .map(|(_, sub)| (sub.report.clone().unwrap_or_default(), sub.policy.clone()))
                     .unwrap_or_default();
-                self.note_finished(&id, &report, policy.as_deref());
+                if !crate::auto_resume::is_auto_resume_noise(&report) {
+                    self.note_finished(&id, &report, policy.as_deref());
+                }
             }
             let source = Source::Spawn(SpawnRef {
                 spawn: spawn.to_owned(),
@@ -2443,7 +2450,13 @@ impl Brain {
         let reports: Vec<_> = record
             .subs
             .iter()
-            .filter(|sub| sub.status == SubStatus::Done && !sub.stopped)
+            .filter(|sub| {
+                sub.status == SubStatus::Done
+                    && !sub.stopped
+                    && !crate::auto_resume::is_auto_resume_noise(
+                        sub.report.as_deref().unwrap_or(""),
+                    )
+            })
             .filter_map(|sub| {
                 // Only an outstanding assignment may project a report. The migration
                 // above establishes legacy provenance; consumed assignments stay cleared.
@@ -3483,17 +3496,85 @@ impl Brain {
         true
     }
 
-    /// `text` with every mention of this Chief's subagents written as its link
-    /// (`workspaces::link_subagents`): the user's reply shows them as links
-    /// whether or not the model wrote one.
+    /// Display target for subagent `sub`: workspace title (derived from task if
+    /// unset), workspace/tab IDs, and session ID.
+    pub(super) fn sub_target(&self, sub: &SubRecord) -> crate::workspaces::SubagentTarget {
+        let title = if sub.title.trim().is_empty() {
+            if sub.task.trim().is_empty() {
+                String::new()
+            } else {
+                crate::workspaces::title(&sub.task)
+            }
+        } else {
+            sub.title.trim().to_owned()
+        };
+        crate::workspaces::SubagentTarget {
+            title,
+            ws_id: sub.ws_id.clone(),
+            tab_id: sub.tab_id.clone(),
+            session_id: sub.session_id.clone(),
+        }
+    }
+
+    /// User-facing label for subagent `id`: `[title](cmux://workspace/ws_…)`
+    /// or `[title](cmux://tab/tab_…)` when linked, else its workspace title,
+    /// falling back to `id` only if no subagent/title is known.
+    pub(super) fn sub_display_label(&self, id: &str) -> String {
+        let Some((_, sub)) = self.state.sub(id) else {
+            return id.to_owned();
+        };
+        let target = self.sub_target(sub);
+        if let Some(link) =
+            crate::workspaces::subagent_display_link(&self.settings.parent, &target)
+        {
+            return link;
+        }
+        if !target.title.is_empty() {
+            return target.title;
+        }
+        id.to_owned()
+    }
+
+    /// Whether a Chief post `text` names subagent `sub` — by its workspace or
+    /// tab id (with word boundaries), its workspace/derived title, or (as a
+    /// fallback) its internal `aN` id.
+    pub(super) fn sub_mentioned_in(&self, text: &str, sub: &SubRecord) -> bool {
+        if let Some(ws) = sub.ws_id.as_deref().filter(|w| !w.is_empty())
+            && super::outcome_ledger::names(text, ws)
+        {
+            return true;
+        }
+        if let Some(tab) = sub.tab_id.as_deref().filter(|t| !t.is_empty())
+            && super::outcome_ledger::names(text, tab)
+        {
+            return true;
+        }
+        let target = self.sub_target(sub);
+        let title = target.title.trim();
+        if title.chars().count() >= 3 && !title.eq_ignore_ascii_case("Task") {
+            let lower = text.to_ascii_lowercase();
+            let escaped = crate::workspaces::escape_link_text(title);
+            if lower.contains(&title.to_ascii_lowercase())
+                || lower.contains(&escaped.to_ascii_lowercase())
+            {
+                return true;
+            }
+        }
+        super::outcome_ledger::names(text, &sub.id)
+    }
+
+    /// `text` with every mention of this Chief's subagents rewritten to its
+    /// workspace or tab title link (`[title](cmux://workspace/ws_…)` or
+    /// `[title](cmux://tab/tab_…)`), never leaving a bare `aN` id or
+    /// `[aN](cmux://chief/…)` link in user-facing text.
     ///
     /// Then the last pass (`reply_links::link_refs_named`): a bare cmux id (`ws_…`, `tab_…`,
     /// `pane_…`), a GitHub reference and a path that exists on this Mac become their
     /// `cmux://`, `https://github.com` and `file://` links (Lawrence 2026-10-26: "reply with
-    /// links to stuff properly", cmux#25572); a subagent's workspace id is named by its title.
+    /// links to stuff properly", cmux#25572); a subagent's workspace/tab id is named by its title.
     pub(super) fn link_subagents(&self, text: &str) -> String {
-        let linked = crate::workspaces::link_subagents(text, &self.settings.parent, |id| {
-            self.state.sub(id).and_then(|(_, s)| s.session_id.clone())
+        let linked = crate::workspaces::link_subagents_named(text, &self.settings.parent, |id| {
+            self.state.sub(id).map(|(_, s)| self.sub_target(s))
         });
         let home = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
@@ -3501,13 +3582,15 @@ impl Brain {
         // Paths only on a Chief host on the person's Mac: a cloud VM's paths are not files
         // that Home or iOS can open as `file://`.
         let mac = cfg!(target_os = "macos");
-        let name_of = |ws: &str| {
+        let name_of = |ref_id: &str| {
             self.state
                 .spawns
                 .values()
                 .flat_map(|r| &r.subs)
                 .find_map(|s| {
-                    (s.ws_id.as_deref() == Some(ws) && !s.title.is_empty()).then(|| s.title.clone())
+                    let matched = s.ws_id.as_deref() == Some(ref_id)
+                        || s.tab_id.as_deref() == Some(ref_id);
+                    (matched && !s.title.is_empty()).then(|| s.title.clone())
                 })
         };
         crate::reply_links::link_refs_named(&linked, &home, &|p| mac && p.exists(), &name_of)
@@ -3927,6 +4010,11 @@ impl Brain {
             let since = if s.waiting() { s.waiting_ms } else { s.run_ms };
             let state = state_name(s, now);
             let mut row = format!("- {} · {} · {state}", s.id, one_line(name_of(s), 50));
+            if let Some(ws) = s.ws_id.as_deref().filter(|w| !w.is_empty()) {
+                row.push_str(&format!(" · cmux://workspace/{ws}"));
+            } else if let Some(tab) = s.tab_id.as_deref().filter(|t| !t.is_empty()) {
+                row.push_str(&format!(" · cmux://tab/{tab}"));
+            }
             if since > 0 {
                 row.push_str(&format!(" {}", minutes(now.saturating_sub(since))));
             }

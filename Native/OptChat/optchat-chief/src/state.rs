@@ -489,6 +489,9 @@ pub struct SubRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub ws_id: Option<String>,
+    /// That workspace's chat tab public id (`tab_…`), when its place can name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
     /// The acpmux peer (a cloud VM) it runs on; None: this machine. Only
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]

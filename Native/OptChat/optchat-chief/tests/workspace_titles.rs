@@ -50,6 +50,35 @@ fn titles_drop_the_user_preamble_and_stay_short() {
     for (task, want) in cases {
         assert_eq!(workspaces::title(task), want, "task: {task}");
     }
+    assert_eq!(
+        workspaces::title("Title: a1544: New Tab layout shift\nFix the layout shift"),
+        "New Tab layout shift"
+    );
+    assert_eq!(
+        workspaces::title("a1544 (New Tab layout shift): fix the margin"),
+        "New Tab layout shift"
+    );
+    assert_eq!(
+        workspaces::title("a1544 (Fix auth (OAuth)): fix token refresh"),
+        "Fix auth"
+    );
+    assert_eq!(
+        workspaces::title("[a1544](cmux://chief/0123abcd/session/s-1) (New Tab layout shift)"),
+        "New Tab layout shift"
+    );
+    assert_eq!(
+        workspaces::title("Task list breaks on restart. Fix it."),
+        "Task list breaks on restart"
+    );
+    assert_eq!(
+        workspaces::title("Task: Fix sidebar badge"),
+        "Fix sidebar badge"
+    );
+    assert_eq!(
+        workspaces::title("a12 - Fix sidebar badge"),
+        "Fix sidebar badge"
+    );
+    assert_eq!(workspaces::title("a1544"), "Task");
 }
 
 #[test]

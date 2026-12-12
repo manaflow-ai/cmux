@@ -1481,20 +1481,24 @@ impl Spawner {
                 let place = workspaces.place();
                 // a313: the real ws_ id, so the CLI can list, move and pin it.
                 let located = workspaces.locate(&key);
+                let tab_id = workspaces.locate_tab(&key);
                 self.trace.emit(
                     "subagent.workspace",
                     json!({"id": id, "spawn": spawn, "workspace": key, "name": name, "group": group, "place": place, "ms": open_began.elapsed().as_millis() as u64,
-                        "ws": located.as_ref().map(|r| r.id.clone()), "session": located.as_ref().map(|r| r.session.clone())}),
+                        "ws": located.as_ref().map(|r| r.id.clone()), "tab": tab_id, "session": located.as_ref().map(|r| r.session.clone())}),
                 );
-                // No link here: the posted reply links every mention (link_subagents), so
-                // the memory keeps the plain id, not a 70-character URL per mention.
                 let mut note = format!("workspace \"{name}\" in {place}");
+                let link_label = crate::workspaces::escape_link_text(&name);
                 if let Some(r) = &located {
                     note.push_str(&format!(
-                        " (id {}; `{}` moves it to the top)",
+                        " (link `[{link_label}](cmux://workspace/{})`, id {}; `{}` moves it to the top)",
+                        r.id,
                         r.id,
                         r.move_to_top()
                     ));
+                }
+                if let Some(tab) = &tab_id {
+                    note.push_str(&format!(" (tab `[{link_label}](cmux://tab/{tab})`)"));
                 }
                 note.push_str(&match (ask, made.in_chief_group()) {
                     (true, _) => "; in the sidebar because it asks before it acts".to_owned(),
@@ -1510,6 +1514,7 @@ impl Spawner {
                     key,
                     name,
                     ws: located.map(|r| r.id),
+                    tab: tab_id,
                 });
                 Ok(note)
             }

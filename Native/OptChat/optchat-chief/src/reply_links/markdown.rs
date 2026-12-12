@@ -1,12 +1,12 @@
 //! Find the whole inline link before the reply pass considers its contents.
 
-pub(super) fn link_end(text: &str) -> Option<usize> {
+pub(crate) fn link_end(text: &str) -> Option<usize> {
     let label_end = group_end(text, '[', ']')?;
     let target_end = group_end(text.get(label_end..)?, '(', ')')?;
     label_end.checked_add(target_end)
 }
 
-fn group_end(text: &str, open: char, close: char) -> Option<usize> {
+pub(crate) fn group_end(text: &str, open: char, close: char) -> Option<usize> {
     let mut chars = text.char_indices().peekable();
     if chars.next()?.1 != open {
         return None;

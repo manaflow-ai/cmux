@@ -20,7 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
-mod markdown;
+pub(crate) mod markdown;
 
 /// The cmux object ids this pass links: (prefix, deeplink kind, link text).
 const IDS: &[(&str, &str, &str)] = &[

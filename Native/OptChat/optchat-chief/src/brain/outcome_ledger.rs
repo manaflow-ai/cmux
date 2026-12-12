@@ -1,19 +1,14 @@
 //! The outcome ledger: every finished subagent's outcome reaches the person
-//! (Lawrence 2026-10-28: "i'm still worried about chief's tenacity/persistence,
-//! in acting on + following up with literally every single action i say").
-//! Oct 20-27, 32% of the subagents of Lawrence's Chief finished with no Chief
-//! post naming them in the hour after.
+//! in Chief's own words (never host-posted pills or raw `aN` notices).
 //!
 //! A subagent joins `HostState::untold` when its final report is delivered
-//! (not one the person stopped) and leaves when a Chief post names it (`a12`,
-//! as a word; a subagent link carries the id too). A turn that saw the report
-//! and ended without naming it leaves a check; when it is due and no turn
-//! runs, one retry turn starts on an `[untold]` note that names it. An
-//! unambiguous result is posted by the host, while a report needing Chief
-//! judgment keeps the `[untold]` model turn. A Chief that still says nothing
-//! gets no loop. A
-//! subagent Chief sends back to work (tell, restart, resume) leaves too: its
-//! next report is the one to tell.
+//! (not one the person stopped, and not exhausted retryable-error noise) and
+//! leaves when a Chief post names it (by its workspace/tab link, workspace
+//! title, or fallback id). A turn that saw the report and ended without naming
+//! it leaves a check; when it is due and no turn runs, one retry turn starts
+//! on an `[untold]` note so Chief tells the person in its own words. A Chief
+//! that still says nothing gets no loop. A subagent Chief sends back to work
+//! (tell, restart, resume) leaves too: its next report is the one to tell.
 
 use std::time::{Duration, Instant};
 
@@ -26,9 +21,9 @@ use crate::state::{SubStatus, Untold};
 /// The first word of an outcome retry turn's note.
 pub const UNTOLD_TAG: &str = "[untold]";
 
-/// Idempotency prefixes for host-authored chat messages. They are distinct
-/// from Chief `send`/turn keys so a host post never answers a person's
-/// pending message or counts as a model turn.
+/// Legacy idempotency prefixes for host-authored chat messages. The host no
+/// longer sends these, but keeps the prefixes so in-flight outbox entries from
+/// an older host still settle or fall back to Chief cleanly on upgrade.
 pub const HOST_OUTCOME_KEY: &str = "host-outcome:";
 pub const HOST_SPAWN_KEY: &str = "host-spawn:";
 
@@ -52,15 +47,19 @@ impl Brain {
         self.state.untold.iter().map(|u| u.id.clone()).collect()
     }
 
-    /// Subagent `id`'s final report was delivered: its outcome waits to be told.
-    pub(super) fn note_finished(&mut self, id: &str, report: &str, policy: Option<&str>) {
+    /// Subagent `id`'s final report was delivered: its outcome waits to be told
+    /// by Chief (unless it is retryable-error auto-resume noise).
+    pub(super) fn note_finished(&mut self, id: &str, report: &str, _policy: Option<&str>) {
+        if crate::auto_resume::is_auto_resume_noise(report) {
+            return;
+        }
         if self.state.untold.iter().any(|u| u.id == id) {
             return;
         }
         self.state.untold.push(Untold {
             id: id.to_owned(),
             since_ms: now_ms(),
-            requires_chief: outcome_requires_chief(report, policy),
+            requires_chief: true,
             ..Untold::default()
         });
         self.save();
@@ -83,7 +82,8 @@ impl Brain {
         }
     }
 
-    /// The owner took Chief post `op`: every subagent it names is told.
+    /// The owner took Chief post `op`: every subagent it names (by workspace
+    /// or tab link, workspace title, or fallback id) is told.
     pub(super) fn outcome_posted(&mut self, op: &Op) {
         let Op::MessageSend { parts, .. } = op else {
             return;
@@ -105,18 +105,23 @@ impl Brain {
             .collect();
         let host_spawn = client_key(op).starts_with(HOST_SPAWN_KEY);
         // Every open subagent it names was told now (`<open-items>`).
-        let now = self.now();
-        let mut told = false;
-        for sub in self
+        let mentioned_ids: Vec<String> = self
             .state
             .spawns
-            .values_mut()
-            .flat_map(|r| r.subs.iter_mut())
-        {
-            let open = sub.at_work()
-                || sub.waiting()
-                || matches!(sub.status, SubStatus::Done | SubStatus::Reported);
-            if open && names(&text, &sub.id) {
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|sub| {
+                let open = sub.at_work()
+                    || sub.waiting()
+                    || matches!(sub.status, SubStatus::Done | SubStatus::Reported);
+                open && self.sub_mentioned_in(&text, sub)
+            })
+            .map(|sub| sub.id.clone())
+            .collect();
+        let now = self.now();
+        let mut told = false;
+        for id in &mentioned_ids {
+            if let Some(sub) = self.state.sub_mut(id) {
                 sub.told_ms = now;
                 told = true;
             }
@@ -135,9 +140,11 @@ impl Brain {
             return;
         }
         let before = self.state.untold.len();
-        self.state
-            .untold
-            .retain(|u| !host_outcomes.contains(&u.id) && !names(&text, &u.id));
+        self.state.untold.retain(|u| {
+            !host_outcomes.contains(&u.id)
+                && !mentioned_ids.contains(&u.id)
+                && !names(&text, &u.id)
+        });
         if self.state.untold.len() != before {
             for id in host_outcomes {
                 let note = format!("host posted subagent {id}'s result; it is in the Chief log");
@@ -191,8 +198,9 @@ impl Brain {
     }
 
     /// Runs every outcome check due at `now` (ms since the epoch): a running
-    /// turn moves it later; else one retry turn names the due subagents, and
-    /// those already retried are dropped.
+    /// turn moves it later; else one retry turn asks Chief to tell the person
+    /// in its own words (never host-posting pills), and those already retried
+    /// are dropped.
     pub fn fire_outcome_checks_at(&mut self, now: u64) {
         if !self
             .state
@@ -226,18 +234,12 @@ impl Brain {
             return;
         }
         let mut retry: Vec<String> = Vec::new();
-        let mut post: Vec<String> = Vec::new();
         let mut dropped: Vec<String> = Vec::new();
         for u in self.state.untold.iter_mut() {
             if u.due_ms.is_none_or(|d| d > now) {
                 continue;
             }
             if u.posted_key.is_some() {
-                continue;
-            }
-            if !u.requires_chief {
-                u.due_ms = None;
-                post.push(u.id.clone());
                 continue;
             }
             if u.tries >= MAX_UNTOLD_TRIES {
@@ -256,88 +258,28 @@ impl Brain {
                 dropped.join(", ")
             ));
         }
-        if !post.is_empty() {
-            self.post_due_outcomes(&post);
-        }
         if !retry.is_empty() {
             (self.log)(&format!(
                 "outcome not told yet: {}; starting a retry turn",
                 retry.join(", ")
             ));
+            let labels: Vec<String> = retry.iter().map(|id| self.sub_display_label(id)).collect();
             self.queue
                 .retain(|q| !(matches!(q.source, Source::Note) && q.text.starts_with(UNTOLD_TAG)));
             self.save();
-            self.queue(untold_note(&retry), Source::Note);
+            self.queue(untold_note(&labels), Source::Note);
         } else {
             self.save();
         }
     }
 
-    /// Posts a host-authored message into the Chief conversation. The outbox
-    /// is durable, and the key is saved on the matching outcome before the
-    /// daemon is flushed, so a restart cannot lose or duplicate the post.
-    /// False when it was not posted, or the owner already refused it.
-    /// `outcomes` are the subagents whose results the post tells (none for
-    /// a spawn post).
-    pub(super) fn host_post(&mut self, key: String, text: String, outcomes: &[String]) -> bool {
-        let Some(conversation) = self.state.conversation.clone() else {
-            let mut changed = false;
-            for u in self.state.untold.iter_mut() {
-                if outcomes.contains(&u.id) {
-                    u.requires_chief = true;
-                    u.due_ms = Some(now_ms());
-                    changed = true;
-                }
-            }
-            if changed {
-                self.save();
-            }
-            return false;
-        };
-        if !outcomes.is_empty() {
-            // The loop guard refuses the Chief's posts: a held outcome stays
-            // untold for the person's next message (budget_hold.rs).
-            if self.budget_held() {
-                return false;
-            }
-            let open = |u: &Untold| outcomes.contains(&u.id) && u.posted_key.is_none();
-            if self.state.untold.iter().filter(|u| open(u)).count() != outcomes.len() {
-                return false;
-            }
-            for u in self.state.untold.iter_mut() {
-                if outcomes.contains(&u.id) {
-                    u.posted_key = Some(key.clone());
-                }
-            }
-        }
-        self.state.outbox.push(super::answer_entry(
-            conversation,
-            &key,
-            &text,
-            Vec::new(),
-            Vec::new(),
-        ));
-        self.save();
-        self.flush_outbox();
-        // A refusal the flush already met (host_post_refused) cleared the
-        // key: the outcome is the Chief's again, so the caller keeps its turn.
-        self.state
-            .untold
-            .iter()
-            .filter(|u| outcomes.contains(&u.id))
-            .all(|u| u.posted_key.is_some())
-    }
-
-    /// A host-authored post was refused. Keep the report and wake the Chief
-    /// so it can decide how to recover, rather than silently dropping it.
+    /// A legacy host-authored outcome post was refused. Keep the report and
+    /// wake the Chief so it can tell the person in its own words.
     pub(super) fn host_post_refused(&mut self, key: &str) -> bool {
-        // One report, or several a digest post told (`post_due_outcomes`).
         let Some(named) = key.strip_prefix(HOST_OUTCOME_KEY) else {
             return false;
         };
         let named: Vec<&str> = named.split(',').map(report_id).collect();
-        // Under the loop guard a retry turn could post nothing: the outcome
-        // waits for the person's next message (budget_hold.rs).
         let held = self.state.budget_hold;
         let mut ids = Vec::new();
         for u in self.state.untold.iter_mut() {
@@ -354,13 +296,14 @@ impl Brain {
         }
         self.save();
         if !held {
-            self.queue(untold_note(&ids), Source::Note);
+            let labels: Vec<String> = ids.iter().map(|id| self.sub_display_label(id)).collect();
+            self.queue(untold_note(&labels), Source::Note);
         }
         true
     }
 
-    /// A no-text spawn post was refused. Reuse the old note as a recovery
-    /// path, but only after the host message itself failed.
+    /// A legacy host-authored spawn post was refused. Queue a `[no text]` note
+    /// so Chief writes the words itself.
     pub(super) fn host_spawn_refused(&mut self, key: &str) -> bool {
         let Some(ids) = key.strip_prefix(HOST_SPAWN_KEY) else {
             return false;
@@ -372,146 +315,24 @@ impl Brain {
         if self.budget_held() {
             self.hold_spawns(ids);
         } else {
-            self.queue(crate::brain::spawn_text::no_text_note(&ids), Source::Note);
+            let labels: Vec<String> = ids.iter().map(|id| self.sub_display_label(id)).collect();
+            for id in ids {
+                if !self.queued_no_text_spawns.contains(&id) {
+                    self.queued_no_text_spawns.push(id);
+                }
+            }
+            self.queue(
+                crate::brain::spawn_text::no_text_note(&labels),
+                Source::Note,
+            );
         }
         true
     }
-
-    /// Host-posts the finished results due together as one message, one
-    /// line each, in the words a person reads (Lawrence, 2026-12-01: seven
-    /// `[aN]` bubbles with no text, each ending in a `zoom(...)` call).
-    ///
-    /// The turn that saw a report logged it and cleared `report`
-    /// (`HostState::spawn_logged`), so a line falls back to `last_report`,
-    /// kept for `<open-items>`, then to the plain state: never an empty one.
-    /// A subagent a Chief post already told, or one at work again, is
-    /// dropped without a post.
-    pub(super) fn post_due_outcomes(&mut self, ids: &[String]) -> bool {
-        let mut lines = Vec::new();
-        let mut blocks = Vec::new();
-        let mut posted = Vec::new();
-        let mut reports = Vec::new();
-        let mut settled = Vec::new();
-        for id in ids {
-            if self
-                .state
-                .untold
-                .iter()
-                .find(|u| &u.id == id)
-                .is_none_or(|u| u.posted_key.is_some())
-            {
-                continue;
-            }
-            let Some((_, sub)) = self.state.sub(id) else {
-                settled.push(id.clone());
-                continue;
-            };
-            if sub.at_work() || (sub.told_ms > 0 && sub.told_ms >= sub.reported_ms) {
-                settled.push(id.clone());
-                continue;
-            }
-            let report = sub.report.clone().unwrap_or_default();
-            lines.push(outcome_line(id, &sub.title, &report, &sub.last_report));
-            if self.chief.show_after_report
-                && let Some(block) = crate::show::block_in(&report, sub.ws_id.as_deref())
-            {
-                blocks.push(block);
-            }
-            posted.push(id.clone());
-            reports.push(report_key(id, sub.reported_ms));
-        }
-        if !settled.is_empty() {
-            self.state.untold.retain(|u| !settled.contains(&u.id));
-            (self.log)(&format!(
-                "outcome already told or at work again, not host-posted: {}",
-                settled.join(", ")
-            ));
-            self.save();
-        }
-        if posted.is_empty() {
-            return false;
-        }
-        let key = format!("{HOST_OUTCOME_KEY}{}", reports.join(","));
-        let mut text = lines.join("\n");
-        for block in blocks {
-            text.push('\n');
-            text.push_str(&block);
-        }
-        // Every mention of a subagent is its link (Lawrence 2026-10-10).
-        let text = self.link_subagents(&text);
-        self.host_post(key, text, &posted)
-    }
 }
 
-/// One report's part of a host outcome key: the subagent and when that
-/// report came. The owner refuses a key reused with other text
-/// (`idempotency_conflict`), so a key named by the subagent alone
-/// (`host-outcome:a1379`, e770043b4ced) dropped every later report of the
-/// same subagent; the report time keeps each report's key its own, and the
-/// same report's key the same, so a restart never posts it twice.
-fn report_key(id: &str, reported_ms: u64) -> String {
-    format!("{id}@{reported_ms}")
-}
-
-/// The subagent of a report key part (`a12@1796…`, or a bare `a12` of an
-/// older host).
+/// The subagent of a legacy host outcome key part (`a12@1796…`, or a bare `a12`).
 fn report_id(part: &str) -> &str {
     part.split_once('@').map_or(part, |(id, _)| id)
-}
-
-/// The most a host-posted outcome line says of the report.
-const OUTCOME_LINE_CHARS: usize = 280;
-
-/// One line a person reads for subagent `id`'s outcome: `aN (title): what
-/// happened`. What happened is its report, else its last report's first
-/// words, else its plain state; never empty, and never the Chief log's
-/// `Full chat: zoom(...)` footer.
-pub fn outcome_line(id: &str, title: &str, report: &str, last_report: &str) -> String {
-    let words = |text: &str| -> String {
-        text.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("Full chat: zoom("))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let mut said = words(report);
-    if said.is_empty() {
-        said = words(last_report);
-    }
-    if said.is_empty() {
-        said = "finished; its last turn left no text.".to_owned();
-    }
-    if said.chars().count() > OUTCOME_LINE_CHARS {
-        said = said
-            .chars()
-            .take(OUTCOME_LINE_CHARS - 1)
-            .collect::<String>();
-        said = format!("{}…", said.trim_end());
-    }
-    let title = title.trim();
-    if title.is_empty() {
-        format!("{id}: {said}")
-    } else {
-        format!("{id} ({title}): {said}")
-    }
-}
-
-/// Reports that still need the Chief's judgment keep the model turn. The
-/// host can relay a completed, non-error result, while ask-floor work, a
-/// harness failure, an open question, or an explicit decision request stays
-/// in the existing `[untold]` path.
-pub fn outcome_requires_chief(report: &str, policy: Option<&str>) -> bool {
-    policy == Some(crate::approval::ASK)
-        || crate::auto_resume::error_line(report).is_some()
-        // A host-written report ("(turn failed: ...)", "(did not start:
-        // ...)", "(failed: ...)") is a failure, never a mechanical result.
-        || report.trim_start().starts_with('(')
-        || !crate::check_in::report_is_final(report)
-        || report.to_ascii_lowercase().contains("approval")
-        || report.to_ascii_lowercase().contains("decision")
 }
 
 fn client_key(op: &Op) -> &str {
@@ -539,13 +360,15 @@ pub fn batched_due(since_ms: u64, now: u64) -> u64 {
 }
 
 /// The retry turn's note.
-fn untold_note(ids: &[String]) -> String {
+fn untold_note(labels: &[String]) -> String {
     format!(
-        "{UNTOLD_TAG} These subagents finished and the person has not been told their outcome: {}.\n\
-         Tell the person now in one message, one line each, naming each id: what changed and its \
-         link, what is still open, and what you do about it (follow up, restart, or done). If one \
-         needs nothing from them, still say its result in that one line.",
-        ids.join(", ")
+        "{UNTOLD_TAG} These tasks finished and the person has not been told their outcome: {}.\n\
+         Tell the person now in one message, one line each, naming each task by its workspace or \
+         tab title linked as [title](cmux://workspace/ws_…) or [title](cmux://tab/tab_…) (never \
+         by an agent id like a12): what changed, what is still open, and what you do about it \
+         (follow up, restart, or done). If one needs nothing from them, still say its result in \
+         that one line.",
+        labels.join(", ")
     )
 }
 
@@ -565,61 +388,8 @@ mod tests {
     }
 
     #[test]
-    fn an_outcome_line_is_never_empty_and_never_names_zoom() {
-        assert_eq!(
-            outcome_line("a1379", "Pin animation polish", "", ""),
-            "a1379 (Pin animation polish): finished; its last turn left no text."
-        );
-        assert_eq!(
-            outcome_line(
-                "a1379",
-                "Pin animation polish",
-                "",
-                "stopped after a retryable error (429); automatic retries are exhausted."
-            ),
-            "a1379 (Pin animation polish): stopped after a retryable error (429); automatic retries are exhausted."
-        );
-        let line = outcome_line("a1", "", "Landed it.\n\nFull chat: zoom(\"a1\")", "");
-        assert_eq!(line, "a1: Landed it.");
-        let long = outcome_line("a1", "t", &"word ".repeat(200), "");
-        assert!(long.chars().count() < 300 && long.ends_with('…'), "{long}");
-        assert_eq!(long.lines().count(), 1);
-    }
-
-    #[test]
-    fn each_report_has_its_own_key_part() {
-        assert_ne!(report_key("a1379", 1), report_key("a1379", 2));
-        assert_eq!(report_key("a1379", 7), report_key("a1379", 7));
-        assert_eq!(report_id(&report_key("a1379", 7)), "a1379");
+    fn legacy_report_id_parses_both_key_shapes() {
+        assert_eq!(report_id("a1379@7"), "a1379");
         assert_eq!(report_id("a1379"), "a1379", "an older host's key");
-    }
-
-    #[test]
-    fn final_report_can_use_a_host_post() {
-        assert!(!outcome_requires_chief(
-            "Implemented and verified in PR #42.",
-            None
-        ));
-    }
-
-    #[test]
-    fn judgment_reports_keep_the_model_turn() {
-        assert!(outcome_requires_chief(
-            "The harness failed: API Error: timeout",
-            None
-        ));
-        assert!(outcome_requires_chief("Should I restart the worker?", None));
-        assert!(outcome_requires_chief(
-            "(turn failed: You've hit your weekly limit)",
-            None
-        ));
-        assert!(outcome_requires_chief(
-            "The change is ready for approval.",
-            None
-        ));
-        assert!(outcome_requires_chief(
-            "Completed the requested work.",
-            Some(crate::approval::ASK)
-        ));
     }
 }

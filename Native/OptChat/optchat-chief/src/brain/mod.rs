@@ -231,6 +231,8 @@ pub enum Input {
         name: String,
         /// Its public id (`ws_…`), when the place can name it.
         ws: Option<String>,
+        /// Its chat tab public id (`tab_…`), when the place can name it.
+        tab: Option<String>,
     },
     /// Where a subagent's workspace opens, sent at its start before it opens (a later
     /// `control show|hide` reopens one the user closed there).
@@ -246,6 +248,8 @@ pub enum Input {
         name: String,
         /// Its public id (`ws_…`), when the place can name it.
         ws: Option<String>,
+        /// Its chat tab public id (`tab_…`), when the place can name it.
+        tab: Option<String>,
     },
     /// `control show|hide` moved its workspace out of or into the "Chief's workspaces" group.
     SubagentWorkspaceMoved {
@@ -970,6 +974,9 @@ pub struct Brain {
     landed_refused: bool,
     /// The subagents the running turn started (spawn_text.rs).
     turn_spawned: Vec<String>,
+    /// Raw subagent ids behind any queued `[no text]` note, so budget hold
+    /// keeps exact ids instead of parsing formatted labels back out of prose.
+    queued_no_text_spawns: Vec<String>,
     /// The newest top-level texts of the Chief conversation by seq, true for
     /// a person's: the loop guard's count (budget_hold.rs).
     guard_rows: std::collections::BTreeMap<u64, bool>,
@@ -1356,6 +1363,7 @@ impl Brain {
             turn_posts: String::new(),
             landed_refused: false,
             turn_spawned: Vec::new(),
+            queued_no_text_spawns: Vec::new(),
             guard_rows: Default::default(),
             turn_said: false,
             spawn_text_nudged: false,
@@ -2015,9 +2023,13 @@ impl Brain {
                 self.stop_if_cancelled(&id);
             }
             Input::SubagentTurnStarted { id, prompt_id } => self.sub_turn_started(&id, &prompt_id),
-            Input::SubagentWorkspace { id, key, name, ws } => {
-                self.sub_workspace(&id, key, name, ws)
-            }
+            Input::SubagentWorkspace {
+                id,
+                key,
+                name,
+                ws,
+                tab,
+            } => self.sub_workspace(&id, key, name, ws, tab),
             Input::SubagentWorkspaceSlot { id, name, slot } => {
                 self.sub_workspace_slot(&id, name, slot)
             }
@@ -2035,9 +2047,13 @@ impl Brain {
                     self.save();
                 }
             }
-            Input::SubagentWorkspaceShown { id, key, name, ws } => {
-                self.sub_workspace_opened(&id, key, name, ws, false)
-            }
+            Input::SubagentWorkspaceShown {
+                id,
+                key,
+                name,
+                ws,
+                tab,
+            } => self.sub_workspace_opened(&id, key, name, ws, tab, false),
             Input::SubagentFailed { id, error } => self.sub_failed(&id, &error),
             Input::SubagentAgentKey { id, key_id } => self.sub_agent_key(&id, key_id),
             Input::AgentKeyRevoked { id } => self.agent_key_revoked(&id),

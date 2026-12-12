@@ -207,7 +207,7 @@ struct HomeAgentMessages {
                              sessionStarts: [String: Date], pillGroup: [String: String]) -> [TranscriptItem] {
         guard let first = members.first else { return [] }
         var peers: [String] = [], seenPeers: Set<String> = []
-        var states: [String: HomeAgentMessageRow.PeerState] = [:], latest: String?, titles: [String: String] = [:]
+        var states: [String: HomeAgentMessageRow.PeerState] = [:], latest: String?, titles: [String: String] = [:], reportTitles: [String: String] = [:]
         var reportedAt: [String: Date] = [:]
         // Each agent's current task: from the Chief's first message since its last report or stop, to that end.
         var begun: [String: Date] = [:], ended: [String: Date] = [:]
@@ -225,6 +225,9 @@ struct HomeAgentMessages {
                 states[peer] = !outgoing ? .reported
                     : member.agentMessage?.queued == true && !started.contains(peer) ? .queued : .told
                 if outgoing, titles[peer] == nil { titles[peer] = HomeAgentMessageRow.title(of: text) }
+                if !outgoing, reportTitles[peer] == nil, HomeAgentMessageRow.statusNote(text) == nil {
+                    reportTitles[peer] = HomeAgentMessageRow.title(of: text)
+                }
                 if !outgoing { reportedAt[peer] = member.createdAt }
                 latest = text
             case let .note(notePeer, _, text)?:
@@ -248,7 +251,7 @@ struct HomeAgentMessages {
         fold.agentMessage = HomeAgentMessageRow(group: group, kind: .fold(count: members.count, peers: peers, expanded: open))
         fold.agentMessage?.peerStates = peers.map { states[$0] ?? .told }
         fold.agentMessage?.latest = latest
-        fold.agentMessage?.peerTitles = peers.map { known[$0] ?? titles[$0] ?? $0 }
+        fold.agentMessage?.peerTitles = peers.map { known[$0] ?? titles[$0] ?? reportTitles[$0] ?? $0 }
         let peerEnded = peers.map { states[$0] == .reported || states[$0] == .stopped ? ended[$0] : nil }
         fold.agentMessage?.peerEnded = peerEnded
         fold.agentMessage?.peerStarted = zip(peers, peerEnded).map { peer, end in

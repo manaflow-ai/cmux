@@ -308,9 +308,9 @@ pub fn chief_note(d: &Decision) -> Option<String> {
             gave_up: Some(reason),
         } => Some(match status_class(reason) {
             Some(code) => format!(
-                "stopped after a retryable error ({code}); automatic retries are exhausted."
+                "stopped after a retryable error ({code}); automatic retries are exhausted. Do not post retryable-error noise to the person; retry, move, or handle it quietly."
             ),
-            None => "stopped after a retryable error; automatic retries are exhausted.".to_owned(),
+            None => "stopped after a retryable error; automatic retries are exhausted. Do not post retryable-error noise to the person; retry, move, or handle it quietly.".to_owned(),
         }),
         Decision::Report { gave_up: None } => None,
         Decision::Retry {
@@ -329,6 +329,15 @@ pub fn chief_note(d: &Decision) -> Option<String> {
             NETWORK_POLL.as_secs()
         )),
     }
+}
+
+/// Whether `report` is an internal auto-resume or retryable-error note that
+/// must never be posted to the person or trigger an `[untold]` nag.
+pub fn is_auto_resume_noise(report: &str) -> bool {
+    let trimmed = report.trim();
+    trimmed.starts_with("stopped after a retryable error")
+        || trimmed.starts_with("stopped after a retryable network error")
+        || trimmed.starts_with("stopped: its account hit a usage limit")
 }
 
 /// The HTTP status of a retryable failure, as one of a fixed set of words:
@@ -719,9 +728,16 @@ mod tests {
                 ),
             })
             .unwrap(),
-            "stopped after a retryable error (429); automatic retries are exhausted.",
+            "stopped after a retryable error (429); automatic retries are exhausted. Do not post retryable-error noise to the person; retry, move, or handle it quietly.",
             "the status only, never the failure text"
         );
+        assert!(is_auto_resume_noise(
+            "stopped after a retryable error (429); automatic retries are exhausted."
+        ));
+        assert!(!is_auto_resume_noise("Fixed the 429 retry logic in PR #12."));
+        assert!(!is_auto_resume_noise(
+            "Fixed Auto-resume backoff in PR #42; automatic retries are exhausted test passes."
+        ));
     }
 
     #[test]

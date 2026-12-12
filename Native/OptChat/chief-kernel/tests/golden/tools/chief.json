@@ -72,7 +72,7 @@
     "name": "recall"
   },
   {
-    "description": "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace), or that it has none and why. Start each task with a line `Title: <2-5 words>` (its workspace name; without it, the name comes from the task). Tell the user only that. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as a message \"[id] report\" when it finishes. Never wait or poll for them. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.",
+    "description": "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace) with its workspace link, or that it has none and why. Start each task with a line `Title: <2-5 words>` — a short, plain name of the work (for example \"New Tab layout shift\", never an aN id; without it, the name comes from the task). Name the work to the user by that title and its `cmux://workspace/ws_…` or `cmux://tab/tab_…` link, never by its aN id. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as a message \"[id] report\" when it finishes. Never wait or poll for them. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -466,7 +466,7 @@
     "name": "reply"
   },
   {
-    "description": "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Subagent ids become links, as in any reply. The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line. delay_seconds sends it later (a reminder, a check-in at a time the user named) instead of now.",
+    "description": "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Name work by its workspace or tab title linked as `[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`, never by a subagent id (aN). The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line. delay_seconds sends it later (a reminder, a check-in at a time the user named) instead of now.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

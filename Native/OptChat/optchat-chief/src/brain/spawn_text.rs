@@ -1,13 +1,10 @@
-//! A turn that starts subagents says so in words (user 2026-11-05, msg
-//! 22013: "llm behavior needs to respond with text alongside those chips").
-//! Home draws each subagent as a pill beside the Chief's words of the turn
-//! that started it; a turn that started some and posted no text (no reply, no
-//! `send`, no `reply`) left the person with chips alone. Its end has the host
-//! post `[a1] started: TITLE` itself (Lucas's latency plan, item 3: no Chief
-//! turn spent on the relay). Only when that post cannot go out (no
-//! conversation, or the owner refused it) does one `[no text]` note queue a
-//! next turn that writes the words; that turn is not nudged again, so a
-//! silent Chief never loops.
+//! A turn that starts subagents says so in Chief's own words.
+//!
+//! Home no longer draws subagent pills beside Chief's replies, and the host
+//! never posts synthetic `[a1] started: TITLE` bubbles in Chief's name. A turn
+//! that started work and posted no text queues one `[no text]` note so Chief
+//! writes a short message naming each task by its workspace or tab title; that
+//! turn is not nudged again, so a silent Chief never loops.
 
 use super::Brain;
 
@@ -29,7 +26,8 @@ impl Brain {
 
     /// Turn `key` ended; `said` is whether its final text posts and `quiet`
     /// whether it was stopped or never started (it posts nothing by design).
-    /// A turn that started subagents and said nothing queues the note.
+    /// A turn that started subagents and said nothing queues a `[no text]` note
+    /// so Chief writes the words itself (never host-posting a synthetic bubble).
     pub(super) fn check_spawn_words(&mut self, key: &str, said: bool, quiet: bool) {
         let spawned = std::mem::take(&mut self.turn_spawned);
         let said = std::mem::take(&mut self.turn_said) || said;
@@ -48,61 +46,43 @@ impl Brain {
             return;
         }
         self.spawn_text_nudged = true;
-        let lines = spawned
-            .iter()
-            .map(|id| {
-                let title = self
-                    .state
-                    .sub(id)
-                    .map(|(_, s)| s.title.trim().to_owned())
-                    .filter(|title| !title.is_empty())
-                    .unwrap_or_else(|| "the requested task".to_owned());
-                format!("[{id}] started: {title}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let key_of = format!(
-            "{}{}",
-            super::outcome_ledger::HOST_SPAWN_KEY,
-            spawned.join(",")
-        );
-        if self.host_post(key_of, lines, &[]) {
-            (self.log)(&format!(
-                "turn {key} started {} and posted no text; host-posting the start",
-                spawned.join(", ")
-            ));
-        } else {
-            (self.log)(&format!(
-                "turn {key} started {} and posted no text; queuing a {NO_TEXT_TAG} note",
-                spawned.join(", ")
-            ));
-            self.queue(no_text_note(&spawned), super::Source::Note);
+        let labels: Vec<String> = spawned.iter().map(|id| self.sub_display_label(id)).collect();
+        (self.log)(&format!(
+            "turn {key} started {} and posted no text; queuing a {NO_TEXT_TAG} note",
+            spawned.join(", ")
+        ));
+        for id in spawned {
+            if !self.queued_no_text_spawns.contains(&id) {
+                self.queued_no_text_spawns.push(id);
+            }
         }
+        self.queue(no_text_note(&labels), super::Source::Note);
     }
 }
 
-/// The note's words before and after its ids ([`no_text_note`],
+/// The note's words before and after its task labels ([`no_text_note`],
 /// [`no_text_ids`] read the same layout).
 const NO_TEXT_HEAD: &str = " Your last turn started ";
-const NO_TEXT_AFTER_IDS: &str = " and posted no text: the person sees only their chips. \
-Post one short message now (send, or your reply) that says in a line each what you started and why. \
-Do not start them again.";
+const NO_TEXT_AFTER_IDS: &str = " and posted no text to the person. \
+Post one short message now (send, or your reply) that says in a line each what you started and why, \
+naming each task by its workspace or tab title linked as [title](cmux://workspace/ws_…) or \
+[title](cmux://tab/tab_…) (never an agent id like a12). Do not start them again.";
 
-/// The note: who was started, and what the next turn must post.
-pub fn no_text_note(ids: &[String]) -> String {
+/// The note: what was started, and what the next turn must post.
+pub fn no_text_note(labels: &[String]) -> String {
     format!(
         "{NO_TEXT_TAG}{NO_TEXT_HEAD}{}{NO_TEXT_AFTER_IDS}",
-        ids.join(", ")
+        labels.join(", ")
     )
 }
 
-/// The ids a [`no_text_note`] names; None for any other text.
+/// The task labels/ids a [`no_text_note`] names; None for any other text.
 pub(super) fn no_text_ids(note: &str) -> Option<Vec<String>> {
-    let ids = note
+    let items = note
         .strip_prefix(NO_TEXT_TAG)?
         .strip_prefix(NO_TEXT_HEAD)?
         .strip_suffix(NO_TEXT_AFTER_IDS)?;
-    Some(ids.split(", ").map(str::to_owned).collect())
+    Some(items.split(", ").map(str::to_owned).collect())
 }
 
 #[cfg(test)]
@@ -111,8 +91,11 @@ mod tests {
 
     #[test]
     fn a_note_gives_back_its_ids() {
-        let ids = vec!["a1".to_owned(), "a12".to_owned()];
-        assert_eq!(no_text_ids(&no_text_note(&ids)), Some(ids));
+        let labels = vec![
+            "[New Tab layout shift](cmux://workspace/ws_1)".to_owned(),
+            "[Fix login](cmux://workspace/ws_2)".to_owned(),
+        ];
+        assert_eq!(no_text_ids(&no_text_note(&labels)), Some(labels));
         assert_eq!(no_text_ids("[untold] a1"), None);
         assert_eq!(no_text_ids("[no text] something else"), None);
     }

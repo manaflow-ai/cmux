@@ -516,6 +516,13 @@ impl Brain {
         self.length_refused = false;
         self.length_refused_send = None;
         self.turn_spawned.clear();
+        if !self
+            .queue
+            .iter()
+            .any(|q| matches!(q.source, Source::Note) && q.text.starts_with(super::NO_TEXT_TAG))
+        {
+            self.queued_no_text_spawns.clear();
+        }
         self.turn_said = false;
         self.tool_stopped = false;
         self.denial_stopped = None;

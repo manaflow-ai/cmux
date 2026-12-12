@@ -133,7 +133,7 @@ fn a_turn_that_saw_a_landed_report_cannot_sleep_before_it_names_the_subagent() {
     let s = sp.clone();
     let refused = run(&mut h, move || s.sleep(sleep_call())).expect_err("refused once");
     assert!(refused.starts_with("sleep: refused"), "{refused}");
-    assert!(refused.contains("a1"), "{refused}");
+    assert!(refused.contains("REPORT-TASK fix it"), "{refused}");
     assert!(
         refused.contains("1a2b3c4d..5e6f7a8b"),
         "names what landed: {refused}"
