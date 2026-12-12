@@ -1321,8 +1321,9 @@ export function defaultModel(
   const profile = profiles.get(harness);
   const started = catalog.find((entry) => entry.id === harness)?.start;
   const start = newTab && started?.newTab ? started.newTab : started;
-  // A saved default or the profile's own model wins over this page's last pick: acpmux starts the chat on it.
-  const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
+  // Any explicit start model is authoritative. In particular, a catalog default must agree with
+  // the model acpmux starts, rather than being replaced by a stale last pick in this page.
+  const decided = start?.model ? start.model : undefined;
   const picked =
     rememberedModel !== undefined
       ? offeredModel(harness, catalog, rememberedModel ?? undefined)
