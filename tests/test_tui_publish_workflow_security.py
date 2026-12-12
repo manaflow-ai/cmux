@@ -1510,9 +1510,10 @@ def test_npm_builder_accepts_relay_release_candidate_versions() -> None:
 def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> str:
     """Renders a group string with `${{ ... }}` expressions (cmux-tui-artifacts.yml).
 
-    Supports what that expression uses: dotted github.* lookups, string
-    literals, ==, &&, || and format(). GitHub's && and || return operands like
-    Python's and/or, and a missing property is null (falsy).
+    Supports what that expression uses: dotted github.* and inputs.* lookups,
+    string literals, ==, &&, ||, startsWith() and format(). GitHub's && and ||
+    return operands like Python's and/or, and a missing property is null
+    (falsy).
     """
     def lookup(match: re.Match[str]) -> str:
         value: object = context
@@ -1520,11 +1521,16 @@ def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> st
             value = value.get(part) if isinstance(value, dict) else None
         return repr(value)
 
+    def starts_with(value: object, prefix: object) -> bool:
+        return str(value).startswith(str(prefix))
+
     def evaluate(match: re.Match[str]) -> str:
-        python = re.sub(r"\bgithub(?:\.[A-Za-z_]+)+", lookup, match.group(1))
+        python = re.sub(r"\b(?:github|inputs)(?:\.[A-Za-z_]+)+", lookup, match.group(1))
         python = python.replace("&&", " and ").replace("||", " or ")
+        python = python.replace("startsWith(", "_starts_with(")
         python = re.sub(r"format\('([^']*)',", r"_format('\1',", python)
-        return str(eval(python, {"_format": lambda text, *args: text.format(*args)}))  # noqa: S307 - test-only, fixed input
+        return str(eval(python, {"_format": lambda text, *args: text.format(*args),
+                                 "_starts_with": starts_with}))  # noqa: S307 - test-only, fixed input
 
     return gh_expressions.EXPRESSION.sub(evaluate, template)
 
