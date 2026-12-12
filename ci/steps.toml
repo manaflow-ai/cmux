@@ -704,8 +704,9 @@ inputs = [
 # touched a workflow (cmux#81354, cmux#81601, 12-12), none of which added it.
 run = '''
 status=0
-for t in owned_pool_sources runner_set paid_queue_pin; do
-  scripts/ci/new_red_only.sh "workflow runner guard $t" -- python3 "tests/test_ci_$t.py" || status=1
+# Each path written out: tests/test_ci_step_table.py finds the land gate that runs tests/test_ci_runner_set.py by it.
+for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py tests/test_ci_paid_queue_pin.py; do
+  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t" || status=1
 done
 exit "$status"
 '''
