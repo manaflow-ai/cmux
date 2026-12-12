@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "row": "app_lines",
+  "allow": 6,
+  "why": "Onboarding's Banners choice asks macOS for notification permission at once (#78394). The App wires OnboardingServices.requestNotificationPermission to AppServices.notifications.desktop.permission(): that DesktopNotifier is the one instance the App's NotificationCenterService owns, and its permission callback updates that instance's askedAuthorization/authorization. A center built in CmuxNextOnboarding would let them drift, and the notifications.allowDesktop action opens System Settings on denial, which changes behaviour. The protocol requirement and its empty default stay in CmuxNextOnboarding.",
+  "author": "claude session for Leo (onboarding cloud split, #78394)",
+  "owner": "lane/cloud-split-onboarding-cloud-cu (moves when DesktopNotifier ownership leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 4406f45438bfd28d20c9e15dd31efe3b67bbac0f",
+  "expiry": "2027-03-11"
+}

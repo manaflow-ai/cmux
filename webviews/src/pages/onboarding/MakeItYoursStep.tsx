@@ -189,7 +189,7 @@ const NOISE_KEYS = {
 
 /** Screen 1: the six look tiles (Studio, our pick, badged) (House, what the person has, first) and Tidy, off unless already set. */
 function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValues }) {
-  const { strings } = useOnboarding();
+  const { strings, store } = useOnboarding();
   const walk = useWalk();
   const picked = pickedBundle(opened, current);
   const pickedName = LOOK_BUNDLES.find((bundle) => bundle.id === picked);
@@ -388,7 +388,10 @@ function TrustScreen({ opened, current }: { opened: WalkValues; current: WalkVal
                 value={value}
                 aria-label={strings.t(NOISE_KEYS[value])}
                 checked={loud === value}
-                onChange={() => walk(noiseWrites(value, opened, current))}
+                onChange={() => {
+                  walk(noiseWrites(value, opened, current));
+                  if (value !== "quiet") store.call("cmux.onboarding.makeItYours.askNotifications", {});
+                }}
               />
               <span className="onb-make-option-text">
                 <span className="onb-make-option-title">{strings.t(NOISE_KEYS[value])}</span>

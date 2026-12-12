@@ -1,7 +1,7 @@
 import { acpmuxPerf } from "./perf";
 import { useRefreshOnPickerOpen } from "./catalog";
 import { useSameRows, useStableProps } from "./stableProps";
-import { authBlocksSend, authChipText, authLoginText, authParty, authText, canSessionLogin } from "./sessionAuth";
+import { authChipText, authLoginText, authText, canSessionLogin, authBlocksSend, authParty } from "./sessionAuth";
 import { isHarnessUnsigned, useSignIn } from "./signIn";
 import { installedFirst } from "./railOrder";
 import {
@@ -2635,49 +2635,21 @@ export function ModelPicker(given: ModelPickerProps) {
                         {cloudNeedsConnection(selected) ? signInNote : t("harness.signedOut", { agent: selected.name })}
                       </div>
                     )}
-                    {signInAction && pickerState(selected) === "unsupported" ? (
-                      // Cloud cannot run it yet: the Connect row's second line says so, spaced as "Not connected".
+                    {signInAction && (
                       <Button
                         bare
                         type="button"
-                        className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)} !h-auto py-1`}
-                        data-cloud-connect=""
-                        aria-label={`${signInAction.label ?? t("harness.logIn")}, ${t("picker.cloud.comingSoon")}`}
+                        className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
+                        data-cloud-connect={pickerState(selected) === "unsupported" ? "" : undefined}
                         onClick={() => {
                           close();
                           signInAction.run();
                         }}
                       >
-                        <span className="flex min-w-0 flex-1 flex-col items-start">
-                          <span className="acpmux-menu-label max-w-full truncate">
-                            {signInAction.label ?? t("harness.logIn")}
-                          </span>
-                          <span className="text-detail text-muted" data-cloud-coming-soon="">
-                            {t("picker.cloud.comingSoon")}
-                          </span>
+                        <span className="acpmux-menu-label flex-1 truncate">
+                          {signInAction.label ?? t("harness.logIn")}
                         </span>
                       </Button>
-                    ) : (
-                      signInAction && (
-                        <Button
-                          bare
-                          type="button"
-                          className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
-                          onClick={() => {
-                            close();
-                            signInAction.run();
-                          }}
-                        >
-                          <span className="acpmux-menu-label flex-1 truncate">
-                            {signInAction.label ?? t("harness.logIn")}
-                          </span>
-                        </Button>
-                      )
-                    )}
-                    {pickerState(selected) === "unsupported" && !signInAction && (
-                      <div className={emptyNote} data-cloud-coming-soon="">
-                        {t("picker.cloud.comingSoon")}
-                      </div>
                     )}
                   </>
                 ) : selectedOther && blockedProfile(selected) ? (

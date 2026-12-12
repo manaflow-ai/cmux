@@ -207,6 +207,8 @@ export interface ComputerUseState {
   finished: boolean;
   /** Screen Recording turned on after Allow here: Screenshots row says macOS asks once more (private window picker "bypass" alert) on first capture. */
   confirmsCapture: boolean;
+  /** The running app's channel name used by install and update notes; older hosts omit it. */
+  appName?: string;
 }
 
 // MARK: Make cmux Yours
@@ -332,6 +334,7 @@ export interface OnboardingOps {
     { writes: { path: string; value: string | number | boolean | null }[] },
     unknown,
   ];
+  "cmux.onboarding.makeItYours.askNotifications": [Record<string, never>, unknown];
 }
 
 export interface OnboardingEvents {
@@ -365,5 +368,6 @@ export const OPS = {
   opacity: "cmux.onboarding.makeItYours.opacity",
   material: "cmux.onboarding.makeItYours.material",
   walk: "cmux.onboarding.makeItYours.walk",
+  askNotifications: "cmux.onboarding.makeItYours.askNotifications",
   changed: "cmux.onboarding.changed",
 } as const satisfies Record<string, keyof OnboardingOps | keyof OnboardingEvents>;
