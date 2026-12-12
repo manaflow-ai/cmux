@@ -461,7 +461,58 @@ POLLUTER = "tests/test_ci_change_areas.py::test_cmux_next_does_not_run_full_suit
 VICTIM = "tests/test_cmux_next_route.py::LinuxLaneTests::test_a_linux_guard_test_a_mac_tier_reads_keeps_its_tier"
 
 
+EXIT_CALLS = {"sys.exit", "exit", "quit", "os._exit", "SystemExit"}
+
+
+def exits_at_import(root: Path = ROOT) -> list[str]:
+    """Test files with a top-level statement (outside a def, a class and `if __name__ == "__main__"`) that can end
+    the process: imported by the driver below, one exits the whole run. Its checks may pass on cmux's tree and fail on
+    the ci-infra overlay's scripts/ci, so the source is read, not the run."""
+
+    def ends(node) -> bool:
+        stack = [node]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(x, ast.Call) and ast.unparse(x.func) in EXIT_CALLS:
+                return True
+            if isinstance(x, ast.Raise) and x.exc is not None and "SystemExit" in ast.unparse(x.exc):
+                return True
+            stack.extend(ast.iter_child_nodes(x))
+        return False
+
+    found = []
+    for path in sorted(set(test_files(root)) | set(root.glob("scripts/**/tests/*.py"))):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
+                continue
+            if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+                continue
+            if ends(node):
+                found.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
+                break
+    return found
+
+
 class ScriptModuleLoadTests(unittest.TestCase):
+    def test_no_test_file_can_exit_at_import(self):
+        """The detector for the driver's silent exit 1 (2026-12-12): a script-style test exits only under __main__."""
+        self.assertEqual(exits_at_import(), [], "put the verdict (sys.exit) under `if __name__ == \"__main__\":`")
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/test_a.py").write_text("import sys\nfailures = [1]\nif failures:\n    sys.exit(1)\n")
+            (root / "tests/test_b.py").write_text("import sys\nif __name__ == '__main__':\n    sys.exit(1)\n"
+                                                 "def f():\n    sys.exit(1)\n")
+            self.assertEqual(exits_at_import(root), ["tests/test_a.py:3"])
+
     def test_no_test_loads_by_path_a_file_another_test_imports_by_name(self):
         findings, _, _ = two_object_loads()
         unread = [finding for finding in findings if " loads " not in finding]  # never allowed
