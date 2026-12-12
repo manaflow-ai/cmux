@@ -276,7 +276,8 @@ public struct PagedListLabRoot: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .accessibilityIdentifier("lab.hud")
-            .accessibilityValue(hud.json(edge: edgeName, newer: newerEdgeName, changes: model.changesApplied, flushes: model.flushes))
+            .accessibilityValue(hud.json(edge: edgeName, newer: newerEdgeName, changes: model.changesApplied, flushes: model.flushes,
+                                          reading: probe.readingID?.base as? Int))
     }
 
     private var edgeName: String { Self.name(model.edge) }
@@ -534,9 +535,11 @@ final class PagedLabHUD {
         return "rows \(rows) · pages \(landings) · max shift \(shift) pt · hitches \(hitches)/\(frames) · worst \(Int(worstMs)) ms"
     }
 
-    func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
+    /// `reading`: the row the list reads as the reader's (``PagedListProbe/readingID``), so a test compares the rows
+    /// the list keeps, not a row its top edge cuts.
+    func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0, reading: Int? = nil) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
+        return #"{"reading":\#(reading.map(String.init) ?? "null"),"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
     }
 }
 
