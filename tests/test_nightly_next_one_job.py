@@ -319,12 +319,12 @@ echo provenance > "$2.ref"
         join = steps["Finish signer shadow upload before secrets"]
         push = dict(event_name="push", ref="refs/heads/nightly-next", run_attempt="1",
                     repository="manaflow-ai/cmux")
-        for changes, admit, mode in [
-            ({}, "", "sync"), ({}, "shadow", "start"), ({"run_attempt": "2"}, "", "start"),
-            ({"event_name": "workflow_dispatch"}, "", "start"), ({"ref": "refs/heads/main"}, "", "start"),
+        for changes, mode in [
+            ({}, "sync"), ({"repository": "other/cmux"}, "start"), ({"run_attempt": "2"}, "start"),
+            ({"event_name": "workflow_dispatch"}, "start"), ({"ref": "refs/heads/main"}, "start"),
         ]:
             ctx = dict(github={**push, **changes}, env={}, steps={},
-                       vars=dict(NIGHTLY_SIGNER_SHADOW="on", NIGHTLY_SIGN=admit))
+                       vars=dict(NIGHTLY_SIGNER_SHADOW="on"))
             ev = Evaluator(ctx, {"cancelled": lambda: False})
             self.assertEqual(render(submit["with"]["mode"], ev), mode)
             for outcome, receipt in [("success", ""), ("failure", ""), ("failure", "true"), ("success", "true")]:

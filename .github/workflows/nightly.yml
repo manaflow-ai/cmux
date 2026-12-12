@@ -7316,9 +7316,8 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
-          # A fresh push needs one confirmed handoff. Keep both uploads concurrent for
-          # reruns, dispatches and the separate nightly-sign.yml admission experiment.
-          mode: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == '1' && vars.NIGHTLY_SIGN != 'shadow' && 'sync' || 'start' }}
+          # A fresh push needs one confirmed handoff. Keep both uploads concurrent for reruns and dispatches.
+          mode: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == '1' && 'sync' || 'start' }}
       - name: Upload unsigned app for signer shadow
         if: >-
           vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT &&
