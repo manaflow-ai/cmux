@@ -6,6 +6,10 @@ set -euo pipefail
 mode="$1"; name="$2"
 # The scratch files name helpers and tests; out of the index, the walk under test does not see them.
 proof="$(mktemp -d)"; cp -R .sage-proof/. "$proof/"; git rm -r -q --cached .sage-proof
+if [[ "$mode" == pr ]]; then
+  # cmux-infra#6371 head as published, whole file.
+  cp "$proof/pr_detect.py" scripts/ci/detect_ci_change_areas.py; echo "pr detector in place"; mode=head
+fi
 if [[ "$mode" == fix ]]; then
   python3 - <<'PY'
 p = "scripts/ci/detect_ci_change_areas.py"
