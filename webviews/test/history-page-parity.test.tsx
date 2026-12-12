@@ -414,3 +414,34 @@ test("Cookie Backups is a modal dialog: Tab and Shift-Tab stay inside until Done
   expect(host.querySelector("dialog")).toBeNull();
   expect(doc.activeElement).toBe(opener);
 });
+
+// Leo, 2026-12-11: "let's get middle clicking opening new tabs working in our built in browser. and i guess command
+// click or whatever as well." A middle click or Cmd-click on a row opens it in a new tab; the app decides which
+// (cmux-browser-rules `history_entry_open`) from the click it is sent. A plain click still only selects.
+test("a middle click or Cmd-click on a row opens it in a new tab; a plain click selects", async () => {
+  const { provider } = await mount();
+  const row = rows().find((element) => !element.classList.contains("unavailable"))!;
+  // The recording provider and the mock it extends each record a call: count the distinct clicks.
+  const runs = () => [
+    ...new Map(
+      provider.calls
+        .filter((call) => call.op === ACTION_RUN && (call.params as { action?: string }).action === "history.open")
+        .map((call) => [JSON.stringify(call.params), call] as const),
+    ).values(),
+  ];
+  await act(async () => {
+    row.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+  });
+  expect(runs().length).toBe(0);
+  await act(async () => {
+    row.dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  });
+  expect(runs().at(-1)?.params.args).toMatchObject({ newTab: true, button: 2, command: false, shift: false });
+  await act(async () => {
+    row.dispatchEvent(
+      new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, metaKey: true }),
+    );
+  });
+  expect(runs().at(-1)?.params.args).toMatchObject({ newTab: true, button: 0, command: true });
+  expect(runs().length).toBe(2);
+});

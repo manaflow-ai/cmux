@@ -13,6 +13,14 @@ package nonisolated struct BrowserLinkRulesFFI {
         return try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])
     }
 
+    /// Calls link op `browser_rules_<name>` (cmux-browser-rules `links.rs`) with a JSON request; nil when the library
+    /// does not answer.
+    package static func link(_ name: String, _ request: [String: Any]) -> Any? {
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let reply = callData("browser_rules_" + name, data) else { return nil }
+        return try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])
+    }
+
     /// One `cmux_layout_reducer_json` call, retried once at the size it asks for.
     private static func callData(_ operation: String, _ data: Data) -> Data? {
         var capacity = 512

@@ -24,6 +24,9 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     }
     /// A menu for right-click and long-press (Back / Forward entries).
     var menuProvider: (() -> NSMenu?)?
+    /// A middle click (button 2) released on the enabled button (Back and Forward open their entry in a new tab).
+    /// Without it a middle click goes on up the responder chain, as on any button.
+    var onMiddleClick: ((NSEvent) -> Void)?
     var onPointerEnter: (() -> Void)?  // the pointer came onto it (the Extensions button's bubble is made then)
     var onDensityChange: (() -> Void)?  // the density changed (the profile button sizes its avatar again)
     private let holdTimer = DemandTimer(owner: "ChromeIconButton.hold")
@@ -251,6 +254,15 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     /// A right-click presses a button whose press opens a menu (the toolbar's
     /// profile, theme and More, cx-2lm4): right-click shows the same menu.
     var rightClickPresses = false
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard onMiddleClick != nil, event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard let onMiddleClick, event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onMiddleClick(event) }
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         guard rightClickPresses, isEnabled else { return super.rightMouseDown(with: event) }

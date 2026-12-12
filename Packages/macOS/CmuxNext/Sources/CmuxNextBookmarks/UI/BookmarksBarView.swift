@@ -164,7 +164,9 @@ public final class BookmarksBarView: NSView {
 
     private func click(_ item: BookmarkBarItemView, _ event: NSEvent) {
         guard let source else { return }
-        if item.node.isFolder {
+        if item.node.isFolder, event.modifierFlags.contains(.command) || event.type == .otherMouseUp {
+            source.openAll(in: item.node.id) // Chrome: a Cmd-click or middle click on a folder opens all its bookmarks
+        } else if item.node.isFolder {
             let menu = BookmarkFolderMenu(source: source, folder: item.node.id, title: item.node.displayTitle)
             popUp(menu, below: item)
         } else {
