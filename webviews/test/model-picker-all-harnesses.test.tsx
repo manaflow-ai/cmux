@@ -682,3 +682,47 @@ test("Vercel AI Gateway connects through Models without offering a fictitious CL
   await act(async () => connect!.click());
   expect(settings).toBe(1);
 });
+
+test("Copilot with only foreign OpenCode models offers its own login", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
+  const id = "github-copilot";
+  const catalog = [{ id, name: "GitHub Copilot", models: [{ id: "opencode/free" }], topModels: ["opencode/free"] }];
+  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: catalog });
+  const entry = composerPickerEntries({ catalog } as never, picker).find((e) => e.id === id)!;
+  expect(entry.models).toHaveLength(0);
+  const logins: string[] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, entry]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        onLogIn={(_, cmd) => logins.push(cmd)}
+        onSetUpPick={() => {}}
+        quick={{}}
+      />,
+    ),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const action = [...doc.querySelectorAll<HTMLElement>('.acpmux-cols [role="listbox"] [role="button"]')].find((b) =>
+    /log in/i.test(b.textContent ?? ""),
+  );
+  expect(action).toBeDefined();
+  await act(async () => action!.click());
+  expect(logins).toEqual(["opencode auth login --provider github-copilot"]);
+});

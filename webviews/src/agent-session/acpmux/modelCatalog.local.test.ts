@@ -482,3 +482,32 @@ test("OpenCode aliases keep provider-qualified models and their own reasoning ch
     expect(picker([{ id: id + "/limited", name: "limited" }]).map((m) => m.id)).toEqual([id + "/limited"]);
   }
 });
+
+test("a fresh provider menu replaces stale ids and preserves per-model reasoning", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["openrouter", "github-copilot"]) {
+    const old = id + "/removed",
+      current = id + "/active",
+      other = id + "/other";
+    const result = buildPickerCatalog({
+      catalog: BUNDLED_MODEL_CATALOG,
+      acpmux: [{ id, name: id, models: [{ id: old }, { id: other, efforts: ["low"] }], topModels: [old, other] }],
+      session: {
+        harness: id,
+        model: current,
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            currentValue: current,
+            options: [current, other, "opencode/free"].map((value) => ({ value })),
+          },
+          { id: "effort", category: "thought_level", currentValue: "high", options: [{ value: "high" }] },
+        ],
+      },
+    }).harnesses.find((h) => h.id === id)!;
+    expect(result.models.map((m) => m.id).sort()).toEqual([current, other]);
+    expect(result.models.find((m) => m.id === current)?.efforts).toEqual(["high"]);
+    expect(result.models.find((m) => m.id === other)?.efforts).toEqual(["low"]);
+  }
+});
