@@ -42,6 +42,7 @@ pub(super) fn fixed_argv(row: &HarnessHealth, cli: &str) -> Option<Vec<String>> 
                 "claude" => "update",
                 "opencode" => "upgrade",
                 "antigravity" => "update",
+                "codex" => "update",
                 _ => return None,
             };
             (path.is_absolute()
