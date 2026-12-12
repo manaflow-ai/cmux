@@ -55,9 +55,7 @@ jobs:
     timeout-minutes: 10
     # The job reads the cmux-bot App key in a dispatchable workflow, so the key stays behind an environment whose
     # branch policy allows feat-cmux-next only, as the roll's qcow2-dispatch (tests/test_supplychain_security.py).
-    environment:
-      name: cmux-vm-production
-      deployment: false
+    environment: cmux-vm-production
     permissions:
       actions: read
       contents: read
