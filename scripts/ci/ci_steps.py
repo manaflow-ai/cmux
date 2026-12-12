@@ -1080,8 +1080,22 @@ def drain(proc: subprocess.Popen) -> str:
 
 def print_log(r: Result, out=sys.stdout) -> None:
     """One step's output as one log group, whole: steps end on several threads."""
+    lines = r.output.rstrip("\n").split("\n")
+    depth = 0
+    # Fail-fast can kill a child while its test group is open. Close those groups inside
+    # the step so later verdict annotations still belong to the runner's outer log.
+    for i, line in enumerate(lines):
+        if line.startswith(("::group::", "##[group]")):
+            depth += 1
+        elif line in ("::endgroup::", "##[endgroup]"):
+            if depth:
+                depth -= 1
+            else:
+                lines[i] = f"ci/run: unmatched group closer {line}"
+    lines.extend(["::endgroup::"] * depth)
+    output = "\n".join(lines)
     with LOG_LOCK:
-        print(f"::group::{r.step.name}\n{r.output.rstrip(chr(10))}\n::endgroup::", file=out, flush=True)
+        print(f"::group::{r.step.name}\n{output}\n::endgroup::", file=out, flush=True)
 
 
 # A red step whose output carries no annotation of its own reads as "step X exited 1" alone, and land-judge cannot

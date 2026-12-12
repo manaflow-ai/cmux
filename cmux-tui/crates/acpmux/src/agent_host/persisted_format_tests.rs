@@ -11,14 +11,15 @@ use super::*;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 
-const FIXTURES: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/agent-host-record");
+fn fixtures_dir() -> &'static str {
+    crate::manifest_path("/../../persisted-formats/agent-host-record")
+}
 
 /// `(version, revision, path)` of each fixture, oldest first: `v1.json` is `(1, 1)`, `v1-2.json`
 /// is `(1, 2)`.
 fn fixtures() -> Vec<(u32, u32, PathBuf)> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(FIXTURES).expect("read the agent-host-record fixtures") {
+    for entry in std::fs::read_dir(fixtures_dir()).expect("read the agent-host-record fixtures") {
         let path = entry.unwrap().path();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
         let Some(rest) = stem.strip_prefix('v') else { continue };
@@ -64,9 +65,10 @@ fn whole_record() -> HostRecord {
 #[test]
 fn cmux_next_persisted_agent_host_record_every_older_shape_loads() {
     let all = fixtures();
+    let fixtures_dir = fixtures_dir();
     assert!(
         all.iter().any(|(v, _, _)| *v == RECORD_VERSION),
-        "no fixture of agent-host record version {RECORD_VERSION} in {FIXTURES}: a version raise \
+        "no fixture of agent-host record version {RECORD_VERSION} in {fixtures_dir}: a version raise \
          ships with a fixture of the new shape (and keeps the old ones)"
     );
     for (version, revision, path) in all {

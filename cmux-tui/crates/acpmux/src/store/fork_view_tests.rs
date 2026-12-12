@@ -841,7 +841,7 @@ fn a_cold_commit_behind_a_long_read_leaves_the_log_and_queues_no_reader() {
 fn the_fork_view_forwards_every_store_method() {
     // Not forwarded yet; each row is to be forwarded or given its reason.
     const DEFAULT_STANDS: &[&str] = &["audit_dir"];
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let root = crate::manifest_path("/src");
     let fns = |text: &str, from: &str| -> Vec<String> {
         let body = text.split(from).nth(1).unwrap_or_default();
         let body = body.split("\n}\n").next().unwrap_or_default();

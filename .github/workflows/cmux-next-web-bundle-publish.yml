@@ -177,6 +177,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /*
             !/*/
             /.github/actions/cache-restore/
@@ -261,7 +264,9 @@ jobs:
             if info="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.head.repo.full_name, .head.sha, .base.ref, .title, .state] | @tsv')"; then
               IFS=$'\t' read -r head_repo head base_ref title state <<<"$info"
               [[ "$head_repo" == "$GITHUB_REPOSITORY" ]] || { echo "::error::#$PR comes from $head_repo; only same-repo PRs get a published layer"; exit 1; }
-              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head"
+              # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by the head the API named.
+              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head" \
+                || git fetch --no-recurse-submodules -q --filter=blob:none origin "+$head:refs/remotes/pr/head"
               [[ "$(git rev-parse refs/remotes/pr/head)" == "$head" ]] || head="$(git rev-parse refs/remotes/pr/head)"
             else
               # The API refused (13 of 18 failed layer runs on 2026-11-22 were "API rate limit

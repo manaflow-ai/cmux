@@ -25,7 +25,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamControl"] }],
   "vars": {
     "CLOUD_TS_TEAM": "default",
-    "CLOUD_TS_POOL": "",
+    // Keep one linked small machine per team ready so a new chat can claim it without
+    // waiting for provider VM creation and agent boot on the first prompt.
+    "CLOUD_TS_POOL": "sm:1",
     "CLOUD_TS_WARM": "claude:1",
     "CLOUD_TS_IDLE_PAUSE_MS": "300000"
   }

@@ -9,6 +9,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 _spec = importlib.util.spec_from_file_location("ci_steps", HERE / "ci_steps.py")
 ci_steps = importlib.util.module_from_spec(_spec)
+# Registered before it runs: a dataclass in it looks its module up in sys.modules (Python 3.12+).
+sys.modules["ci_steps"] = ci_steps
 _spec.loader.exec_module(ci_steps)
 
 

@@ -39,7 +39,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
 /// resident filler is room a real start takes.
 #[tokio::test]
 async fn a_hibernated_session_does_not_count_toward_the_cap() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

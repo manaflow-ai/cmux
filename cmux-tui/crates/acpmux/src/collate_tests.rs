@@ -83,6 +83,102 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
     assert_eq!(tracking, key("fetch -q origin", &wt).0, "but shared on that upstream");
 }
 
+/// Ten agents' worktrees of one clone, each on its own branch tracking `origin/main` (what
+/// `git worktree add -b agentN PATH origin/main` makes), fetch the same remote together: one
+/// remote read answers all ten, and each gets its own FETCH_HEAD. This is the bench's path
+/// (`scripts/measure/collate-agents.py`): real worktrees, the key `classify` builds, the fetch the
+/// shim runs, and reads counted by the remote.
+#[test]
+fn ten_worktrees_on_their_own_branches_fetching_one_remote_within_50_ms_make_one_read() {
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let git = |at: &std::path::Path, args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(at)
+            .env(DONE_ENV, "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let seed = r.join("seed");
+    std::fs::create_dir(&seed).unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    git(&seed, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(r, &["clone", "-q", "--bare", "seed", "remote.git"]);
+    git(r, &["clone", "-q", "remote.git", "clone"]);
+    let clone = r.join("clone");
+    // Every read of the remote leaves a line here.
+    let reads = r.join("reads");
+    let counter = r.join("count-upload-pack");
+    std::fs::write(
+        &counter,
+        format!("#!/bin/sh\necho x >> '{}'\nexec git-upload-pack \"$@\"\n", reads.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&counter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&clone, &["config", "remote.origin.uploadpack", counter.to_str().unwrap()]);
+    let wts: Vec<PathBuf> = (0..10)
+        .map(|a| {
+            let wt = r.join(format!("wt{a}"));
+            let b = format!("agent{a}");
+            git(&clone, &["worktree", "add", "-q", "-b", &b, wt.to_str().unwrap(), "origin/main"]);
+            wt
+        })
+        .collect();
+    // The remote moves, so the fetch has something to bring.
+    git(&seed, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    git(&seed, &["push", "-q", r.join("remote.git").to_str().unwrap(), "main"]);
+    let intents: Vec<(PathBuf, PathBuf, PathBuf, String)> = wts
+        .iter()
+        .map(|wt| match classify("git", &words("fetch -q origin"), wt, "git") {
+            Intent::Fetch { common, git_dir, key } => (wt.clone(), common, git_dir, key),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    for (wt, _, _, key) in &intents {
+        assert_eq!(key, &intents[0].3, "{wt:?}: one upstream, one key, whatever the branch");
+    }
+    let state = r.join("state");
+    std::fs::create_dir(&state).unwrap();
+    let path_env = std::env::var("PATH").unwrap_or_default();
+    let handles: Vec<_> = intents
+        .into_iter()
+        .enumerate()
+        .map(|(i, (wt, common, git_dir, key))| {
+            let (state, path_env) = (state.clone(), path_env.clone());
+            std::thread::spawn(move || {
+                // They ask within 50 ms of each other, as agents polling together do.
+                std::thread::sleep(Duration::from_millis(5 * i as u64));
+                let code = shared::fetch(
+                    &state,
+                    "git",
+                    &words("fetch -q origin"),
+                    &wt,
+                    &path_env,
+                    &common,
+                    &git_dir,
+                    &key,
+                );
+                (code, std::fs::read_to_string(git_dir.join("FETCH_HEAD")).unwrap_or_default())
+            })
+        })
+        .collect();
+    for h in handles {
+        let (code, head) = h.join().unwrap();
+        assert_eq!(code, 0);
+        assert!(head.contains("branch 'main'"), "its own FETCH_HEAD: {head:?}");
+    }
+    let n = std::fs::read_to_string(&reads).unwrap_or_default().lines().count();
+    assert_eq!(n, 1, "ten fetches of one remote, one read");
+}
+
 #[test]
 fn a_fetch_names_a_refspec_only_after_its_remote() {
     for (w, named) in [

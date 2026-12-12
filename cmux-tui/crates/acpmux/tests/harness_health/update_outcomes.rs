@@ -34,9 +34,7 @@ async fn check(name: &str, registry: Registry, expected_ok: bool) {
         Registry::Disabled => None,
         Registry::Missing | Registry::Version(_) => {
             let answers = match registry {
-                Registry::Version(v) => {
-                    vec![("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version":v}))]
-                }
+                Registry::Version(v) => claude_native_latest(json!(v)),
                 _ => vec![],
             };
             let (port, _) = latest_server(answers);

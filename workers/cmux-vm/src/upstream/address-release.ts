@@ -1,7 +1,7 @@
 /**
  * Paused-VM address release (RFD 0250, gap 4; cmux-platform#2854): a mesh member VM paused longer than
  * `releaseAfterPausedMinutes` gives its private-network address back, and keeps its memory; a start or resume puts it
- * back on the network, at the same address, before the VM boots (src/handlers/vms.ts reattachMeshAddress).
+ * back on the network, at the same address, beside the provider's start (src/handlers/vms.ts reattachMeshAddress).
  *
  * Why: on 2026-11-28 a /24 on the provider (the Slack bot's) was 254/254 with 245 of them paused VMs, and nothing could
  * start for over 24 h. A paused VM holds its address until it is deleted; nothing gave one back. The provider applies

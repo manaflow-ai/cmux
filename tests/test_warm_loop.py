@@ -40,6 +40,26 @@ class Classify(unittest.TestCase):
     def test_docs_beside_swift_stays_live(self):
         self.assertEqual(loop.classify([("M", APP), ("M", "docs/x.md")]), "swift-live")
 
+    def test_files_no_slot_build_reads_stay_live(self):
+        for path in ("webviews/test/x.test.ts", "webviews/bench/x.bench.ts", "ci/run", ".gitignore",
+                     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/A.swift"):
+            with self.subTest(path):
+                self.assertEqual(loop.classify([("M", APP), ("M", path)]), "swift-live")
+        self.assertEqual(loop.classify([("M", "ci/run")]), "none")
+
+    def test_swift_and_web_take_both_live_rungs(self):
+        self.assertEqual(loop.classify([("M", APP), ("M", "webviews/src/a.tsx")]), "swift-web-live")
+        self.assertEqual(loop.classify([("M", APP), ("A", "webviews/src/b.tsx")]), "swift-web-live")
+
+    def test_web_beside_rust_or_a_new_swift_file_rebuilds(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "cmux-tui/crates/a/src/lib.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("A", APP.replace("OnboardingCardView", "New")),
+                                        ("M", "webviews/src/a.tsx")]), "rebuild")
+
+    def test_native_and_shared_swift_still_rebuild(self):
+        self.assertEqual(loop.classify([("M", "Native/OptChat/optchat-chief/src/acpmux.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("M", "cmux-next-ios/rust/crates/cmux-mobile-host/src/lib.rs")]), "rebuild")
+
 
 class Choose(unittest.TestCase):
     def test_free_then_branch_then_load(self):
@@ -631,3 +651,114 @@ class BundleWaitsForCargo(unittest.TestCase):
         rc, out = self._run(None, 0, wait="2")
         self.assertEqual(rc, 1)
         self.assertIn("did not finish in 2s", out)
+
+
+class OntoBaseRef(unittest.TestCase):
+    def test_lane_branches_and_prs_merge_onto_the_slot_base(self):
+        for ref in ("lane/light-tint-theme-sweep", "pr/80258", "pull/80258/head", "feature-x"):
+            self.assertTrue(loop.onto_base_ref(ref), ref)
+
+    def test_the_base_branch_and_raw_refs_build_at_their_head(self):
+        for ref in ("feat-cmux-next", "origin/feat-cmux-next", "refs/heads/feat-cmux-next", "refs/tags/v1", "", None):
+            self.assertFalse(loop.onto_base_ref(ref), ref)
+
+    def test_env_opts_branches_out(self):
+        with mock.patch.dict(os.environ, {"LOOP_BRANCH_ONTO_BASE": "0"}):
+            self.assertFalse(loop.onto_base_ref("lane/x"))
+            self.assertTrue(loop.onto_base_ref("pr/1"))
+
+
+class OntoBaseLanePushes(unittest.TestCase):
+    """A lane's second push merges onto the same feat-cmux-next commit as its first, so it compiles only its edit."""
+
+    def git(self, *argv):
+        return subprocess.run(["git", "-C", self.co, *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        Path(self.co, name).write_text(text)
+        self.git("add", name)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.co = self.tmp.name
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        root = self.commit("a.txt", "a")
+        self.git("checkout", "-qb", "lane")
+        self.lane1 = self.commit("lane.txt", "1")
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.tip = self.commit("b.txt", "b")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.tip)
+        self.git("checkout", "-q", "lane")
+        self.lane2 = self.commit("lane.txt", "2")
+        self.p = {"checkout": Path(self.co)}
+        del root
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_second_push_reuses_the_first_merge_base(self):
+        first = loop.onto_base(self.p, {"built_sha": self.tip, "slot": "a"}, self.lane1, {})
+        self.assertEqual(self.git("rev-parse", f"{first}^1"), self.tip)
+        out = {}
+        second = loop.onto_base(self.p, {"built_sha": first, "slot": "a"}, self.lane2, out)
+        self.assertEqual(self.git("rev-parse", f"{second}^1"), self.tip)
+        self.assertEqual(out.get("onto_base"), self.tip)
+        self.assertEqual(self.git("diff", "--name-only", first, second), "lane.txt")
+
+
+class OntoBaseFromAnotherLane(OntoBaseLanePushes):
+    def test_slot_on_another_lane_merges_onto_its_fork_point(self):
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.git("checkout", "-qb", "other")
+        other = self.commit("other.txt", "o")
+        out = {}
+        merged = loop.onto_base(self.p, {"built_sha": other, "slot": "a"}, self.lane2, out)
+        fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
+        self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
+        self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
+
+
+class PatchName(unittest.TestCase):
+    def test_a_path_with_a_space_names_the_patch(self):
+        line = ("patch.py: /Users/cmux/Library/Application Support/cmux-side/warm-b/live-code/"
+                "patch-1796977689460217000-74565.dylib lookup_s=0.1 compile_s=20 link_s=1 place_s=0 total_s=31.03")
+        self.assertEqual(loop.patch_name(line), "patch-1796977689460217000-74565")
+
+    def test_a_plain_path(self):
+        self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
+
+
+class TreeStore(unittest.TestCase):
+    def test_build_env_names_the_host_tree_store(self):
+        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CMUX_TUI_TREE_STORE", None)
+            env = loop.build_env(p, {"slot": "a", "cores": 4})
+        self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
+
+
+class DaemonsByTree(OntoBaseLanePushes):
+    def test_same_cmux_tui_tree_keeps_the_daemons_without_asking(self):
+        Path(self.co, "cmux-tui").mkdir()
+        self.commit("cmux-tui/lib.rs", "fn a() {}")
+        a = self.git("rev-parse", "HEAD")
+        self.commit("swift.txt", "x")
+        b = self.git("rev-parse", "HEAD")
+        self.assertEqual(loop.tui_tree(self.p, a), loop.tui_tree(self.p, b))
+        state = {"daemons": "artifact", "daemons_tree": loop.tui_tree(self.p, a)}
+        with mock.patch.object(loop, "_resolve_daemons", side_effect=AssertionError("asked")):
+            self.assertEqual(loop.resolve_daemons(self.p, state), "artifact")
+        self.commit("cmux-tui/lib.rs", "fn b() {}")
+        with mock.patch.object(loop, "_resolve_daemons", return_value="local") as asked:
+            self.assertEqual(loop.resolve_daemons(self.p, state), "local")
+        asked.assert_called_once()
+        self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")

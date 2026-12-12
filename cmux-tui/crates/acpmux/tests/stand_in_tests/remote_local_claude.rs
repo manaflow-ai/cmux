@@ -10,7 +10,6 @@
 //! such a chat as the Mac does, until the phone is removed (Leo, 2026-11-14:
 //! "chat writable in both directions / this is obviously what we need").
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

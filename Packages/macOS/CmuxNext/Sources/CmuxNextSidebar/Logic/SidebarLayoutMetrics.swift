@@ -236,18 +236,20 @@ nonisolated extension SidebarLayoutOptions {
         // A chat's subagents draw no lines under its row (Leo 2026-11-25: "idk who asked for those in the sidebar"):
         // the failed ones count on the title line's failed mark, the rest show in the hover card and the chat.
         if !workspacesAsTabs, let subagents = ws.subagents { content.subagentsFailed = subagents.failedCount }
+        let pullRequest = sessionTree?.pullRequests[ws.id] ?? pullRequests[ws.id]
         // Leo 2026-10-21, "REMOVE PR INDICATORS BY DEFAULT": every pull request mark on a row (the
         // hook's text and the read badge, tree or not) follows `sidebar.workspaceRow.pullRequest`,
         // off by default. The hover card keeps the pull request.
         if content.titleParts == nil, workspaceRow.resolved(for: ws.rowKind).shows(.pullRequest) {
-            content.pullRequests = sessionTree?.pullRequests[ws.id] ?? pullRequests[ws.id]
+            content.pullRequests = pullRequest
         } else {
             content.badge = nil
         }
         if !showsTimestamps { (content.time, content.badgeTime) = (nil, nil) }
         if !showsColors {
             content.icon = content.icon?.uncolored
-        } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
+        } else if colorIndicator != .dot,
+                  let color = ws.color ?? ws.icon?.color ?? (pullRequest?.status == .passing ? .green : nil) {
             // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
             (content.rowColor, content.colorStyle) = (color, colorIndicator)
             if case .swatch? = content.icon { content.icon = nil }

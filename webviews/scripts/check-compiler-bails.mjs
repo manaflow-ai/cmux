@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { transformSync } from "@babel/core";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 import { compilerSkips } from "./reactCompilerSkips.mjs";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * React Compiler bail ratchet for the agent chat (src/agent-session/acpmux). The compiler skips a
@@ -186,6 +187,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-compiler-bails", shrank)) process.exitCode = 1;
   else console.log(`Compiler bails checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

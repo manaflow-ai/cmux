@@ -11,7 +11,7 @@ webhook, or subscription code. Lookup detail lives in references:
 | Need | Read |
 | --- | --- |
 | Lookup keys, prices, yearly checkout, plan switching, legacy Founder grants, Stripe ids, a price change | [references/catalog.md](references/catalog.md#checkout-keys) |
-| Cloud VM counts, vCPU/RAM pools, disk and machine-size limits per plan | [references/catalog.md](references/catalog.md#cloud-vm-allowance) |
+| Cloud VM metering, saved-machine limits, disk and machine sizes | [references/catalog.md](references/catalog.md#cloud-vm-allowance) |
 | Staff admin grants, team overrides, email grants, admin downgrade | [references/admin.md](references/admin.md) |
 
 ## Invariants
@@ -48,7 +48,8 @@ webhook, or subscription code. Lookup detail lives in references:
 - Stripe amounts are immutable: a price change mints a new lookup key and keeps
   the old one active for existing subscriptions
   ([how](references/catalog.md#changing-a-price)).
-- Pricing copy must say Cloud VM resources are pooled, never per VM.
+- Pricing copy must describe metered compute and storage on Pro, Max, and Team.
+  Plus includes one saved machine.
 
 ## Dev workflow
 
