@@ -17,7 +17,11 @@ extension GhosttyRuntime {
     /// files, so a color or font set there beats the color scheme, and it is the file to edit.
     /// `loaded` is `loadedConfigFiles`: Ghostty loads the optional include only when it
     /// exists, so no file is read here.
-    public nonisolated static func configFilesToOpen(own: URL, loaded: [String], importedLayer: URL = importedClassicConfig) -> [URL] {
+    public nonisolated static func configFilesToOpen(own: URL, loaded: [String]) -> [URL] {
+        configFilesToOpen(own: own, loaded: loaded, importedLayer: importedClassicConfig)
+    }
+
+    nonisolated static func configFilesToOpen(own: URL, loaded: [String], importedLayer: URL) -> [URL] {
         let layer = importedLayer.standardizedFileURL.path
         guard layer != own.standardizedFileURL.path,
               loaded.contains(where: { URL(fileURLWithPath: $0).standardizedFileURL.path == layer }) else { return [own] }
