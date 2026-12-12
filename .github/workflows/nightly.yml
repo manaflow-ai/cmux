@@ -767,6 +767,56 @@ jobs:
             }
             if (unchangedBuildInputs) shouldBuild = false;
 
+            // An rc/** push publishes the macOS RC, so it builds only when the push can change the
+            // macOS app. rc/cnx-ios-builder took every push into this build: 0 successes in 15 runs,
+            // each stuck on the nightly slot (run 48910819128), for a branch whose pushes are iOS
+            // builder changes. The same classifier as main's tick (nightly_build_inputs.py) reads
+            // the paths this push changed: since the push's `before`, or for a new branch since its
+            // merge base with main. Only a complete comparison that touches no app input skips;
+            // a partial comparison, an unknown path or an API failure builds, and force or a manual
+            // dispatch always builds.
+            let rcNoAppChange = false;
+            let rcInputReason = null;
+            const pushBefore = String(context.payload?.before || '');
+            if (
+              shouldBuild &&
+              isRcRef &&
+              context.eventName === 'push' &&
+              !forceBuild &&
+              !buildOnly
+            ) {
+              const rcBase = /^[0-9a-f]{40}$/.test(pushBefore) && !/^0+$/.test(pushBefore) ? pushBefore : 'main';
+              try {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${rcBase}...${headSha}`,
+                });
+                const files = data.files;
+                if (
+                  ['ahead', 'diverged'].includes(data.status) &&
+                  data.total_commits === data.commits?.length &&
+                  Array.isArray(files) &&
+                  files.length > 0 &&
+                  files.length < 300
+                ) {
+                  const paths = files.flatMap((file) =>
+                    [file.filename, file.previous_filename].filter(Boolean));
+                  const classified = await exec.getExecOutput(
+                    'python3',
+                    ['scripts/ci/nightly_build_inputs.py', '--files-from', '-'],
+                    { input: Buffer.from(`${paths.join('\n')}\n`) },
+                  );
+                  const decision = JSON.parse(classified.stdout.trim());
+                  rcNoAppChange = decision.build_inputs_changed === false;
+                  rcInputReason = `${rcBase === 'main' ? 'since its merge base with main' : `since ${rcBase.slice(0, 7)}`}: ${decision.reason}`;
+                }
+              } catch (error) {
+                core.warning(`Could not prove this RC push leaves the macOS app unchanged; building: ${error.message}`);
+              }
+            }
+            if (rcNoAppChange) shouldBuild = false;
+
             // Push throttle. Main merges arrive faster than one nightly takes
             // to build, sign, and publish (about 45 minutes), so publishing
             // every push keeps the macOS pipeline busy around the clock and
@@ -817,6 +867,10 @@ jobs:
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
             } else if (inFlightGateSkipped) {
               decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
+            } else if (rcNoAppChange) {
+              decisionReason =
+                `Skipping this RC build: the push to ${requestedRef} changes nothing that reaches the macOS app ` +
+                `(${rcInputReason}). Use force=true in Run workflow to build it anyway.`;
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
