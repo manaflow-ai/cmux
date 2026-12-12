@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDesign
 
@@ -38,10 +39,9 @@ extension BrowserToolbarButtonsView {
     /// (``SiteZoomLevels/resetAll()``), and a page showing one follows at once. Nil for a tab that keeps
     /// its own zoom (no zoom per site).
     func resetAllSitesZoomItem() -> NSMenuItem? {
-        guard let levels = tab?.siteZoomLevels else { return nil }
-        let target = ClosureMenuTarget { [weak levels] in levels?.resetAll() }
-        let item = NSMenuItem(title: Strings.toolbarZoomResetAllSites, action: #selector(ClosureMenuTarget.run), keyEquivalent: "")
-        (item.target, item.representedObject) = (target, target)
+        guard tab?.siteZoomLevels != nil,
+              let item = zoomMenuActions.makeMenuItem(for: Self.resetAllSitesZoomActionID) else { return nil }
+        item.title = Strings.toolbarZoomResetAllSites
         item.image = NSImage.menuSymbol("arrow.counterclockwise")
         item.identifier = NSUserInterfaceItemIdentifier("cmux.browser.zoom.resetAllSites")
         return item

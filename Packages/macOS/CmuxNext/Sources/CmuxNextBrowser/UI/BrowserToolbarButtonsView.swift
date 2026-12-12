@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
@@ -112,6 +113,17 @@ public final class BrowserToolbarButtonsView: NSStackView {
     var openGlassMenu: GlassMenu?
     /// Which toolbar button opened ``openGlassMenu`` (a second press toggles it closed; another button switches).
     var openGlassButton: BrowserToolbarButton?
+    /// The Zoom popover's Reset Zoom for All Sites row, an action of the toolbar's own registry: `makeMenuItem` builds
+    /// the row and the registry runs it, with no selector of its own (check-menu-actions.py). Not the app's registry:
+    /// there it would join the palette as a bare row. Its row's target holds it weakly; the toolbar keeps it.
+    lazy var zoomMenuActions: ActionRegistry = {
+        let registry = ActionRegistry()
+        registry.register(Action(id: BrowserToolbarButtonsView.resetAllSitesZoomActionID, title: Strings.toolbarZoomResetAllSites) { [weak self] in
+            self?.tab?.siteZoomLevels?.resetAll()
+        })
+        return registry
+    }()
+    static let resetAllSitesZoomActionID = ActionID(rawValue: "browser.zoom.resetAllSites")
     /// Shows a glass menu under its anchor, trailing edges lined up; false when it cannot show.
     /// Tests replace it: a real one needs a window on a screen.
     var showGlassMenu: (GlassMenu, NSView) -> Bool = { menu, anchor in menu.show(from: anchor, trailing: true) }

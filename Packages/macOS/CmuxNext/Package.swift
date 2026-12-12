@@ -992,6 +992,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextOnboarding",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
+                "CmuxNextActions",
                 "CmuxNextAgentIntegrations",
                 "CmuxNextBrowser",
                 "CmuxNextBrowserImport",
