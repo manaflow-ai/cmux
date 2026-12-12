@@ -10,16 +10,18 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use super::catalog::{self, Catalog, Package, Sources};
 use super::egress::Fetcher;
 use super::grants::{Gestures, Grant};
+use super::host::HostProcess;
 use super::mirror::{self, Effect, Mirror, Op, Origin, Record, SetOp};
 use super::storage::Storage;
-use super::timer::Timers;
+use super::timer::{TimerId, Timers};
+use crate::backoff::Backoff;
 use crate::panic_free::RecoverPoison;
 use cmux_json::JsonSet as _;
 
@@ -96,8 +98,6 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
-    /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
-    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -124,32 +124,6 @@ pub trait OpRouter: Send + Sync {
     /// Removes and stops a never-viewed backend terminal.
     fn close_backend_terminal(&self, surface: crate::SurfaceId) {
         let _ = surface;
-    }
-    /// The effective value of the dotted cmux setting `key` (a setting-backed App Store entry's
-    /// switch, `store.rs`); None when unset or without a settings owner.
-    fn setting_get(&self, key: &str) -> Option<Value> {
-        let _ = key;
-        None
-    }
-    /// Writes the dotted cmux setting `key` as the person's own change (the store checked the
-    /// request's origin is the user).
-    fn setting_set(&self, key: &str, value: Value) -> Result<(), ApiError> {
-        let _ = (key, value);
-        Err(ApiError::new("apps.setting.unavailable", "no settings owner"))
-    }
-    /// Opens stream op `op` (`terminal.attach`) for `app` (`streams.rs`): Ok is the open's ABI ok
-    /// body (`{value}`), Err the ABI error body; items go to `sink` once it starts.
-    fn open_stream(
-        &self,
-        app: &str,
-        op: &str,
-        params: Value,
-        sink: super::streams::AppStreamSink,
-    ) -> Result<Value, Value> {
-        let _ = (app, params, sink);
-        Err(
-            json!({ "code": "operation.unsupported", "message": format!("{op} cannot stream here"), "retryable": false }),
-        )
     }
 }
 
@@ -205,8 +179,6 @@ pub(super) struct Mount {
     pub reset: bool,
     /// Its op-batch rate and coalescing (`budget.rs`).
     pub budget: super::budget::MountBudget,
-    /// A widget mount's clock and meter (`widgets.rs`); `None` for every other interface.
-    pub widget: Option<super::widgets::WidgetMount>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,7 +193,35 @@ pub(super) enum HostState {
     Waiting,
 }
 
-pub(super) use super::hosts::Host;
+pub(super) struct Host {
+    pub generation: u64,
+    pub process: Option<Arc<HostProcess>>,
+    pub state: HostState,
+    pub grant: Grant,
+    pub subs: HashMap<u64, String>,
+    pub runs: HashMap<u64, Responder>,
+    /// The gesture token of each run that has one, revoked at its `done`.
+    pub run_gestures: HashMap<u64, String>,
+    /// Unsent runs for the replacement, separate from the outgoing process's responders.
+    pub queued_runs: Vec<super::runs::PendingRun>,
+    pub next_cb: u64,
+    pub idle: Option<TimerId>,
+    pub backoff: Backoff,
+    pub crashes: u32,
+    /// When the current process answered `ready`; a crash after a long
+    /// healthy run starts the backoff over.
+    pub ready_at: Option<Instant>,
+    /// App calls being worked on (at most the VM's 64; the supervisor checks
+    /// again because the VM is untrusted).
+    pub inflight: usize,
+    /// A local app's folder fingerprint when this process loaded it: a
+    /// mount without an error keeps those files as the last good version
+    /// (`rollback.rs`). `None` for other apps.
+    pub print: Option<u64>,
+    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
+    /// when the app may no longer run in the background.
+    pub background: bool,
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct LogLine {
@@ -247,8 +247,6 @@ pub(super) struct Inner {
     pub providers: HashMap<String, u64>,
     pub provider_calls: HashMap<u64, super::provider::ProviderCall>,
     pub next_provider_request: u64,
-    /// Granted `system_calendar.events.list` answers (`system_calendar.rs`).
-    pub system_calendar: super::system_calendar::Cache,
     /// `apps-run` replay by idempotency key (`runs.rs`).
     pub run_keys: HashMap<String, super::runs::RunKey>,
     pub run_key_order: VecDeque<String>,
@@ -273,24 +271,11 @@ pub(super) struct Inner {
     pub safe_mode: Option<crate::safe_mode_flag::Flag>,
     /// The crash loop record (`safe_mode.rs`).
     pub launches: super::safe_mode::Launches,
-    /// The safe mode bisect (`safe_mode_bisect.rs`), only while safe mode is on.
-    pub bisect: Option<super::safe_mode_bisect::Bisect>,
     /// Apps whose host failed (an init error, repeated crashes), with why;
     /// cleared when a host of theirs is ready again.
     pub failed: HashMap<String, String>,
     /// The local apps' folder fingerprints the catalog was last read with.
     pub local_prints: HashMap<String, u64>,
-    /// The watched folders the catalog refused at the last reload pass that
-    /// logged, with why: a refusal is logged when it is new or its reason
-    /// changed, not again on every other app's save.
-    pub local_rejected_logged: HashMap<PathBuf, String>,
-    /// The watched folders' fingerprints `catalog` was read with: a reload
-    /// pass reuses the read of each folder whose fingerprint is unchanged.
-    pub local_dir_prints: HashMap<PathBuf, u64>,
-    /// The watched folders' fingerprints at the last reload pass, whether it
-    /// applied anything or not: a pass that reads only the folders a save
-    /// names (`local_reload::Scope::Folders`) keeps these for the others.
-    pub local_seen: HashMap<PathBuf, u64>,
     /// Each local app's last good copy (`rollback.rs`), and the fingerprint
     /// last tried, so one version is copied once.
     pub last_good: HashMap<String, super::rollback::Good>,
@@ -301,12 +286,6 @@ pub(super) struct Inner {
     /// Open web panes' bridges and their calls waiting for a provider
     /// (`page_calls.rs`).
     pub pages: super::page_calls::Pages,
-    /// The widget layout and its replayed edits (`widgets.rs`).
-    pub widgets: super::widgets::WidgetState,
-    /// Extension signal sources' last values and floors (`signal_sources.rs`).
-    pub signal_sources: super::signal_sources::SignalSources,
-    /// `cmux.pane/1` opens with arguments, waiting for the pane's result (`pane_flow.rs`).
-    pub pane_opens: super::pane_flow::PaneOpens,
 }
 
 /// Work to do after the lock is released. Messages to hosts are not in this
@@ -320,8 +299,6 @@ pub(super) enum Out {
     Broadcast(Value),
     Respond(Responder, Result<Value, ApiError>),
     StartEvents,
-    /// An app subscribed to `terminal.input`: `Supervisor::arm_input_demand`, outside the lock.
-    InputDemand,
     /// Tell a new subscriber of a pushed stream whether its push channel is live
     /// (`OpRouter::stream_live`); the router is asked outside the lock.
     StreamLiveness {
@@ -347,17 +324,7 @@ pub struct Supervisor {
     /// `integration.request` for provider `github`, answered here
     /// (`github_gateway.rs`). Unset, the call goes to the provider.
     pub(super) github: OnceLock<Arc<super::github_gateway::GitHubGateway>>,
-    /// `net.fetch {cache: "shared"}`: one cache per URL for every app
-    /// (`http_cache.rs`, the `http.json` signal source).
-    pub(super) http_cache: super::http_cache::HttpCache,
-    /// `cmux.watch` sources the daemon reads, one entry per (source, params) for every app
-    /// (`signals_cache.rs`, `supervisor_signals.rs`). Taken after `inner`, never before.
-    pub(super) signals: Mutex<super::supervisor_signals::Cache>,
-    /// The App Store's Community source (`community.rs`), made on first use.
-    pub(super) community: OnceLock<Arc<super::community::Community>>,
     pub(super) storage: Mutex<Option<Storage>>,
-    /// Synced app storage's cloud link and outbox sender (`synced.rs`).
-    pub(super) synced: super::synced::SyncState,
     pub(super) timers: Timers,
     pub(super) me: Weak<Supervisor>,
     /// Connector links of the terminal interfaces (`terminal_ops.rs`).
@@ -365,7 +332,7 @@ pub struct Supervisor {
     transactions: AtomicU64,
     /// `apps-set` commits take turns here, so the supervisor lock is free
     /// while one writes `apps.json` (`Supervisor::set`).
-    pub(super) commits: Mutex<()>,
+    commits: Mutex<()>,
     /// One `apps.json` write at a time (`Supervisor::persist`).
     persisting: Mutex<()>,
     /// App host processes spawned (`safe_mode.rs` `host_spawns`).
@@ -380,8 +347,6 @@ pub struct Supervisor {
     pub(super) link_changed: Mutex<(bool, bool)>,
     /// Deployed instances of apps with a `deploy` block (`deploy.rs`).
     pub(super) deployments: super::deploy::Deployments,
-    /// Git installs: staged fetches and the transport (`git_install.rs`).
-    pub(super) git: super::git_install::GitState,
     /// The owner's keepers observers (`AppsSlot::add_server_observer`),
     /// told outside the lock when [`Self::kept_servers`] changes.
     server_observers: OnceLock<super::ServerObservers>,
@@ -407,13 +372,10 @@ impl Supervisor {
         let local_before = super::local_reload::PrintsBefore::take(&config.sources);
         let catalog = catalog::load(&config.sources);
         let local_prints = local_before.of(&config.sources, &catalog);
-        let local_dir_prints = local_before.dirs().clone();
         let mut mirror = load_mirror(config.state_dir.as_deref());
         let safe_mode =
             super::safe_mode::initial(config.safe_mode_file.as_deref(), config.safe_mode_env);
         let launches = super::safe_mode::load_launches(config.state_dir.as_deref());
-        let bisect =
-            safe_mode.as_ref().and(super::safe_mode_bisect::load(config.state_dir.as_deref()));
         let last_good = super::rollback::load(config.state_dir.as_deref());
         // Snapshot before startup seeds: an existing install must not change the
         // person's layout on upgrade, but a newly appearing customize app may.
@@ -435,9 +397,6 @@ impl Supervisor {
         }
         let mut logs: HashMap<String, VecDeque<LogLine>> = HashMap::new();
         for (dir, issue) in &catalog.rejected {
-            // A refused package is missing from the App Store: say so in the
-            // daemon log too, not only in the apps log nobody opens.
-            eprintln!("cmux-tui: app package {} refused: {issue}", dir.display());
             logs.entry("cmux/supervisor".into()).or_default().push_back(LogLine {
                 level: "warn".into(),
                 message: format!("{}: {issue}", dir.display()),
@@ -455,19 +414,14 @@ impl Supervisor {
                 seeded = true;
             }
         }
-        // The user's customization app installs itself the first time it
-        // appears, and so does each setup's views layer (its card was the yes).
-        let folder_apps = std::iter::once(catalog::CUSTOMIZE_APP)
-            .chain(catalog.setup_layers.iter().map(String::as_str));
-        for app in folder_apps {
-            if let Some(next) = catalog
-                .packages
-                .get(app)
-                .and_then(|package| super::local_reload::seed_customize(&mirror, package))
-            {
-                mirror = next;
-                seeded = true;
-            }
+        // The user's customization app installs itself the first time it appears.
+        if let Some(next) = catalog
+            .packages
+            .get(catalog::CUSTOMIZE_APP)
+            .and_then(|package| super::local_reload::seed_customize(&mirror, package))
+        {
+            mirror = next;
+            seeded = true;
         }
         for app in &catalog.defaults {
             let Some(package) = catalog.packages.get(app) else { continue };
@@ -495,7 +449,6 @@ impl Supervisor {
                 providers: HashMap::new(),
                 provider_calls: HashMap::new(),
                 next_provider_request: 0,
-                system_calendar: Default::default(),
                 run_keys: HashMap::new(),
                 run_key_order: VecDeque::new(),
                 servers: HashMap::new(),
@@ -506,29 +459,18 @@ impl Supervisor {
                 customize_reads_offered: None,
                 safe_mode,
                 launches,
-                bisect,
                 failed: HashMap::new(),
                 local_prints,
-                local_rejected_logged: HashMap::new(),
-                local_seen: local_dir_prints.clone(),
-                local_dir_prints,
                 last_good,
                 good_tried: HashMap::new(),
                 ladders: HashMap::new(),
                 pages: Default::default(),
-                widgets: Default::default(),
-                signal_sources: Default::default(),
-                pane_opens: Default::default(),
             }),
             config,
             router,
             fetcher,
             github: OnceLock::new(),
-            http_cache: super::http_cache::HttpCache::default(),
-            signals: Mutex::default(),
-            community: OnceLock::new(),
             storage: Mutex::new(None),
-            synced: super::synced::SyncState::default(),
             timers: Timers::default(),
             me: me.clone(),
             terminals: Default::default(),
@@ -540,7 +482,6 @@ impl Supervisor {
             local_reload_pass: Mutex::new(()),
             link_changed: Mutex::new((false, false)),
             deployments: super::deploy::Deployments::load(config_state_dir.as_deref()),
-            git: Default::default(),
             server_observers: OnceLock::new(),
             #[cfg(test)]
             emit_pause: Mutex::new(None),
@@ -574,7 +515,6 @@ impl Supervisor {
             inner.sinks.remove(&client);
             inner.pages.client_gone(client);
             let mut provider_outs = self.provider_disconnect_locked(&mut inner, client);
-            provider_outs.extend(self.external_disconnect_locked(&mut inner, client));
             provider_outs.extend(self.cancel_client_locked(&mut inner, client));
             for set in inner.followers.values_mut() {
                 set.remove(&client);
@@ -641,18 +581,6 @@ impl Supervisor {
     /// local reload seeds the customization app under the lock) reduces and
     /// writes again, so no change is lost.
     pub fn set(&self, client: u64, op: SetOp) -> Result<Value, ApiError> {
-        self.set_with_setting(client, op, None)
-    }
-
-    /// A setting-backed switch shares the install mirror's validation and replay boundary.
-    /// Write the setting outside the supervisor lock, but inside the commit turn so an older
-    /// switch cannot finish after a newer one. A refused setting write consumes no replay key.
-    pub(super) fn set_with_setting(
-        &self,
-        client: u64,
-        op: SetOp,
-        mut setting: Option<(String, bool)>,
-    ) -> Result<Value, ApiError> {
         let app = op.app.clone();
         let transaction = format!("apps-{}", self.transactions.fetch_add(1, Ordering::Relaxed));
         let turn = self.commits.lock().recover_poison();
@@ -666,16 +594,9 @@ impl Supervisor {
             };
             // A no-op still records its key, so the key cannot be reused later.
             let written = match &staged {
-                Ok(outcome) if !outcome.replayed => {
-                    let switched = match setting.take() {
-                        Some((key, on)) => self.router.setting_set(&key, Value::Bool(on)),
-                        None => Ok(()),
-                    };
-                    switched.and_then(|()| {
-                        self.persist(&outcome.mirror)
-                            .map_err(|e| ApiError::new("apps.persist", format!("apps.json: {e}")))
-                    })
-                }
+                Ok(outcome) if !outcome.replayed => self
+                    .persist(&outcome.mirror)
+                    .map_err(|e| ApiError::new("apps.persist", format!("apps.json: {e}"))),
                 _ => Ok(()),
             };
             let mut inner = self.inner.lock().recover_poison();
@@ -734,8 +655,6 @@ impl Supervisor {
         }
         if outcome.changed {
             outs.extend(self.sync_server_locked(inner, &app));
-            // An app that starts syncing here reads the rows other devices wrote.
-            self.appkv_refresh_locked(inner);
         }
         if outcome.changed {
             outs.push(Out::Broadcast(json!({ "event": "apps-changed", "revision": inner.mirror.revision, "transaction": transaction, "app": app })));
@@ -751,9 +670,7 @@ impl Supervisor {
                 if let Some(storage) = self.storage().as_ref() {
                     let _ = storage.clear(app);
                 }
-                inner.signal_sources.forget_app(app);
                 self.remove_server_dirs(app);
-                self.remove_server_credential(app);
                 vec![]
             }
             Effect::StopHost(app) => {
@@ -765,10 +682,6 @@ impl Supervisor {
                 outs.extend(self.stop_app_locked(inner, app, "disabled"));
                 outs.extend(self.stop_server_locked(inner, app, "disabled"));
                 outs
-            }
-            Effect::SettingsChanged(app) => {
-                Self::push_settings_locked(inner, app);
-                vec![]
             }
             Effect::GrantsChanged(app) => {
                 let mut outs = self.terminal_access_changed_locked(inner, app);
@@ -922,7 +835,6 @@ impl Supervisor {
                         }
                     }));
                 }
-                Out::InputDemand => self.arm_input_demand(),
                 Out::StreamLiveness { key, sub, stream } => {
                     if let Some(live) = self.router.stream_live(&stream) {
                         self.send_liveness(&key, sub, &stream, live);
@@ -948,8 +860,9 @@ impl Supervisor {
         guard
     }
 
-    /// Read an installed app's `cmux.keys` overrides only when its catalog
-    /// actually declares page keys. Other apps never open storage on list.
+    /// The person's page key bindings an installed app keeps (`page_keys.rs`), for its
+    /// `apps-list` entry. Read only for an app whose catalog asks for page keys, so the list
+    /// opens no storage for any other. Called under `inner` (the lock order allows `storage`).
     fn page_key_overrides(&self, inner: &Inner, app: &str) -> Option<Value> {
         let installed = inner.mirror.apps.get(app).is_some_and(|r| r.installed);
         if !installed || !inner.catalog.packages.get(app).is_some_and(Package::has_page_keys) {
@@ -958,17 +871,13 @@ impl Supervisor {
         let storage = self.storage();
         let value = storage
             .as_ref()?
-            .call(
-                app,
-                "app.storage.get",
-                &json!({ "key": super::page_keys::OVERRIDES_KEY }),
-                Self::synced_locked(inner, app),
-            )
+            .call(app, "app.storage.get", &json!({ "key": super::page_keys::OVERRIDES_KEY }))
             .ok()?;
         value.is_object().then_some(value)
     }
 
-    /// Refresh every client after an app changes its page-key overrides.
+    /// An app wrote or removed its page key bindings: every client lists it again, so the Mac
+    /// app routes the new keys at once.
     pub(super) fn page_keys_changed(&self, app: &str) {
         let revision =
             self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mirror.revision;
@@ -1157,9 +1066,6 @@ pub(super) fn entry(
         "bundle_dir": package.map(|p| p.dir.to_string_lossy().into_owned()),
         // Palette entries (`apps-run {app, op}` runs them).
         "commands": package.map(|p| p.palette_commands(key_overrides)).unwrap_or_default(),
-        // `contributes.keybindings` in keybindings.json form, for the
-        // client's app binding layer (an own op runs as `app.command.run`).
-        "keybindings": package.map(Package::keybindings).unwrap_or_default(),
         "manifest": package.map(|p| p.manifest.clone()).unwrap_or(Value::Null),
         // The web panes the client may host (`render: web`): each page's
         // file root inside `bundle_dir` and its entry file, as the manifest

@@ -13,24 +13,13 @@ use super::actions::{self, ActionDecision};
 use super::egress;
 use super::grants::{Decision, GestureCheck, Grant, OpClass, ScopeTable, needs_gesture};
 use super::host::HostProcess;
-use super::http_cache;
 use super::mirror::Origin;
-use super::pane_flow;
 use super::provider;
-use super::signal_sources;
 use super::supervisor::{HostKey, Inner, Out, Supervisor};
-use super::view_state;
 
 /// Calls one host may have in flight (the VM caps itself at 64 too, but the
 /// VM is untrusted).
-pub(super) const MAX_INFLIGHT: usize = 64;
-
-/// The `app.*` ops the supervisor answers itself, never the provider's `app` family: an app's
-/// storage, a pane's open flow and a view's kept state. A new `app.*` op is one of these, or a
-/// decision recorded here first (provider_tests).
-pub(super) fn supervisor_app_op(op: &str) -> bool {
-    op.starts_with("app.storage.") || pane_flow::owns(op) || op == view_state::OP
-}
+const MAX_INFLIGHT: usize = 64;
 
 fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "code": code, "message": message.into(), "retryable": false })
@@ -83,15 +72,6 @@ impl Supervisor {
                     json!({ "code": "scope.missing", "message": reason, "details": { "op": op }, "retryable": false }),
                 );
             }
-            // A stream op reads its items through a callback (`streams.rs`), never as a call.
-            Decision::Allow(OpClass::Stream) => {
-                return reject(error(
-                    "validation.invalid",
-                    format!(
-                        "{op} opens a stream: pass an item callback (cmux.{op}(params, onItem))"
-                    ),
-                ));
-            }
             Decision::Allow(class) => class,
         };
         let mutation = class == OpClass::Mutation;
@@ -138,20 +118,10 @@ impl Supervisor {
                 options.get("idempotencyKey").and_then(Value::as_str).filter(|k| !k.is_empty());
             format!("app:{}:{}", key.app, own.map_or_else(mint_key, str::to_string))
         });
-        // A pane's open arguments and result (`pane_flow.rs`), answered here.
-        if pane_flow::owns(&op) {
-            return self.pane_call_locked(inner, key, generation, &process, cb, &op, &params);
-        }
-        // A view's kept state (`view_state.rs`), answered here.
-        if op == view_state::OP {
-            return self.view_state_call_locked(inner, key, &process, cb, &params);
-        }
         // Ops the daemon does not own go to their provider (the Mac app), or
         // fail at once when none is connected (APP-R1).
-        let supervisor_op = supervisor_app_op(&op)
-            || op == "net.fetch"
-            || signal_sources::owns(&op)
-            || self.github_read(&op, &params);
+        let supervisor_op =
+            op.starts_with("app.storage.") || op == "net.fetch" || self.github_read(&op, &params);
         if !supervisor_op && !self.router.owns(&op) {
             if op == "integration.request" {
                 // The provider sees the method the grant check decided on.
@@ -221,24 +191,19 @@ impl Supervisor {
             if !inner.mirror.apps.get(&app).is_some_and(|r| r.installed) {
                 return Err(error("scope.missing", "the app is not installed"));
             }
-            // `storage:synced`: the app's replica of its cloud rows (synced.rs).
-            let synced = grant.scopes.contains(super::storage::SYNCED_SCOPE);
             let answer = {
                 let storage = self.storage();
                 let storage = storage
                     .as_ref()
                     .ok_or_else(|| error("operation.failed", "app storage is unavailable"))?;
                 storage
-                    .call(&app, &op, &params, synced)
+                    .call(&app, &op, &params)
                     .map(|value| json!({ "value": value }))
                     .map_err(|e| error(e.code, e.message))
             };
             drop(inner);
-            let writes = matches!(op.as_str(), "app.storage.set" | "app.storage.delete");
-            if synced && answer.is_ok() && writes {
-                self.appkv_wrote();
-            }
-            let rebinds = writes
+            // The person's page key bindings changed: the app routes the new keys at once.
+            let rebinds = matches!(op.as_str(), "app.storage.set" | "app.storage.delete")
                 && params.get("key").and_then(Value::as_str)
                     == Some(super::page_keys::OVERRIDES_KEY);
             if answer.is_ok() && rebinds {
@@ -247,30 +212,14 @@ impl Supervisor {
             return answer;
         }
         drop(inner);
-        if signal_sources::owns(&op) {
-            return self.signal_call(&app, &op, &params, &grant);
-        }
         if op == "net.fetch" {
             let request = egress::admit(&params, &grant.scopes, grant.sandboxed)
                 .map_err(|e| error(e.code, e.message))?;
-            // `cache: "shared"` (the http.json signal source): one cached
-            // read per URL for every app, after the same gate.
-            let answer = match params.get("cache") {
-                None | Some(Value::Null) => self.fetcher.fetch(request).map(egress::response_json),
-                Some(Value::String(mode)) if mode == "none" => {
-                    self.fetcher.fetch(request).map(egress::response_json)
-                }
-                Some(Value::String(mode)) if mode == "shared" => {
-                    http_cache::shared_request(request)
-                        .and_then(|r| self.http_cache.get(&*self.fetcher, r, Instant::now()))
-                        .map(http_cache::Shared::json)
-                }
-                Some(other) => Err(egress::EgressError {
-                    code: "validation.invalid",
-                    message: format!("cache must be \"shared\" or \"none\", not {other}"),
-                }),
-            };
-            return answer.map_err(|e| error(e.code, e.message));
+            return self
+                .fetcher
+                .fetch(request)
+                .map(egress::response_json)
+                .map_err(|e| error(e.code, e.message));
         }
         if self.github_read(&op, &params)
             && let Some(github) = self.github.get()
@@ -295,13 +244,7 @@ impl Supervisor {
     }
 
     /// Writes the answer if the host that asked is still the current process.
-    pub(super) fn answer(
-        &self,
-        key: &HostKey,
-        generation: u64,
-        process: &Arc<HostProcess>,
-        message: ToHost,
-    ) {
+    fn answer(&self, key: &HostKey, generation: u64, process: &Arc<HostProcess>, message: ToHost) {
         let outs = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(host) = inner.hosts.get_mut(key).filter(|h| h.generation == generation) else {
