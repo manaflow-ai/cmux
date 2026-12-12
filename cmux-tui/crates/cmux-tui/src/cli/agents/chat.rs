@@ -32,6 +32,11 @@ use super::super::mcp::{self, CallFailure, FailureKind};
 use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
+mod route;
+pub(in crate::cli) use route::app_acpmux;
+use route::scoped_chat_on;
+pub(super) use route::{ChatRoute, ChatTarget};
+
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
 pub(in crate::cli) const MAX_READ_LIMIT: usize = 200;
@@ -314,52 +319,11 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 
 /// The chat `target` names (an id, a name or a unique prefix), when it is a chat of this cmux
 /// session: its acpmux session runs in one of the session's workspaces (`sessionEnv.
-/// CMUX_WORKSPACE_ID`). It is looked up in the caller's own acpmux, then in the cmux app's own
-/// (`agent.acpmux`) when that is another one, as a Chief turn's is (its home's; its `cmux`
-/// calls reach the app's daemon session, #23026). Either way the same scope check applies.
+/// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
+/// the lookup uses that app's acpmux and the scope check uses the paired daemon.
 pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
-    let not_found = |error: String| {
-        not_run(
-            "selector.not_found",
-            format!("no agent chat matches {target:?}: {error}"),
-            json!({"scope": "chat", "selector": target}),
-        )
-    };
-    let ((chat, info), app) = match acp::lookup(target, None) {
-        Ok(found) => (found, None),
-        Err(error) => {
-            let Some(app) = app_acpmux(global) else { return Err(not_found(error)) };
-            (acp::lookup(target, Some(&app)).map_err(not_found)?, Some(app))
-        }
-    };
-    let workspace =
-        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
-    let snapshot = session_snapshot(global)?;
-    let in_workspace =
-        workspace.as_ref().is_some_and(|key| session_workspace_keys(&snapshot).contains(key));
-    // A chat that came here by a move (Bring Back Local, `cmux link agent move`) runs with no
-    // workspace in its env: the move's guard clears the env it brought (`transfer_guard.rs`), and
-    // the app shows it in a workspace it opened for it. Its tab there puts it in this session.
-    if !in_workspace && !shown_in_session(global, &snapshot, &chat) {
-        return Err(not_run(
-            "chat.out_of_scope",
-            format!("chat {chat} does not run in a workspace of this cmux session"),
-            json!({"scope": "chat", "selector": target, "chat": chat}),
-        ));
-    }
-    Ok(Chat { id: chat, app })
-}
-
-/// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
-/// answers and it is not the one `cmux acp` reaches from here; None otherwise.
-pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
-    let answer =
-        mcp::agent_app(global, "agent.acpmux", json!({}), super::super::app::READ_TIMEOUT, None)
-            .ok()?;
-    let app = PathBuf::from(answer["socket_path"].as_str().filter(|path| !path.is_empty())?);
-    // One daemon can be named two ways (`/tmp` and `/private/tmp`, a relative path).
-    let same = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    (same(&acp::own_socket()) != same(&app)).then_some(app)
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    scoped_chat_on(&route, target)
 }
 
 /// The peers of the acpmux `chat new` starts chats in (the app's own, else the one `cmux acp`
@@ -633,7 +597,9 @@ fn send(
     idempotency_key: Option<&str>,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    let found = scoped_chat(global, target)?;
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    let global = &route.global;
+    let found = scoped_chat_on(&route, target)?;
     refuse_own_chat(&found.id, target)?;
     let socket = found.socket().map(Path::to_path_buf);
     let chat = found.id;
