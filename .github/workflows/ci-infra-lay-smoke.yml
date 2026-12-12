@@ -1,0 +1,45 @@
+name: ci-infra lay action smoke
+
+# Proves .github/actions/ci-infra-lay lays ci-infra/stable's scripts/ci and copied tests, on a pull request that
+# changes the action and nothing else (paths filter), so no other pull request starts this job.
+on:
+  pull_request:
+    paths:
+      - .github/actions/ci-infra-lay/**
+      - .github/workflows/ci-infra-lay-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ci-infra lay action lays scripts/ci and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/actions/ci-infra-lay
+      - name: Lay scripts/ci
+        id: scripts
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay copied tests
+        id: tests
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
+      - name: Both laid one ci-infra/stable commit
+        env:
+          SCRIPTS_REF: ${{ steps.scripts.outputs.ref }}
+          TESTS_REF: ${{ steps.tests.outputs.ref }}
+        run: |
+          set -eu
+          [[ "$SCRIPTS_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::scripts/ci was not laid"; exit 1; }
+          [ "$SCRIPTS_REF" = "$TESTS_REF" ] || { echo "::error::scripts ($SCRIPTS_REF) and tests ($TESTS_REF) differ"; exit 1; }
+          n=$(find scripts/ci -type f | wc -l); t=$(find tests -type f | wc -l)
+          echo "laid $n scripts/ci files and $t tests at ${SCRIPTS_REF:0:12}"
+          [ "$n" -gt 100 ] && [ "$t" -gt 10 ]
