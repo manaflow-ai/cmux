@@ -192,6 +192,19 @@ GUARDS.append((COPY_GUARD,
                ["env", COPY_BASE_ENV, "python3", "-I", "-c", RUN_IF_PRESENT, COPY_TEST],
                copy_step_inputs(Path(__file__).resolve().parents[2])))
 
+# An input that is any path the change adds, not a prefix: a guard over every tracked path is reached by a new file
+# anywhere, which no prefix list names ahead of time. 2026-12-01: #70655 (docs/lifecycle/) and #70854
+# (.github/cloud-prod-test-sweep/) added folders with no relevance-map unit and merged green, and
+# tests/test_bench_relevance_map.py went red on the base after the merge; #75327 fixed the next one by hand. The step
+# that runs that test routes on the map's own files, so the pull request adding the folder never ran it. About 1 s.
+# Picks forward #71095. Detector: cmux/tests/test_fast_gate_relevance_map_guard.py
+ADDED = "(any added path)"
+MAPPED_GUARD = "Every tracked path has a relevance-map unit"
+GUARDS.append((MAPPED_GUARD,
+               ["python3", "-I", "scripts/bench/check-tracked-paths-mapped.py", "{root}"],
+               (ADDED, "docs/benches/relevance-map.toml", "ci/steps.toml", "scripts/bench/benchlib/relevance.py",
+                "scripts/bench/check-tracked-paths-mapped.py")))
+
 
 def copy_base(repo: Path, base: str, head: str) -> str:
     """The copy guard's base on the merge tree: where HEAD left --base, not HEAD^1.
@@ -245,8 +258,26 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
 
-def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
+def changed_files(repo: Path, base: str, head: str, only: str = "") -> list[str]:
+    flt = [f"--diff-filter={only}"] if only else []
+    return [p for p in git(repo, "diff", "--no-renames", *flt, "--name-only", base, head).splitlines() if p]
+
+
+def is_merge(repo: Path, head: str) -> bool:
+    try:
+        git(repo, "rev-parse", "-q", "--verify", f"{head}^2^{{commit}}")
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def added_files(repo: Path, base: str, head: str) -> list[str]:
+    """The paths HEAD adds over BASE (a rename counts: the diff reads no renames); none when git cannot say, so a
+    route on a tree without the base (a conflicted head) selects what the prefixes select, as before."""
+    try:
+        return changed_files(repo, base, head, "A")
+    except (OSError, subprocess.CalledProcessError):
+        return []
 
 
 def matches(path: str, pattern: str) -> bool:
@@ -254,8 +285,11 @@ def matches(path: str, pattern: str) -> bool:
     return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
 
 
-def selected(changed: list[str]) -> list[Guard]:
-    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
+def selected(changed: list[str], added: list[str] = ()) -> list[Guard]:
+    """The guards whose input prefixes CHANGED reaches; a guard with the ADDED input also runs when the change ADDED
+    any path."""
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2] if pre != ADDED)
+            or (ADDED in g[2] and any(added))]
 
 
 def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> str:
@@ -472,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="HEAD^1")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--changed", help="a file of changed paths, one a line (default: git diff BASE HEAD)")
+    ap.add_argument("--added", help="a file of the paths the change adds, one a line (default: git diff "
+                    "--diff-filter=A BASE HEAD, also with --changed)")
     output = ap.add_mutually_exclusive_group()
     output.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
     output.add_argument("--route", action="store_true", help="print true if the change selects any guards, else false")
@@ -484,7 +520,11 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).resolve()
     changed = (Path(args.changed).read_text().splitlines() if args.changed
                else changed_files(repo, args.base, args.head))
-    guards = selected(changed)
+    # With --changed and no --added (the fast gates' route step), the adds come from git only on a merge commit, the
+    # tree that route reads: a plain checkout's last commit is not the change the --changed file names.
+    added = (Path(args.added).read_text().splitlines() if args.added
+             else added_files(repo, args.base, args.head) if not args.changed or is_merge(repo, args.head) else [])
+    guards = selected(changed, added)
     if args.route:
         print("true" if guards else "false")
         return 0
