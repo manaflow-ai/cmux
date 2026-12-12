@@ -163,7 +163,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// A video's bytes, read from the owner when it is played: a message carries its poster only.
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
         guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
-        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original") else {
+        // In the chunks a photo is read in: a 2 MiB chunk is 2.7 MB on one line, which a slow link
+        // carries for 17 s or more with every other answer of the channel waiting behind it.
+        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original", chunk: Core.readChunkBytes) else {
             throw ConversationBackendError(code: -4, message: "the video could not be read")
         }
         return data
@@ -446,7 +448,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// Only a whole file is returned (a half would draw as a broken image for good). A read
         /// that stopped partway gives nil and keeps what it brought of an original, so the next
         /// time the message decodes, on this link or the next, it asks for the rest only.
-        func read(hash: String, variant: String, chunk: Int = Core.chunkBytes) async -> Data? {
+        func read(hash: String, variant: String, chunk: Int = Core.readChunkBytes) async -> Data? {
             guard let id = conversationID else { return nil }
             // Only an original is the bytes its hash names: its first bytes can be kept under the
             // hash and the whole checked against it. A poster is small and read in one piece.
