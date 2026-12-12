@@ -64,6 +64,9 @@ import Testing
         /// (``PaneCommitSurface/commitAwaitsFirstPicture``); the test clears it when its first frame is drawn.
         var awaitsFirstPicture = false
         var commitAwaitsFirstPicture: Bool { awaitsFirstPicture }
+        /// Whether this producer can keep its last drawn picture visible while its next-size frame is late.
+        var keepsLastPicture = false
+        var commitKeepsLastPicture: Bool { keepsLastPicture }
         /// How many changes told it that they show in this step (``PaneCommitSurface/commitDidShow()``).
         private(set) var shows = 0
         func commitDidShow() { shows += 1 }
