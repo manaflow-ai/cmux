@@ -48,7 +48,7 @@ import {
   SessionsBy,
   FolderRecency,
 } from "../sessionList";
-import { leaders } from "../leads";
+import { leaderCards } from "./leaderCards";
 import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
 import { NewProjectUnsupported } from "./newProjectUnsupported";
@@ -1740,17 +1740,8 @@ export function NewTabScreen(props: Props) {
   const allChats =
     !minimal && sections.allChats && props.allChats !== false && !!props.loadChatsPage && !!props.onOpenChat;
   const activeCards = cards.filter((card) => card.state !== "idle");
-  // Every leader, once: live chats others report to (leads.ts).
-  const leads = allChats
-    ? leaders(snapshot.sessions).map(({ entry, reports }) => ({
-        id: entry.sessionId,
-        title: entry.displayTitle ?? entry.name ?? entry.sessionId,
-        ...(entry.harness ? { harness: entry.harness } : {}),
-        ...(entry.icon ? { icon: entry.icon } : {}),
-        state: entry.indicator === "failed" ? ("failed" as const) : (sessionMark(entry, false) ?? ("idle" as const)),
-        label: nt("leads.reports", { count: String(reports.length) }),
-      }))
-    : [];
+  // Every leader, once, with its machine and direct-report attention (leaderCards.ts).
+  const leads = allChats ? leaderCards(snapshot.sessions, nt) : [];
   // Stage suggestions start with chats waiting on the user (input, error, lost agent), picked from all chats, not the trimmed recent cards (needsYouCards).
   const needsYou = stage ? needsYouCards(snapshot.sessions, at, t) : [];
   const openCard = (id: string) => {
@@ -3039,6 +3030,7 @@ export function NewTabScreen(props: Props) {
           onOpen={props.onOpenChat}
           active={activeCards.map((card) => ({
             id: card.sessionId,
+            ...(card.peer ? { peer: card.peer } : {}),
             title: card.title,
             ...(card.harness ? { harness: card.harness } : {}),
             ...(card.icon ? { icon: card.icon } : {}),
