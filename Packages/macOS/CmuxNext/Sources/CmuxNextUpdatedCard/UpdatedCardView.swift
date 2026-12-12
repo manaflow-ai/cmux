@@ -17,6 +17,8 @@ final class UpdatedCardView: NSView {
     private var copied = false
     var onResize: (() -> Void)?
     var onDrag: ((SidebarCardDrag) -> Void)?
+    var onOpen: ((String?) -> Void)?
+    private var preview: UpdatedCardPreview?
     var place = SidebarCardPlace(anchor: .bottom, above: 0, below: 0)
     private var press: (start: NSPoint, dragging: Bool)?
     private let rimTop = CALayer(), rimBottom = CALayer()
@@ -57,7 +59,7 @@ final class UpdatedCardView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let rewraps = newSize.width != frame.width
         super.setFrameSize(newSize)
-        if rewraps { needsLayout = true; needsDisplay = true }
+        if rewraps || preview != nil { needsLayout = true; needsDisplay = true }
     }
 
     private func changed() {
@@ -221,9 +223,41 @@ final class UpdatedCardView: NSView {
         return (storage, manager, container)
     }
 
+    private var previewTop: CGFloat { Self.side + Self.fonts.title.capHeight + Self.metrics.gap }
+
+    var previewHeight: CGFloat {
+        guard let preview, bounds.width > 0 else { return 0 }
+        let room = place.anchor == .top ? place.below : place.above
+        let full = previewTop + preview.height(width: bounds.width) + Self.side
+        return max(0, min(room, 300 * Self.scale, ceil(full) - fittingHeight(width: bounds.width)))
+    }
+
+    func showPreview(_ show: Bool) {
+        if show, let text, !text.changes.isEmpty {
+            let list = preview ?? UpdatedCardPreview(frame: bounds)
+            if preview == nil {
+                preview = list
+                list.onOpen = onOpen
+                addSubview(list)
+            }
+            list.populate(text)
+        } else {
+            guard let preview else { return }
+            preview.removeFromSuperview()
+            self.preview = nil
+        }
+        needsLayout = true
+        needsDisplay = true
+        onResize?()
+    }
+
     override func layout() {
         super.layout()
         _ = layout(width: bounds.width)
+        if let preview {
+            preview.isHidden = previewHeight <= 0
+            preview.frame = NSRect(x: 0, y: previewTop, width: bounds.width, height: max(0, bounds.height - previewTop - Self.side))
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let material = UpdatedCardMaterial(appearance: effectiveAppearance)
@@ -279,6 +313,7 @@ final class UpdatedCardView: NSView {
         titleString(text).draw(with: NSRect(x: l.titleOrigin.x, y: l.titleOrigin.y, width: 10_000, height: fonts.titleLine),
                                options: [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
+        if previewHeight > 0 { return }
         if loading {
             // Three still dots on the note's baseline, 0.24 em wide, 0.2 em apart, in the note's ink at 55%.
             let d = fonts.note.pointSize * 0.24, gap = fonts.note.pointSize * 0.2
@@ -294,10 +329,6 @@ final class UpdatedCardView: NSView {
     }
 
     // MARK: Click to copy, drag to move
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        super.hitTest(point) == nil ? nil : self
-    }
 
     override func mouseDown(with event: NSEvent) {
         press = (event.locationInWindow, false)

@@ -31,6 +31,47 @@ struct UpdatedCardNativeTests {
         #expect(card.contentSettled)
     }
 
+    @Test func theNativeCardScrollsAllChangesInPlaceThenCollapses() async throws {
+        _ = NSApplication.shared
+        let restoreLook = UpdatedCardHoverPreviewTests.useShippedPreview()
+        defer { restoreLook() }
+        let updater = UpdatedCardCurrentBuildNotesTests.updater { _ in nil }
+        var notes = UpdatedCardCurrentBuildNotesTests.notes()
+        notes.summary = (1...20).map { .init(group: "new", title: "Sidebar change number \($0)") }
+        updater.currentBuildNotes = notes
+        let island = UpdatedCardIsland(updater: updater) { false }
+        defer { island.close() }
+        let width: CGFloat = 212
+        let rest = island.contentHeight(width: width)
+        island.view.setFrameSize(NSSize(width: width, height: rest))
+        island.setPlace(SidebarCardPlace(anchor: .bottom, above: 100, below: 0))
+        #expect(island.overlayHeight == 0)
+        island.setPointerInside(true)
+        let openBy = ContinuousClock.now + DesignSettings.shared.hoverCardDelay + .seconds(2)
+        while island.overlayHeight == 0, ContinuousClock.now < openBy {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(island.previewHeight == 100)
+        #expect(island.contentHeight == rest)
+        island.view.setFrameSize(NSSize(width: width, height: island.overlayHeight))
+        island.view.layoutSubtreeIfNeeded()
+        let list = try #require(island.view.subviews.compactMap { $0 as? NSScrollView }.first)
+        let rows = try #require(list.documentView as? NSTextView)
+        #expect(rows.string.contains("Sidebar change number 20"))
+        #expect(rows.bounds.height > list.documentVisibleRect.height)
+        rows.scrollToEndOfDocument(nil)
+        #expect(list.documentVisibleRect.minY > 0)
+        #expect(list.documentVisibleRect.maxY >= rows.bounds.maxY - 1)
+        island.setPointerInside(false)
+        let closeBy = ContinuousClock.now + .seconds(2)
+        while island.overlayHeight > 0, ContinuousClock.now < closeBy {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(island.overlayHeight == 0)
+        #expect(list.superview == nil)
+        #expect(island.contentHeight == rest)
+    }
+
     @Test func theCardSaysTheChannelAndTheTopChange() throws {
         let text = UpdatedCardText(Self.highlights(), background: false)
         #expect(text.name == "Nightly")
