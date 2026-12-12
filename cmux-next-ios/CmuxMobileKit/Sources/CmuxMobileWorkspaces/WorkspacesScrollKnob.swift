@@ -193,6 +193,13 @@ final class WorkspacesScrollKnob: NSObject {
         }
     }
 
+    /// The indicator widening under a finger, or settling back: at once under Reduce Motion. (Its fades in and
+    /// out stay: a fade is not motion.)
+    private func placeMoving() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return place() }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+    }
+
     // MARK: A finger on it
 
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
@@ -213,7 +220,7 @@ final class WorkspacesScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeMoving()
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, WorkspacesListGeometry.pad), WorkspacesListGeometry.pad + geometry.travel)
@@ -223,7 +230,7 @@ final class WorkspacesScrollKnob: NSObject {
         case .ended, .cancelled, .failed:
             guard drag != nil else { return }
             drag = nil
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeMoving()
             fadeLater()
         default:
             break
