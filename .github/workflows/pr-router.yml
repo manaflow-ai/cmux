@@ -987,6 +987,18 @@ jobs:
     permissions:
       contents: read
 
+  # Leo, 2026-11-29: "the clipboard was not shared to the screen sharing thing". An image and a file each way
+  # between a Linux X11 host and the Mac viewer, View Only syncing nothing, filmed on both ends. Its jobs read
+  # the cmux-next-vm-image-dev environment themselves (this run's refs/pull/N/merge ref is one it admits).
+  # Advisory: no ruleset requires it.
+  screen-share-clipboard-e2e:
+    name: screen share clipboard e2e
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'screen-share-clipboard-e2e.yml') }}
+    uses: ./.github/workflows/screen-share-clipboard-e2e.yml
+    permissions:
+      contents: read
+
   nightly-pr-build:
     name: nightly pr build
     needs: route

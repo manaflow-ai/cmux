@@ -201,6 +201,47 @@
    ],
    "affects_why": "The gate builds cmux-rd from cmux-rd-host (its own Cargo workspace, which pulls the link, proto and transport crates by path) and runs scripts/screen-share-netem.py from cmux-rd-host's tree; nothing else changes what it measures."
   },
+  "screen-share-clipboard-e2e.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-rd-host/src/clipboard*",
+    "cmux-tui/crates/cmux-rd-host/src/x11_clipboard*",
+    "cmux-tui/crates/cmux-rd-host/src/mac/pasteboard.rs",
+    "cmux-tui/crates/cmux-rd-host/src/serve.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/clipboard*",
+    "cmux-tui/crates/cmux-rd-ffi/src/clipboard*",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Clipboard/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdClipboard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Transport/RemoteRdStreamTransport+Clipboard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/**",
+    ".github/workflows/screen-share-clipboard-e2e.yml",
+    "scripts/cmux-next/screen_share_clipboard_e2e.py",
+    "scripts/cmux-next/screen_share_clipboard_pb.swift",
+    "scripts/cmux-next/test_screen_share_clipboard_e2e.py"
+   ],
+   "affects": [
+    "cmux-tui/crates/cmux-rd-host/src/clipboard*",
+    "cmux-tui/crates/cmux-rd-host/src/x11_clipboard*",
+    "cmux-tui/crates/cmux-rd-host/src/mac/pasteboard.rs",
+    "cmux-tui/crates/cmux-rd-host/src/serve.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/clipboard*",
+    "cmux-tui/crates/cmux-rd-ffi/src/clipboard*",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Clipboard/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdClipboard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Transport/RemoteRdStreamTransport+Clipboard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/**",
+    ".github/workflows/screen-share-clipboard-e2e.yml",
+    "scripts/cmux-next/screen_share_clipboard_e2e.py",
+    "scripts/cmux-next/screen_share_clipboard_pb.swift",
+    "scripts/cmux-next/test_screen_share_clipboard_e2e.py"
+   ],
+   "affects_why": "Leo, 2026-11-29: \"the clipboard was not shared to the screen sharing thing\". The check builds cmux-rd and a tagged DEBUG app and copies an image and a file each way through a real Screen Sharing session, then checks View Only syncs nothing; only the clipboard code on both ends (the host's clipboard and X11/pasteboard watchers and serve's offer, the proto and FFI's clipboard parts, the viewer's RemoteView clipboard bridge and the Mac Screen pane that wires it), the workflow and its script change what it checks."
+  },
   "ios-link-ffi-linux.yml": {
    "types": [
     "opened",
