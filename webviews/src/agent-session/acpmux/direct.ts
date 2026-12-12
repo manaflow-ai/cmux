@@ -17236,9 +17236,11 @@ export class AcpmuxDirectClient {
   /// RFD 0170's team directory (`_acpmux/team/navigator`, `_acpmux/team/pick`,
   /// `_acpmux/team/session_info`, acpmux server/team_directory.rs): each answer is the
   /// cmux-team-messaging view, built and permission-filtered in Rust; the pane only draws it
-  /// (teamDirectory/TeamDirectoryScreen.tsx). Off while `meshRelay.teamMessaging` is off.
+  /// (teamDirectory/TeamDirectoryScreen.tsx), and phase 4's `customization`, `customize` and
+  /// `handoff` (server/team_settings.rs; teamDirectory/teamSettings/). Off while
+  /// `meshRelay.teamMessaging` is off.
   async teamDirectory(
-    method: "navigator" | "pick" | "session_info",
+    method: "navigator" | "pick" | "session_info" | "customization" | "customize" | "handoff",
     params: Record<string, unknown>,
   ): Promise<unknown> {
     return this.request(`_acpmux/team/${method}`, params, 15_000);
