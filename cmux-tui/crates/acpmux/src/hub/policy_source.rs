@@ -73,6 +73,9 @@ pub(super) fn settle_grant(meta: &mut SessionMeta, could_be_vm_host: bool) -> bo
         tracing::warn!(session = %meta.id, "an older daemon's approve-all that could be vmHost's is now ask");
         meta.permission_policy = Some(PermissionPolicy::Ask.to_string());
         meta.mode_set_by_cmux = None;
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
         CLEARED
     } else {
         SET

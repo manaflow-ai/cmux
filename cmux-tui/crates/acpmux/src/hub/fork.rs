@@ -1194,6 +1194,7 @@ impl Hub {
             meta.agent_info = None;
             meta.agent_capabilities = None;
             meta.mode_set_by_cmux = None;
+            meta.mode_held = None;
             meta.modes = None;
             meta.config_options = None;
             meta.models = None;

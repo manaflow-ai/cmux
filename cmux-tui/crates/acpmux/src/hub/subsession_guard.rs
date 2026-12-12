@@ -492,7 +492,14 @@ impl Hub {
             if !super::trust_wait::full_access_by_cmux(pm)
                 || !super::trust_wait::full_access_by_cmux(&parent.meta())
             {
-                probe.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_set_by_cmux = None;
+                {
+                    let mut m = probe.meta.lock().unwrap_or_else(|e| e.into_inner());
+                    m.mode_set_by_cmux = None;
+                    // Nor is a mode it holds for its next agent cmux's (`held_mode.rs`).
+                    if let Some(held) = m.mode_held.as_mut() {
+                        held.set_by_cmux = false;
+                    }
+                }
                 self.save_meta(probe);
             }
         }

@@ -3182,6 +3182,10 @@ def main():
                 send({"jsonrpc": "2.0", "id": rid, "result": {"currentModeId": os.environ["FAKE_SET_MODE_ACTUAL"]}})
                 continue
             send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            # FAKE_SET_MODE_ECHO=1: after answering, the agent reports the mode it now runs, as
+            # `agy acp` does (its `current_mode_update` comes after the answer).
+            if os.environ.get("FAKE_SET_MODE_ECHO") == "1":
+                update(params.get("sessionId"), {"sessionUpdate": "current_mode_update", "currentModeId": params.get("modeId")})
         elif m == "session/set_config_option":
             v = params.get("value")
             if os.environ.get("FAKE_MODE_OPTION") == "1":

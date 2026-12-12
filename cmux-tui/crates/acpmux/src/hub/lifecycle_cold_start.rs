@@ -540,6 +540,9 @@ impl Hub {
                 if let Some(mode) = started_mode.as_deref() {
                     self.restore_mode_mark(session, mode);
                 }
+                // Claude Code starts in the chat's mode itself (no replay): what it started in
+                // is the chat's from here, so no hold from an earlier failed start outlives it.
+                session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
                 if fork_from.is_some() {
                     session.fork_resumed();
                 }
@@ -814,12 +817,16 @@ impl Hub {
     }
 
     /// Marks `mode` as set by cmux again when it is the mode cmux had put the
-    /// last agent in and this agent now reports it (`fresh_agent`).
+    /// last agent in (or the chat holds as cmux's since a start that failed, `fresh_agent`) and
+    /// this agent now reports it: the hold ends.
     fn restore_mode_mark(&self, session: &Session, mode: &str) {
         let last = session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
         let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        let held = m.mode_held.as_ref().filter(|h| h.set_by_cmux).map(|h| h.mode.clone());
+        let last = last.or(held);
         if last.as_deref() == Some(mode) && crate::web_modes::mode_of(&m).as_deref() == Some(mode) {
             m.mode_set_by_cmux = last;
+            m.mode_held = None;
         }
     }
 

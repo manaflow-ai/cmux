@@ -871,6 +871,9 @@ impl Hub {
                 return;
             }
             m.mode_set_by_cmux = None;
+            if let Some(held) = m.mode_held.as_mut() {
+                held.set_by_cmux = false;
+            }
         }
         self.save_meta(session);
     }
