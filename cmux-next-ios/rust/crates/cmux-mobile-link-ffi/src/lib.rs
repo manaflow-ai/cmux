@@ -15,6 +15,7 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod chat_list_plan;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;

@@ -3,6 +3,9 @@ import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import OSLog
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 
@@ -13,11 +16,6 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 /// ``firstPageRows`` (acpmux `Snapshot::page`, newest first, with the `nextCursor` of the rest),
 /// the hub is ready with them, and the rest is read after, page by page, on the same
 /// connection. An older acpmux that ignores `limit` answers whole, with no cursor: as before.
-///
-/// The hub holds at most ``AcpmuxSessionCap/limit`` of the rows (MEM-CAP,
-/// `AcpmuxHub+SessionCap.swift`). A Mac that serves its pending set and rows by id is read only
-/// to its newest ``AcpmuxSessionCap/newestRows``; an older one page by page to its end, the rows
-/// past the cap let go as they come.
 extension AcpmuxHub {
     /// Rows of the watch's first page: more than any first screen shows (Feed, chat lists).
     nonisolated static let firstPageRows = 100
@@ -26,11 +24,68 @@ extension AcpmuxHub {
     /// Tries of one later page before the rest stops (acpmux paces lists: `list.paced`).
     nonisolated static let pageTries = 4
 
-    /// The watch, on, with the newest ``firstPageRows`` rows and the cursor of the rest (nil:
-    /// the list is whole).
-    nonisolated static let firstPageParams: JSONValue = .object([
-        "enabled": .bool(true), "limit": .number(Double(firstPageRows)),
-    ])
+
+    /// `cmuxMobile.settings.recentFirstList`: a connect reads the newest dozen chats and is ready
+    /// on them; older pages only when asked (``readOlderChats()``). Unset: on for TestFlight and
+    /// development builds, off for the App Store (Rust `chat_list_recent_first_default`).
+    nonisolated static let recentFirstKey = "cmuxMobile.settings.recentFirstList"
+
+    /// The list plan the app's setting picks.
+    nonisolated static func settingsListPlan(defaults: UserDefaults = .standard, bundleID: String? = Bundle.main.bundleIdentifier) -> AcpmuxListPlan {
+        #if canImport(CmuxMobileLinkFFI)
+        let on = defaults.object(forKey: recentFirstKey) as? Bool ?? chatListRecentFirstDefault(bundleId: bundleID ?? "")
+        return AcpmuxListPlan(recentFirst: on)
+        #else
+        return AcpmuxListPlan(recentFirst: defaults.bool(forKey: recentFirstKey))
+        #endif
+    }
+
+    /// The watch's first page, as many rows as the plan's first page.
+    var firstPageParams: JSONValue {
+        .object(["enabled": .bool(true), "limit": .number(Double(listPlan.firstRows))])
+    }
+
+    /// The older chats are wanted (the person scrolled or searched, or a notification or a
+    /// terminal tab names a chat not read yet): with recent first, the older pages are read now,
+    /// from where the last read stopped, and on later connections until the list is whole.
+    public func readOlderChats() {
+        olderChatsAsked = true
+        guard !listWhole, isReady, let connection, let cursor = unreadPages else { return }
+        if let reading = restOfList, !reading.isCancelled { return }
+        let held = Set(sessions.keys)
+        let timeout = bindRequestTimeout
+        restOfList = Task { [weak self] in
+            await self?.readRest(after: cursor, on: connection, firstPage: held, timeout: timeout)
+            guard let self, self.connection === connection else { return }
+            self.restOfList = nil
+        }
+    }
+
+    /// Asks open in chats past the first page, by their own small read
+    /// (`_acpmux/sessions {pendingOnly}`), so none waits on the older pages. Their rows join the
+    /// list. A Mac without `session-list-pending-v1` would answer the whole list: not asked.
+    func seedOlderPending(_ connection: AcpmuxConnection, requestTimeout: Duration) async {
+        guard !pendingListSeeded, !Task.isCancelled, self.connection === connection,
+              capabilities.contains("session-list-pending-v1"),
+              let reply = try? await connection.request("_acpmux/sessions", .object(["pendingOnly": .bool(true)]), timeout: requestTimeout),
+              !Task.isCancelled, self.connection === connection else { return }
+        var ids: Set<String> = []
+        var added: [AcpmuxSession] = []
+        for value in reply["sessions"]?.arrayValue ?? [] {
+            guard let session = AcpmuxSession(value), !purgedSinceWatch.contains(session.id) else { continue }
+            ids.insert(session.id)
+            if sessions[session.id] == nil {
+                sessions[session.id] = session
+                added.append(session)
+            }
+        }
+        if !added.isEmpty {
+            onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
+        }
+        let complete = await seedPending(connection, requestTimeout: requestTimeout, among: ids)
+        guard !Task.isCancelled, self.connection === connection else { return }
+        pendingListSeeded = complete
+    }
 
     /// The answer to a ``AcpmuxConnection/submit(_:_:)``ed request, within `timeout`.
     nonisolated static func reply(_ connection: AcpmuxConnection, _ id: Int, _ method: String,
@@ -47,7 +102,8 @@ extension AcpmuxHub {
     /// (``readRest(after:on:firstPage:timeout:)`` lets go of the ones gone), so a reconnect
     /// does not hide older chats for a moment. A row a notice already told is older than the
     /// notice, and a chat purged since the watch began stays gone.
-    func applyFirstPage(_ rows: [JSONValue], whole: Bool) -> Set<String> {
+    func applyFirstPage(_ rows: [JSONValue], whole: Bool) -> (ids: Set<String>, changed: Bool) {
+        let previous = sessions
         var next = whole ? [:] : sessions
         var ids: Set<String> = []
         for value in rows {
@@ -59,40 +115,26 @@ extension AcpmuxHub {
             for id in toldSinceWatch where next[id] == nil { next[id] = sessions[id] }
         }
         sessions = next
-        if listWhole != whole { listWhole = whole }
-        // Whole: a kept chat it does not list is gone (the cap may trim the rows, never the answer).
-        if whole {
-            let gone = kept.filter { next[$0] == nil && !missingIDs.contains($0) }
-            if !gone.isEmpty { missingIDs.formUnion(gone) }
-        }
-        capSessions()
-        pruneHeard()
-        return ids
+        listWhole = whole
+        return (ids, next != previous)
     }
 
     /// Reads the list after `cursor` while `connection` is this hub's, adding each row a notice
-    /// has not told already and that was not purged since, the rows past the cap let go as they
-    /// come (``capSessions(protecting:)``).
-    ///
-    /// A Mac that lists `session-list-pending-v1` and `session-list-ids-v1` (``readsCapped``) is
-    /// read only to ``AcpmuxSessionCap/newestRows``: then its every chat with a pending ask
-    /// (`{pendingOnly: true}`) and, by id, the pinned and open chats the pages did not list. Any
-    /// other Mac is read to the end, as only its whole list says which chats wait on an ask.
-    ///
-    /// Then the rows an earlier connection left that this one neither listed, read nor was told
-    /// of are let go (gone while the phone was away, or their state stale), the Feed reads the held
-    /// list again, and the asks open in chats past the first page are read. A page acpmux refuses
-    /// or that times out is asked again (after `retryAfterMs` when acpmux paces it) up to
-    /// ``pageTries`` times; then the rest stops, and the rows an earlier connection left that this
-    /// one did not read are let go, since their state (a pending ask, a status) may be stale.
+    /// has not told already and that was not purged since. Once whole, the chats it does not
+    /// list (gone while the phone was away) are let go, the Feed reads the whole list again,
+    /// and the asks open in chats past the first page are read. A page acpmux refuses or that
+    /// times out is asked again (after `retryAfterMs` when acpmux paces it) up to ``pageTries``
+    /// times; then the rest stops, and the rows an earlier connection left that this one did
+    /// not read are let go, since their state (a pending ask, a status) may be stale.
     func readRest(after cursor: String, on connection: AcpmuxConnection, firstPage: Set<String>, timeout: Duration) async {
         var listed = firstPage
         var cursors: Set<String> = [cursor]
         var next: String? = cursor
         var pages = 0
-        let capped = readsCapped
+        let previous = sessions
         while let page = next {
-            if capped, listed.count >= AcpmuxSessionCap.newestRows { break }
+            // Where a reconnect would go on from, should this connection end before the next page.
+            unreadPages = page
             guard let reply = await laterPage(page, on: connection, timeout: timeout) else {
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
                 return
@@ -108,76 +150,31 @@ extension AcpmuxHub {
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
                 return
             }
-            // One write a page, which names no chat (a list that shows chats checks each again): a
-            // row the cap lets go at once must never read as a chat that went.
-            var held = sessions
             for value in rows {
                 guard let session = AcpmuxSession(value) else { continue }
                 listed.insert(session.id)
                 guard !toldSinceWatch.contains(session.id), !purgedSinceWatch.contains(session.id) else { continue }
-                held[session.id] = session
+                setSession(session.id, session)
             }
-            if held != sessions { sessions = held }
-            capSessions()
             if let repeated = next, !cursors.insert(repeated).inserted {
                 log.error("acpmux sent the session list cursor \(repeated, privacy: .public) again")
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
                 return
             }
         }
-        let read = next == nil ? "whole" : "capped"
-        if next != nil {
-            // Capped: every chat with a pending ask, then the pinned and open chats not listed.
-            guard let pending = await readPendingSet(on: connection, timeout: timeout) else {
-                guard !Task.isCancelled, self.connection === connection else { return }
-                await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
-                return
-            }
-            guard !Task.isCancelled, self.connection === connection else { return }
-            listed.formUnion(layRead(pending, missing: []).map(\.id))
-            // The pending set is whole: a held row it leaves out waits on no ask (an earlier
-            // connection's row of an ask answered while the phone was away), unless a notice
-            // since says otherwise.
-            let waitingNow = Set(pending.map(\.id))
-            var settled = sessions
-            for (id, row) in sessions where row.pendingPermissions > 0 && !waitingNow.contains(id) && !toldSinceWatch.contains(id) {
-                settled[id]?.pendingPermissions = 0
-            }
-            if settled != sessions { sessions = settled }
-            let unlisted = kept.subtracting(listed).subtracting(toldSinceWatch).filter { !missingIDs.contains($0) }
-            if !unlisted.isEmpty {
-                resolvingIDs.formUnion(unlisted)
-                let rows = await readByID(unlisted.sorted(), on: connection, timeout: timeout)
-                guard !Task.isCancelled, self.connection === connection else { return }
-                resolvingIDs.subtract(unlisted)
-                listed.formUnion(rows.map(\.id))
-                // A kept chat whose read failed keeps the row an earlier connection left (an open
-                // chat, a workspace row's title), not none; a later pass reads it again.
-                let failed = unlisted.filter { sessions[$0] != nil && !listed.contains($0) && !missingIDs.contains($0) }
-                listed.formUnion(failed)
-                for id in unlisted where !listed.contains(id) && !missingIDs.contains(id) { unreadSince[id] = Date() }
-            }
-        } else if !droppedSinceWatch {
-            // The whole list: a kept chat it did not list is gone.
-            let gone = kept.subtracting(listed).filter { sessions[$0] == nil && !missingIDs.contains($0) }
-            if !gone.isEmpty { missingIDs.formUnion(gone) }
-        }
         // A dropped notice may have been about a chat that moved above the cursor: none is let go.
         if !droppedSinceWatch {
-            let current = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
-            if current.count != sessions.count { sessions = current }
-            pruneHeard()
+            sessions = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
         }
-        let whole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
-        if listWhole != whole { listWhole = whole }
-        readingRest = false
-        log.info("acpmux list \(read, privacy: .public), \(self.sessions.count, privacy: .public) sessions held of \(listed.count, privacy: .public) read in \(pages + 1, privacy: .public) pages")
+        listWhole = true
+        unreadPages = nil
+        log.info("acpmux list whole, \(self.sessions.count, privacy: .public) sessions in \(pages + 1, privacy: .public) pages")
         ConnectivityTelemetry.shared.record(.hub, "list_whole", outcome: .success, fields: [
             "sessions": .number(Double(sessions.count)), "pages": .number(Double(pages + 1)),
-            "listed": .number(Double(listed.count)), "capped": .flag(next != nil),
         ])
-        onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
-        resolvePins()
+        if sessions != previous {
+            onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
+        }
         await seedPending(connection, requestTimeout: timeout, among: listed.subtracting(firstPage))
     }
 
@@ -187,12 +184,14 @@ extension AcpmuxHub {
     /// nothing go: its rows stay for the next connection's first page.
     private func restStopped(on connection: AcpmuxConnection, listed: Set<String>, firstPage: Set<String>, after pages: Int, timeout: Duration) async {
         guard !Task.isCancelled, !(await connection.isClosed), self.connection === connection else { return }
+        // Refused on a live connection: the next one reads the list from its first page.
+        unreadPages = nil
         log.error("acpmux list rest stopped after \(pages, privacy: .public) pages")
-        readingRest = false
+        let previous = sessions
         sessions = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
-        pruneHeard()
-        onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
-        resolvePins()
+        if sessions != previous {
+            onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
+        }
         await seedPending(connection, requestTimeout: timeout, among: listed.subtracting(firstPage))
     }
 
@@ -203,7 +202,7 @@ extension AcpmuxHub {
         for attempt in 1...Self.pageTries {
             do {
                 return try await connection.request("_acpmux/sessions", .object([
-                    "limit": .number(Double(Self.laterPageRows)), "cursor": .string(cursor),
+                    "limit": .number(Double(listPlan.laterRows)), "cursor": .string(cursor),
                 ]), timeout: timeout)
             } catch {
                 guard attempt < Self.pageTries, !Task.isCancelled, self.connection === connection, !(await connection.isClosed) else { return nil }
@@ -215,5 +214,39 @@ extension AcpmuxHub {
             }
         }
         return nil
+    }
+}
+
+/// How a connect reads the chat list, as Rust decides it (`chat_list_plan.rs`): the first page's
+/// rows, the later pages' rows, whether the older pages wait until asked for, and whether open
+/// asks in older chats come by `pendingOnly`. Without the Rust library (the Linux and macOS
+/// test builds) the plan is as before: 100 rows, then the rest at once.
+public struct AcpmuxListPlan: Equatable, Sendable {
+    public var firstRows: Int
+    public var laterRows: Int
+    public var restOnDemand: Bool
+    public var pendingByFilter: Bool
+    let recentFirst: Bool
+
+    public init(recentFirst: Bool) {
+        self.recentFirst = recentFirst
+        #if canImport(CmuxMobileLinkFFI)
+        let plan = chatListPlan(recentFirst: recentFirst)
+        (firstRows, laterRows) = (Int(plan.firstRows), Int(plan.laterRows))
+        (restOnDemand, pendingByFilter) = (plan.restOnDemand, plan.pendingByFilter)
+        #else
+        (firstRows, laterRows, restOnDemand, pendingByFilter) = recentFirst ? (12, 500, true, true) : (100, 500, false, false)
+        #endif
+    }
+
+    /// Whether to read the older pages now.
+    public func readsRest(whole: Bool, asked: Bool) -> Bool {
+        #if canImport(CmuxMobileLinkFFI)
+        chatListReadsRest(plan: ChatListPlan(firstRows: UInt32(firstRows), laterRows: UInt32(laterRows),
+                                             restOnDemand: restOnDemand, pendingByFilter: pendingByFilter),
+                          whole: whole, asked: asked)
+        #else
+        !whole && (!restOnDemand || asked)
+        #endif
     }
 }
