@@ -49,6 +49,7 @@ public final class MacScreenDevicesSettings {
         await ICERelayCheck(servers: servers).run()
     }
     @ObservationIgnored var now: () -> Date = { Date() }
+    @ObservationIgnored private let deviceRows = DeviceRows()
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var auditWatch: Task<Void, Never>?
 
@@ -81,6 +82,7 @@ public final class MacScreenDevicesSettings {
         guard watchers == 0 else { return }
         auditWatch?.cancel()
         auditWatch = nil
+        deviceRows.clear()
     }
 
     // MARK: State
@@ -241,10 +243,12 @@ public final class MacScreenDevicesSettings {
     public var state: State {
         var labels = Labels.current
         guard box.configured else {
+            deviceRows.clear()
             return State(available: false, status: .init(text: L.t("devices.status.invalidHubAddress", "The Device Hub Address in Settings › Development is not a valid web address. Fix it, or clear it to use the built-in hub."), tone: "neutral"),
                          signIn: nil, error: nil, labels: labels, thisDevice: nil, others: [], sharing: nil, relays: [], history: [])
         }
         guard let hub else {
+            deviceRows.clear()
             if let message = box.startupMessage {
                 return State(available: true, status: .init(text: message, tone: "danger"), signIn: nil,
                              error: message, labels: labels, thisDevice: nil, others: [], sharing: nil, relays: [], history: [])
@@ -262,13 +266,14 @@ public final class MacScreenDevicesSettings {
         }
         let me = hub.identity.id
         // Other Devices with no row: "sign in on your other Macs" only after a list read succeeded (ask-6a79af928f).
-        switch DeviceDiscovery.of(hub, shown: hub.otherDevices.count) {
+        let others = hub.otherDevices
+        switch DeviceDiscovery.of(hub, shown: others.count) {
         case .list, .noDevices: break
         case .finding: labels.noOthers = L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail): labels.noOthers = reason.words(detail: detail)
         }
         let names = store.deviceNames.merging(hub.devices.map { ($0.id, $0.name) }) { _, listed in listed }
-        let this = hub.thisDevice.map { device(for: $0, hub: hub, me: me) }
+        let rows = deviceRows.render(this: hub.thisDevice, others: others, permissions: hub.permissions[me] ?? [])
         let sharing = hub.thisDevice.map { _ in
             State.Sharing(on: hubHost.isSharing, busy: hubHost.busy, permissions: [
                 .init(id: "screenRecording", title: L.t("macScreen.home.screenRecording", "Screen Recording"),
@@ -285,7 +290,7 @@ public final class MacScreenDevicesSettings {
                         checking: checking.contains(relay.id), check: checks[relay.id])
         }
         return State(available: true, status: quietStatus(hub), signIn: nil, error: error ?? hubHost.lastError, labels: labels,
-                     thisDevice: this, others: hub.otherDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
+                     thisDevice: rows.this, others: rows.others, sharing: sharing,
                      relays: relays, history: Self.historyRows(hub.audit, names: names))
     }
 
@@ -334,18 +339,18 @@ public final class MacScreenDevicesSettings {
         }
     }
 
-    private func device(for device: HubDevice, hub: DeviceHub, me: String) -> State.Device {
-        let isMe = device.id == me
+    static func device(for device: HubDevice, isMe: Bool, seen: String?) -> State.Device {
+        let fingerprint = device.fingerprint
         let row = MacScreenRules.rdDevices("rd_devices_device_row", [
             "platform": device.platform?.rawValue as Any, "online": device.online, "this_device": isMe, "name": device.name,
-            "seen": device.lastSeenAt?.formatted(.relative(presentation: .named)) as Any,
+            "seen": seen as Any,
         ], as: Wire.Device.self)
         let confirm = row?.remove ?? [:]
         return State.Device(
             id: device.id, name: device.name, platform: row?.platform.string ?? "",
-            fingerprint: device.fingerprint.map(DeviceIdentity.displayFingerprint), fingerprintFull: device.fingerprint, online: isMe || device.online,
+            fingerprint: fingerprint.map(DeviceIdentity.displayFingerprint), fingerprintFull: fingerprint, online: isMe || device.online,
             presence: row?.presence.string ?? "", thisDevice: isMe, sharesText: device.macScreenShared ? L.t("devices.shares", "Shares Mac Screen") : nil,
-            access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
+            access: nil,
             screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
             removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""),
             kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
