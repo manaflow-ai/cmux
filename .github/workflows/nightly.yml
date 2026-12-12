@@ -2547,12 +2547,25 @@ jobs:
         uses: *a-upload
         with: *w-prov
 
+      - name: Mint the release App token for the daemon attestation
+        id: daemon-attestation-token
+        if: steps.sign_daemon.outcome == 'success' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-attestations: write
+
       - name: Store the daemon attestation (one try, no budget wait)
         id: store_daemon
         if: steps.sign_daemon.outcome == 'success'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.daemon-attestation-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmuxd-remote.sigstore.json"
 
       - name: Report a missing daemon attestation
