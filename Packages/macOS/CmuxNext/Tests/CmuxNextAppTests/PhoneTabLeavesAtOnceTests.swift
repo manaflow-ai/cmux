@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextDesign
 import CmuxNextPhone
 @testable import CmuxNextTabs
 import Foundation
