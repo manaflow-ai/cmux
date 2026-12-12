@@ -67,8 +67,9 @@ OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Same-repository PRs start on the one-job runner and rerun on Namespace. Forks and other owners
-        # use hosted Ubuntu, and non-PR events in manaflow-ai stay on the persistent pool.
+        # Same-repository PRs start on the one-job runner and rerun on Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361). Forks and other owners use hosted Ubuntu,
+        # and non-PR events in manaflow-ai stay on the persistent pool.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
