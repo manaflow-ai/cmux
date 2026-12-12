@@ -46,7 +46,15 @@ function linkedGithubText(
       );
     else if (reference.kind === "commit" && (reference.quiet || reference.loose))
       // A bare hex run may be one of this chat's helpers' ids (HexId), which opens the helper.
-      out.push(<HexId key={`${key}-${index}`} id={reference.sha} text={reference.text} href={reference.href} />);
+      out.push(
+        <HexId
+          key={`${key}-${index}`}
+          id={reference.sha}
+          text={reference.text}
+          href={reference.href}
+          plain={!reference.quiet}
+        />,
+      );
     else if (reference.kind === "reference" && reference.bare)
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.
       out.push(

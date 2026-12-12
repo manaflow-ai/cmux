@@ -86,7 +86,8 @@ const ID_KINDS: readonly IdKind[] = [
             before.filter((id) => id.kind === "reference"),
             repository,
           )
-        : commitReferences(text, repository)
+        : // A loose hex run is kept (unlinked) so a helper id in it can open the helper (HexId).
+          commitReferences(text, repository, true).filter((commit) => commit.href || commit.loose)
       ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
     inLinks: () => false,
   },

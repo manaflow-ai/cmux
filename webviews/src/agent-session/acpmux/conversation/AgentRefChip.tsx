@@ -32,9 +32,11 @@ export function AgentRefChip({ kind, slug, text }: { kind: AgentRefKind; slug: s
 
 /** A bare hex run an agent's message wrote: its helper's chip when it is one of this chat's
  *  helpers' ids, else the commit link (`href`) or quiet text it would have been. */
-export function HexId({ id, text, href }: { id: string; text: string; href: string }) {
+/// `plain`: a reply's loose hex that names no helper here stays the plain text it was written as.
+export function HexId({ id, text, href, plain = false }: { id: string; text: string; href: string; plain?: boolean }) {
   const target = useAgentRefs().byId(id);
   if (target) return <Chip target={target} text={text} />;
+  if (plain && !href) return text;
   return href ? (
     <a className="cv-sha" href={href} rel="noreferrer">
       {text}
