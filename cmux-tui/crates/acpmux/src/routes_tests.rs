@@ -384,10 +384,7 @@ fn fork_route_inheritance_keeps_an_explicit_child_choice() {
 
     set_binding(&home, "chat:parent", Some("work:instance-a")).unwrap();
     copy_chat_binding(&home, "parent", "child").unwrap();
-    assert_eq!(
-        bindings(&home).chats.get("child").map(String::as_str),
-        Some("work:instance-a")
-    );
+    assert_eq!(bindings(&home).chats.get("child").map(String::as_str), Some("work:instance-a"));
 
     // A late inheritance step must not undo the account picked on the child.
     set_binding(&home, "chat:child", Some("personal")).unwrap();
