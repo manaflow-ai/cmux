@@ -32,7 +32,9 @@ import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
+import { ANCHORED_COLLAPSE_EVENT, atFoldBottom } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
+import { registerListScroll } from "../conversation/motionOwner";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
@@ -1142,6 +1144,35 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       readingAnchorRef.current = captureReadingAnchor(el);
     }
   }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    return registerListScroll(el, (target) => {
+      const landed = writeProgrammaticScrollTop(el, target, "anchor");
+      virtualApi.syncOffset(landed);
+    });
+  }, [virtualApi, writeProgrammaticScrollTop]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const holdDisclosure = (event: Event) => {
+      const opening = (event as CustomEvent<unknown>).detail;
+      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
+      const header = event.target;
+      if (!(header instanceof Element) || header.closest(".acpmux-scroll") !== el) return;
+      // Release follow before an open is measured, so the hold and the bottom pin never compete.
+      if (opening) {
+        stopFollowing();
+      } else if (atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
+        // A close at the bottom lets the list pin the end. The header moves with the rows above it.
+        event.preventDefault();
+      }
+    };
+    el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
+    return () => el.removeEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
+  }, [stopFollowing]);
 
   // Reset per-session state on chat switch.
   const pendingLatestRef = useRef<{ focused: boolean } | null>(null);
@@ -2665,9 +2696,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const handleToggleActivity = useCallback(
     (id: string) => {
+      const current = rowsRef.current;
+      const index = rowIndexOf(current, id);
+      const open = (index === undefined ? undefined : current[index]?.foldOpen) ?? expanded.has(id);
+      if (!open && followingRef.current && !pendingScrollRef.current) stopFollowing();
       runDisclosure(id, () => onToggleActivity?.(id));
     },
-    [runDisclosure, onToggleActivity],
+    [expanded, stopFollowing, runDisclosure, onToggleActivity],
   );
 
   const scrollTopNow = virtualizer.scrollOffset ?? 0;
