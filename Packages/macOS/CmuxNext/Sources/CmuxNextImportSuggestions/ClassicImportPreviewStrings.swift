@@ -23,27 +23,35 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentData: String {
-        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces.",
+        String(localized: "classicImport.preview.consentData", defaultValue: "Bring your workspaces, terminals, pages, SSH hosts and agent sessions.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats.",
+        String(localized: "classicImport.preview.consentEffects", defaultValue: "Your settings and shortcuts come over too.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {
         String(localized: "classicImport.preview.title", defaultValue: "Import your classic cmux workspaces?", table: "ImportSuggestions", bundle: .localizedModule)
     }
+    /// The detailed preview title. Putting the count in the headline makes the scope of the operation scannable
+    /// before the person reads the supporting sentences. Localized format arguments keep this grammatical in each
+    /// language that provides the key, while the existing generic title remains the consent prompt.
+    public static func countTitle(_ count: Int) -> String {
+        let format = String(localized: "classicImport.preview.countTitle",
+                            defaultValue: "Import %lld workspaces from classic cmux?",
+                            table: "ImportSuggestions", bundle: .localizedModule)
+        return String(format: format, locale: Locale.current, Int64(count))
+    }
     public static var importButton: String {
         String(localized: "classicImport.preview.button", defaultValue: "Import", table: "ImportSuggestions", bundle: .localizedModule)
     }
-    /// The launch's Cancel: its prompt says where the import waits (``later``).
+    /// The prompt's Cancel: the import waits, and the toast after it offers Import….
     public static var notNow: String {
         String(localized: "classicImport.preview.notNow", defaultValue: "Not Now", table: "ImportSuggestions", bundle: .localizedModule)
     }
 
-    /// The prompt's lines for this save of classic app `app` (as its Dock names it). At launch the last line says
-    /// where the import waits.
-    public func lines(app: String, savedAt: Date, classicRunning: Bool, atLaunch: Bool) -> [String] {
+    /// The prompt's lines for this save of classic app `app` (as its Dock names it).
+    public func lines(app: String, savedAt: Date, classicRunning: Bool) -> [String] {
         typealias S = Self
         let effects = (browserTabs + filePages > 0 ? [S.pagesLoad] : [])
             + (sshWorkspaces > 0 ? [S.hostsConnect] : []) + (agentChats > 0 ? [S.chatsResume] : [])
@@ -52,7 +60,6 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         if classicRunning { lines.append(String(format: S.stillOpen, app)) }
         if skippedCloudVMs > 0 { lines.append(S.cloudVMsSkipped(skippedCloudVMs)) }
         if cleanup > 0 { lines.append(S.interruptedClose(cleanup)) }
-        if atLaunch { lines.append(S.later) }
         return lines
     }
 
@@ -118,15 +125,11 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.hostsConnect", defaultValue: "SSH hosts connect", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var chatsResume: String {
-        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent chats resume", table: "ImportSuggestions", bundle: .localizedModule)
+        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent terminal sessions resume", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var stillOpen: String {
         String(localized: "classicImport.preview.stillOpen",
                defaultValue: "%@ is still open, so this is its last autosave. Quit it first to bring its latest state.",
-               table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    public static var later: String {
-        String(localized: "classicImport.preview.later", defaultValue: "You can import them later from Settings › Import.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
 

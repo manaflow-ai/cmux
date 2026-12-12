@@ -31,6 +31,7 @@ pub use superseded::{Superseded, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
 mod segment_kinds;
 mod segment_starts;
@@ -1009,6 +1010,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
     /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
     turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
@@ -1058,6 +1061,7 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
             turn_index: Default::default(),
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
@@ -2080,6 +2084,7 @@ impl Store for LocalStore {
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
         self.segment_starts.forget(id);
         self.segment_kinds.forget(id);

@@ -49,7 +49,11 @@ jobs:
   # client, named so (chat-move-nightly-readback.yml).
   parity-fleet:
     if: github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
@@ -159,7 +163,12 @@ jobs:
                else
                  echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
                fi ;;
-            75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
+            75)
+              echo "::warning::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this parity pass has no result"
+              # A queue timeout leaves the measurement step queued or cancelled without running any harness. Keep
+              # this infrastructure no-verdict from becoming a base red. A measured budget miss still exits 1.
+              status=0
+              ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
