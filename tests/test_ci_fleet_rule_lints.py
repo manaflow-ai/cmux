@@ -174,7 +174,7 @@ def keychain_lines(text: str) -> int:
         if not isinstance(call, ast.Call) or node not in call.args:
             continue
         name = ast.unparse(call.func)
-        known = name == "subprocess.run" or name == "self.assertEqual"
+        known = name in ("subprocess.run", "run_bounded", "self.assertEqual")
         if name == "run":
             scope = call
             while scope in parents and not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -409,6 +409,7 @@ class Patterns(unittest.TestCase):
     def test_attributes_only_keychain_probe_is_not_a_secret_read(self):
         vector = '["/usr/bin/security", "find-generic-password", "-s", namespace + ".device-hub"]'
         for source in ('subprocess.run(' + vector + ', capture_output=True)',
+                       'run_bounded(' + vector + ', capture_output=True, timeout=20)',
                        'def probe(run=subprocess.run):\n    run(' + vector + ')',
                        'self.assertEqual(argv, ' + vector + ')'):
             self.assertEqual(keychain_lines(source), 0, source)
@@ -416,6 +417,8 @@ class Patterns(unittest.TestCase):
                        'subprocess.run(' + vector[:-1] + ', "-g"])',
                        'subprocess.run(' + vector[:-1] + ', *options])',
                        'subprocess.run(' + vector + ', shell=True)',
+                       'run_bounded(' + vector + ', shell=True, timeout=20)',
+                       'run_bounded(' + vector[:-1] + ', "-w"], timeout=20)',
                        'run(' + vector + ')', 'unknown(' + vector + ')',
                        'argv=' + vector + '\nargv.append("-w")\nsubprocess.run(argv)',
                        'subprocess.run(["security", "find-generic-password", "-ws", service])',
