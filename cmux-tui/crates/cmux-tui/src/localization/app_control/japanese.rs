@@ -282,7 +282,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         copy_no_checkout: "そこに cmux のチェックアウトがありません。manaflow-ai/cmux のクローン内で `cmux app try .` を実行するか、dir:パス で指定してください (scripts/cmux-next/hot-verify.py が必要です)",
         copy_no_app: "{app} にコピーするアプリがありません。cmux NIGHTLY をインストールするか、--from APP を指定してください",
         copy_cannot_run: "チェックアウトの hot-verify.py を実行できませんでした: {error}",
-        copy_running: "あなたのコードが {from} のコピーで、今の cmux の横で動いています (今の cmux には触れていません)。\n  入れたもの: {layers} ({seconds} 秒)\n  コピー:     {copy}\n  操作:       cmux --app-socket {socket} <コマンド>\n  残す:       cmux app try {tree} --extract   (入れたもののブランチとパッチ)\n  終了:       cmux app try {tree} --stop      (コピーを終了して削除)\n  もう一度:   cmux app try {tree}             (最新のコードで新しいコピー)",
+        copy_running: "あなたのコードが {from} のコピーで、今の cmux の横で動いています (今の cmux には触れていません)。\n  入れたもの: {layers} ({seconds} 秒)\n  コピー:     {copy}\n  操作:       {cli} --app-socket {socket} <コマンド>   (コピー自身の cmux: そのアプリとデーモン)\n  残す:       cmux app try {tree} --extract   (入れたもののブランチとパッチ)\n  終了:       cmux app try {tree} --stop      (コピーを終了して削除)\n  もう一度:   cmux app try {tree}             (最新のコードで新しいコピー)",
         copy_layer_web_live: "Web UI (開発サーバー: webviews/ の保存がすぐ反映されます)",
         copy_layer_web: "Web UI",
         copy_layer_rust: "デーモンの Rust",

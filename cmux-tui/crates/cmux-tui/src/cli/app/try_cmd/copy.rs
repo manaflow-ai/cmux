@@ -430,6 +430,7 @@ pub(super) fn running(result: &Value, from: &Path, tree_arg: &str) -> String {
         .copy_running
         .replace("{from}", &from.to_string_lossy())
         .replace("{copy}", result.get_str("copy").unwrap_or_default())
+        .replace("{cli}", &shell_word(&copy_cli(result.get_str("copy").unwrap_or_default())))
         .replace("{socket}", &shell_word(socket))
         .replace("{layers}", &layers)
         .replace("{seconds}", &seconds)
@@ -438,6 +439,17 @@ pub(super) fn running(result: &Value, from: &Path, tree_arg: &str) -> String {
         Some(line) => format!("{line}\n{text}"),
         None => text,
     }
+}
+
+/// The copy's own bundled `cmux`. A `cmux` from PATH (the installed NIGHTLY's) reaches the copy's app
+/// over `--app-socket` but sends every daemon verb (`browser open`, `tab list`) to its own build's
+/// daemon session, not the copy's (a fleet Mac, 2026-11-29: "no cmux session is running at
+/// .../cmux-app-nightly.sock"); the copy's own CLI resolves the copy's session from its bundle.
+pub(super) fn copy_cli(copy: &str) -> String {
+    if copy.is_empty() {
+        return "cmux".to_owned();
+    }
+    format!("{}/Contents/Resources/bin/cmux", copy.trim_end_matches('/'))
 }
 
 /// Which golden copy the engine took and why, when it took another build than the installed NIGHTLY.

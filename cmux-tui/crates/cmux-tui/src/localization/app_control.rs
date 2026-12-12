@@ -853,7 +853,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         copy_no_checkout: "no cmux checkout there: run `cmux app try .` inside a clone of manaflow-ai/cmux, or name one (dir:PATH); it needs scripts/cmux-next/hot-verify.py",
         copy_no_app: "no app at {app} to copy: install cmux NIGHTLY, or pass --from APP",
         copy_cannot_run: "could not run the checkout's hot-verify.py: {error}",
-        copy_running: "Your code runs in a copy of {from}, beside your cmux (not touched).\n  in:      {layers} ({seconds} s)\n  copy:    {copy}\n  drive:   cmux --app-socket {socket} <command>\n  keep:    cmux app try {tree} --extract   (a branch and a patch of what went in)\n  stop:    cmux app try {tree} --stop      (quits the copy and deletes it)\n  again:   cmux app try {tree}             (a fresh copy with your newest code)",
+        copy_running: "Your code runs in a copy of {from}, beside your cmux (not touched).\n  in:      {layers} ({seconds} s)\n  copy:    {copy}\n  drive:   {cli} --app-socket {socket} <command>   (the copy's own cmux: its app and its daemon)\n  keep:    cmux app try {tree} --extract   (a branch and a patch of what went in)\n  stop:    cmux app try {tree} --stop      (quits the copy and deletes it)\n  again:   cmux app try {tree}             (a fresh copy with your newest code)",
         copy_layer_web_live: "web UI (a dev server: saves under webviews/ show live)",
         copy_layer_web: "web UI",
         copy_layer_rust: "daemon Rust",
