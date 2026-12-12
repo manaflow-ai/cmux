@@ -17,8 +17,11 @@ controller's jobs for each head:
 ## Gaps and what this change does
 
 1. review.sh asked the fleet for a Mac build of every head, iPhone-only or not. Now it asks
-   `build_select.py`; when `mac` is `none` it builds the merge base with `--any-tag`, which a build
-   the fleet already made answers. `CNX_REVIEW_MAC_BUILD=head` keeps the old behavior.
+   `build_select.py`; when `mac` is `none` it builds the merge base under the hand-off's tag, and every
+   later head of that tag on the same base gets that build at once. `CNX_REVIEW_MAC_BUILD=head` keeps the
+   old behavior. It never takes another tag's build (`cmux-ci build --any-tag`): the tag is the Mac app's
+   bundle id and cloud build space `dev:<tag>`, so the phone (`dev:<tag>` too) never pairs with it
+   (ios-iphone-duo, 2026-12-05: the base's build of tag `cap28eeb08a2c`).
 2. cmux-next-ios-kit.yml's path filter (also the trigger for the controller's iPhone try build-ahead)
    matched `cmux-next-ios/scripts/**` and `cmux-next-ios/backend/**`. Review tools and the mobile worker
    no longer start it; the four scripts the iPhone build reads stay in.
