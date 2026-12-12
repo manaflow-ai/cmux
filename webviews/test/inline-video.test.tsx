@@ -202,6 +202,49 @@ describe("the inline player", () => {
     expect(video.dataset.played).toBe("sound");
   });
 
+  // Leo, 2026-12-09: "this video player makes the whole pane blank sometimes when it lags out in the
+  // transtiion from fullscreen ... there's no close button on the top right".
+  test("waits out delayed fullscreen exits before reopening the in-app viewer", async () => {
+    const { container, video } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
+    expect(video.getAttribute("controlslist")).toBe("nofullscreen");
+    const doc = dom!.window.document as unknown as {
+      fullscreenElement: Element | null;
+      exitFullscreen: () => Promise<void>;
+    };
+    let exits = 0;
+    let releaseExit: (() => void) | undefined;
+    doc.exitFullscreen = () => {
+      exits += 1;
+      return new Promise<void>((resolve) => {
+        releaseExit = () => {
+          doc.fullscreenElement = null;
+          resolve();
+          dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+        };
+      });
+    };
+    for (let transition = 0; transition < 20; transition += 1) {
+      doc.fullscreenElement = video;
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+      await act(async () => {
+        dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+      });
+      expect(exits).toBe(transition + 1);
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+      await act(async () => {
+        releaseExit!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(document.querySelector(".acpmux-image-viewer-action")).not.toBeNull();
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>(".acpmux-image-viewer-action")!.click();
+      });
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+    }
+  });
+
   function hover(container: HTMLElement, enter = true) {
     container
       .querySelector("button.cv-media__poster")!
@@ -376,6 +419,27 @@ describe("the inline player", () => {
     await act(async () => play!.click());
     expect(large.muted).toBe(false);
     expect(large.dataset.played).toBe("sound");
+  });
+
+  // The inline poster behind the viewer is also named "Play video": the viewer's Play carries the
+  // one fixed id, so a reader (and a look) can name it; a play refused sound still starts muted.
+  test("the viewer's Play has a unique id and starts muted when sound is refused", async () => {
+    const { container } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__expand")!.click());
+    const document = dom!.window.document;
+    expect(document.querySelectorAll("#cv-viewer-play")).toHaveLength(1);
+    const large = document.querySelector(".cv-media-stage")!.querySelector("video")!;
+    let tries = 0;
+    large.play = () => {
+      tries += 1;
+      if (!large.muted) return Promise.reject(Object.assign(new Error("refused"), { name: "NotAllowedError" }));
+      large.dataset.played = "muted";
+      return Promise.resolve();
+    };
+    await act(async () => document.querySelector<HTMLButtonElement>("#cv-viewer-play")!.click());
+    expect(tries).toBe(2);
+    expect(large.muted).toBe(true);
+    expect(large.dataset.played).toBe("muted");
   });
 
   test("expanded playback takes over the inline player at its current position", async () => {

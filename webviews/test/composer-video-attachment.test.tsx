@@ -687,7 +687,9 @@ try {
       const player = dom.window.document.querySelector<HTMLVideoElement>(".acpmux-image-viewer video");
       expect(player).not.toBeNull();
       expect(player!.getAttribute("src")).toBe(src);
-      expect(player!.hasAttribute("controls")).toBe(true);
+      // The viewer's own row plays and scrubs it (VideoPlayback.tsx PlaybackBar `transport`).
+      expect(player!.hasAttribute("controls")).toBe(false);
+      expect(dom.window.document.querySelector(".acpmux-image-viewer .cv-playback__scrub")).not.toBeNull();
       expect(player!.muted).toBe(false);
       expect(played).toEqual([player!]);
       // Quick Look is not asked: the pane plays it.

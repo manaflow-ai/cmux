@@ -51,7 +51,12 @@ export type PlaybackKey =
   | { kind: "toggle" }
   | { kind: "step"; direction: -1 | 1 }
   | { kind: "rate"; direction: -1 | 1 }
-  | { kind: "loop" };
+  | { kind: "loop" }
+  | { kind: "mute" }
+  | { kind: "seek"; seconds: number };
+
+/// How far Left and Right move the viewer's video (as most players do).
+export const SEEK_SECONDS = 5;
 
 export function playbackKey(event: {
   key: string;
@@ -76,6 +81,13 @@ export function playbackKey(event: {
     case "l":
     case "L":
       return { kind: "loop" };
+    case "m":
+    case "M":
+      return { kind: "mute" };
+    case "ArrowLeft":
+      return { kind: "seek", seconds: -SEEK_SECONDS };
+    case "ArrowRight":
+      return { kind: "seek", seconds: SEEK_SECONDS };
     default:
       return undefined;
   }

@@ -212,6 +212,39 @@ test("Play in the lightbox takes over the inline player's position; closing hand
   expect(inline.currentTime).toBe(30);
 });
 
+test("the lightbox waits out delayed native fullscreen exits for 20 cycles", async () => {
+  const { document, lightbox, expand } = await mount();
+  await expand();
+  const large = lightbox()!.querySelector<HTMLVideoElement>(".hc-lightbox-stage video")!;
+  const doc = document as typeof document & {
+    fullscreenElement: Element | null;
+    exitFullscreen: () => Promise<void>;
+  };
+  let releaseExit: (() => void) | undefined;
+  doc.exitFullscreen = () =>
+    new Promise<void>((resolve) => {
+      releaseExit = () => {
+        doc.fullscreenElement = null;
+        resolve();
+        document.dispatchEvent(new Event("fullscreenchange"));
+      };
+    });
+
+  for (let transition = 0; transition < 20; transition += 1) {
+    doc.fullscreenElement = large;
+    await act(async () => document.dispatchEvent(new Event("fullscreenchange")));
+    expect(lightbox()).not.toBeNull();
+    expect(lightbox()!.querySelector(".hc-lightbox-stage video")).not.toBeNull();
+    releaseExit!();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(lightbox()).not.toBeNull();
+    expect(lightbox()!.querySelector(".hc-lightbox-bar button")).not.toBeNull();
+  }
+});
+
 test("a video whose link cannot be had says so in the lightbox", async () => {
   const { strings, lightbox, title, expand } = await mount({ videoFails: true });
   await expand();

@@ -444,7 +444,9 @@ try {
       const viewer = dom.window.document.querySelector<HTMLVideoElement>(".acpmux-image-viewer video");
       expect(viewer).not.toBeNull();
       expect(viewer!.getAttribute("src")).toBe(src);
-      expect(viewer!.hasAttribute("controls")).toBe(true);
+      // The viewer's own row plays and scrubs it (VideoPlayback.tsx PlaybackBar `transport`).
+      expect(viewer!.hasAttribute("controls")).toBe(false);
+      expect(dom.window.document.querySelector(".acpmux-image-viewer .cv-playback__scrub")).not.toBeNull();
       expect(played).toEqual([viewer!]);
       // The poster stays in the bubble behind it; nothing plays in place at the same time.
       expect(host.querySelector(".cv-user__video")).not.toBeNull();
