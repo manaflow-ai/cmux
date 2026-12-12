@@ -12,6 +12,7 @@
 # content frame and to final frame (--arg=--cases=click,click_again for those alone).
 # Build options (the rest go to the bench):
 #   --app=PATH       measure this app; nothing is built
+#   --app=sha256:HEX measure a finished build's verified app archive
 #   --build-at=SHA   build the app at SHA (a pull request's head or a base) with that commit's own reload.sh, and run
 #                    this checkout's bench against it (scripts/measure/app-at-commit.sh): an A/B is one step per arm,
 #                    each from the same landed harness
@@ -100,6 +101,42 @@ if [[ -z "$app" && "$skip_build" -eq 1 && -f "$last_build" ]]; then
   fi
 elif [[ -z "$app" && "$skip_build" -eq 1 ]]; then
   echo "chat-open: --skip-build: no earlier build in this checkout; building"
+fi
+if [[ "$app" == sha256:* ]]; then
+  hex="${app#sha256:}"
+  if ! [[ "$hex" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "chat-open: --app needs sha256:<64 lowercase hex>" >&2
+    exit 2
+  fi
+  controller="$(python3 scripts/ci/fleet_config.py)"
+  zip="$out/app.zip"
+  signed="$(curl --fail --silent --connect-timeout 5 --max-time 30 \
+    "${controller%/}/v1/artifacts/sha256:$hex/url" 2>/dev/null |
+    /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("url", ""))' 2>/dev/null || true)"
+  fetched=0
+  case "$signed" in
+    https://*|http://*)
+      curl --fail --silent --location --retry 3 --connect-timeout 15 --max-time 900 \
+        -o "$zip" "$signed" 2>/dev/null && fetched=1 ;;
+  esac
+  unset signed
+  if (( ! fetched )); then
+    curl --fail --silent --show-error --retry 3 --connect-timeout 5 --max-time 900 \
+      -o "$zip" "${controller%/}/v1/artifacts/sha256:$hex"
+  fi
+  actual="$(/usr/bin/shasum -a 256 "$zip" | /usr/bin/awk '{print $1}')"
+  if [[ "$actual" != "$hex" ]]; then
+    echo "chat-open: app archive digest mismatch (expected $hex, got $actual)" >&2
+    exit 1
+  fi
+  /usr/bin/ditto -x -k "$zip" "$out/app"
+  apps=("$out"/app/*.app)
+  if [[ ${#apps[@]} -ne 1 || ! -d "${apps[0]}" ]]; then
+    echo "chat-open: expected one app bundle in the archive" >&2
+    exit 1
+  fi
+  app="${apps[0]}"
+  echo "chat-open: verified app archive sha256:$hex"
 fi
 if [[ -n "$app" ]]; then
   if [[ ! -d "$app" ]]; then
