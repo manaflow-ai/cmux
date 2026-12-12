@@ -35,17 +35,17 @@ public nonisolated struct TypeScale: Sendable {
     public nonisolated struct Base: Sendable {
         public init() {}
         public static let caption: CGFloat = 11
-        public static let captionLineHeight: CGFloat = 14
+        public static let captionLineHeight: CGFloat = 16
         public static let detail: CGFloat = 12
         public static let detailLineHeight: CGFloat = 16
         public static let body: CGFloat = 13
-        public static let bodyLineHeight: CGFloat = 18
+        public static let bodyLineHeight: CGFloat = 20
         public static let field: CGFloat = 14
-        public static let fieldLineHeight: CGFloat = 18
+        public static let fieldLineHeight: CGFloat = 20
         public static let title: CGFloat = 15
         public static let titleLineHeight: CGFloat = 20
         public static let heading: CGFloat = 20
-        public static let headingLineHeight: CGFloat = 26
+        public static let headingLineHeight: CGFloat = 28
     }
 
     /// Unscaled token values, small to large. The named steps follow Interface Size live.

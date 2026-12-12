@@ -286,8 +286,8 @@ body {
   --role-tooltip-radius: min(var(--role-row-radius) + var(--role-tooltip-inset), round(down, var(--role-tooltip-min-height) / 3, 4px)); /* 8px */
   /* toast (like floating): a notice in the stack: one line of text at an 8 px inset, about 34 px tall */
   --role-toast-inset: var(--ds-space-2); /* 8px */
-  --role-toast-min-height: calc(var(--text-body--line-height) + (2 * var(--role-toast-inset))); /* 34px */
-  --role-toast-radius: min(var(--role-control-radius) + var(--role-toast-inset), round(down, var(--role-toast-min-height) / 3, 4px)); /* 8px */
+  --role-toast-min-height: calc(var(--text-body--line-height) + (2 * var(--role-toast-inset))); /* 36px */
+  --role-toast-radius: min(var(--role-control-radius) + var(--role-toast-inset), round(down, var(--role-toast-min-height) / 3, 4px)); /* 12px */
   /* dialog (like floating): a modal dialog: its buttons at the inset, so the corner is the button's plus the inset */
   --role-dialog-inset: var(--ds-space-5); /* 24px */
   --role-dialog-radius: calc(var(--role-control-radius) + var(--role-dialog-inset)); /* 32px */
@@ -835,22 +835,22 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   /* The UI font: the macOS system font (SF Pro), with its own tracking, so no letter-spacing. */
   --font-ui: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --text-caption: calc(11px * var(--cmux-interface-scale, 1)); /* shortcuts, badges, counters, tooltips, group labels */
-  --text-caption--line-height: calc(14px * var(--cmux-interface-scale, 1));
+  --text-caption--line-height: calc(16px * var(--cmux-interface-scale, 1));
   --text-caption--letter-spacing: 0em;
   --text-detail: calc(12px * var(--cmux-interface-scale, 1)); /* secondary lines, metadata, section headers, footer rows */
   --text-detail--line-height: calc(16px * var(--cmux-interface-scale, 1));
   --text-detail--letter-spacing: 0em;
   --text-body: calc(13px * var(--cmux-interface-scale, 1)); /* chrome text: labels, rows, menus, controls, settings */
-  --text-body--line-height: calc(18px * var(--cmux-interface-scale, 1));
+  --text-body--line-height: calc(20px * var(--cmux-interface-scale, 1));
   --text-body--letter-spacing: 0em;
   --text-field: calc(14px * var(--cmux-interface-scale, 1)); /* the browser address bar's text */
-  --text-field--line-height: calc(18px * var(--cmux-interface-scale, 1));
+  --text-field--line-height: calc(20px * var(--cmux-interface-scale, 1));
   --text-field--letter-spacing: 0em;
   --text-title: calc(15px * var(--cmux-interface-scale, 1)); /* card and panel titles, search fields */
   --text-title--line-height: calc(20px * var(--cmux-interface-scale, 1));
   --text-title--letter-spacing: 0em;
   --text-heading: calc(20px * var(--cmux-interface-scale, 1)); /* page headings */
-  --text-heading--line-height: calc(26px * var(--cmux-interface-scale, 1));
+  --text-heading--line-height: calc(28px * var(--cmux-interface-scale, 1));
   --text-heading--letter-spacing: 0em;
   /* Menu and picker rows: the body step (NSFont.menuFont is the system size). */
   --text-control: var(--text-body);

@@ -56,6 +56,7 @@ def load():
     assert sizes == sorted(set(sizes)), "steps run small to large, one size each"
     for step in data["steps"]:
         assert set(step) <= {"name", "size", "lineHeight", "for"}, step
+        assert step["lineHeight"] % 4 == 0, "line heights stay on the 4 pt grid: %s" % step["name"]
     for weight in data["weights"]:
         assert set(weight) == {"name", "weight", "for"} and weight["weight"] in SWIFT_WEIGHTS, weight
     font = data["font"]
