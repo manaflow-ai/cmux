@@ -982,6 +982,7 @@ pub mod optimistic;
 pub mod pane_drop_zones;
 pub mod pane_focus;
 pub mod pane_intents;
+pub mod personal_sidebar;
 #[cfg(kani)]
 mod proofs;
 pub mod scroll;
