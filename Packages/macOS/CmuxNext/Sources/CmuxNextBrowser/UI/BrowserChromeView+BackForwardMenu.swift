@@ -58,12 +58,18 @@ extension BrowserChromeView {
             item.image = NSImage.menuSymbol("globe")
             menu.addItem(item)
         }
+        // A middle click on a row opens its entry in a new tab, as in Chrome; AppKit runs rows on left
+        // and right clicks only (MenuMiddleClickWatcher).
+        MenuMiddleClickWatcher.attach(to: menu) { [weak self] item, flags in
+            _ = self?.openHistoryEntryInNewTab(offset: item.tag, flags: flags, button: 2)
+        }
         return menu.themeRows(in: themeScope.fullStrength)
     }
 
     /// The row's entry through the tab's host, which runs it as the palette does; a tab with no host
     /// goes there itself.
     @objc func goToBackForwardEntry(_ sender: NSMenuItem) {
+        if MenuMiddleClickWatcher.middleClickRan(in: sender.menu) { return }
         if openHistoryEntryInNewTab(offset: sender.tag, event: NSApp.currentEvent) { return }
         addressBar.revert()
         if let delegate = tab.delegate { return delegate.browserTab(tab, didRequest: .goToHistoryEntry(offset: sender.tag)) }
