@@ -47,7 +47,8 @@ export const transcriptLineRow = (): number => TRANSCRIPT_LINE_WORDS + ROW_AIR_L
 /// The tool-row height as drawn by conversation.css. Tight and roomy gallery looks replace the
 /// row-air metric with fixed pitches, so virtual placement reads the same document attribute.
 export const transcriptToolRowHeight = (): number => {
-  const spacing = typeof document === "undefined" ? undefined : document.documentElement?.dataset?.transcriptToolSpacing;
+  const spacing =
+    typeof document === "undefined" ? undefined : document.documentElement?.dataset?.transcriptToolSpacing;
   if (spacing === "tight") return 20;
   if (spacing === "roomy") return 26;
   return transcriptLineRow();

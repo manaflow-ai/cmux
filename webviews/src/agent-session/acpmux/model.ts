@@ -2339,7 +2339,10 @@ function foldedRunSteps(
     return (
       height +
       stretch.groups.reduce((sum, group, offset) => {
-        const key = group.type === "group" ? groupDisclosureKey(group, stretch.from + offset, row.id) : undefined;
+        const key =
+          group.type === "group" || group.type === "sendGroup"
+            ? groupDisclosureKey(group, stretch.from + offset, row.id)
+            : undefined;
         // ToolGroupRow.tsx: open unless the run keeps it closed; an edits group keeps its own state.
         const edits = group.type === "group" && group.kind === "edits";
         const open =
