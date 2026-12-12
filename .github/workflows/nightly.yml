@@ -9069,7 +9069,6 @@ jobs:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, early-nightly-webviews]
     if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
-    environment: release-next
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     environment: release-next
     # Why: 2026-11-28-retry-nightly-next-comments.md
