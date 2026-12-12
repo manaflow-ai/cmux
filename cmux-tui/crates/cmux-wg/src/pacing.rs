@@ -865,6 +865,12 @@ impl Pacer {
         std::mem::take(&mut self.resent)
     }
 
+    /// [`Pacer::take_resent`], for ultra mode's Auto. `heard`: when the peer's last data
+    /// arrived.
+    pub(crate) fn take_loss_resent(&mut self, _heard: Option<Instant>) -> u64 {
+        self.take_resent()
+    }
+
     /// A packet the stack received: its ACK feeds the sending connection.
     /// True when it is new traffic (new sequence space from the peer, or not
     /// TCP); a keepalive probe or a pure ACK is not.
@@ -1127,6 +1133,9 @@ impl Pacer {
     }
 }
 
+#[cfg(test)]
+#[path = "pacing_outage_tests.rs"]
+mod outage_tests;
 #[cfg(test)]
 #[path = "pacing_rank_tests.rs"]
 mod rank_tests;
