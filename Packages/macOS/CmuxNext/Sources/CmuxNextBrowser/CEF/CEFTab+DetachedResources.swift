@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The hooks that answer a tab's dynamic paths in the turn Chromium asks (``CEFTab/pageAnswersAtOnce``).
 public struct PageAnswersAtOnce {
