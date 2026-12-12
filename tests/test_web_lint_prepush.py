@@ -200,6 +200,9 @@ class WebLintPrePushTests(unittest.TestCase):
             "scripts/web_lint_prepush.py",
             "scripts/ci/fast_gate_webviews_checks.py",
             "scripts/ci/ci_scratch.py",
+            # ci_scratch.py as the CI overlay lays it imports run_bounded from here; without it every run that
+            # loads fast_gate_webviews_checks stops on ModuleNotFoundError.
+            "scripts/ci/ci_process_tree.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/push_range.py",
             "scripts/cmux-next/git_batch.py",
