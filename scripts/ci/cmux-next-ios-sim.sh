@@ -2116,6 +2116,11 @@ profile_fail() {
 }
 
 ui_profile_start() {
+  local gate
+  if ! gate=$(bash scripts/ci/xctrace-kernel-ok.sh 2>&1); then
+    profile_fail "not recorded on this host: $gate"
+    return 0
+  fi
   profile_trace="$work/ui-profile.trace"
   rm -rf "$profile_trace"
   local notice="dev.cmux.ci.ios-sim.profile.$$" log="$work/ui-profile.log" i started=0 why t0=$SECONDS
@@ -3014,7 +3019,11 @@ if [[ "$mode" == energy ]]; then
   # never finishes saving on the fleet's hosts, as for `test profile`); attached to the app, else
   # every process (the summary groups by process). energy/profile-RUN/ keeps the summary and the trace.
   energy_time_profile() {
-    local run=$1 pid=$2 d="$en/profile-$1" table bytes=0
+    local run=$1 pid=$2 d="$en/profile-$1" table bytes=0 gate
+    if ! gate=$(bash scripts/ci/xctrace-kernel-ok.sh 2>&1); then
+      echo "$run: no Time Profiler recording on this host ($gate); the energy counters above stand"
+      return 0
+    fi
     mkdir -p "$d"
     perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" \
       --time-limit 15s --output "$d/time.trace" --no-prompt >"$d/record.txt" 2>&1 ||
