@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import select
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -32,7 +34,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "CHANNEL_FEED_BASE": "https://example.invalid"}
 
             result = subprocess.run(["bash", str(SCRIPT), "fetch", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(stale.exists(), "a skipped fetch must not leave a trusted pin")
@@ -53,7 +55,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(stale.exists(), "start must clear the output before launching a fetch")
@@ -76,7 +78,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertNotEqual(result.returncode, 0,
                                 "signing must stop rather than trust an uncleared output")
@@ -97,33 +99,105 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue(sentinel.exists(), "a caller path outside cef-reuse must not be deleted")
 
-    def test_join_drops_a_failed_or_late_background_fetch(self) -> None:
+    def test_join_drops_a_failed_background_fetch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out = root / "cef-reuse"
-            (root / "cef-reuse.state").mkdir()
+            state = root / "cef-reuse.state"
             out.mkdir()
             leftover = out / "cef-runtime.json"
             leftover.write_text("{}")
+            env = {**os.environ, "RUNNER_TEMP": tmp}
+            helper = SCRIPT.parent.parent / "background_build.py"
+            subprocess.run([sys.executable, str(helper), "start", "--state", str(state),
+                            "published-chromium", "--", "false"], env=env, check=True, timeout=10)
+
+            result = subprocess.run(["bash", str(SCRIPT), "join", str(out)], env=env,
+                                    capture_output=True, text=True, check=False, timeout=15)
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(leftover.exists(), "a failed fetch must leave no reuse input")
+            self.assertIn("no published Chromium framework to reuse", result.stdout)
+
+    def test_join_cancels_timed_out_fetch_and_discards_its_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "cef-reuse"
+            state = root / "cef-reuse.state"
+            ready = root / "ready"
+            os.mkfifo(ready)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # Exercise the real background helper without waiting five minutes.
+            python = bin_dir / "python3"
+            python.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if '--timeout' in args:\n"
+                "    args[args.index('--timeout') + 1] = '1'\n"
+                "os.execv(sys.executable, [sys.executable, '-I', *args])\n"
+            )
+            python.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                   "RUNNER_TEMP": tmp}
+            helper = SCRIPT.parent.parent / "background_build.py"
+            fetch = (
+                "from pathlib import Path\n"
+                "import signal, sys\n"
+                "out = Path(sys.argv[1])\n"
+                "def write_on_stop(*_):\n"
+                "    out.mkdir(exist_ok=True)\n"
+                "    (out / 'cef-runtime.json').write_text('late reuse output')\n"
+                "    out.with_suffix('.stopped').touch()\n"
+                "signal.signal(signal.SIGTERM, write_on_stop)\n"
+                "Path(sys.argv[2]).write_text('ready')\n"
+                "while True:\n"
+                "    signal.pause()\n"
+            )
+            background = [sys.executable, str(helper)]
+            ready_fd = os.open(ready, os.O_RDWR | os.O_NONBLOCK)
+            try:
+                subprocess.run([*background, "start", "--state", str(state), "published-chromium",
+                                "--", sys.executable, "-c", fetch, str(out), str(ready)],
+                               env=env, check=True, timeout=10)
+                self.assertTrue(select.select([ready_fd], [], [], 5)[0], "the fetch started")
+                for _ in range(2):
+                    result = subprocess.run(["bash", str(SCRIPT), "join", str(out)], env=env,
+                                            capture_output=True, text=True, check=False, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(out.with_suffix(".stopped").exists(), "the fetch received SIGTERM")
+                    self.assertFalse(out.exists(), "even output written during shutdown must be discarded")
+            finally:
+                os.close(ready_fd)
+                subprocess.run([*background, "stop", "--state", str(state), "published-chromium"],
+                               env=env, check=True, timeout=10)
+
+    def test_join_fails_without_clearing_output_if_cancellation_is_unverified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "cef-reuse"
+            out.mkdir()
+            (root / "cef-reuse.state").mkdir()
             bin_dir = root / "bin"
             bin_dir.mkdir()
             python = bin_dir / "python3"
-            python.write_text("#!/bin/sh\nexit 1\n")
+            python.write_text("#!/bin/sh\nexit 125\n")
             python.chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "join", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, timeout=10)
 
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse(leftover.exists(), "a fetch that did not finish must leave no reuse input")
-            self.assertIn("no published Chromium framework to reuse", result.stdout)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(out.exists(), "do not remove output while the writer could still be running")
+
 
 class DmgCache(unittest.TestCase):
     def test_a_cached_dmg_is_not_downloaded_again(self) -> None:
@@ -151,7 +225,7 @@ class DmgCache(unittest.TestCase):
                    "NIGHTLY_VARIANT": "universal", "CHANNEL_FEED_BASE": "https://example.invalid",
                    "CMUX_CEF_REUSE_CACHE": str(cache)}
             result = subprocess.run(["bash", str(SCRIPT), "fetch", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("a.dmg", log.read_text(), "the cached DMG must not be downloaded again")
 

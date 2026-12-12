@@ -15,7 +15,7 @@
 # 270 MB framework out (Lawrence, relayed by Leo: "if chromium version doesn't change, update doesnt have to
 # include chromium parts").
 #
-# Best effort on feed failures: with no copy, sign-cef.sh signs as before. Cleanup and background errors stop signing.
+# Failed or timed-out fetches fall back to fresh signing after their process group has stopped.
 # Every network call is bounded.
 set -uo pipefail
 
@@ -26,6 +26,7 @@ if [[ -z "${RUNNER_TEMP:-}" || "$out" != "$RUNNER_TEMP/cef-reuse" ]]; then
   exit 2
 fi
 state="$out.state"
+cancelled="$state/published-chromium.cancelled"
 background_build="$(dirname "$0")/../background_build.py"
 clear_output() {
   if ! rm -rf -- "$out" || [[ -e "$out" || -L "$out" ]]; then
@@ -41,16 +42,22 @@ case "$mode" in
     exit 0 ;;
   join)
     [[ -d "$state" ]] || exit 0
-    result=0
-    python3 "$background_build" join --state "$state" published-chromium --timeout 300 || result=$?
-    python3 "$background_build" stop --state "$state" || result=1
-    # The reuse only saves signing time: a fetch that ran past the wait (run 49016452800: the DMG download took
-    # over 300 s) or failed leaves no reuse input, and sign-cef.sh signs the framework itself. It never fails the sign.
-    if [[ "$result" != 0 ]]; then
-      echo "::warning::no published Chromium framework to reuse (the fetch did not finish in 300 s or failed); signing the embedded one"
+    # The one-Mac publisher can join before the stray-process guard and again at Codesign.
+    if [[ -d "$cancelled" && ! -L "$cancelled" ]]; then
       clear_output || exit 1
+      exit 0
     fi
-    exit 0 ;;
+    result=0
+    python3 "$background_build" join --state "$state" published-chromium --timeout 300 --cancel-on-failure || result=$?
+    case "$result" in
+      0) exit 0 ;;
+      3|124)
+        clear_output || exit 1
+        mkdir -- "$cancelled" || exit 1
+        echo "::warning::no published Chromium framework to reuse; signing the embedded one"
+        exit 0 ;;
+      *) exit 1 ;;  # The helper did not confirm the writer stopped.
+    esac ;;
   fetch) clear_output || exit 1 ;;
   *) echo "usage: sign-fetch-published-chromium.sh start|join|fetch <out-dir>" >&2; exit 2 ;;
 esac

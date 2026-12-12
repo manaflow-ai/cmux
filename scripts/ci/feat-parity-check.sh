@@ -641,6 +641,7 @@ if [[ "$mode" == land-gates ]]; then
     steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
     echo "routed land_gate steps: ${steps:-none}"
   }
+  judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
     local remote now
@@ -655,7 +656,16 @@ if [[ "$mode" == land-gates ]]; then
     [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
     return 0
   }
-  if ! lg_merge "$tip"; then
+  # Judge ONCE, at the tip the land merges into. The recorded base can be behind that tip by the minutes a queued step
+  # waited, and a pass at the stale base that reads red used to be run again in full at the tip below: on the pool
+  # overflow (Blacksmith 8 vcpu) cmux#81291's two passes ran 24 + 19 min past the controller's 38m18s bound (3x the
+  # class p90 of 766 s) and the run was stopped as a "max run time" fault, 3 attempts running. A tip that does not
+  # merge keeps the recorded base's pass. Detector: tests/test_feat_parity_land_gates_base_tip.py.
+  if now="$(lg_newer_tip)" && [[ -n "$now" ]] && lg_merge "$now"; then
+    echo "land gates: $requiredChecksBranch moved to ${now:0:12} since the recorded base ${tip:0:12}; judged once, at the tip"
+    tip="$now"
+    judged_at_tip=1
+  elif ! lg_merge "$tip"; then
     echo "error: $head does not merge cleanly into $tip; update the branch" >&2
     step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
     first_rc=1
@@ -679,7 +689,7 @@ if [[ "$mode" == land-gates ]]; then
   # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
   # listed five workflows #76734 deleted; #78666 fixed the list on feat-cmux-next at 22:25Z, and the PR read red for
   # it. Only a red at the tip is the PR's. Detector: tests/test_feat_parity_land_gates_base_tip.py.
-  if [[ "$last_rc" -eq 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
+  if [[ "$last_rc" -eq 1 && "$judged_at_tip" -ne 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
     echo "land gates: red merged into the recorded base ${tip:0:12}; $requiredChecksBranch moved to ${now:0:12} since, and the land merges into that: judged there"
     if lg_merge "$now"; then
       unset 'step_rows[${#step_rows[@]}-1]'
