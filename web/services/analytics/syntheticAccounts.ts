@@ -1,10 +1,11 @@
 // Synthetic (probe) accounts in product analytics.
 //
-// The Cloud VM canary (.github/workflows/cloud-vm-canary.yml, every five
-// minutes) and the manual smoke, dogfood, stress and startup-bench scripts
-// under web/scripts/cloud-vm/ each mint a throwaway Stack user named
+// The manual smoke, dogfood, stress and startup-bench scripts under
+// web/scripts/cloud-vm/ each mint a throwaway Stack user named
 // `cmux-<prod|staging>-<smoke|stress|bench>+<suffix>@manaflow.dev`, create a
-// machine, and destroy it within a minute. Those rows are real production
+// machine, and destroy it within a minute. The hourly smoke sweep
+// (.github/workflows/cloud-vm-smoke-sweep.yml) mints and deletes one such
+// user per run without creating a machine. Those rows are real production
 // traffic and stay in PostHog (they prove the create path works), but every
 // product count must be able to exclude them, so their events carry
 // `is_synthetic: true`.
@@ -21,7 +22,7 @@ export function isSyntheticAccountEmail(email: string | null | undefined): boole
 
 // Ledger rows are mirrored after the response, sometimes outside the request
 // that authenticated the user. Remember probe user ids seen by this instance
-// so those rows are tagged too. Bounded: the canary mints one user per run.
+// so those rows are tagged too. Bounded: each smoke run mints one user.
 const MAX_REMEMBERED_SYNTHETIC_USERS = 512;
 const syntheticUserIds = new Set<string>();
 
