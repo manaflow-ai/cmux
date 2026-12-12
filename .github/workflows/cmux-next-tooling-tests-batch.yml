@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.only == '' || inputs.only == 'tooling-tests') && github.repository == 'manaflow-ai/cmux' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-tooling-tests-batch

@@ -51,6 +51,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' &&\n    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||\n     (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-cef-shim-compile

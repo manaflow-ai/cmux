@@ -39,6 +39,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: vault-e2e
@@ -68,7 +69,10 @@ jobs:
           path: e2e
           persist-credentials: false
           submodules: false
-          sparse-checkout: scripts
+          # cloud-journey.ts reads tests/fixtures/model-stub/codex_stub_config.py when it loads.
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
       - name: Lay ci-stable scripts/ci (RFD 0284)

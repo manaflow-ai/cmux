@@ -46,6 +46,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ format('{0}', vars.CMUX_TRANSCRIPT_REPLAY_PR_REPORT) != 'off' && !github.event.pull_request.draft }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: transcript-replay-perf-report

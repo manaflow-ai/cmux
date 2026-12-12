@@ -37,6 +37,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.check == '' || inputs.check == 'acpmux') && (inputs.only == '' || inputs.only == 'check') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: swift-acpmux-protocol

@@ -61,6 +61,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.only == '' || inputs.only == 'sweep') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: acpmux-sim-sweep

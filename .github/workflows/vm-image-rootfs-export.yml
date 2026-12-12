@@ -43,6 +43,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: vm-image-rootfs-export

@@ -46,6 +46,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_FIRST_RUN_SETUP_CHECK || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-run-setup-check

@@ -76,6 +76,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-beta-testflight

@@ -42,6 +42,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fixit-handoff

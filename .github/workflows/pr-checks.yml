@@ -169,7 +169,7 @@ jobs:
     # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". Every job that
     # reads the overlay runs only on workflow_dispatch (`advisory`), so a pull request run fetched and uploaded an artifact nothing read
     # (a hosted job per event, plus its skipped twin). Gated on the consumers' own condition.
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-checks

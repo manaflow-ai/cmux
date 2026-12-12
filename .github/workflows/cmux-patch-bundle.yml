@@ -33,6 +33,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-patch-bundle
