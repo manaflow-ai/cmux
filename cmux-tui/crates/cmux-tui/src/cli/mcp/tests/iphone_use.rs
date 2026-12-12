@@ -1,7 +1,7 @@
 //! cmux iPhone Use through the `cmux` server: the `ip_*` tools run the app's `phone.*` actions
 //! over the app socket (here the fake app), return the screen as an image one pixel per point,
 //! turn the app's failures into a short reason and a next step, replace the `app_phone_*` tools
-//! they cover, and script as `ip.*` in `cmux_exec`.
+//! they cover, script as `ip.*` in `cmux_exec`, and drive real iPhones only: never a simulator.
 
 use super::*;
 
@@ -42,24 +42,38 @@ fn body(result: &Value) -> Value {
     serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
-/// The app with a phone list, a tree and a 2x screenshot of 750 x 1334 pixels.
+/// The app with a booted simulator (sim:A, listed first, the app's own default), a connected
+/// iPhone (dev:B), a tree and a 2x screenshot of 750 x 1334 pixels.
 fn phone_app(dir: &std::path::Path) -> Fake {
+    phone_app_with(
+        dir,
+        json!([
+            {"id": "sim:A", "name": "iPhone 16", "ready": true, "capabilities": ["touch", "keyboard"]},
+            {"id": "dev:B", "name": "Aziz's iPhone", "ready": true, "capabilities": ["touch"]},
+        ]),
+    )
+}
+
+fn phone_app_with(dir: &std::path::Path, devices: Value) -> Fake {
     let path = screenshot_file(dir, 750, 1334);
-    let devices = json!([{"id": "sim:A", "name": "iPhone 16", "ready": true,
-                          "capabilities": ["touch", "keyboard"]}]);
     let tree = json!({"id": "root", "role": "Application", "label": "Settings",
         "frame": {"x": 0, "y": 0, "width": 375, "height": 667},
         "children": [{"id": "e1", "role": "Button", "label": "Wi-Fi", "value": "On",
                       "frame": {"x": 16, "y": 120.4, "width": 343, "height": 44}, "children": []}]});
     let mut answers = BTreeMap::new();
-    answers
-        .insert("phone list".to_owned(), Ok(json!({"count": 1, "devices": devices.to_string()})));
-    answers.insert("phone screenshot".to_owned(), Ok(json!({"path": path, "device": "sim:A"})));
+    let count = devices.as_array().map_or(0, Vec::len);
     answers.insert(
-        "phone ui".to_owned(),
-        Ok(json!({"device": "sim:A", "elements": 2, "tree": tree.to_string()})),
+        "phone list".to_owned(),
+        Ok(json!({"count": count, "devices": devices.to_string()})),
     );
+    answers.insert("phone screenshot".to_owned(), Ok(json!({"path": path})));
+    answers.insert("phone ui".to_owned(), Ok(json!({"elements": 2, "tree": tree.to_string()})));
     Fake { actions: fixture_actions(), action_answers: answers, ..Fake::default() }
+}
+
+/// The `action.run` requests other than the phone list the server reads to pick the phone.
+fn acted(server: &Server<Fake>) -> Vec<(String, Value)> {
+    runs(server).into_iter().filter(|(action, _)| action != "phone list").collect()
 }
 
 /// The `action.run` requests the app got, as (CLI name, args).
@@ -103,11 +117,19 @@ fn the_ip_family_is_listed_and_replaces_the_app_phone_tools_it_covers() {
         "ip_press_button",
         "ip_open_url",
         "ip_launch_app",
-        "ip_boot",
         "ip_wait",
         "ip_batch",
     ] {
         assert!(names.contains(&name), "{name} missing: {names:?}");
+    }
+    assert!(!names.contains(&"ip_boot"), "a real iPhone is not booted");
+    for tool in tools.iter().filter(|tool| tool["name"].as_str().unwrap().starts_with("ip_")) {
+        let text = tool["description"].as_str().unwrap();
+        assert!(
+            text.contains("a real iPhone connected to this Mac (not a simulator; use Computer Use for simulators)"),
+            "{text}"
+        );
+        assert!(!text.contains("sim:<udid>") && !text.contains("ip_boot"), "{text}");
     }
     assert!(!names.contains(&"app_phone_tap"), "ip_tap replaces app_phone_tap");
     assert!(names.contains(&"app_phone_appearance"), "uncovered phone actions stay");
@@ -130,13 +152,14 @@ fn a_tap_runs_phone_tap_and_returns_the_screen_one_pixel_per_point() {
     let result = call(
         &mut server,
         "ip_tap",
-        json!({"phone": "sim:A", "x": 100.5, "y": 200, "driver": "xctest"}),
+        json!({"phone": "dev:B", "x": 100.5, "y": 200, "driver": "xctest"}),
     );
     assert_eq!(result["isError"], false, "{result}");
-    let runs = runs(&server);
+    let runs = acted(&server);
     assert_eq!(runs[0].0, "phone tap");
-    assert_eq!(runs[0].1, json!({"device": "sim:A", "x": "100.5", "y": "200", "driver": "xctest"}));
+    assert_eq!(runs[0].1, json!({"device": "dev:B", "x": "100.5", "y": "200", "driver": "xctest"}));
     assert_eq!(runs[1].0, "phone screenshot", "the observe screenshot");
+    assert_eq!(runs[1].1, json!({"device": "dev:B", "driver": "xctest"}), "of the same iPhone");
     let shot = images(&result);
     assert_eq!(shot.len(), 1);
     assert_eq!(png_size_of(&shot[0]), (375, 667), "a 2x screen comes back in points");
@@ -169,7 +192,7 @@ fn a_screenshot_the_server_cannot_read_still_answers_with_its_path() {
     let mut answers = BTreeMap::new();
     answers.insert("phone screenshot".to_owned(), Ok(json!({"path": "/nonexistent/frame.png"})));
     let mut server = Server::new(Fake { action_answers: answers, ..Fake::default() }, None);
-    let result = call(&mut server, "ip_screenshot", json!({}));
+    let result = call(&mut server, "ip_screenshot", json!({"phone": "dev:B"}));
     assert_eq!(result["isError"], false, "{result}");
     assert!(images(&result).is_empty());
     let answer = body(&result);
@@ -182,7 +205,13 @@ fn lists_and_trees_come_back_as_json_and_an_outline() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = Server::new(phone_app(dir.path()), None);
     let listed = call(&mut server, "ip_list_phones", json!({}));
-    assert_eq!(listed["structuredContent"]["devices"][0]["id"], "sim:A", "{listed}");
+    assert_eq!(
+        listed["structuredContent"]["devices"],
+        json!([{"id": "dev:B", "name": "Aziz's iPhone",
+        "ready": true, "capabilities": ["touch"]}]),
+        "real iPhones only: {listed}"
+    );
+    assert_eq!(listed["structuredContent"]["count"], 1);
     let outline = call(&mut server, "ip_get_ui_tree", json!({}));
     let text = outline["structuredContent"]["tree"].as_str().unwrap();
     assert!(text.contains("- [root] Application \"Settings\""), "{text}");
@@ -235,8 +264,13 @@ fn every_acting_tool_sends_its_actions_arguments() {
             "phone launch",
             json!({"app": "com.apple.Preferences"}),
         ),
-        ("ip_boot", json!({"phone": "sim:A"}), "phone boot", json!({"device": "sim:A"})),
         ("ip_status", json!({"phone": "dev:B"}), "phone status", json!({"device": "dev:B"})),
+        (
+            "ip_status",
+            json!({"phone": "Aziz's iPhone"}),
+            "phone status",
+            json!({"device": "dev:B"}),
+        ),
     ];
     for (tool, mut arguments, action, args) in cases {
         if let Some(fields) = arguments.as_object_mut()
@@ -244,11 +278,16 @@ fn every_acting_tool_sends_its_actions_arguments() {
         {
             fields.insert("observe".into(), json!(false));
         }
-        let before = runs(&server).len();
+        let before = acted(&server).len();
         let result = call(&mut server, tool, arguments);
         assert_eq!(result["isError"], false, "{tool}: {result}");
-        let sent = runs(&server);
+        let sent = acted(&server);
         assert_eq!(sent.len(), before + 1, "{tool}: observe false takes no screenshot");
+        // A call without phone runs on the only connected iPhone.
+        let mut args = args;
+        if args.get("device").is_none() {
+            args["device"] = json!("dev:B");
+        }
         assert_eq!(sent[before], (action.to_owned(), args), "{tool}");
     }
 }
@@ -321,7 +360,7 @@ fn app_failures_become_one_reason_and_a_next_step() {
         let mut answers = BTreeMap::new();
         answers.insert("phone tap".to_owned(), Err(error.clone()));
         let mut server = Server::new(Fake { action_answers: answers, ..Fake::default() }, None);
-        let result = call(&mut server, "ip_tap", json!({"element": "e1"}));
+        let result = call(&mut server, "ip_tap", json!({"phone": "dev:B", "element": "e1"}));
         assert_eq!(result["isError"], true);
         let got = &result["structuredContent"]["error"];
         assert_eq!(got["code"], code, "{error}: {got}");
@@ -348,7 +387,7 @@ fn a_batch_runs_its_steps_in_order_and_stops_at_the_first_failure() {
     let result = call(
         &mut server,
         "ip_batch",
-        json!({"phone": "sim:A", "steps": [
+        json!({"phone": "dev:B", "steps": [
             {"action": "tap", "element": "e1"},
             {"action": "wait", "ms": 1},
             {"action": "press_key", "key": "return"},
@@ -366,9 +405,9 @@ fn a_batch_runs_its_steps_in_order_and_stops_at_the_first_failure() {
     assert_eq!(statuses, ["done", "done", "failed", "not_run"]);
     assert_eq!(answer["stopped_at"], 2);
     assert_eq!(answer["results"][2]["error"]["code"], "ip.unsupported");
-    let sent: Vec<String> = runs(&server).into_iter().map(|(action, _)| action).collect();
+    let sent: Vec<String> = acted(&server).into_iter().map(|(action, _)| action).collect();
     assert_eq!(sent, ["phone tap", "phone key", "phone screenshot"], "one screenshot, at the end");
-    assert_eq!(runs(&server)[0].1["device"], "sim:A", "the batch's phone reaches each step");
+    assert_eq!(acted(&server)[0].1["device"], "dev:B", "the batch's phone reaches each step");
     assert_eq!(images(&result).len(), 1);
 }
 
@@ -393,7 +432,7 @@ fn one_script_drives_a_phone_and_returns_only_the_screenshot_it_asks_for() {
     let ran = call(&mut server, "cmux_exec", json!({"script": script}));
     assert_eq!(ran["isError"], false, "{ran}");
     let result = &ran["structuredContent"]["result"];
-    assert_eq!(result["phone"], "sim:A");
+    assert_eq!(result["phone"], "dev:B", "ip.list_phones lists the real iPhone only");
     assert_eq!(result["center"], json!({"x": 187.5, "y": 142.4}));
     assert_eq!(result["width"], 375);
     let sent: Vec<String> = runs(&server).into_iter().map(|(action, _)| action).collect();
@@ -407,13 +446,13 @@ fn one_script_drives_a_phone_and_returns_only_the_screenshot_it_asks_for() {
 fn docs_for_ip_answer_the_family_with_its_rules_and_guide() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = code_mode_server(phone_app(dir.path()));
-    for query in ["ip", "iphone", "simulator"] {
+    for query in ["ip", "iphone", "phone"] {
         let answer = call(&mut server, "cmux_docs", json!({"query": query}));
         let value = &answer["structuredContent"];
         let names: Vec<&str> =
             value["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(names.first(), Some(&"ip_list_phones"), "{query}: {names:?}");
-        assert_eq!(names.len(), 17, "{query}: {names:?}");
+        assert_eq!(names.len(), 16, "{query}: {names:?}");
         assert!(value["rules"].as_str().unwrap().contains("Never type a password"));
         let tap =
             value["tools"].as_array().unwrap().iter().find(|t| t["name"] == "ip_tap").unwrap();
@@ -430,4 +469,119 @@ fn docs_for_ip_answer_the_family_with_its_rules_and_guide() {
     let description = exec["description"].as_str().unwrap();
     assert!(description.contains("cmux iPhone Use"), "{description}");
     assert!(exec_families(exec).contains(&"ip".to_owned()));
+}
+
+/// Without phone a call runs on the only connected iPhone, never on the booted simulator the
+/// app would default to (2026-12-11: an agent asked to "use iPhone Use" drove a simulator).
+#[test]
+fn a_call_without_phone_runs_on_the_connected_iphone_not_a_simulator() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fake = phone_app(dir.path());
+    fake.action_answers.insert("phone status".into(), Ok(json!({"device": "sim:A"})));
+    let mut server = Server::new(fake, None);
+    for (tool, arguments) in [
+        ("ip_tap", json!({"element": "e1"})),
+        ("ip_screenshot", json!({})),
+        ("ip_get_ui_tree", json!({})),
+        ("ip_status", json!({})),
+        ("ip_wait", json!({"ms": 0})),
+        ("ip_batch", json!({"steps": [{"action": "tap", "x": 1, "y": 2}], "observe": false})),
+    ] {
+        let result = call(&mut server, tool, arguments);
+        assert_eq!(result["isError"], false, "{tool}: {result}");
+    }
+    let devices: Vec<Value> =
+        acted(&server).into_iter().map(|(_, args)| args["device"].clone()).collect();
+    assert!(!devices.is_empty());
+    assert!(devices.iter().all(|device| device == "dev:B"), "{devices:?}");
+}
+
+/// With no real iPhone connected (one paired but away, a booted simulator) every ip_* call
+/// refuses in one sentence naming Computer Use, and nothing runs on the simulator.
+#[test]
+fn with_no_iphone_connected_ip_tools_refuse_and_name_computer_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let devices = json!([
+        {"id": "sim:A", "name": "iPhone 16", "ready": true},
+        {"id": "dev:B", "name": "Aziz's iPhone", "ready": false},
+    ]);
+    let mut server = Server::new(phone_app_with(dir.path(), devices), None);
+    for (tool, arguments) in [
+        ("ip_tap", json!({"element": "e1"})),
+        ("ip_screenshot", json!({})),
+        ("ip_status", json!({})),
+        ("ip_wait", json!({"ms": 0})),
+        ("ip_batch", json!({"steps": [{"action": "tap", "x": 1, "y": 2}]})),
+    ] {
+        let result = call(&mut server, tool, arguments);
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        let error = &result["structuredContent"]["error"];
+        assert_eq!(error["code"], "ip.no_iphone", "{tool}");
+        assert_eq!(
+            error["message"],
+            "No iPhone is connected to this Mac; simulators are driven with Computer Use (cu_* tools)."
+        );
+        assert_eq!(result["structuredContent"]["state"], "not_run");
+    }
+    assert!(acted(&server).is_empty(), "nothing ran: {:?}", acted(&server));
+    let listed = call(&mut server, "ip_list_phones", json!({}));
+    assert_eq!(listed["structuredContent"]["count"], 0, "{listed}");
+    assert_eq!(listed["structuredContent"]["devices"], json!([]));
+    assert!(listed["structuredContent"]["note"].as_str().unwrap().contains("Computer Use"));
+}
+
+/// A simulator's id or name passed as phone is refused in one sentence naming Computer Use.
+#[test]
+fn a_simulator_passed_as_phone_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::new(phone_app(dir.path()), None);
+    for (tool, arguments, code) in [
+        ("ip_tap", json!({"phone": "sim:A", "x": 1, "y": 2}), "ip.simulator"),
+        ("ip_screenshot", json!({"phone": "iPhone 16"}), "ip.simulator"),
+        ("ip_status", json!({"phone": "sim:Z"}), "ip.simulator"),
+        ("ip_wait", json!({"phone": "sim:A"}), "ip.simulator"),
+        (
+            "ip_batch",
+            json!({"phone": "sim:A", "steps": [{"action": "tap", "x": 1, "y": 2}]}),
+            "ip.simulator",
+        ),
+        ("ip_tap", json!({"phone": "adb:Z", "x": 1, "y": 2}), "ip.not_iphone"),
+    ] {
+        let result = call(&mut server, tool, arguments);
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        let error = &result["structuredContent"]["error"];
+        assert_eq!(error["code"], code, "{tool}: {error}");
+        let message = error["message"].as_str().unwrap();
+        if code == "ip.simulator" {
+            assert!(message.ends_with("is a simulator, not a real iPhone: drive simulators with Computer Use (cu_* tools)."), "{message}");
+        }
+        assert_eq!(result["structuredContent"]["state"], "not_run");
+    }
+    assert!(acted(&server).is_empty(), "nothing ran: {:?}", acted(&server));
+}
+
+/// Several connected iPhones and none named: the app's default when it is one of them (the one
+/// it records), else the call asks which.
+#[test]
+fn several_iphones_and_none_named_asks_which() {
+    let dir = tempfile::tempdir().unwrap();
+    let devices = json!([
+        {"id": "sim:A", "name": "iPhone 16", "ready": true},
+        {"id": "dev:B", "name": "iPhone 16 Plus", "ready": true},
+        {"id": "dev:D", "name": "iPhone Duo", "ready": true},
+    ]);
+    let mut fake = phone_app_with(dir.path(), devices);
+    fake.action_answers.insert("phone status".into(), Ok(json!({"device": "sim:A"})));
+    let mut server = Server::new(fake, None);
+    let result = call(&mut server, "ip_tap", json!({"element": "e1"}));
+    let error = &result["structuredContent"]["error"];
+    assert_eq!(error["code"], "ip.which_iphone", "{result}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("iPhone 16 Plus (dev:B)") && message.contains("iPhone Duo (dev:D)"));
+    assert!(!message.contains("sim:A"));
+    server.backend.action_answers.insert("phone status".into(), Ok(json!({"device": "dev:D"})));
+    let tapped = call(&mut server, "ip_tap", json!({"element": "e1", "observe": false}));
+    assert_eq!(tapped["isError"], false, "{tapped}");
+    let tap = acted(&server).into_iter().find(|(action, _)| action == "phone tap").unwrap();
+    assert_eq!(tap.1["device"], "dev:D");
 }

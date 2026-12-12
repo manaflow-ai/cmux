@@ -128,7 +128,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
     // A harness that shows one tool must still find computer use in it: a
     // chat asked to "open Calculator" used osascript (2026-10-27).
     let cu_note = computer_use::exec_note(tools, grouped.contains_key(COMPUTER_USE_FAMILY));
-    // iPhone Use the same way: a chat asked to "tap Settings on the simulator" must find ip_*.
+    // iPhone Use the same way: a chat asked to "tap Settings on my iPhone" must find ip_*.
     let ip_note =
         if grouped.contains_key(super::iphone_tools::FAMILY) { iphone_use::NOTE } else { "" };
     // Names only, no counts: `cmux_exec` is always loaded, so its description sits in the tools

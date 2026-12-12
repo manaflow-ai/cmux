@@ -1,5 +1,7 @@
-//! cmux iPhone Use: the `ip_*` tools (plans/cmux-next/iphone-use.md). Agents see and drive
-//! iPhones and simulators the way Computer Use's `cu_*` tools drive Mac apps. Each tool runs one
+//! cmux iPhone Use: the `ip_*` tools (plans/cmux-next/iphone-use.md). Agents see and drive a
+//! real iPhone connected to this Mac the way Computer Use's `cu_*` tools drive Mac apps; never a
+//! simulator (Computer Use drives those), and `iphone_target.rs` picks the phone so a call never
+//! lands on one. Each tool runs one
 //! of the app's `phone.*` actions over the app socket (`action.run`, the CLI's contract with
 //! `origin: "mcp"`), so the app's PhoneService, its drivers and its iPhone Use policy
 //! (`iphoneUse.mode`, approvals) decide; nothing here touches a phone itself.
@@ -15,6 +17,8 @@ use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::super::app::{ActionName, PERSON_RUN_TIMEOUT, WAITING_RUN_TIMEOUT, action_run_params};
+use super::iphone_screen::{format_number, image_of, outline, parsed, result_of, with_image};
+use super::iphone_target::connected_iphone;
 use super::transport::{CallFailure, FailureKind};
 use super::{Backend, Server, envelope, tool_error};
 
@@ -35,7 +39,6 @@ pub(super) const PRESS_KEY: &str = "ip_press_key";
 pub(super) const PRESS_BUTTON: &str = "ip_press_button";
 pub(super) const OPEN_URL: &str = "ip_open_url";
 pub(super) const LAUNCH_APP: &str = "ip_launch_app";
-pub(super) const BOOT: &str = "ip_boot";
 pub(super) const WAIT: &str = "ip_wait";
 pub(super) const BATCH: &str = "ip_batch";
 
@@ -51,7 +54,6 @@ pub(super) const OBSERVES: &[&str] = &[
     PRESS_BUTTON,
     OPEN_URL,
     LAUNCH_APP,
-    BOOT,
     WAIT,
     BATCH,
 ];
@@ -74,7 +76,6 @@ pub(super) const COVERED_ACTIONS: &[(&str, &str)] = &[
     ("phone.button", PRESS_BUTTON),
     ("phone.openURL", OPEN_URL),
     ("phone.launch", LAUNCH_APP),
-    ("phone.boot", BOOT),
 ];
 
 /// The `ip_*` tool that runs the app action `id`, when one does.
@@ -143,7 +144,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: LIST_PHONES,
         title: "List phones",
-        description: "The iPhones, simulators and Android phones this Mac sees: id (sim:<udid>, dev:<udid>), name, model, OS, whether it is ready, and the inputs it takes (touch, keyboard, buttons, ui). Start here; pass an id as phone to the other ip_* tools.",
+        description: "The real iPhones connected to this Mac now: id (dev:<udid>), name, model, OS, whether it is ready, and the inputs it takes (touch, keyboard, buttons, ui). Start here; pass an id as phone to the other ip_* tools. Simulators are not listed.",
         action: Some("phone list"),
         kind: Kind::Reads,
         properties: none,
@@ -152,7 +153,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: STATUS,
         title: "Phone status",
-        description: "One phone: booted or connected, screen size in points, the inputs it takes, its real-phone drivers (xctest, bluetooth, mirroring) and whether each is ready, and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
+        description: "One iPhone: connected or not, screen size in points, the inputs it takes, its real-phone drivers (xctest, bluetooth, mirroring) and whether each is ready, and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
         action: Some("phone status"),
         kind: Kind::Reads,
         properties: none,
@@ -294,15 +295,6 @@ pub(super) static TOOLS: &[IpTool] = &[
         required: &["bundle_id"],
     },
     IpTool {
-        name: BOOT,
-        title: "Boot a simulator",
-        description: "Boot a simulator (phone: its sim: id from ip_list_phones) and wait until it is ready. Real phones are not booted.",
-        action: Some("phone boot"),
-        kind: Kind::Acts,
-        properties: none,
-        required: &[],
-    },
-    IpTool {
         name: WAIT,
         title: "Wait for a phone's screen",
         description: "Wait ms milliseconds (default 500, at most 10000) for an animation or a load, then look (observe). Scripts have no timers: use this.",
@@ -332,8 +324,9 @@ pub(super) static TOOLS: &[IpTool] = &[
 ];
 
 /// The rules every `ip_*` description carries once (`cmux.docs("ip")` has them as the family's).
-pub(super) const RULES: &str = "cmux iPhone Use: see and drive the iPhones and simulators this \
-    Mac sees, without taking the person's focus. Loop: ip_list_phones, then ip_screenshot or \
+pub(super) const RULES: &str = "cmux iPhone Use, for a real iPhone connected to this Mac (not a \
+    simulator; use Computer Use for simulators): see and drive it without taking the person's \
+    focus. Loop: ip_list_phones, then ip_screenshot or \
     ip_get_ui_tree, act (prefer element ids from the tree), and check the screen after. \
     Coordinates are points from the screen's top-left, as in ip_screenshot's image. Never type a \
     password or a one-time code, and stop before sending a message, paying, buying, deleting or \
@@ -353,18 +346,17 @@ impl IpTool {
                 json!({
                     "type": "string",
                     "minLength": 1,
-                    "description": "The phone's id from ip_list_phones (sim:<udid>, dev:<udid>) or its name. Default: the phone this workspace shows, else the booted one.",
+                    "description": "The iPhone's id from ip_list_phones (dev:<udid>) or its name. Default: the only iPhone connected (with several, the one this workspace shows).",
                 }),
             );
         }
-        if (self.action.is_some() && !matches!(self.name, LIST_PHONES | BOOT)) || self.name == BATCH
-        {
+        if (self.action.is_some() && self.name != LIST_PHONES) || self.name == BATCH {
             fields.insert(
                 "driver".into(),
                 json!({
                     "type": "string",
                     "enum": ["xctest", "bluetooth", "mirroring"],
-                    "description": "Real phones only: the driver to use. Default: the first ready one (ip_status lists them).",
+                    "description": "The driver to use. Default: the first ready one (ip_status lists them).",
                 }),
             );
         }
@@ -419,14 +411,6 @@ fn number_text(name: &str, value: &Value) -> Result<String, String> {
     Ok(format_number(number))
 }
 
-fn format_number(number: f64) -> String {
-    if number.fract() == 0.0 && number.abs() < 1e15 {
-        format!("{}", number as i64)
-    } else {
-        format!("{number}")
-    }
-}
-
 fn text(arguments: &Map<String, Value>, name: &str) -> Result<Option<String>, String> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
@@ -451,7 +435,7 @@ fn action_args(
                     args.insert("device".into(), json!(phone));
                 }
             }
-            "driver" if tool.action.is_some() && !matches!(tool.name, LIST_PHONES | BOOT) => {
+            "driver" if tool.action.is_some() && tool.name != LIST_PHONES => {
                 let driver = text(arguments, "driver")?;
                 match driver.as_deref() {
                     None => {}
@@ -579,7 +563,7 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
         ),
         () if lower.contains("unknown phone") || lower.contains("unknown device") || lower.contains("no phone") => (
             "ip.unknown_phone".into(),
-            "No phone has that id or name. Call ip_list_phones and pass one of its ids as phone.".into(),
+            "No connected iPhone has that id or name. Call ip_list_phones and pass one of its ids as phone.".into(),
         ),
         () if lower.contains("outside") => (
             "ip.outside_screen".into(),
@@ -595,7 +579,7 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
         ),
         () if lower.contains("not booted") || lower.contains("shutdown") || lower.contains("not ready") => (
             "ip.not_ready".into(),
-            "The phone is not ready. Boot a simulator with ip_boot; for a real iPhone, ask the person to unlock and connect it.".into(),
+            "The iPhone is not ready. Ask the person to unlock it and keep it connected.".into(),
         ),
         () => (code.clone(), first_sentence(&raw, "Call ip_status to see what the phone takes.")),
     };
@@ -621,137 +605,6 @@ fn first_sentence(text: &str, next: &str) -> String {
     format!("{short} {next}")
 }
 
-/// The answer's fields (`action.run`'s `result`).
-fn result_of(value: Value) -> Value {
-    match value {
-        Value::Object(mut fields) => match fields.remove("result") {
-            Some(result) if result.is_object() => result,
-            _ => Value::Object(fields),
-        },
-        other => other,
-    }
-}
-
-/// A field the app sends as JSON text (`devices`, `tree`), as JSON.
-fn parsed(result: &mut Value, field: &str) {
-    if let Some(text) = result.get(field).and_then(Value::as_str)
-        && let Ok(value) = serde_json::from_str::<Value>(text)
-    {
-        result.set(field, value);
-    }
-}
-
-/// Points per image pixel of a phone screenshot `w` x `h` pixels: the app's `scale` when it
-/// says, else the iPhone's (2x below 900 px on the short side, 3x up to 1400, iPads 2x).
-fn screen_scale(result: &Value, w: u32, h: u32) -> f64 {
-    if let Some(scale) = result.get("scale").and_then(Value::as_f64).filter(|s| *s >= 1.0) {
-        return scale;
-    }
-    let short = w.min(h);
-    if short > 900 && short <= 1400 { 3.0 } else { 2.0 }
-}
-
-/// A text block and an image block, with no structured content: `cmux_exec` moves the image to
-/// a placeholder (code_mode `script_answer`), as it does a Computer Use screenshot.
-fn with_image(value: &Value, image: Option<Value>) -> Value {
-    let mut content = vec![json!({"type": "text", "text": value.to_string()})];
-    content.extend(image);
-    json!({"content": content, "isError": false})
-}
-
-/// The screenshot file the app saved, as an MCP image (PNG): one pixel per point unless `full`.
-/// `None` and a note when it cannot be read here (a server on another machine than the app).
-fn image_of(result: &mut Value, full: bool) -> Option<Value> {
-    use base64::Engine as _;
-    let path = result.get("path").and_then(Value::as_str)?.to_owned();
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            result.set("note", json!("the screenshot is saved on the Mac running cmux at path"));
-            return None;
-        }
-    };
-    let (w, h) = png_size(&bytes).unwrap_or((0, 0));
-    let (data, out_w, out_h) = if full || w == 0 {
-        (bytes, w, h)
-    } else {
-        let scale = screen_scale(result, w, h);
-        let edge = (f64::from(w.max(h)) / scale).round() as u32;
-        match acpmux::model_copies::downscale_unmarked(std::io::Cursor::new(&bytes), edge.max(1)) {
-            Some((scaled, out_w, out_h)) => (scaled, out_w, out_h),
-            None => (bytes, w, h),
-        }
-    };
-    if out_w > 0 {
-        result.set("width", json!(out_w));
-        result.set("height", json!(out_h));
-        result.set("pixels", json!({"width": w, "height": h}));
-    }
-    Some(json!({
-        "type": "image",
-        "data": base64::engine::general_purpose::STANDARD.encode(&data),
-        "mimeType": "image/png",
-    }))
-}
-
-fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
-    Some((reader.info().width, reader.info().height))
-}
-
-/// The tree as one line per element: `- [id] Role "label" = value (x,y wxh)`, indented by depth.
-fn outline(tree: &Value) -> String {
-    fn walk(element: &Value, depth: usize, out: &mut String, lines: &mut usize) {
-        if *lines >= 2000 || depth > 64 {
-            return;
-        }
-        *lines += 1;
-        let field = |name: &str| element.get(name).and_then(Value::as_str).unwrap_or_default();
-        out.push_str(&"  ".repeat(depth));
-        out.push_str("- ");
-        let id = element.get("id").map(|id| match id {
-            Value::String(id) => id.clone(),
-            other => other.to_string(),
-        });
-        if let Some(id) = id.filter(|id| !id.is_empty()) {
-            out.push_str(&format!("[{id}] "));
-        }
-        out.push_str(field("role"));
-        if !field("label").is_empty() {
-            out.push_str(&format!(" {:?}", field("label")));
-        }
-        if !field("identifier").is_empty() {
-            out.push_str(&format!(" #{}", field("identifier")));
-        }
-        if !field("value").is_empty() {
-            out.push_str(&format!(" = {:?}", field("value")));
-        }
-        let frame = &element["frame"];
-        if let (Some(x), Some(y), Some(w), Some(h)) = (
-            frame["x"].as_f64(),
-            frame["y"].as_f64(),
-            frame["width"].as_f64(),
-            frame["height"].as_f64(),
-        ) {
-            out.push_str(&format!(
-                " ({},{} {}x{})",
-                format_number(x.round()),
-                format_number(y.round()),
-                format_number(w.round()),
-                format_number(h.round())
-            ));
-        }
-        out.push('\n');
-        for child in element["children"].as_array().into_iter().flatten() {
-            walk(child, depth + 1, out, lines);
-        }
-    }
-    let mut out = String::new();
-    let mut lines = 0;
-    walk(tree, 0, &mut out, &mut lines);
-    out
-}
-
 impl<B: Backend> Server<B> {
     /// Runs an `ip_*` tool; `None` for any other name.
     pub(super) fn call_iphone(&self, name: &str, arguments: &Map<String, Value>) -> Option<Value> {
@@ -764,7 +617,7 @@ impl<B: Backend> Server<B> {
     }
 
     /// One `phone.*` action run: `Ok(result fields)` or the tool error.
-    fn ip_run(&self, tool: &IpTool, args: Map<String, Value>) -> Result<Value, Value> {
+    pub(super) fn ip_run(&self, tool: &IpTool, args: Map<String, Value>) -> Result<Value, Value> {
         let Some(cli_name) = tool.action else {
             return Err(usage(format!("{} runs no app action", tool.name)));
         };
@@ -809,10 +662,30 @@ impl<B: Backend> Server<B> {
         }
     }
 
+    /// `arguments` with `phone` set to the real iPhone the call acts on (`iphone_target.rs`).
+    fn with_target(&self, arguments: &Map<String, Value>) -> Result<Map<String, Value>, Value> {
+        let named = text(arguments, "phone").map_err(usage)?;
+        let phone = self.ip_target(named.as_deref())?;
+        let mut arguments = arguments.clone();
+        arguments.insert("phone".into(), json!(phone));
+        Ok(arguments)
+    }
+
     fn ip_action(&self, tool: &IpTool, arguments: &Map<String, Value>) -> Value {
-        let args = match action_args(tool, arguments) {
+        let mut args = match action_args(tool, arguments) {
             Ok(args) => args,
             Err(message) => return usage(message),
+        };
+        let resolved;
+        let arguments = if tool.name == LIST_PHONES {
+            arguments
+        } else {
+            resolved = match self.with_target(arguments) {
+                Ok(resolved) => resolved,
+                Err(error) => return error,
+            };
+            args.insert("device".into(), resolved["phone"].clone());
+            &resolved
         };
         let mut result = match self.ip_run(tool, args) {
             Ok(result) => result,
@@ -820,7 +693,16 @@ impl<B: Backend> Server<B> {
         };
         match tool.name {
             LIST_PHONES => {
+                // Real iPhones connected now: the app lists simulators too, for Computer Use.
                 parsed(&mut result, "devices");
+                if let Some(devices) = result.get_mut("devices").and_then(Value::as_array_mut) {
+                    devices.retain(connected_iphone);
+                    let count = devices.len();
+                    result.set("count", json!(count));
+                    if count == 0 {
+                        result.set("note", json!("No iPhone is connected to this Mac; simulators are driven with Computer Use (cu_* tools)."));
+                    }
+                }
                 super::success(result, false)
             }
             STATUS => super::success(result, false),
@@ -870,9 +752,14 @@ impl<B: Backend> Server<B> {
                 None => return usage(format!("ms must be a whole number from 0 to {MAX_WAIT_MS}")),
             },
         };
+        let observe = arguments.get("observe").and_then(Value::as_bool).unwrap_or(true);
+        let arguments = match observe.then(|| self.with_target(arguments)).transpose() {
+            Ok(resolved) => resolved,
+            Err(error) => return error,
+        };
         std::thread::sleep(Duration::from_millis(ms));
         let mut answer = json!({"ok": true, "waited_ms": ms});
-        if arguments.get("observe").and_then(Value::as_bool).unwrap_or(true) {
+        if let Some(arguments) = arguments {
             let (screen, image) = self.ip_look(arguments.get("phone"), None, false);
             answer.set("screen", screen);
             return with_image(&answer, image);
@@ -893,6 +780,11 @@ impl<B: Backend> Server<B> {
         if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
             return usage(format!("{BATCH} takes 1 to {MAX_BATCH_STEPS} steps"));
         }
+        // One iPhone for every step and the screenshot after.
+        let arguments = &match self.with_target(arguments) {
+            Ok(resolved) => resolved,
+            Err(error) => return error,
+        };
         let mut results = Vec::with_capacity(steps.len());
         let mut stopped_at = Value::Null;
         for (index, step) in steps.iter().enumerate() {
@@ -934,7 +826,7 @@ impl<B: Backend> Server<B> {
         let name = format!("{FAMILY}_{}", action.trim_start_matches("ip_"));
         let tool = find(&name)
             .filter(|tool| tool.kind == Kind::Acts || tool.name == WAIT)
-            .filter(|tool| tool.name != BATCH && tool.name != BOOT)
+            .filter(|tool| tool.name != BATCH)
             .ok_or_else(|| json!({"message": format!("{action} is not a batch step")}))?;
         for shared in ["phone", "driver"] {
             if let Some(value) = batch.get(shared)

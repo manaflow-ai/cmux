@@ -11,11 +11,14 @@ Store).
 ## What an agent gets
 
 A tool family in the cmux MCP server, folded into `cmux_exec` code mode as `ip.*` (like `cu.*`), and listed as
-`ip_*` tools:
+`ip_*` tools. It drives **real iPhones connected to this Mac only**; simulators are Computer Use's (`cu_*`). Without
+`phone` a call uses the only connected iPhone and refuses (`ip.no_iphone`) when none is, never falling back to a
+simulator; a simulator's id or name is refused (`ip.simulator`) (2026-12-11: an agent asked to "use iPhone Use"
+drove a simulator). The app side (`phone.*` actions, phone tabs) still serves simulators.
 
 | Tool | Does |
 | --- | --- |
-| `ip_list_phones` | Phones this Mac sees: id (`sim:<udid>`, `dev:<udid>`), name, model, state, which inputs work, real-phone drivers and their readiness |
+| `ip_list_phones` | The real iPhones connected now: id (`dev:<udid>`), name, model, state, which inputs work |
 | `ip_status` | One phone: booted/connected, screen size in points, driver in use, policy for it |
 | `ip_screenshot` | The screen as an image (scaled so 1 image px = 1 point unless `full`) |
 | `ip_get_ui_tree` | The front app's accessibility tree (role, label, value, frame in points) |
@@ -24,10 +27,10 @@ A tool family in the cmux MCP server, folded into `cmux_exec` code mode as `ip.*
 | `ip_type_text`, `ip_press_key` | Text into the focused field; return, delete, escape, arrows, with modifiers |
 | `ip_press_button` | home, lock, volume-up, volume-down, siri, app-switch |
 | `ip_open_url`, `ip_launch_app` | Deep links and apps by bundle id |
-| `ip_boot`, `ip_wait`, `ip_batch` | Boot a simulator; wait for settle; several steps in one call |
+| `ip_wait`, `ip_batch` | Wait for settle; several steps in one call |
 
-Shared arguments, as in Computer Use: `phone` (id; default: the phone the agent's workspace shows, else the only
-booted one), `observe` (an acting tool returns a screenshot after it settles; default on, off inside scripts),
+Shared arguments, as in Computer Use: `phone` (id; default: the only connected iPhone; with several, the app's
+default when it is one of them, else the call asks which), `observe` (an acting tool returns a screenshot after it settles; default on, off inside scripts),
 `driver` (real phones: `xctest`, `bluetooth`, `mirroring`; default the first ready one).
 
 ## Layers
