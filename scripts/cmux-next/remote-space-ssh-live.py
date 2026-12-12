@@ -2248,6 +2248,13 @@ def removed_host():
     act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     in_space = lambda w, space: row_of(w).get("space") == space  # noqa: E731
     if not wait(lambda: in_space(w1, a), "W1 in A", 20):
+        # `room create` puts A in the main Space instance, and a switch of a window of another instance shows A in a
+        # window of A's instance (rs-int-17 run 10: the run's window was of another instance): that window is W1.
+        shown = next((w for w in window_ids() if w != w1 and in_space(w, a)), None)
+        if shown:
+            evidence.update(w1_of_another_instance=w1, w1=shown)
+            w1 = shown
+    if not in_space(w1, a):
         return record("reconnect", "R16", "UNVERIFIED", why="W1 did not enter A (A is not in W1's Space instance)", windows=window_ids(),
                       w1_row={k: row_of(w1).get(k) for k in ("space", "selected")}, **evidence)
     # W2: New Window in Space B (`space.newWindow`, the person's menu item): a new window of B's instance whose only
