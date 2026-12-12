@@ -26,14 +26,22 @@ fn call(request: &[u8]) -> (i32, Option<Value>) {
 fn a_browser_on_the_left_is_made_then_moved_into_a_left_split() {
     let (code, body) = call(br#"{"kind":"browser","placement":"left","tabSplit":true}"#);
     assert_eq!(code, OK);
-    assert_eq!(body, Some(json!({"op": "split", "edge": "left", "make": "made_then_moved"})));
+    assert_eq!(
+        body,
+        Some(
+            json!({"op": "split", "edge": "left", "make": "made_then_moved", "ownCreate": false, "agentDriven": false})
+        )
+    );
 }
 
 #[test]
 fn a_terminal_in_a_new_row_is_made_in_place() {
     let (code, body) = call(br#"{"kind":"terminal","placement":"row"}"#);
     assert_eq!(code, OK);
-    assert_eq!(body, Some(json!({"op": "row", "make": "in_place"})));
+    assert_eq!(
+        body,
+        Some(json!({"op": "row", "make": "in_place", "ownCreate": true, "agentDriven": false}))
+    );
 }
 
 #[test]
@@ -41,4 +49,16 @@ fn an_unknown_kind_is_refused() {
     let (code, body) = call(br#"{"kind":"spreadsheet","placement":"tab"}"#);
     assert_eq!(code, ERR_INVALID);
     assert_eq!(body, None);
+}
+
+#[test]
+fn an_automated_browser_route_answers_through_the_c_abi() {
+    let (code, body) =
+        call(br#"{"kind":"browser","placement":"columnLeft","tabSplit":true,"origin":"cli"}"#);
+    assert_eq!(code, OK);
+    let body = body.unwrap();
+    assert_eq!(
+        (body["ownCreate"].clone(), body["agentDriven"].clone()),
+        (json!(false), json!(true))
+    );
 }
