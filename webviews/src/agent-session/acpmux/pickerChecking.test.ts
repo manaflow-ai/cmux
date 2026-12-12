@@ -41,17 +41,27 @@ test("a stored catalog's failed probe draws as checking until acpmux answers", (
   // A launcher refusal is acpmux's config, not a probe: it stays.
   expect(grok?.unavailable).toBe("launcher refused");
 
-  const items = new Map<string, string>([
-    ["cmux.acpmux.harnessCatalog.v1", JSON.stringify({ catalog: stored, at: 1 })],
-  ]);
-  const storage = {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-  } as unknown as Storage;
-  const read = new HarnessCatalogCache(() => storage).read();
+  const read = new HarnessCatalogCache(() => storageWith("cmux.acpmux.harnessCatalog.v2", stored)).read();
   expect(read?.catalog[0]?.checking).toBe(true);
   expect(read?.catalog[0]?.unavailable).toBeUndefined();
 });
+
+test("a catalog stored by an older build keeps its Unavailable: it cannot tell sign-in from timeout", () => {
+  const stored = [
+    { id: "opencode", name: "OpenCode", models: [], unavailable: "Authentication required", probeFailed: true },
+  ];
+  const read = new HarnessCatalogCache(() => storageWith("cmux.acpmux.harnessCatalog.v1", stored)).read();
+  expect(read?.catalog[0]?.unavailable).toBe("Authentication required");
+  expect(read?.catalog[0]?.checking).toBeUndefined();
+});
+
+function storageWith(key: string, catalog: unknown): Storage {
+  const items = new Map<string, string>([[key, JSON.stringify({ catalog, at: 1 })]]);
+  return {
+    getItem: (k: string) => items.get(k) ?? null,
+    setItem: (k: string, value: string) => void items.set(k, value),
+  } as unknown as Storage;
+}
 
 test("a confirmed chat-start auth error stays unavailable, live and stored", () => {
   const [entry] = mergeModelCatalog(names, {
