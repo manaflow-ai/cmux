@@ -228,8 +228,8 @@ fn level_body_and_user_scale() {
     assert_eq!(custom(2.0, 1.0, None, &[]).body_size(), 14.0);
     let cozy = tokens(DensityPreset::Cozy);
     assert_eq!(dt::user_scale(cozy, None, 1.0), 1.0);
-    assert_eq!(dt::user_scale(cozy, Some(21.0), 1.0), 1.5);
-    assert_eq!(dt::user_scale(cozy, Some(21.0), 2.0), 3.0);
+    assert_eq!(dt::user_scale(cozy, Some(21.0), 1.0), 1.3125);
+    assert_eq!(dt::user_scale(cozy, Some(21.0), 2.0), 2.625);
     assert_eq!(dt::sidebar_title_size(&custom(0.0, 1.0, None, &[])), 12.0);
 }
 
@@ -280,7 +280,7 @@ fn density_ops() {
     );
     assert_eq!(
         op("density_user_scale", json!({"density": cozy, "fontOverride": 21, "interfaceScale": 2})),
-        3.0
+        2.625
     );
     assert!(matches!(call("tokens.density_nope", &json!({})), Err(OpError::Unknown)));
     assert!(matches!(
@@ -559,26 +559,26 @@ fn chat_text_scale_is_defaults_at_every_preset() {
     let default = page::page_chat_text_scale(cozy, None, 1.0);
     assert_eq!(default, 1.0);
     let default_large = page::page_chat_text_scale(cozy, Some(15.6), 1.0);
-    assert!(default_large > 1.1);
+    assert!((default_large - 0.975).abs() < 1e-6);
     for p in DensityPreset::ALL {
         assert_eq!(page::page_chat_text_scale(p.tokens(), None, 1.0), default, "{p:?}");
         assert_eq!(page::page_chat_text_scale(p.tokens(), Some(15.6), 1.0), default_large, "{p:?}");
     }
     let chat = page::chat_user_scale(Some(14.0), 1.0);
-    assert_eq!(chat, 1.0);
+    assert_eq!(chat, 0.875);
     assert_eq!(page::chat_user_scale(None, 2.0), 2.0);
-    assert_eq!(page::chat_user_scale(Some(21.0), 1.0), 1.5);
+    assert_eq!(page::chat_user_scale(Some(21.0), 1.0), 1.3125);
     // A density's chat scale token multiplies Default's body.
     let mine = custom(0.0, 1.0, None, &[("chatTextScale", 1.25)]);
     assert_eq!(page::page_chat_text_scale(&mine, None, 2.0), 2.5);
-    assert_eq!(page::page_chat_text_scale(&mine, Some(7.0), 1.0), 0.5);
+    assert_eq!(page::page_chat_text_scale(&mine, Some(7.0), 1.0), 0.4375);
 }
 
 #[test]
 fn page_density_text_and_home_scale() {
     let compact = tokens(DensityPreset::Compact);
     assert!(close(page::page_density_text_scale(compact, None, 1.0), 0.9));
-    assert_eq!(page::page_density_text_scale(compact, Some(21.0), 2.0), 3.0);
+    assert_eq!(page::page_density_text_scale(compact, Some(21.0), 2.0), 2.625);
     assert_eq!(page::home_chat_density_scale(compact), 1.0);
     assert_eq!(
         page::home_chat_density_scale(&custom(0.0, 1.0, None, &[("homeTextScale", 1.3)])),
@@ -604,11 +604,11 @@ fn page_ops() {
             "density_page_density_text_scale",
             json!({"density": compact, "fontOverride": 21, "interfaceScale": 2})
         ),
-        3.0
+        2.625
     );
     assert_eq!(
         op("density_page_chat_text_scale", json!({"density": compact, "fontOverride": 21})),
-        1.5
+        1.3125
     );
     assert_eq!(op("density_chat_user_scale", json!({"interfaceScale": 2})), 2.0);
     assert_eq!(
@@ -641,7 +641,7 @@ fn card_default_is_the_old_sizes() {
     );
     // Text Size scales the cards.
     let big = page::card_sizes(page::card_text_factor(cozy, dt::user_scale(cozy, Some(21.0), 1.0)));
-    assert_eq!((big.title, big.body, big.caption), (19.5, 18.0, 16.5));
+    assert_eq!((big.title, big.body, big.caption), (17.0, 16.0, 14.5));
 }
 
 /// CardScaleDensityTests: per preset the card sits under the sidebar title, sizes step down and
@@ -697,8 +697,8 @@ fn card_size_and_type_scale() {
     );
     assert_eq!(page::card_size(13.0, 0.9), 11.5);
     assert_eq!(page::card_size(12.0, 1.125), 13.5);
-    // A custom density at level 0 without a font: 12/14 of the old sizes.
-    assert_eq!(page::card_text_factor(&custom(0.0, 1.0, None, &[]), 1.0), 12.0 / 14.0);
+    // A custom density at level 0 without a font: 12/16 of Default's body baseline.
+    assert_eq!(page::card_text_factor(&custom(0.0, 1.0, None, &[]), 1.0), 12.0 / 16.0);
 }
 
 #[test]

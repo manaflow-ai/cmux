@@ -31,7 +31,7 @@ public nonisolated struct SignInButtonMetrics: Equatable, Sendable, Decodable {
     public init(density: DensityTokens, cornerRadius: CGFloat, scale: CGFloat = 1) {
         struct Ask: Encodable { var density: DensityTokens, cornerRadius, scale: CGFloat }
         self = DesignCore.value("tokens.chrome_sign_in_button", Ask(density: density, cornerRadius: cornerRadius, scale: scale),
-                                else: SignInButtonMetrics(height: 24, paddingX: 10, cornerRadius: cornerRadius, textSize: 12)) // radius-allow: the caller's Metrics.buttonCornerRadius, passed through
+                                else: SignInButtonMetrics(height: 24, paddingX: 10, cornerRadius: cornerRadius, textSize: 16)) // radius-allow: the caller's Metrics.buttonCornerRadius, passed through
     }
 
     /// Makes metrics from exact values.

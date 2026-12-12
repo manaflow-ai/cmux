@@ -376,7 +376,7 @@ fn custom(id: &str, level: f64, spacing: f64, tokens: &[(&str, f64)]) -> Density
 
 #[test]
 fn compact_is_a_controls_size() {
-    same(SignInButtonMetrics::new(DensityPreset::Compact.tokens(), 6.0, 1.0), 25.0, 9.0, 6.0, 12.6);
+    same(SignInButtonMetrics::new(DensityPreset::Compact.tokens(), 6.0, 1.0), 25.0, 9.0, 6.0, 14.4);
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn denser_and_roomier_levels_follow() {
         22.0,
         8.0,
         6.0,
-        11.2,
+        12.8,
     );
     same(
         SignInButtonMetrics::new(&custom("roomy", 1.75, 1.25, &[]), 8.0, 1.0),
