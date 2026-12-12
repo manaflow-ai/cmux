@@ -153,6 +153,7 @@ fn notice(text: &str) {
         .spawn();
     // timeout: resize cleanup escalates after the child ignores its grace
     if let Ok(mut child) = child
+        // timeout: resize cleanup escalates after the child ignores its grace
         && matches!(child.wait_timeout(Duration::from_secs(10)), Ok(None)) // timeout: cleanup grace
     {
         let _ = child.kill();
