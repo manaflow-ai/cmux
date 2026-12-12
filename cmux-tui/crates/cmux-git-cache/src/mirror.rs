@@ -1191,6 +1191,11 @@ impl Mirrors {
         if Self::partial_only(&dir) {
             return;
         }
+        // A filled mirror's refresh is an optimisation (clones are served from what it holds and
+        // upstream for the rest): while the machine is busy it waits for the next miss.
+        if Self::filled(&dir) && busy() {
+            return;
+        }
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1515,6 +1520,13 @@ impl Mirrors {
             eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
             return;
         }
+        // A repack is housekeeping: while the machine is busy (CPU busy or iowait high) it waits for
+        // the next fill. A `repack -a -d --write-bitmap-index` ran 20+ minutes beside 16 gits on a
+        // machine at load 65 on 15 cores.
+        if busy() {
+            eprintln!("git-cache: {} repack skipped: machine busy", dir.display());
+            return;
+        }
         // On an interactive Mac even a failed or no-op roll-up must not repeat on every fill.
         if host.interactive && !claim_repack(dir, SystemTime::now()) {
             return;
@@ -1541,6 +1553,58 @@ impl Mirrors {
         } else {
             clear_partial_writes(dir);
         }
+    }
+}
+
+/// CPU % (user+system, iowait left out) above which background git (a fill of a filled mirror, a
+/// repack) waits. A load average cannot say which resource is short, so the gate reads the two
+/// it can name: CPU busy, and the disk (iowait).
+const BUSY_CPU_PCT: f64 = 90.0;
+/// iowait % above which background git waits: the disk is the short resource, not the CPU.
+const BUSY_IOWAIT_PCT: f64 = 30.0;
+/// The shortest span a CPU reading covers; a call inside it reuses the last verdict.
+const BUSY_WINDOW: Duration = Duration::from_secs(2);
+
+fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
+    cpu_pct >= BUSY_CPU_PCT || iowait_pct >= BUSY_IOWAIT_PCT
+}
+
+/// Whether the CPU or the disk is the short resource right now (false when unreadable, and on the
+/// first call, which only takes the first reading). Never sleeps: it compares with the reading the
+/// previous call kept.
+pub(crate) fn busy() -> bool {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<(std::time::Instant, crate::cpu::Ticks, bool)>> = Mutex::new(None);
+    let Some(now) = crate::cpu::ticks() else {
+        return false;
+    };
+    let at = std::time::Instant::now();
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match *last {
+        Some((then, _, verdict)) if at.duration_since(then) < BUSY_WINDOW => verdict,
+        Some((_, ticks, _)) => {
+            let verdict = crate::cpu::split(&ticks, &now).is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
+        }
+        None => {
+            *last = Some((at, now, false));
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::is_busy;
+
+    #[test]
+    fn cpu_and_disk_are_judged_apart() {
+        assert!(is_busy(95.0, 0.0));
+        assert!(is_busy(10.0, 40.0));
+        assert!(!is_busy(89.0, 29.0));
+        // A machine at load 65 on 15 cores with idle CPU and quiet disk is not busy.
+        assert!(!is_busy(25.0, 1.0));
     }
 }
 
@@ -1703,13 +1767,13 @@ mod tests {
         let busy = Host {
             interactive: true,
             user_idle: Some(Duration::ZERO),
-            load1: Some(38.5),
+            cpu_pct: Some(97.0),
             cpus: 15,
         };
         let quiet = Host {
             interactive: true,
             user_idle: Some(Duration::from_secs(3600)),
-            load1: Some(1.0),
+            cpu_pct: Some(5.0),
             cpus: 15,
         };
         // Before: every first fill ended in `repack -a -d --write-bitmap-index`.
