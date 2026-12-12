@@ -179,9 +179,9 @@ fn the_warning_line_follows_the_new_pressure() {
 #[test]
 fn a_mixed_case_host_gets_its_override() {
     let file = br#"{"formula": {"min_available_ram_fraction": 0.2},
-        "hosts": {"cosmic-gray": {"cpu_busy_pct": 99, "min_available_ram_fraction": 0}}}"#;
-    let host = short_host_name(" Cosmic-Gray.local");
-    assert_eq!(host, "cosmic-gray");
+        "hosts": {"studio-a": {"cpu_busy_pct": 99, "min_available_ram_fraction": 0}}}"#;
+    let host = short_host_name(" Studio-A.local");
+    assert_eq!(host, "studio-a");
     let budget = parse_budget(Some(file), &host);
     assert_eq!(budget.formula.min_available_ram_fraction, 0.0);
     let v = gray(100.0, NORMAL, 0.04, 0.0, &budget);
