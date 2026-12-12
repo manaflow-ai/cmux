@@ -9,13 +9,16 @@ import Foundation
 /// again once the chat is seen or answered anywhere). Nothing here asks that machine anything.
 @MainActor
 public struct SidebarPriorityMachine {
+    /// The stable machine identity used to distinguish duplicate session ids.
+    public var machineID: String?
     /// The machine's name as the sidebar shows it (`MachineRegistry.machineName`): each row's
     /// tag, and the name a machine's color is keyed on. Nil for a tree that runs on this Mac (a
     /// server reached at a Unix socket here), whose rows follow this Mac's tag.
     public var name: String?
     public var store: DaemonStore
 
-    public init(name: String?, store: DaemonStore) {
+    public init(name: String?, store: DaemonStore, machineID: String? = nil) {
+        self.machineID = machineID
         self.name = name
         self.store = store
     }
