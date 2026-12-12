@@ -304,9 +304,10 @@ pub(super) fn agent_group_color(name: &str) -> &'static str {
 /// tabs an agent drives (Leo, 2026-12-12: "idk why you, when operating it, didnt create a tab
 /// group and just have that demarcated as whatever name and a colour. cmux should be able to
 /// just do taht automatically"). The first tab starts the group; later ones join it. Best
-/// effort: the tab is open either way, so a refusal prints one line and the open succeeds. Two
-/// opens of one agent in one pane at the same instant can each start a group (the daemon names
-/// groups by id, not name); the next tab joins the first listed.
+/// effort: the tab is open either way, so a refusal prints one line and the open succeeds. The
+/// daemon keys groups by id, not name, so the read and the create run under
+/// [`with_agent_group_lock`]: two opens at the same instant would otherwise both read no group
+/// and start two.
 fn agent_group(
     reader: &mut Reader,
     route: &Map<String, Value>,
@@ -321,6 +322,8 @@ fn agent_group(
     };
     let mut list = route.clone();
     list.insert("pane_id".into(), json!(pane));
+    let lock_dir = cmux_tui_core::platform::fallback_runtime_dir();
+    let _held = with_agent_group_lock(&lock_dir, AGENT_GROUP_LOCK_WAIT);
     let grouped = read(reader, ResourceOperation::TabGroupList, list).and_then(|groups| {
         let mut params = route.clone();
         params.insert("tabs".into(), json!([tab]));
@@ -345,6 +348,38 @@ fn agent_group(
             _ => "refused".to_owned(),
         };
         eprintln!("cmux: tab {tab} opened, but not in the {name} tab group: {reason}");
+    }
+}
+
+/// How long an open waits for another open's grouping step: a list and a create, milliseconds.
+const AGENT_GROUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Takes the user's agent-tab-group lock (`agent-groups.lock` in `dir`, one file whatever the
+/// agent or pane, so nothing accumulates), waiting at most `wait`; held until the returned file
+/// drops. `None` when it cannot be had in time: grouping goes on unlocked, since a duplicate group
+/// is better than an open that hangs.
+pub(super) fn with_agent_group_lock(
+    dir: &Path,
+    wait: std::time::Duration,
+) -> Option<std::fs::File> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join("agent-groups.lock"))
+        .ok()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
     }
 }
 

@@ -169,3 +169,41 @@ fn an_agents_group_has_a_short_one_line_name_and_a_stable_colour() {
         names.iter().map(|name| agent_group_color(name)).collect::<std::collections::HashSet<_>>();
     assert_eq!(colours.len(), AGENT_GROUP_COLORS.len(), "every colour is used");
 }
+
+#[test]
+fn two_opens_at_once_start_one_agent_group() {
+    // Each open reads the pane's groups and starts one when its agent has none; the lock makes
+    // that read and create one step, so two opens at the same instant start one group.
+    let dir = tempfile::tempdir().unwrap();
+    let groups = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let opens: Vec<_> = (0..4)
+        .map(|_| {
+            let (dir, groups) = (dir.path().to_path_buf(), groups.clone());
+            std::thread::spawn(move || {
+                let held = with_agent_group_lock(&dir, std::time::Duration::from_secs(5));
+                assert!(held.is_some());
+                let none = !groups.lock().unwrap().iter().any(|g| g == "claude-sr2");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if none {
+                    groups.lock().unwrap().push("claude-sr2".to_owned());
+                }
+            })
+        })
+        .collect();
+    for open in opens {
+        open.join().unwrap();
+    }
+    assert_eq!(*groups.lock().unwrap(), vec!["claude-sr2".to_owned()]);
+}
+
+#[test]
+fn a_held_agent_group_lock_is_waited_for_only_so_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = with_agent_group_lock(dir.path(), std::time::Duration::from_secs(1));
+    assert!(held.is_some());
+    let start = std::time::Instant::now();
+    assert!(with_agent_group_lock(dir.path(), std::time::Duration::from_millis(100)).is_none());
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    drop(held);
+    assert!(with_agent_group_lock(dir.path(), std::time::Duration::from_millis(100)).is_some());
+}
