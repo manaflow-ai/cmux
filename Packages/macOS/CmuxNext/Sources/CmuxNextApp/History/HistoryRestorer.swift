@@ -34,23 +34,17 @@ struct HistoryRestorer {
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
         if let pane, let tab = pane.selectedTab, tab.kind == .browser,
            let page = services.cache.existingBrowser(tab.id)?.tab {
-            if let disposition {
-                page.delegate?.browserTab(page, didRequest: .openURL(url, disposition))
-            } else {
-                page.load(url)
-            }
+            if let disposition { return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
+            page.load(url)
             return
         }
         guard let pane else {
             services.registry.refuse(RefusalStrings.noWindowOpen)
             return
         }
-        // A top page can leave no browser tab selected. Reuse any browser page in the pane as the
-        // opener so custom dispositions still reach the same host routing as Back and Forward.
         if let disposition,
            let page = pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
-            page.delegate?.browserTab(page, didRequest: .openURL(url, disposition))
-            return
+            return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition))
         }
         pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
     }
