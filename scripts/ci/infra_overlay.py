@@ -64,6 +64,21 @@ def overlay(src: Path, dest: Path) -> int:
     return len(paths)
 
 
+def save_last(src: Path, sha: str) -> None:
+    last = CACHE / "last"
+    try:
+        if (last / SHA_FILE).read_text().strip() == sha:
+            return
+    except OSError:
+        pass
+    tmp = CACHE / ".last.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    shutil.rmtree(last, ignore_errors=True)
+    os.replace(tmp, last)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--src", required=True)
@@ -75,17 +90,17 @@ def main(argv: list[str] | None = None) -> int:
     if not marker.is_file():
         print(f"infra_overlay: {src} is not a ci-infra/stable checkout (no {SHA_FILE})", file=sys.stderr)
         return 2
-    n = overlay(src, dest)
     sha = marker.read_text().strip()
-    (dest / SHA_FILE).write_text(sha + "\n")
+    try:
+        same_destination = (dest / SHA_FILE).read_text().strip() == sha
+    except OSError:
+        same_destination = False
+    n = 0 if same_destination else overlay(src, dest)
+    if not same_destination:
+        (dest / SHA_FILE).write_text(sha + "\n")
     if not a.no_save:
         try:
-            tmp = CACHE / ".last.tmp"
-            shutil.rmtree(tmp, ignore_errors=True)
-            CACHE.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"))
-            shutil.rmtree(CACHE / "last", ignore_errors=True)
-            os.replace(tmp, CACHE / "last")
+            save_last(src, sha)
         except OSError as error:
             print(f"infra_overlay: last-good copy not saved: {error}", file=sys.stderr)
     print(f"cmux-infra {sha}: {n} files into {dest}")
