@@ -179,7 +179,8 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       logLevel: "error",
     });
     await vite.listen();
-    await warmViteServer(vite, "/");
+    // A fresh worker transforms some 2,500 modules cold: 100 s (the default) ran out twice on the pool.
+    await warmViteServer(vite, "/", { timeoutMs: 300_000 });
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
   });
   afterAll(async () => {

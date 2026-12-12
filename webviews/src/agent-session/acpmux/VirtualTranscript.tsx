@@ -2180,7 +2180,11 @@ function TranscriptView({
         const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
         // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
         const start = deferred?.from ?? target.getBoundingClientRect().height;
-        const whole = detail.to - start;
+        // Snapped once to the device's pixels: the room this ride stands for lands as a scroll offset, which
+        // the engine keeps on whole device pixels. A fractional ride (22.7 px for a 22.4 px line) landed
+        // 0.6 px off and stepped back: two motions for one line (composer-moves-as-one-browser.test.ts).
+        const scale = window.devicePixelRatio || 1;
+        const whole = Math.round((detail.to - start) * scale) / scale;
         if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
           const top = rows.getBoundingClientRect().top;
           let drawn = 0;
