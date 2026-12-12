@@ -245,6 +245,13 @@ final class BrowserPageRequests: BrowserTabDelegate {
             }
             return
         }
+        route(intent, from: page, key: key, opener: openerTab, pane: pane, services: services)
+    }
+
+    /// browserTab(_:didRequest:) once the page's tab and pane are known. Its own
+    /// method so each half stays inside the type-check budget (cmux#74058).
+    private func route(_ intent: BrowserTabIntent, from page: any BrowserTab, key: String, opener openerTab: TabModel,
+                       pane: PaneModel, services: AppServices) {
         // A page an agent drives passes that on to the pages it makes (an
         // OAuth popup must not get a saved password filled either).
         if services.cache.agentDrivenTabs.contains(key) {
