@@ -892,6 +892,83 @@ class HandoffContract(unittest.TestCase):
         self.assertEqual(pb.provenance({"CMUX_CACHE_TRUST": "trusted-writes-only"})["cache_trust"], "trusted-writes-only")
 
 
+    def test_a_failed_r2_upload_still_hands_the_app_over_the_lan(self):
+        """Leo: "it should be able to just pass it thourhg lan too". The producer's R2 upload failed, so R2 has
+        nothing and the R2 read fails; the signer still gets the exact, sha256-verified archive from the builder
+        over the LAN, and neither R2 nor GitHub is read."""
+        import nightly_release_product_reuse as reuse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            handoff, manifest = self.packed(root)
+            archive = handoff / pb.ARCHIVE_NAME
+            env = {
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_REF": self.REF, "NIGHTLY_BUILD_SHA": self.SOURCE,
+                "PREBUILT_APP_SHA256": manifest["sha256"], "PREBUILT_APP_SOURCE_SHA": self.SOURCE,
+                "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps(manifest).encode()).decode(),
+                "RUNNER_NAME": "signer-glaeda", "NIGHTLY_PREBUILD_RELAY": "on",
+            }
+
+            class Identity:
+                def __init__(self, **values):
+                    self.archive_digest = values["archive_digest"]
+
+            fake_cache = types.SimpleNamespace(Identity=Identity, configured_existing_store=lambda: None,
+                                               materialize_nightly=lambda *args: False)
+            asked = []
+
+            def fetch(identity, destination, _helper):
+                asked.append(identity.archive_digest)
+                destination.mkdir(parents=True)
+                (destination / "app-host-products.tar.gz").write_bytes(archive.read_bytes())
+                return {"hit": True, "lan_peer": "builder-peer", "bytes_transferred": archive.stat().st_size,
+                        "lan_seconds": 7.1}
+
+            fake_peer = types.SimpleNamespace(lan_helper=lambda: Path("/helper"), lan_fetch_exact=fetch)
+
+            class FailedR2:
+                prefix = "nightly-prebuild/v1/o/r/7/1"
+
+                def download(self, destination, timeout):
+                    raise pb.R2Absent("the producer's R2 upload failed")
+
+            r2 = FailedR2()
+            unpacked = []
+            with (
+                patch.dict(os.environ, env),
+                patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}),
+                patch.object(r2, "download", side_effect=AssertionError("R2 read after a LAN hit")),
+                patch.object(pb, "service_download", side_effect=AssertionError("GitHub read after a LAN hit")),
+                patch.object(pb, "retain_admitted_archive"),
+                patch.object(reuse, "unpack", side_effect=lambda path, _to: unpacked.append(pb.sha256_file(path))),
+                contextlib.redirect_stdout(io.StringIO()) as printed,
+            ):
+                pb.stage_archive(RUN, root / "downloads", 60, r2=r2)
+            self.assertEqual(asked, [manifest["sha256"]])
+            self.assertEqual(unpacked, [manifest["sha256"]])
+            self.assertIn("direct LAN handoff hit from builder-peer", printed.getvalue())
+
+            # Bytes that do not match the recorded sha256 never pass: the signer falls back and says so.
+            def tampered(identity, destination, helper):
+                fetch(identity, destination, helper)
+                (destination / "app-host-products.tar.gz").write_bytes(b"tampered")
+                return {"hit": True}
+
+            fake_peer.lan_fetch_exact = tampered
+            with (
+                patch.dict(os.environ, env),
+                patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}),
+                patch.object(pb, "service_download", side_effect=RuntimeError("GitHub fallback")) as service,
+                patch.object(reuse, "unpack") as unpack,
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                with self.assertRaises(RuntimeError):
+                    pb.stage_archive(RUN, root / "downloads2", 60, r2=FailedR2())
+            unpack.assert_not_called()
+            service.assert_called_once()
+
 class Install(unittest.TestCase):
     def test_install_replaces_a_kept_build_tree_that_is_not_empty(self):
         """A kept DerivedData leaves dSYMs and package products in Release; install must not fail on them."""

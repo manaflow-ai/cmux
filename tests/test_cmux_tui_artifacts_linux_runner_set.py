@@ -76,7 +76,10 @@ DARWIN_CROSS_HOST = "cmux-need-l"
 NIGHTLY = "cmux-need-xl"
 # The JIT-only nightly label (#47905) runs trusted jobs in isolated one-job VMs.
 NIGHTLY_JIT = "cmux-need-secret-nightly"
-NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits"}
+# The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
+# cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
+# rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
+NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits", "queued-leg-watch", "clear-linux-cross"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-need-l"
@@ -110,8 +113,9 @@ NIGHTLY_TAIL_JOBS = ("fixit-handoff", "record-input-pass", "publish-ref-notice",
                      "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
                      "notify-unpublished-tree", "drop-build-artifacts")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
-# Rerun-only repair of a non-required check uses the shared pool.
-SHARED_POOL_DIAGNOSTICS = {"clear-linux-cross"}
+# Rerun-only repair of a non-required check that uses the shared pool on every ref (none since clear-linux-cross took
+# the trunk JIT arm).
+SHARED_POOL_DIAGNOSTICS: set[str] = set()
 # #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
 # The release path (release-next and each rc/* cut, cmux#80049 and #80094) takes the same pin.
 NIGHTLY_REFS = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "

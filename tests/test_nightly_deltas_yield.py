@@ -153,13 +153,13 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.generate-nightly-deltas.result != 'skipped'", str(JOBS["republish-nightly-deltas"]["if"]))
 
     def test_the_wait_knows_both_signers(self):
-        """The second signer Mac and the signer mini carry glaeda-trusted-next-signing; NIGHTLY_NEXT_SIGNERS=1 is the switch back."""
+        """The second signer Mac and the signer mini carry glaeda-trusted-next-signing; NIGHTLY_NEXT_SIGNERS=1 is the switch back.
+
+        cmux#75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere), so its one-signer arm went with it."""
         wait = [step for step in JOBS["build-nightly-deltas"]["steps"]
                 if "nightly_deltas_yield.py" in str(step.get("run", ""))][0]
         self.assertIn('--signers "$NIGHTLY_NEXT_SIGNERS"', wait["run"])
-        self.assertEqual(wait["env"]["NIGHTLY_NEXT_SIGNERS"],
-                         "${{ vars.NIGHTLY_NEXT_SIGNERS || vars.CI_NIGHTLY_MINI != '' && '1' || '2' }}",
-                         "one-mini mode has one signer")
+        self.assertEqual(wait["env"]["NIGHTLY_NEXT_SIGNERS"], "${{ vars.NIGHTLY_NEXT_SIGNERS || '2' }}")
 
 
 if __name__ == "__main__":

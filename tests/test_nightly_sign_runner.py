@@ -144,7 +144,6 @@ SIGNING_MATERIAL_UNPICKED = {
                         "(tests/test_nightly_next_one_job.py)",
     "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
                                    "with no pick (pick-nightly-sign-runner retired: nightly-next-one signs nightly-next)",
-    "verify-signed-nightly": "a secret-free verify after build-sign-notarize-nightly on the owned nightly chain, no pick",
     "generate-nightly-deltas": "signs the deltas on the signer's label as a literal with no pick",
     "nightly-next-pkg": "signs the pkg on the signer's label as a literal with no pick",
     "sign-live-code-variant": "signs nightly-next-one's live code variant after it on the same signer label, a literal "
@@ -698,8 +697,12 @@ class SnapshotReadToken(unittest.TestCase):
     # build-nightly-app mints a read token from it for the unsigned restore, and decide mints a spare read
     # token from the same read-only routing App. pick-nightly-next-signer reads the signer pick with it first,
     # so a second push takes the idle signer (#56394).
+    # resolve-nightly-cmux-tui-client mints a contents: read token from it for the build-commit choice's compare
+    # read, after a CI pool token, as the resume restore does (cmux#78248); READ_ONLY_MINTS holds that scope.
     KEYED_JOBS = {"decide", "pick-nightly-build-runner", "route-visual-gate-nightly",
-                  "build-nightly-app", "find-nightly-next-recovery", "pick-nightly-next-signer"}
+                  "build-nightly-app", "find-nightly-next-recovery", "pick-nightly-next-signer",
+                  "resolve-nightly-cmux-tui-client"}
+    READ_ONLY_MINTS = {"resolve-nightly-cmux-tui-client": ("choose-read-token-mint", {"permission-contents": "read"})}
 
     def test_each_snapshot_read_uses_the_read_token_with_the_github_token_fallback(self) -> None:
         for name in self.PICKERS:
@@ -745,6 +748,21 @@ class SnapshotReadToken(unittest.TestCase):
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ci-routing-agent", "deployment": False})
                 budget = sum(int(step.get("timeout-minutes", 0)) for step in job["steps"])
                 self.assertGreaterEqual(job_limit(job), budget)
+
+    def test_a_compare_read_mint_stays_read_only(self) -> None:
+        for name, (step_id, scope) in self.READ_ONLY_MINTS.items():
+            job = WORKFLOW["jobs"][name]
+            steps = {step.get("id"): step for step in job["steps"]}
+            mint = steps[step_id]
+            with self.subTest(job=name):
+                self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+                self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")}, scope)
+                self.assertTrue(mint["continue-on-error"])
+                self.assertIn(f"steps.{step_id.removesuffix('-mint')}-pool.outputs.token == ''", mint["if"])
+                self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
+                self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ci-routing-agent", "deployment": False})
+                minting = [step for step in job["steps"] if self.KEY in str(step.get("with", {}))]
+                self.assertEqual([step.get("id") for step in minting], [step_id])
 
     def test_no_other_job_gains_the_routing_app_key(self) -> None:
         keyed = {name for name, job in WORKFLOW["jobs"].items() if workflow_jobs.reads_secret(job, self.KEY)}

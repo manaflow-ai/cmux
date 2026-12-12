@@ -86,9 +86,16 @@ class SignerAdmissionTwin(unittest.TestCase):
                          "tests/fixtures/cmux-signing-jobs.json first (see glaeda#3287)")
 
     def test_the_hedge_gap_is_caught(self) -> None:
-        """Replay of cmux#63757: glaeda's list without nightly-next-hedge fails this test."""
-        admitted = admitted_jobs(hook_source()) - {("nightly.yml", "nightly-next-hedge")}
-        self.assertIn(("nightly.yml", "nightly-next-hedge"), missing(admitted))
+        """Replay of cmux#63757: glaeda's list without a job cmux sends to the signers fails this test.
+
+        nightly-next-hedge itself left the signers on 2026-12-09 (scripts/ci/signing_runner.py), so the replay
+        drops, one at a time, every job cmux routes there today, and each gap must fail.
+        """
+        admitted = admitted_jobs(hook_source())
+        wanted = missing(set())
+        self.assertTrue(any(workflow == "nightly.yml" for workflow, _ in wanted), wanted)
+        for pair in wanted:
+            self.assertIn(pair, missing(admitted - {pair}))
 
 
 if __name__ == "__main__":

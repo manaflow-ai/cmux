@@ -46,9 +46,6 @@ LOOP = re.compile(r"\b(?:for|until|while)\s+(?:attempt|t|try|tries|i|delay)\b|\b
 
 # (file relative to the repo, a substring of the line) -> why it needs no retry.
 NO_RETRY_NEEDED = {
-    (".github/workflows/nightly.yml", 'ls-remote "$url" "$ref" | cut -f1'):
-        "the live-ref overlay's one resolve of ci-stable (cmux/live_ref_steps.py): a miss stops the job at once with a named "
-        "error and the job's rerun resolves again; no later step in the job depends on a half-resolved ref",
     ("scripts/ci/nightly-steps/app-host-build-root.sh", 'fetch --no-recurse-submodules -q --no-tags "$root/src"'):
         "a local path, not the network; `|| true` already tolerates a miss",
     ("scripts/ci/nightly-steps/ensure-gh.sh", "command -v curl"):
@@ -73,8 +70,12 @@ NO_RETRY_NEEDED = {
         "--no-fetch with https disallowed: local objects only",
     ("scripts/ci/nightly-steps/warm-checkout.sh", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
         "from_mirror(): the host's own mirror, called inside the warm checkout's 5-try backoff loop",
-    (".github/workflows/nightly.yml", "npm ci --prefix scripts/ci/attest-offline"):
-        "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
+    ("scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh", "npm ci --prefix scripts/ci/attest-offline"):
+        "npm retries each registry fetch itself (fetch-retries), and its step (Sign the SSH daemon provenance offline) "
+        "is continue-on-error",
+    ("scripts/ci/nightly-steps/retry-ask-push-group.sh", 'ls-remote "${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git"'):
+        "ref_sha(): one bounded read whose miss falls back to the API read, inside the script's own backoff loop "
+        "(RETRY_BACKOFF_SECONDS) that asks again",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
         "best effort, bounded at 30 s inside the script's budget: a miss only skips the shadow digest comparison",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "origin --stdin >/dev/null 2>&1 || true"):

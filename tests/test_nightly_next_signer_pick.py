@@ -911,8 +911,9 @@ class WorkflowTests(unittest.TestCase):
         # One secret: the route App key for a read-only (contents, actions) token, as decide mints on the same
         # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's). Since #69728 a
         # CI pool token with budget left comes first (pick-spare-token) and the App key's read token is the fallback.
+        # cmux#79085: the cmux-infra overlay reads public ci-infra/stable with no secret, so CI_INFRA_READ_TOKEN left.
         self.assertEqual(set(re.findall(r"secrets\.\w+", text)),
-                         {ROUTE_APP_SECRET, "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2", "secrets.CI_INFRA_READ_TOKEN"})
+                         {ROUTE_APP_SECRET, "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2"})
         self.assertEqual(self.pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
@@ -921,7 +922,9 @@ class WorkflowTests(unittest.TestCase):
         # whether or not the mini variable is set.
         self.assertNotIn("vars.CI_NIGHTLY_MINI", self.pick["if"])
         self.assertTrue(self.pick.get("continue-on-error"))
-        self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5)
+        # The pick itself stays within 5 minutes; cmux#79766 adds the 3-minute cmux-infra overlay bound on top, so
+        # GitHub never records a cut pick as cancelled (tests/test_nightly_job_budget_covers_overlay.py).
+        self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5 + 3)
         self.assertIn("nightly_next_signer_pick.py", text)
         self.assertIn("vars.CI_RUNNER_STATE", text)
 
