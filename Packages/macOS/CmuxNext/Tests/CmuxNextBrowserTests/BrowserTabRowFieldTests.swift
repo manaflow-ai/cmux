@@ -112,7 +112,8 @@ import Testing
         defer { Self.placement(nil) }
         #expect(OmnibarStyle.barHeight == Metrics.tabHeight && OmnibarStyle.font.pointSize == Typography.tabTitle.pointSize)
         let column = try #require(OmnibarStyle.tabColumn)
-        #expect(column.icon == min(Metrics.tabIconSize, OmnibarStyle.chipSize) && OmnibarStyle.iconSide == column.icon, "the tab icon's side")
+        let wantIcon = min(OmnibarMetrics.current.chipIconSize ?? Metrics.tabIconSize, OmnibarStyle.chipSize)
+        #expect(column.icon == wantIcon && OmnibarStyle.iconSide == column.icon, "the chip icon's side")
         #expect(abs(OmnibarStyle.chipLeading + column.plate - Metrics.tabContentLeadingInset) <= 0.25, "the icon starts at the tab's inset, on pixels")
         #expect(abs(OmnibarStyle.textLeading + column.plate - PaneTabRowFieldRow.iconTitleGap) < 0.001, "the text starts one tab gap after the icon")
         let top = ((OmnibarStyle.barHeight - column.icon) / 2 + OmnibarStyle.chipCenterShift) * 2
@@ -335,20 +336,51 @@ import Testing
         #expect(fill.alpha > 0 && abs(step - step.rounded()) < 0.001, "the fill's alpha is \(fill.alpha): \(step) of 255")
     }
 
-    /// The app's own rows: a New Tab page's and a pane's own field (a terminal's) show no Back, Forward or Reload
-    /// (Lucas 2026-12-05: "just not on the new tab page"), and a pane that goes to a browser tab slides to its row.
-    @Test func theAppsRowsWithNoPageShowNoBackForwardOrReload() {
+    /// The app's own rows: a New Tab page's row shows muted, disabled Back, Forward and Reload (matching a browser
+    /// tab's layout with no shift and a bare transparent omnibar at rest), while a pane's own field (a terminal's or
+    /// chat's) keeps navigation hidden and retains the active-tab pill fill.
+    @Test func theAppsRowsWithNoPageShowMutedNavOnNewTabAndNoneOnPaneField() throws {
         Self.placement(.separate)
         defer { Self.placement(nil) }
         let actions = NewTabOmnibarRow.Actions(open: { _, _ in }, focusPage: {}, press: { _, _ in }, extensions: { nil })
         let page = NewTabOmnibarRow(key: "t1", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, actions: actions)
-        #expect(!page.chrome.showsNavigation && page.chrome.navigationGroup.isHidden)
+        // Even before entering a window, New Tab styling is painted synchronously on init.
+        #expect((page.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0) == 0, "bare New Tab pill before window attach")
+        #expect(abs(page.chrome.backButton.alphaValue - 0.32) < 0.01 && abs(page.chrome.reloadButton.alphaValue - 0.40) < 0.01)
+
+        let pageWindow = ToolbarButtonsStateTests.window(page)
+        defer { pageWindow.close() }
+        page.layoutSubtreeIfNeeded()
+        #expect(page.chrome.showsNavigation && !page.chrome.navigationGroup.isHidden)
+        #expect(!page.chrome.backButton.isEnabled && !page.chrome.forwardButton.isEnabled && !page.chrome.reloadButton.isEnabled)
+        let newTabFillAlpha = page.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0
+        #expect(newTabFillAlpha == 0, "the New Tab omnibar is bare and transparent at rest")
+        let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                    windowNumber: pageWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        #expect(page.chrome.reloadButton.menu(for: click) == nil, "disabled Reload on New Tab opens no context menu")
+
         let (browser, window) = Self.chrome(navigation: true)
         defer { window.close() }
         #expect(browser.showsNavigation && !browser.navigationGroup.isHidden, "a browser tab's row shows them")
-        #expect(OmnibarRowMorph(from: browser, to: page.chrome) != nil, "two kinds of row: the next one slides")
+        #expect(browser.reloadButton.isEnabled, "a browser tab keeps reload enabled")
+        #expect(OmnibarRowMorph(from: browser, to: page.chrome) == nil, "both rows show navigation, so switching does not shift")
 
-        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _ in }, focusPage: {})
+        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _, _ in }, focusPage: {})
         #expect(!own.chrome.showsNavigation && own.chrome.navigationGroup.isHidden)
+        #expect((own.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0) > 0, "compact pane field keeps its pill fill")
+    }
+
+    /// Extreme `browser.omnibar.height` overrides never balloon `chipSize` or `starPlateSize` past the tab row cap.
+    @Test func tallOmnibarHeightOverrideCapsChipAndStarPlates() {
+        let overrides = OmnibarGlassAppearance()
+        overrides.applySize(height: 56, fontSize: nil)
+        OmnibarGlassAppearance.$scoped.withValue(overrides) {
+            DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
+                #expect(OmnibarStyle.barHeight == 56)
+                #expect(OmnibarStyle.chipSize <= Metrics.tabHeight)
+                #expect(OmnibarStyle.starPlateSize <= Metrics.tabHeight - 4)
+                #expect(OmnibarStyle.chipLeading > 0 && OmnibarStyle.textLeading > 0)
+            }
+        }
     }
 }

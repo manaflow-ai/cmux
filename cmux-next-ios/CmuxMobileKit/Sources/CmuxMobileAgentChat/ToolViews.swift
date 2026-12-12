@@ -32,11 +32,14 @@ struct ToolRowView: View {
     private let wording = ToolWording()
 
     /// Kept by the transcript when it has a store (its rows are reused cells), else here.
-    private var expanded: Bool { disclosures?.isOpen("tool-\(call.id)") ?? localExpanded }
+    private var expanded: Bool { opens && (disclosures?.isOpen("tool-\(call.id)") ?? localExpanded) }
+    /// Nothing to open to: no chevron, no tap (`DisclosureContent`).
+    private var opens: Bool { DisclosureContent.opens(call) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: "tool-\(call.id)", in: disclosures) {
                     if let disclosures { disclosures.set("tool-\(call.id)", !expanded) } else { localExpanded.toggle() }
                 }
@@ -44,6 +47,7 @@ struct ToolRowView: View {
                 header
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -100,6 +104,9 @@ struct ToolRowView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    // Its place stays when the call has nothing to open to: the words do not move.
+                    .opacity(opens ? 1 : 0)
+                    .accessibilityHidden(!opens)
             }
         }
         // 44 pt hit target; the Button's container pulls the row back to 32 pt of layout.
@@ -177,11 +184,13 @@ struct ToolGroupView: View {
     private let wording = ToolWording()
 
     private var key: String { "group-\(calls.first?.id ?? "")" }
-    private var expanded: Bool { (disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false }
+    private var expanded: Bool { opens && ((disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false) }
+    private var opens: Bool { DisclosureContent.opens(group: calls) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: key, in: disclosures) {
                     if let disclosures { disclosures.set(key, !expanded) } else { userExpanded = !expanded }
                 }
@@ -206,12 +215,15 @@ struct ToolGroupView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -268,11 +280,15 @@ struct ThoughtRow: View {
     }
     @Environment(\.transcriptFoldHold) private var holdFold
 
-    private var expanded: Bool { choice.isOpen(automatic: isLive) }
+    private var expanded: Bool { opens && choice.isOpen(automatic: isLive) }
+    /// No words yet (the agent just began to think) or none at all: no chevron, no tap; the
+    /// chevron shows in its reserved place when the first words arrive.
+    private var opens: Bool { DisclosureContent.opens(thought: text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: id.map { "thought-\($0)" }, in: disclosures) { choice.toggle(automatic: isLive) }
             } label: {
                 HStack(spacing: 8) {
@@ -287,12 +303,15 @@ struct ThoughtRow: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest

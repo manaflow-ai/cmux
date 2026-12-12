@@ -5,6 +5,7 @@ export const SHARED_LINK_HEIGHT = 72;
 export const KEY_HEIGHT = 96;
 export const LIBRARY_HEIGHT = 72;
 export const VAULT_ENTRY_HEIGHT = 64;
+export const BILLING_MEMBER_HEIGHT = 22;
 
 export function settingsCardSizes(element: HTMLElement): number {
   if (element.matches("main.content")) return 800;
@@ -12,6 +13,7 @@ export function settingsCardSizes(element: HTMLElement): number {
   if (element.hasAttribute("data-key")) return KEY_HEIGHT;
   if (element.hasAttribute("data-library-entry")) return LIBRARY_HEIGHT;
   if (element.hasAttribute("data-vault-entry")) return VAULT_ENTRY_HEIGHT;
+  if (element.hasAttribute("data-billing-member")) return BILLING_MEMBER_HEIGHT;
   return 0;
 }
 

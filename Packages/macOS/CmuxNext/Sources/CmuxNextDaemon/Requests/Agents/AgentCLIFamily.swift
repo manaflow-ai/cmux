@@ -18,6 +18,8 @@ public nonisolated enum AgentCLIFamily: String, Decodable, Sendable, Equatable {
     case copilot
     /// Cursor Agent.
     case cursor
+    /// Kiro CLI.
+    case kiro
     /// An unrecognized future family; never a substitute for a profile name.
     case unknown
 

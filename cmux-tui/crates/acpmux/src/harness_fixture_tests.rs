@@ -51,6 +51,7 @@ async fn a_fixture_service_serves_its_rows_and_runs_no_update() {
     service.attach(Settings { fixture: Some(fixture.health.clone()), ..Settings::default() });
     assert_eq!(service.rows(), fixture.health);
     let subject = crate::harness_health::Subject {
+        copilot_cli: false,
         id: "other".into(),
         program: "/nonexistent/other".into(),
         family: "other".into(),

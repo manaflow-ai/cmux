@@ -189,8 +189,9 @@ class NoRunScopedCacheKeys(unittest.TestCase):
 # workflow's triggers), or be a rust-cache with a `save-if` that is. PER_REF_BASELINE lists the
 # saves that predate this rule. Shrink it; a new save never joins it.
 
+# nightly-next is a base ref here too: BASE_BRANCHES below says why (one long-lived ref, read by its own next push).
 BASE_REF = re.compile(
-    r"refs/heads/(feat-cmux-next|main)\b|ref_name\s*==\s*'(feat-cmux-next|main)'|default_branch"
+    r"refs/heads/(feat-cmux-next|main|nightly-next)\b|ref_name\s*==\s*'(feat-cmux-next|main|nightly-next)'|default_branch"
 )
 PR_REF = re.compile(r"github\.(base_ref|head_ref)\s*==")
 PER_REF_SAVERS = SAVES + ("Swatinem/rust-cache@",)
@@ -323,6 +324,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 
     def test_detector_sees_both_shapes(self) -> None:
         self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/feat-cmux-next'"))
+        self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/nightly-next'"))
+        self.assertFalse(BASE_REF.search("github.ref == 'refs/heads/lane/x'"))
         self.assertFalse(BASE_REF.search("github.event_name == 'push'"))
         self.assertTrue(_workflow_base_only({"on": {"push": {"branches": ["feat-cmux-next"]}, "schedule": []}}))
         self.assertFalse(_workflow_base_only({"on": {"push": {"branches": ["**"]}}}))
@@ -340,8 +343,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 # A UTC day bucket (`steps.rust-day.outputs.day`, from `date -u +%Y%m%d`) moves the key too, at most once a day:
 # cmux-tui/Cargo.lock changed 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB
 # headless-debug entry into the 10 GB GitHub cache, evicting pull requests' web-bundle entries within ~25 min.
-# The two iOS ones get theirs in #55162; cloud-journey-prod runs main's copy on its schedule and needs a main twin PR. Drop the entries once they land.
-LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml", "cloud-journey-prod.yml"}
+# The two iOS ones get theirs in #55162. Drop the entries once they land.
+LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml"}
 
 
 def rust_cache_keys_without_lockfile() -> list[str]:

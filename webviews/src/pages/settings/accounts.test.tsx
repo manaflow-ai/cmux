@@ -144,15 +144,73 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).not.toContain("Signed in");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Sam Okafor");
   expect(row().textContent).toContain("sam@example.com");
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("SO");
+  expect(row().hasAttribute("data-signed-out")).toBe(false);
   expect(page.container.querySelector('[data-card="slack-connection"]')).toBeNull();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signOut"]')!.click());
   await settle();
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
+  expect(row().hasAttribute("data-signed-out")).toBe(true);
   expect(row().querySelector(".accounts-status")).toBeNull();
-  expect(row().textContent).toContain("Sign in to sync GitHub, teams, and Cloud machines");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
+  expect(row().querySelector(".row-help")).toBeNull();
+  expect(row().querySelector('[data-account-avatar="placeholder"]')).not.toBeNull();
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
   page.unmount();
+});
+
+test("cmux's row shows the signed-in user's name and circular profile picture, falling back to initials", async () => {
+  const avatarDataURL =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: "Austin Wang",
+          detail: "austin@manaflow.ai",
+          avatar: avatarDataURL,
+          initials: "AW",
+        },
+      };
+    },
+  });
+  const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(row().querySelector(".row-title")?.textContent).toBe("Austin Wang");
+  expect(row().querySelector(".row-help")?.textContent).toBe("austin@manaflow.ai");
+  const photo = row().querySelector<HTMLImageElement>('[data-account-avatar="photo"] img');
+  expect(photo?.getAttribute("src")).toBe(avatarDataURL);
+  // If decoding the image fails, fall back cleanly to the signed-in user's initials circle.
+  await act(async () => photo!.dispatchEvent(new window.Event("error")));
+  await settle();
+  expect(row().querySelector('[data-account-avatar="photo"]')).toBeNull();
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("AW");
+  page.unmount();
+
+  // Remote https URLs are ignored by the inline-only CSP guard and fall back to initials.
+  const remote = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: "Austin Wang",
+          detail: "austin@manaflow.ai",
+          avatar: "https://example.com/austin.png",
+          initials: "AW",
+        },
+      };
+    },
+  });
+  const remoteRow = remote.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(remoteRow.querySelector("img")).toBeNull();
+  expect(remoteRow.querySelector('[data-account-avatar="initials"]')?.textContent).toBe("AW");
+  remote.unmount();
 });
 
 test("a cmux sign-in in progress offers Open in Browser and Cancel", async () => {
@@ -162,9 +220,12 @@ test("a cmux sign-in in progress offers Open in Browser and Cancel", async () =>
   await settle();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signIn"]')!.click());
   await settle();
-  expect(row().textContent).toContain("Signing in…");
-  expect(row().querySelector(".accounts-status")?.hasAttribute("data-busy")).toBe(true);
-  expect(row().textContent).toContain("Finish signing in in your browser");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Signing in…");
+  expect(row().hasAttribute("data-busy")).toBe(true);
+  expect(row().querySelector(".accounts-status")).toBeNull();
+  expect(row().querySelector(".row-label .row-help")?.textContent).toBe("Finish signing in in your browser.");
+  expect(row().querySelector(".accounts-body")).toBeNull();
+  expect(row().querySelector('[data-account-button="cmux.cancelSignIn"]')?.hasAttribute("data-danger")).toBe(true);
   await act(async () =>
     row().querySelector<HTMLButtonElement>('[data-account-button="cmux.continueInBrowser"]')!.click(),
   );
@@ -172,7 +233,32 @@ test("a cmux sign-in in progress offers Open in Browser and Cancel", async () =>
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.continueInBrowser" });
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.cancelSignIn"]')!.click());
   await settle();
-  expect(row().querySelector(".accounts-status")).toBeNull();
+  expect(row().hasAttribute("data-busy")).toBe(false);
+  expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("cmux's row promotes email to title when signed in without a display name", async () => {
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: null,
+          detail: "austin@manaflow.ai",
+          avatar: null,
+          initials: "A",
+        },
+      };
+    },
+  });
+  const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(row().hasAttribute("data-signed-out")).toBe(false);
+  expect(row().querySelector(".row-title")?.textContent).toBe("austin@manaflow.ai");
+  expect(row().querySelector(".row-help")).toBeNull();
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("A");
   page.unmount();
 });

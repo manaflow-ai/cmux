@@ -341,3 +341,34 @@ fn a_closed_chat_gets_a_restore_point_unless_a_turn_is_open() {
     hub.load_session_log(&s);
     assert!(hub.read_restore_point(&s).is_none(), "a point was saved past an open turn");
 }
+
+/// A chat with a message another agent's paused pair still holds for it gets a restore point
+/// that carries the hold, and a load from it holds the message as a whole-log load does.
+#[test]
+fn a_chat_with_a_held_pair_message_gets_a_point_that_carries_it() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.append(&s, "mux", "agent_pair_paused", json!({"peer": "peer-a", "reason": "cap"}));
+    hub.append(
+        &s,
+        "mux",
+        "agent_pair_held",
+        json!({"from": "peer-a", "to": ID, "promptId": "held1", "client": "acpmux",
+               "prompt": [{"type": "text", "text": "held"}],
+               "provenance": {"kind": "subsession_message", "from": "peer-a", "to": ID}}),
+    );
+    hub.save_meta(&s);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let point = hub.read_restore_point(&s).expect("a held pair message blocked the point");
+    assert_eq!(point.queue.pairs.len(), 2, "{:?}", point.queue.pairs);
+    assert_eq!(hub.pair_holds(), 1);
+
+    // The next start folds nothing before the point and holds the message all the same.
+    store.from.lock().unwrap().clear();
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert_eq!(hub.pair_holds(), 1, "a load from the point lost the held message");
+    assert!(store.from.lock().unwrap().contains(&point.seq), "{:?}", store.from.lock().unwrap());
+}

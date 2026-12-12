@@ -1,9 +1,13 @@
 // Files Home stage: search bar aligned to the right-sidebar root header, quick actions, and Recents.
 import { memo, type RefObject } from "react";
+import { Button } from "../../ui/Button";
 import { FileIcon } from "../../file-icons";
+import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { FileOutlineIcon, FilePlusIcon, FolderIcon, SearchIcon } from "./FilesIcons";
 import { parentPath, type SearchHit } from "./store";
 
+/** A search match in a list its search field drives (ui/DrivenList): the field keeps the keyboard and
+ *  its arrows move `active`; a press or Return on the row picks it. */
 export function SearchHitRow({
   hit,
   active,
@@ -14,19 +18,19 @@ export function SearchHitRow({
   onPick(hit: SearchHit): void;
 }) {
   return (
-    <button
-      type="button"
-      role="option"
+    <DrivenRow
+      kind="option"
+      tabbable
       aria-selected={active}
       className={`fv-home-row${active ? " is-active" : ""}`}
-      onClick={() => onPick(hit)}
+      onPick={() => onPick(hit)}
     >
       <span className="fv-tree-ico">
         {hit.kind === "directory" ? <FolderIcon open={false} /> : <FileIcon path={hit.name} />}
       </span>
       <span className="fv-home-row-label">{hit.name}</span>
       {hit.folder ? <span className="fv-home-row-dir">{hit.folder}</span> : null}
-    </button>
+    </DrivenRow>
   );
 }
 
@@ -36,6 +40,7 @@ export const FilesHome = memo(function FilesHome({
   searchIndex,
   searchHits,
   sidebarOpen,
+  isRemote,
   recents,
   onSearchFocus,
   onSearchChange,
@@ -43,6 +48,7 @@ export const FilesHome = memo(function FilesHome({
   onPickHit,
   onBrowseFiles,
   onNewFile,
+  onChooseFolder,
   onOpenRecent,
 }: {
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -50,6 +56,7 @@ export const FilesHome = memo(function FilesHome({
   searchIndex: number;
   searchHits: readonly SearchHit[];
   sidebarOpen: boolean;
+  isRemote?: boolean;
   recents: readonly string[];
   onSearchFocus(): void;
   onSearchChange(value: string): void;
@@ -57,6 +64,7 @@ export const FilesHome = memo(function FilesHome({
   onPickHit(hit: SearchHit): void;
   onBrowseFiles(): void;
   onNewFile(): void;
+  onChooseFolder(): void;
   onOpenRecent(path: string): void;
 }) {
   const trimmed = searchQuery.trim();
@@ -72,7 +80,7 @@ export const FilesHome = memo(function FilesHome({
             ref={searchInputRef}
             type="text"
             className="fv-search-input"
-            placeholder="Files, Folders..."
+            placeholder="Search for files, folders..."
             value={searchQuery}
             onFocus={onSearchFocus}
             onChange={(event) => onSearchChange(event.target.value)}
@@ -81,7 +89,7 @@ export const FilesHome = memo(function FilesHome({
         </label>
 
         {trimmed ? (
-          <div className="fv-search-results" role="listbox" aria-label="Matching files and folders">
+          <DrivenList kind="listbox" label="Matching files and folders" className="fv-search-results">
             {searchHits.length === 0 ? (
               <div className="fv-search-empty">No matching files or folders</div>
             ) : (
@@ -89,24 +97,32 @@ export const FilesHome = memo(function FilesHome({
                 <SearchHitRow key={hit.path} hit={hit} active={idx === searchIndex} onPick={onPickHit} />
               ))
             )}
-          </div>
+          </DrivenList>
         ) : (
           <>
             <div className="fv-home-actions">
               {!sidebarOpen ? (
-                <button type="button" className="fv-home-row" onClick={onBrowseFiles}>
+                <Button bare className="fv-home-row" onClick={onBrowseFiles}>
                   <span className="fv-home-ico">
                     <FileOutlineIcon />
                   </span>
                   <span className="fv-home-row-label">Browse Files</span>
-                </button>
+                </Button>
               ) : null}
-              <button type="button" className="fv-home-row" onClick={onNewFile}>
+              <Button bare className="fv-home-row" onClick={onNewFile}>
                 <span className="fv-home-ico">
                   <FilePlusIcon size={16} />
                 </span>
                 <span className="fv-home-row-label">New File</span>
-              </button>
+              </Button>
+              {!isRemote ? (
+                <Button bare className="fv-home-row" onClick={onChooseFolder}>
+                  <span className="fv-home-ico">
+                    <FolderIcon open={false} />
+                  </span>
+                  <span className="fv-home-row-label">Open Folder…</span>
+                </Button>
+              ) : null}
             </div>
 
             {recents.length > 0 ? (
@@ -116,13 +132,13 @@ export const FilesHome = memo(function FilesHome({
                   const name = path.slice(path.lastIndexOf("/") + 1);
                   const dir = parentPath(path);
                   return (
-                    <button key={path} type="button" className="fv-home-row" onClick={() => onOpenRecent(path)}>
+                    <Button bare key={path} className="fv-home-row" onClick={() => onOpenRecent(path)}>
                       <span className="fv-tree-ico">
                         <FileIcon path={name} />
                       </span>
                       <span className="fv-home-row-label">{name}</span>
                       {dir ? <span className="fv-home-row-dir">{dir}</span> : null}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

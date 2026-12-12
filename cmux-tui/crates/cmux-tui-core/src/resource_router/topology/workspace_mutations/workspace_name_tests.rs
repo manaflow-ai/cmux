@@ -28,6 +28,7 @@ fn rename(
             },
             fields: fields.as_object().unwrap().clone(),
             actor: crate::Actor::local_user(),
+            phone_lane: None,
         },
     )
 }
@@ -162,6 +163,7 @@ fn create(mux: &Arc<Mux>, fields: Value, key: &str) -> Value {
             },
             fields: fields.as_object().unwrap().clone(),
             actor: crate::Actor::local_user(),
+            phone_lane: None,
         },
     )
     .unwrap()

@@ -85,4 +85,59 @@ import Testing
         #expect(!Motion.sidebar.rollTitle(text, from: "Renamed", flipped: true, in: nil))
         #expect(host.sublayers?.contains { $0.name == MotionGate.rollOutName } != true)
     }
+    // Leo, 2026-12-06: "some lag and some conflicting layout targets on the tab stuff. it didnt load fast
+    // enough and the duplicated thing was shown". A tab renamed while its agent's icon is still arriving:
+    // the layout then moves the title right, and the outgoing copy, fixed at the old frame, drew beside it.
+    private func outs(in host: CALayer) -> [CALayer] { host.sublayers?.filter { $0.name == MotionGate.rollOutName } ?? [] }
+
+    @Test func aTitleThatMovesAfterTheRenameLeavesNoCopyBehind() {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let host = CALayer()
+        let text = title("New chat", in: host)
+        text.string = "neon-app-try-signed"
+        #expect(Motion.tabs.rollTitle(text, from: "New chat", flipped: true, in: nil))
+        #expect(outs(in: host).count == 1)
+        Motion.tabs.settleTitleRoll(text) // a layout that left the title where it was keeps the roll
+        #expect(outs(in: host).count == 1)
+        text.frame = text.frame.offsetBy(dx: 22, dy: 0) // the icon arrived: the title is laid out again
+        Motion.tabs.settleTitleRoll(text)
+        #expect(outs(in: host).isEmpty, "one title only: the copy at the old frame goes")
+    }
+
+    @Test func aTitleWhoseRollIsNoLongerRunningLeavesNoCopyBehind() {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let host = CALayer()
+        let text = title("New chat", in: host)
+        text.string = "Renamed"
+        #expect(Motion.tabs.rollTitle(text, from: "New chat", flipped: true, in: nil))
+        text.removeAnimation(forKey: "filters.blur.inputRadius") // the roll ended or was dropped; no callback ran
+        Motion.tabs.settleTitleRoll(text)
+        #expect(outs(in: host).isEmpty, "the title's own state ends the copy, not the roll's callback")
+    }
+
+    @Test func aTitleThatHidesAfterTheRenameLeavesNoCopyBehind() {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let host = CALayer()
+        let text = title("New chat", in: host)
+        text.string = "Renamed"
+        #expect(Motion.tabs.rollTitle(text, from: "New chat", flipped: true, in: nil))
+        text.opacity = 0 // a narrow tab hides its title
+        Motion.tabs.settleTitleRoll(text)
+        #expect(outs(in: host).isEmpty)
+    }
+
+    @Test func aRollWhoseTransactionNeverCompletesStillEndsByTheClock() async throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let host = CALayer()
+        let text = title("New chat", in: host)
+        text.string = "Renamed"
+        #expect(Motion.tabs.rollTitle(text, from: "New chat", flipped: true, in: nil))
+        // A detached tree never draws, so its transaction's completion is not what ends the copy.
+        try await Task.sleep(for: .seconds(Motion.tabs.duration(.fadeIn) + 1))
+        #expect(outs(in: host).isEmpty)
+    }
 }

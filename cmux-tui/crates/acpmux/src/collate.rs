@@ -43,6 +43,11 @@
 //!   scan ends, however it ends, and no acpmux process stays behind. A scan also gets a CPU-time
 //!   limit ([`SCAN_CPU_ENV`], default 1800 CPU-seconds), so a runaway walk ends instead of running
 //!   for a day.
+//! - **GitHub read** (slice 2, `gh.rs`; a `gh api` GET, or `gh pr|issue|run|repo|release`
+//!   `view|list|checks|diff`, printed to a pipe, not a terminal): one in flight answers every
+//!   identical one, keyed by the identity, the repository and the words; a plain `gh api` GET is
+//!   kept with its `ETag` and asked again with `If-None-Match`, so a `304` (no rate limit spent)
+//!   replays the kept body.
 //! - Anything else, and anything that writes, runs as asked. Only reads are ever shared.
 //!
 //! Every decision is a row in `<cache dir>/acpmux/collate/ledger.jsonl`; `acpmux collate stats`
@@ -57,9 +62,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod gh;
 mod intent;
 mod shared;
 
+pub use gh::*;
 #[cfg(test)]
 use intent::stdin_is_data;
 pub use intent::*;
@@ -78,6 +85,9 @@ pub const KILL_ENV: &str = "ACPMUX_COLLATE";
 pub const DONE_ENV: &str = "CMUX_COLLATED";
 /// Seconds a successful fetch is shared with a later caller (`0`: only one that began after it asked).
 pub const FETCH_TTL_ENV: &str = "ACPMUX_COLLATE_FETCH_TTL_S";
+/// Milliseconds a fetch or list waits, from its own ask, before it runs, so callers asking at
+/// nearly the same moment share it (`0`: none).
+pub const GATHER_ENV: &str = "ACPMUX_COLLATE_GATHER_MS";
 /// Seconds a successful `ls-remote` answer is kept.
 pub const LS_REMOTE_TTL_ENV: &str = "ACPMUX_COLLATE_LS_REMOTE_TTL_S";
 /// How many scans may run at once on this machine.
@@ -90,12 +100,15 @@ pub const SHIM_DIR: &str = "collate-shims";
 /// whatever `ACPMUX_HOME` the caller has.
 pub const SHIM_DIR_ENV: &str = "CMUX_COLLATE_SHIM_DIR";
 /// The programs that get a shim.
-pub const SHIMMED: &[&str] = &["git", "rg", "ugrep", "ug", "find"];
+pub const SHIMMED: &[&str] = &["git", "gh", "rg", "ugrep", "ug", "find"];
 /// The `git` subcommands the `git` shim hands to acpmux; every other `git` call never starts it.
 pub const GIT_WORDS: &[&str] = &["fetch", "ls-remote", "log", "rev-list", "whatchanged"];
 
 const DEFAULT_FETCH_TTL_S: u64 = 0;
 const DEFAULT_LS_REMOTE_TTL_S: u64 = 0;
+/// Agents polling together ask within tens of milliseconds of each other; a network read takes
+/// hundreds.
+const DEFAULT_GATHER_MS: u64 = 100;
 const DEFAULT_SCAN_CPU_S: u64 = 1800;
 /// The longest a caller waits for another's fetch or list before it runs its own beside it.
 const LOCK_WAIT: Duration = Duration::from_secs(900);
@@ -167,6 +180,17 @@ pub fn shim_script(bin: &Path, dir: &Path, program: &str) -> String {
              \x20 for _a in \"$@\"; do\n\
              \x20   case $_a in {words}) {to_acpmux};; esac\n\
              \x20 done\n\
+             fi\n"
+        )
+    } else if program == "gh" {
+        let groups = GH_GROUPS.join("|");
+        let reads = GH_READS.join("|");
+        format!(
+            "if {gate}; then\n\
+             \x20 case ${{1:-}} in\n\
+             \x20   api) {to_acpmux};;\n\
+             \x20   {groups}) case ${{2:-}} in {reads}) {to_acpmux};; esac;;\n\
+             \x20 esac\n\
              fi\n"
         )
     } else {
@@ -242,8 +266,21 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let dir = state_dir();
     let on = std::env::var_os(DONE_ENV).is_none() && enabled();
-    let intent =
-        if on && dir.is_some() { classify(program, args, &cwd, &real_s) } else { Intent::Pass };
+    let intent = if !on || dir.is_none() {
+        Intent::Pass
+    } else if program == "gh" {
+        let git = which("git", &path_env).map(|p| p.to_string_lossy().into_owned());
+        classify_gh(
+            args,
+            &cwd,
+            &real_s,
+            git.as_deref().unwrap_or("git"),
+            &gh_identity(),
+            stdout_is_tty(),
+        )
+    } else {
+        classify(program, args, &cwd, &real_s)
+    };
     let dir = dir.unwrap_or_default();
     if !matches!(intent, Intent::Pass) && crate::home_fs::create_dir_all(&dir, 0o700).is_err() {
         return pass(&real_s, args, &path_env);
@@ -253,6 +290,9 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
             fetch(&dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key)
         }
         Intent::LsRemote { key } => ls_remote(&dir, &real_s, args, &cwd, &path_env, &key),
+        Intent::GhRead { key, revalidate } => {
+            gh_read(&dir, &real_s, args, &cwd, &path_env, &key, revalidate)
+        }
         Intent::Scan { what } => {
             let slots = scan_slots();
             let (slot, waited) = take_slot(&dir, slots, SLOT_WAIT);
@@ -351,3 +391,7 @@ fn pass(program: &str, args: &[String], path_env: &str) -> i32 {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "collate_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "collate_gh_tests.rs"]
+mod gh_tests;

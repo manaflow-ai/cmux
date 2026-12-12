@@ -45,7 +45,11 @@ env:
 jobs:
   bench:
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The job waits on the exclusive queue (p90 744 min on 2026-11-30) and then the build (~52 min) and 9 browsers x 3
     # rounds (~3 h); 420 cancelled run 46130129434 at exactly 7h00m while its step was still queued. The run itself
     # stays bounded by --timeout below and the controller's measured bound; this only stops the client giving up.
@@ -89,11 +93,26 @@ jobs:
           # longer under reserve"; hq fleet.json has no owner_only_hosts), and the controller refuses a --pool job
           # whose pool reserves no worker ("pool perf-lead reserves no worker now", every run 11-07..11-14).
           # cmux20-bench is the only worker with the bench label, so the label alone picks it.
+          # Detached: the controller posts the check run "cmux-next perf bench (fleet)" on "$sha" when the
+          # measurement ends, so this gateway runner is not held by the exclusive queue. A synchronous fallback
+          # keeps older gateway clients working until their fleet client is refreshed.
+          report_check="cmux-next perf bench (fleet)"
+          detach=()
+          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+            detach=(--repo "$GITHUB_REPOSITORY" --report-check "$report_check" --detach)
+          fi
           "$client" run --class exclusive --measurement --label bench \
             --script scripts/measure/perf-bench.sh --ref "$sha" --timeout 23400 \
             --artifact artifacts/perf-bench/results.json ${target[@]+"${target[@]}"} \
             --arg="rounds=$ROUNDS" --arg="browsers=$BROWSERS" --arg="gate=$GATE" \
-            --arg="tabswitch=$TABSWITCH" --arg="palette=$PALETTE" | tee "$RUNNER_TEMP/bench.log" || status=$?
+            --arg="tabswitch=$TABSWITCH" --arg="palette=$PALETTE" \
+            ${detach[@]+"${detach[@]}"} | tee "$RUNNER_TEMP/bench.log" || status=$?
+          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/bench.log"; then
+            cat "$RUNNER_TEMP/bench.log"
+            echo "::notice title=Perf bench::the fleet posts \"$report_check\" on ${sha:0:12} when the bench ends"
+            echo "### Perf bench at ${sha:0:12}: submitted; the check \"$report_check\" carries the verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # The report prints BENCH.md into the step log; show it on the run page.
           sed -n '/^# xbench, /,$p' "$RUNNER_TEMP/bench.log" | grep -v '^PERF-BENCH-' >> "$GITHUB_STEP_SUMMARY" || true
           grep -E '^(PERF-BENCH-GATE|PERF-BUDGET)' "$RUNNER_TEMP/bench.log" >> "$GITHUB_STEP_SUMMARY" || true

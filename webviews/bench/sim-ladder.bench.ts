@@ -147,7 +147,7 @@ const WINDOW_MS = Number(flag("--window") ?? 5000);
 const CPU_WINDOWS = Number(flag("--cpu-windows") ?? (PROFILE ? 3 : 9));
 // A fixed-window rung (tabs) whose 9 windows read a standard error over ladderRatio.ts rungSeTarget (7.1 ms/s at x10,
 // 4.1 at x50 and x100 at 10/50/100) reads 3 more at a time, up to 36 (180 s): sim_ladder.ratio_max is judged on the
-// interval's high end. On cmux-gcp-perf-jit-x64 (8 vCPU, 11-29) one run read tabs cpu_window 1.88 (interval to 2.72)
+// interval's high end. On cmux-need-quiet-m (8 vCPU, 11-29) one run read tabs cpu_window 1.88 (interval to 2.72)
 // while six local runs read 1.0-1.03; on 8 pinned cores beside four bursty hogs, 18 windows at 7.1 still read an
 // interval to 1.67 (cmux#67118). Window spread is 15-30 ms/s, so 4.1 takes 13-53 windows. Costs at most 3 x 135 s more
 // than 9 windows, under the suite's 2,400 s.
@@ -749,7 +749,7 @@ async function measure(
   let gc: { pid: number | null; ends: number[]; heaps: number[] } = { pid: null, ends: [], heaps: [] };
   if (cycles) {
     // Past GC_CYCLES, more whole cycles while the CPU rate's error is over rungSeTarget, as the tabs axis adds windows:
-    // three cycles read chats cpu_window to an interval of -0.44 .. 1.24 on the perf cron (cmux-gcp-perf-jit-x64,
+    // three cycles read chats cpu_window to an interval of -0.44 .. 1.24 on the perf cron (cmux-need-quiet-m,
     // 2026-11-30 02:17Z, both marginals 0.03 and 0.20 ms/s per chat under the 0.5 floor), the judged number of
     // goal sim-fidelity-flat-ladder-500-tabs (<= 1.1). Bounded by the rung's capMs, as before.
     const seTarget = rungSeTarget("cpu_window_ms_per_s", rungs, rung);

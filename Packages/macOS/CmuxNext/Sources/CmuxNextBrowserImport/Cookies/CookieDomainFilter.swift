@@ -31,8 +31,17 @@ public struct CookieDomainFilter: Sendable, Equatable {
     public var keepsAll: Bool { domains.isEmpty }
 
     /// Whether a site in the filter would send `cookie`.
+    /// For CHIPS partitioned cookies, match the partition's top-level site so
+    /// `--domain example.com` imports embedded cookies scoped to `example.com`
+    /// and never leaks cookies partitioned under unrelated top-level sites.
     public func keeps(_ cookie: ImportedCookie) -> Bool {
         guard !keepsAll else { return true }
+        if let partitionSite = cookie.partitionTopLevelSite {
+            guard let topHost = Self.host(partitionSite) else { return false }
+            return domains.contains { domain in
+                topHost == domain || topHost.hasSuffix("." + domain) || domain.hasSuffix("." + topHost)
+            }
+        }
         let host = cookie.host.lowercased()
         let isDomainCookie = cookie.domain.hasPrefix(".")
         return domains.contains { domain in

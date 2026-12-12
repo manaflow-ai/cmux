@@ -67,12 +67,12 @@ import Testing
                                            refusal: refused ? "cross_machine" : nil)
         }
         let targets = [Self.cloud]
-        #expect(SidebarDocDrag.chatMove(hit("h"), rows: rows, targets: targets) == DropPosition(section: dev, index: 0))
-        #expect(SidebarDocDrag.chatMove(hit("r"), rows: rows, targets: targets) == DropPosition(section: dev, index: 1))
-        #expect(SidebarDocDrag.chatMove(hit("r"), rows: rows, targets: []) == nil) // no chat to move: refused as before
-        #expect(SidebarDocDrag.chatMove(hit("r"), rows: rows, targets: [.local]) == nil) // not one of its machines
-        #expect(SidebarDocDrag.chatMove(hit("r", refused: false), rows: rows, targets: targets) == nil) // the document takes it
-        #expect(SidebarDocDrag.chatMove(hit("g"), rows: rows, targets: targets) == nil) // inside a group
+        #expect(SidebarDocDrag.chatMove(hit("h"), row: rows["h"], targets: targets) == DropPosition(section: dev, index: 0))
+        #expect(SidebarDocDrag.chatMove(hit("r"), row: rows["r"], targets: targets) == DropPosition(section: dev, index: 1))
+        #expect(SidebarDocDrag.chatMove(hit("r"), row: rows["r"], targets: []) == nil) // no chat to move: refused as before
+        #expect(SidebarDocDrag.chatMove(hit("r"), row: rows["r"], targets: [.local]) == nil) // not one of its machines
+        #expect(SidebarDocDrag.chatMove(hit("r", refused: false), row: rows["r"], targets: targets) == nil) // the document takes it
+        #expect(SidebarDocDrag.chatMove(hit("g"), row: rows["g"], targets: targets) == nil) // inside a group
     }
 
     @Test func noMovesChangeNothing() {

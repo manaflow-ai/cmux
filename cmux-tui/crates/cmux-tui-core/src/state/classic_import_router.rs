@@ -300,6 +300,13 @@ pub(crate) struct Record {
     pub(crate) event: Event,
     observed: Option<String>,
     fingerprint: Value,
+    resumes: Vec<ClassicResume>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+struct ClassicResume {
+    surface: crate::SurfaceId,
+    agent: cmux_classic_import::model::Agent,
 }
 
 impl Record {
@@ -379,11 +386,23 @@ impl Record {
                 ));
             }
         };
+        let resumes = fields
+            .get("terminal_resumes")
+            .map(|value| serde_json::from_value::<Vec<ClassicResume>>(value.clone()))
+            .transpose()
+            .map_err(|_| {
+                ResourceError::validation_invalid(
+                    Some("terminal_resumes"),
+                    "invalid terminal resumes",
+                )
+            })?
+            .unwrap_or_default();
         let mut fingerprint = fields.clone();
         fingerprint.insert("operation".into(), json!("classic_import.record"));
         Ok(Self {
             bundle_id: required(fields, "bundle_id")?.to_string(),
             event,
+            resumes,
             observed: text(fields, "observed")?.map(str::to_owned),
             fingerprint: Value::Object(fingerprint),
         })
@@ -610,7 +629,18 @@ impl Mux {
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
             None => match read::read(&finder, None, &places.home) {
-                Ok(save) => (save, None),
+                Ok(save) => {
+                    if let Some(ref found) = save {
+                        for (path, err) in &found.skipped {
+                            self.report_internal_diagnostic(format!(
+                                "classic_import.plan: skipped unreadable candidate {} ({err}); fell back to {}",
+                                path.display(),
+                                found.source.path
+                            ));
+                        }
+                    }
+                    (save, None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
         };
@@ -658,6 +688,18 @@ impl Mux {
         let made = plan::plan(&save.snapshot, load.ledger().as_ref(), &live, &live_groups, mode);
         drop(save.snapshot);
         let mut made = if outline { made.outline() } else { made };
+        // While Classic owns the sessions, leave resume commands waiting for Return.
+        if running {
+            for window in &mut made.windows {
+                for workspace in window.workspaces.iter_mut().chain(window.dock.iter_mut()) {
+                    workspace.layout.for_each_tab(&mut |tab| {
+                        if let Some(agent) = &mut tab.agent {
+                            agent.auto_resume = false;
+                        }
+                    });
+                }
+            }
+        }
         // One reply carries the plan: past the control limit the connection closes.
         if let Err(too_large) = made.fit(PLAN_REPLY_BUDGET) {
             reply.insert("error".into(), json!(too_large.to_string()));
@@ -811,6 +853,15 @@ pub(crate) fn dispatch_in(
             let commit = mux
                 .classic_import_record(places.as_ref(), &mutation, &record)
                 .map_err(record_error)?;
+            if !commit.replayed
+                && let Event::Workspace { entry, .. } = &record.event
+                && entry.stage == Stage::Done
+                && let Some(workspace) = entry.next_workspace.as_deref()
+            {
+                for resume in &record.resumes {
+                    mux.resume_classic_terminal(workspace, resume.surface, &resume.agent);
+                }
+            }
             mutation_result(mux, commit.result, commit.revision, commit.replayed)
         }
         other => Err(ResourceError::validation_invalid(

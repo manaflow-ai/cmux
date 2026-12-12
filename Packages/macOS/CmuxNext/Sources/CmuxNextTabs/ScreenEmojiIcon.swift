@@ -11,7 +11,7 @@ public final class ScreenEmojiIcon {
     public init() {}
 
     public func icon(_ emoji: String) -> TabIcon {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let scale = WindowlessScale.current ?? 2
         let key = "\(emoji)@\(scale)"
         if let image = cache[key] { return .image(image) }
         guard let image = Self.render(emoji, scale: scale) else { return .none }

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 import WebKit
 
 /// A resize gap in the page's own color, the WebKit half of `CEFTab+ResizeBackdrop` (#36520). When a WebKit page's pane
@@ -19,28 +20,50 @@ extension WebKitTab {
     /// `"dark"` or `"light"` for none (the web view keeps WebKit's own default then, which is the page's canvas, so the
     /// gap keeps it), null when translucent.
     static let pageBackdropScript = PageBackground.backdropScript
+    static let pageAppearanceScript = PageBackground.appearanceScript(darkCanvas: (30, 30, 30))
 
-    /// Reads the document's background (`pageBackdropScript`, in the isolated world: a page cannot patch what it reads)
-    /// and gives it to the web view: when the document loads, when a key resize starts and when the appearance changes.
+    /// Reads the document's background and top chrome color (in the isolated world: a page cannot patch what it reads)
+    /// and gives them to the web view and toolbar: when the document loads, when a key resize starts and when the appearance changes.
     func samplePageBackdrop() {
-        guard !isClosed, !PageBackground.isBlank(webView.url),
-              webView.responds(to: Self.setBackgroundColor) else { return }
+        guard !isClosed, !PageBackground.isBlank(webView.url) else { return }
         let document = pageBackdropDocument
         Task { [weak self] in
-            guard let value = try? await self?.evaluate(Self.pageBackdropScript, world: .isolated, gesture: .cmux) else { return }
+            guard let value = try? await self?.evaluate(Self.pageAppearanceScript, world: .isolated, gesture: .cmux) else { return }
             // A navigation since the read: the next document reads its own.
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
-            self.pageCanvasDark = PageBackground.canvasDark(from: value) ?? false
+            let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.webKitDarkCanvasARGB)
+            self.applySampledPageChrome(parsed.chrome, hasViewport: parsed.hasViewport)
+            self.pageCanvasDark = parsed.canvasDark ?? false
             self.pageBackdropAnswered = document
-            self.applyPageBackdrop(CEFTab.backdropARGB(from: value))
+            self.applyPageBackdrop(parsed.backdrop)
         }
     }
 
-    /// A new document committed: its color is unknown until it loads, so WebKit's default applies again (a page must
-    /// never show the previous page's color).
+    var resolvedChromeIsDark: Bool {
+        if let appearance = webView.appearance {
+            return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
+        return container.performWithTheme { container.themeTokens.isDark }
+    }
+
+    public func seedPageChromeARGB(_ argb: UInt32) {
+        pageChromeSampling.origin = PageBackground.originKey(for: webView.url ?? state.url)
+        if pageChromeARGB != argb { pageChromeARGB = argb }
+    }
+
+    func applySampledPageChrome(_ chrome: UInt32?, hasViewport: Bool) {
+        let next = pageChromeSampling.apply(chrome, hasViewport: hasViewport, url: webView.url ?? state.url, current: pageChromeARGB) {
+            siteChromeColors?.record($0, for: $1, profile: profileID, dark: resolvedChromeIsDark)
+        }
+        if pageChromeARGB != next { pageChromeARGB = next }
+    }
+
+    /// A new document committed: same-origin navigations keep the live tab's header color; cross-origin clears it.
     func resetPageBackdrop() {
         pageBackdropDocument += 1
         pageCanvasDark = false
+        let nextChrome = pageChromeSampling.reset(for: webView.url, clears: PageBackground.isBlank(webView.url), current: pageChromeARGB)
+        if pageChromeARGB != nextChrome { pageChromeARGB = nextChrome }
         applyPageBackdrop(nil)
     }
 

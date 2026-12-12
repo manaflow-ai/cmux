@@ -11,7 +11,7 @@ import Testing
     private static func card() -> HomeChiefSettingsView {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-profile-\(UUID().uuidString)")
         let card = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
-        card.addAppearanceRow("Show Chief Pet", control: NSSwitch())
+        card.addAppearanceRow("Sample Switch", control: NSSwitch())
         return card
     }
 
@@ -108,9 +108,9 @@ import Testing
         window.contentView = card
         card.showSection(.settings)
         card.layoutSubtreeIfNeeded()
-        let pet = try #require(card.appearanceRows.arrangedSubviews.first.flatMap { ($0 as? NSStackView)?.arrangedSubviews.dropFirst().first })
+        let sample = try #require(card.appearanceRows.arrangedSubviews.first.flatMap { ($0 as? NSStackView)?.arrangedSubviews.dropFirst().first })
         let controls: [(String, NSView)] = [("Model", card.model), ("Effort", card.effort), ("Can Wake", card.reactionRows.canWake),
-                                            ("Show Chief Pet", pet)]
+                                            ("Sample Switch", sample)]
         let column = card.model.convert(card.model.alignmentRect(forFrame: card.model.bounds), to: card).minX
         #expect(column > HomeChiefSettingsView.inset + 40, "the label column is left of the controls")
         for (name, control) in controls {

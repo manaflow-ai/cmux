@@ -74,17 +74,45 @@ rbh_extract() {
   done
 }
 
+# rbh_tree_ids DIR PATH...: "<path> <git object id>" for each PATH as it is on disk under DIR, hashed from its bytes
+# into a throwaway object store (the ids git gives the same content at a commit), so a kept extract can be checked
+# against the ids its commit had when it was written, not trusted for being there.
+rbh_tree_ids() {
+  local dir="$1" tmp root p; shift
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/rbh-verify.XXXXXX")" || return 1
+  if git init --quiet --bare "$tmp/g" &&
+     GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" --work-tree="$dir" -c core.autocrlf=false add -A -f -- "$@" &&
+     root="$(GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" write-tree)"; then
+    for p in "$@"; do
+      printf '%s %s\n' "$p" "$(git --git-dir="$tmp/g" rev-parse --verify --quiet "$root:$p")"
+    done
+  fi
+  rm -rf "$tmp"
+}
+
+# rbh_commit_ids GITDIR PATH...: the same lines for FETCH_HEAD's PATHs, written beside an extract as its key.
+rbh_commit_ids() {
+  local dir="$1" p; shift
+  for p in "$@"; do
+    printf '%s %s\n' "$p" "$(git -C "$dir" rev-parse --verify --quiet "FETCH_HEAD:$p")"
+  done
+}
+
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
-  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && ! git -C "$root" cat-file -e "$rev^{commit}" 2>/dev/null; then
+  local shallow
+  shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo true)"
+  # A shallow checkout lends nothing below (its objects can hold REV through alternates and still not lend it), so it
+  # reads the cache first too; only a full checkout that has REV skips the cache.
+  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && { [[ $shallow != false ]] || ! git -C "$root" cat-file -e "$rev^{commit}" 2>/dev/null; }; then
     if rbh_cache_get "$rev" "$dir"; then
       echo "remote browser host source $rev: read from the source cache"
       return 0
     fi
     rm -rf "$dir" && git init --quiet "$dir"
   fi
-  if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == false ]]; then
+  if [[ $shallow == false ]]; then
     local lent
     lent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"
     mkdir -p "$(dirname "$lent")"
@@ -102,5 +130,7 @@ rbh_fetch_source() {
     echo "warn: fetching $rev beside this checkout's objects failed; fetching it alone" >&2
     rm -rf "$dir" && git init --quiet "$dir"
   fi
-  net_retry "fetch the remote browser host source $rev" git -C "$dir" fetch --no-recurse-submodules --quiet --depth 1 "$remote" "$rev"
+  net_retry "fetch the remote browser host source $rev" git -C "$dir" fetch --no-recurse-submodules --quiet --depth 1 "$remote" "$rev" || return
+  # Every way out prints one line, so the build log always says where the source came from.
+  echo "remote browser host source $rev: fetched alone from $remote"
 }

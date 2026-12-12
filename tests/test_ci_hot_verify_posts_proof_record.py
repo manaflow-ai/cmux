@@ -59,7 +59,7 @@ class PostsProofRecord(unittest.TestCase):
                                                           "app": {"commit": "b" * 40}}))
             done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/ui_proof_verdict.py"), "record", "--out", d,
                                    "--pr", "1", "--repo", "manaflow-ai/cmux", "--head", head, "--pushed-at",
-                                   "1795790000"], capture_output=True, text=True)
+                                   "1795790000"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             record = proof_record.parse((out / "proof-record.md").read_text())
             self.assertIsNotNone(record)
@@ -96,7 +96,7 @@ class PostsProofRecord(unittest.TestCase):
                    "SHA": head, "POST_TOKENS": "x",
                    "GITHUB_STEP_SUMMARY": str(pathlib.Path(d) / "summary"), "PYTHONPATH": str(site)}
             done = subprocess.run(["bash", "-e", "-c", self.steps["Post the proof record"]["run"]], cwd=ROOT, env=env,
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(proof_record.parse((out / "proof-record.md").read_text())["verdict"], "fail")
             self.assertIn("POST https://api.github.com/repos/manaflow-ai/cmux/issues/55190/comments", calls.read_text())

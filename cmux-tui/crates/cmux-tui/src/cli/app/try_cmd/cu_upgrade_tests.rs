@@ -171,6 +171,51 @@ fn computer_use_upgrade_swaps_the_helper_restages_and_restarts_the_worker() {
     assert_eq!(names, vec![HELPER_NAME.to_owned()], "no staging folder is left in the app");
 }
 
+/// `--from nightly` never puts an older helper over a newer one (2026-12-10, two fleet Macs: the
+/// channel lagged a fresh NIGHTLY install, the swap broke the app's seal and its `cmux` stalled in
+/// Gatekeeper). A named build still swaps.
+#[test]
+fn computer_use_upgrade_from_nightly_never_downgrades_the_helper() {
+    let (fixture, unpacked) = helper_fixture();
+    let signing = signing(unpacked, true);
+    let host = host(&[100, 200, 300]);
+    let installed = fixture
+        .app
+        .join(helper::LIBRARY)
+        .join(HELPER_NAME)
+        .join("Contents/MacOS")
+        .join(helper::EXECUTABLE);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(&installed).unwrap().set_modified(later).unwrap();
+    let receipt = cu_upgrade::upgrade_with(
+        &fixture.app,
+        &wanted(&fixture),
+        &fixture.store,
+        &signing,
+        &host,
+        false,
+        build(),
+    )
+    .unwrap();
+    assert_eq!(receipt["did"], "untouched", "{receipt}");
+    assert!(receipt["why"].as_str().unwrap().contains("never downgraded"), "{receipt}");
+    assert_eq!(helper_bytes(&fixture.app).as_deref(), Some(OLD_HELPER));
+    assert!(host.restaged.borrow().is_empty(), "nothing was restaged");
+    assert!(!fixture.store.root.join(RECEIPT).exists(), "no upgrade to undo");
+
+    let named = cu_upgrade::upgrade_with(
+        &fixture.app,
+        &wanted(&fixture),
+        &fixture.store,
+        &signing,
+        &host,
+        false,
+        json!({ "from": COMMIT, "commit": COMMIT }),
+    )
+    .unwrap();
+    assert_eq!(named["did"], "swapped", "a named build may go back: {named}");
+}
+
 /// `--undo` puts the helper from before back and restages it, once.
 #[test]
 fn computer_use_upgrade_undo_restores_the_helper_once() {
@@ -366,4 +411,57 @@ fn computer_use_upgrade_takes_a_renamed_helper() {
         fs::read(renamed.join("Contents/MacOS").join(helper::EXECUTABLE)).unwrap(),
         OLD_HELPER
     );
+}
+
+/// The detector of cmuxterm-hq `docs/handbook/signed-app-bundle-mutated-in-place.md` for this
+/// command. `cmux computer-use upgrade --from nightly` swapped the helper inside
+/// `/Applications/cmux NIGHTLY.app/Contents/Library`, and `codesign --verify --deep --strict`
+/// then failed with "a sealed resource is missing or invalid" (GUI CI,
+/// 2026-12-10). A sealed app is refused before anything is checked or staged, with the RFD 0224
+/// whole-app updater named, and not one byte inside the bundle changes, dry run or not.
+#[test]
+fn computer_use_upgrade_never_writes_into_a_signed_app() {
+    let (fixture, unpacked) = helper_fixture();
+    let seal = fixture.app.join("Contents/_CodeSignature/CodeResources");
+    fs::create_dir_all(seal.parent().unwrap()).unwrap();
+    fs::write(&seal, b"<plist/>").unwrap();
+    let library: Vec<_> = fs::read_dir(fixture.app.join(helper::LIBRARY))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    for dry_run in [false, true] {
+        let signing = signing(unpacked.clone(), true);
+        let host = host(&[100, 200]);
+        let error = cu_upgrade::upgrade_with(
+            &fixture.app,
+            &wanted(&fixture),
+            &fixture.store,
+            &signing,
+            &host,
+            dry_run,
+            build(),
+        )
+        .unwrap_err();
+        assert!(error.starts_with(cu_upgrade::SIGNED_APP), "{error}");
+        assert!(
+            error.contains("RFD 0224") && error.contains("cmux nightly install latest"),
+            "{error}"
+        );
+        assert_eq!(
+            helper_bytes(&fixture.app).as_deref(),
+            Some(OLD_HELPER),
+            "the helper is untouched"
+        );
+        assert!(host.restaged.borrow().is_empty(), "nothing was staged");
+        assert_eq!(signing.verified.get(), 0, "nothing was fetched or checked");
+        let after: Vec<_> = fs::read_dir(fixture.app.join(helper::LIBRARY))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(after, library, "no staging folder or kept copy inside the app");
+        assert!(!fixture.store.root.join(RECEIPT).exists(), "no upgrade is recorded");
+    }
+    assert!(cu_upgrade::is_sealed(&fixture.app));
+    fs::remove_file(&seal).unwrap();
+    assert!(!cu_upgrade::is_sealed(&fixture.app), "an unsealed app still takes the hot upgrade");
 }

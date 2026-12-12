@@ -110,7 +110,7 @@ pub struct Proc {
 /// after a move there must be one, and an audit of nothing is no pass.
 pub fn live_processes() -> io::Result<Vec<Proc>> {
     use crate::agent_host::tree;
-    let daemon = crate::cli::process_owner::daemon_pid()
+    let daemon = crate::process_owner::daemon_pid()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no acpmux daemon.pid"))?;
     let env = tree::environ(daemon).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "the acpmux daemon is not running or not readable")
