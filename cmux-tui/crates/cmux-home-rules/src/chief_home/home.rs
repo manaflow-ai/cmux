@@ -81,9 +81,12 @@ pub fn own_acpmux(environment: &BTreeMap<String, String>) -> bool {
     environment.get("CMUX_CHIEF_OWN_ACPMUX").map(String::as_str) == Some("1")
 }
 
-/// `ChiefHome.usesAppAcpmux(isolated:buildID:ownAcpmux:)`.
+/// `ChiefHome.usesAppAcpmux(isolated:buildID:ownAcpmux:)`: every app build's Chief (NIGHTLY and
+/// tagged builds alike) runs on that build's own acpmux, one daemon per build. Isolated launches,
+/// an explicit `CMUX_NEXT_CHIEF_HOME` (no build) and `CMUX_CHIEF_OWN_ACPMUX=1` keep a daemon of
+/// their own.
 pub fn uses_app_acpmux(isolated: bool, build_id: Option<&str>, own_acpmux: bool) -> bool {
-    !isolated && build_id == Some(NIGHTLY_BUNDLE_ID) && !own_acpmux
+    !isolated && build_id.is_some_and(|id| !id.trim().is_empty()) && !own_acpmux
 }
 
 /// `ChiefHome.chiefRoot(environment:userHome:)`.
