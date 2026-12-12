@@ -30,3 +30,25 @@
   min-width: 0;
   padding-bottom: var(--ds-space-3);
 }
+/* Why the picked extension left its slot empty this visit (NewTabAppFailureNotice.tsx), in the slot's room. */
+.nt-app-failure {
+  display: block;
+  align-self: center;
+  width: min(100%, var(--cv-column, 720px));
+  box-sizing: border-box;
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-md);
+  background: var(--cv-card-fill);
+  box-shadow: inset 0 0 0 1px var(--cv-card-ring);
+  color: var(--cv-text);
+  font-family: var(--cv-font);
+  font-size: var(--cv-font-size);
+  line-height: var(--cv-line-height);
+  overflow-wrap: anywhere;
+}
+.nt-app-failure span {
+  color: var(--cv-text-muted);
+}
+.nt-app-failure .nt-app-failure-why {
+  font-family: var(--cv-mono);
+}

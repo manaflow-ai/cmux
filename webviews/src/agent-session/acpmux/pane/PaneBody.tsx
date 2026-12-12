@@ -30,6 +30,7 @@ import { LazyNewTabPage, LazyNewTabScreen } from "../newtab/lazyNewTab";
 import { SurfaceHidden } from "../../../ui/surfaceHidden";
 import { HistoryScreen } from "../lazyScreens";
 import { openCloudEnvironment } from "../cloudEnvironment";
+import { NewTabAppFailureNotice } from "../newtab/NewTabAppFailureNotice";
 import { NewTabAppSlot } from "../newtab/NewTabAppSlot";
 import { NewTabClock } from "../newtab/NewTabClock";
 import { historyPages } from "../queue/historyPages";
@@ -228,7 +229,8 @@ export type PaneBodyDeps = NewTabShown &
     setNewTab: React.Dispatch<React.SetStateAction<NewTabHost | undefined>>;
     folderAskView: React.JSX.Element | null;
     newTabGeneration: number;
-    setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
+    newTabAppFailure: { visit: number; reason: string } | undefined;
+    setNewTabAppFailure: React.Dispatch<React.SetStateAction<{ visit: number; reason: string } | undefined>>;
     newTabAdoptions: number;
     handleCmuxCommand: (
       command: CmuxCommand,
@@ -577,7 +579,8 @@ export function drawPaneBody({
   setNewTab,
   folderAskView,
   newTabGeneration,
-  setNewTabAppGone,
+  newTabAppFailure,
+  setNewTabAppFailure,
   newTabAdoptions,
   handleCmuxCommand,
   importFile,
@@ -807,13 +810,16 @@ export function drawPaneBody({
             key={`${newTabGeneration}:${newTabApp}`}
             app={newTabApp}
             {...(newTab.cwd ? { cwd: newTab.cwd } : {})}
-            onUnavailable={() => setNewTabAppGone(newTabAdoptions)}
+            onUnavailable={(reason) => setNewTabAppFailure({ visit: newTabAdoptions, reason })}
             onOpen={(target) =>
               "chat" in target
                 ? void callNative("chats.open", { key: target.chat }).catch(() => undefined)
                 : void callNative("tab.jump", { target: "closed", id: target.closed }).catch(() => undefined)
             }
           />
+        )}
+        {!newTabApp && newTab.app && newTabAppFailure?.visit === newTabAdoptions && (
+          <NewTabAppFailureNotice app={newTab.app} reason={newTabAppFailure.reason} />
         )}
       </>
     ) : undefined;

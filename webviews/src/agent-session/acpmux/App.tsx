@@ -4855,7 +4855,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newTabGeneration = useNewTabAdoption(adoptForTab, currentNewTab);
   // `tabs.newTabApp` (newtab/NewTabAppSlot.tsx): a visit (adoption) whose extension slot failed to show
   // leaves it empty; the next Cmd-T retries, also on a spare keeping its screen.
-  const [newTabAppGone, setNewTabAppGone] = useState<number>();
+  // The reason rides with it: the empty slot says why, in place (newtab/NewTabAppFailureNotice.tsx).
+  const [newTabAppFailure, setNewTabAppFailure] = useState<{ visit: number; reason: string }>();
+  const newTabAppGone = newTabAppFailure?.visit;
   // A start owns this visit's screen until accepted, even while a switch publishes queued rows. A new
   // adoption has a new generation and never inherits this pending/error view.
   const [newTabStartPage, setNewTabStartPage] = useState<number>();
@@ -13088,7 +13090,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setNewTab,
     folderAskView,
     newTabGeneration,
-    setNewTabAppGone,
+    newTabAppFailure,
+    setNewTabAppFailure,
     newTabAdoptions,
     handleCmuxCommand,
     importFile,
