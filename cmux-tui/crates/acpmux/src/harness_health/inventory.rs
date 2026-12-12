@@ -121,6 +121,6 @@ pub(super) fn safe_version(value: Option<&str>) -> Option<&str> {
     value.filter(|v| v.len() <= 64 && VERSION.is_match(v))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "inventory_tests.rs"]
 mod tests;

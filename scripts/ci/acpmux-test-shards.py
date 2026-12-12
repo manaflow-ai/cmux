@@ -101,7 +101,9 @@ def main() -> int:
     texts = read_tree(src)
     for needle in args:
         shards = shards_for(src, needle, texts)
-        placed = ",".join(sorted(shards)) if shards else "none"
+        # Keep the existing CI gate selection unchanged until the finer partition has inventory proof.
+        legacy = {"rest" if shard == "harness" else shard for shard in shards} if shards else set()
+        placed = ",".join(sorted(legacy)) if legacy else "none"
         print(f"{needle}\t{placed}" if each else placed)
     return 0
 

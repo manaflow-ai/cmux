@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "src/server/app_asset_paths.rs"]
 mod app_asset_paths;
+mod test_shard_flags;
 
 /// What every production pane holds; a build missing one embeds nothing broken.
 const REQUIRED: [&str; 9] = [
@@ -91,34 +92,27 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
-/// The shards of the lib's own `#[cfg(test)]` modules, by top-level module: `hub`, `server`,
-/// `cli` and `rest`. One rustc compiled all of them with the lib (about 305k test lines on 650k)
-/// and peaked past a 16 GiB runner before codegen. `ACPMUX_TEST_SHARD=hub,cli` compiles only
-/// those shards' test modules, so each `cargo test -p acpmux --lib` holds the lib and one part;
-/// unset, every shard compiles, as before. Only acpmux rebuilds when it changes.
+/// Select the libtest modules before rustc expands them. The legacy `rest` selection
+/// still includes the harness tests. `rest_core` and `harness` split that selection
+/// for opt-in focused builds; an unset variable still compiles every test.
 fn test_shards() {
-    const SHARDS: [&str; 4] = ["hub", "server", "cli", "rest"];
     println!("cargo:rerun-if-env-changed=ACPMUX_TEST_SHARD");
+    println!("cargo:rerun-if-changed=test_shard_flags.rs");
     let chosen = std::env::var("ACPMUX_TEST_SHARD").ok().filter(|value| !value.trim().is_empty());
-    for shard in SHARDS {
+    for shard in test_shard_flags::SHARDS {
         println!("cargo::rustc-check-cfg=cfg(acpmux_tests_{shard})");
     }
     println!("cargo::rustc-check-cfg=cfg(acpmux_test_shard)");
-    let Some(chosen) = chosen else {
-        for shard in SHARDS {
-            println!("cargo:rustc-cfg=acpmux_tests_{shard}");
+    if chosen.is_some() {
+        println!("cargo:rustc-cfg=acpmux_test_shard");
+    }
+    match test_shard_flags::enabled_shards(chosen.as_deref()) {
+        Ok(shards) => {
+            for shard in shards {
+                println!("cargo:rustc-cfg=acpmux_tests_{shard}");
+            }
         }
-        return;
-    };
-    println!("cargo:rustc-cfg=acpmux_test_shard");
-    for name in chosen.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        assert!(
-            name == "none" || SHARDS.contains(&name),
-            "ACPMUX_TEST_SHARD names {name:?}; the shards are {SHARDS:?} (or none)"
-        );
-        if name != "none" {
-            println!("cargo:rustc-cfg=acpmux_tests_{name}");
-        }
+        Err(error) => panic!("ACPMUX_TEST_SHARD: {error}"),
     }
 }
 

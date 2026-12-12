@@ -362,6 +362,6 @@ fn providers_where(file: &Path, counts: impl Fn(&str) -> bool) -> Option<(Auth, 
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "agent_files_tests.rs"]
 mod tests;
