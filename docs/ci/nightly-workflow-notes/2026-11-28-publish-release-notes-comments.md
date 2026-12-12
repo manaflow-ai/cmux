@@ -7,7 +7,7 @@ Above `timeout-minutes: 130`:
 
     # 70 for the work (an hour of it for API rate-limit waits) plus the lease's 60-minute wait.
 
-Above `- *git-token`:
+Above `- *github-token-for-git`:
 
     # scripts/ci only: a full checkout stalled on the JIT VM (tails 45689720464, 45679817194).
 

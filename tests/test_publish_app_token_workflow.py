@@ -224,7 +224,7 @@ class WorkflowTests(unittest.TestCase):
                                                     "GH_FALLBACK_TOKEN": "${{ github.token }}"}, name)
             # Every step that sends github.token to gh runs after the wrapper is on PATH. A step that
             # hands it only to git as FETCH_TOKEN (an http extraheader: the Mac git credential step,
-            # anchor git-token, #58418, and the warm checkout, #58081) runs before the
+            # anchor github-token-for-git, #58418, and the warm checkout, #58081) runs before the
             # checkout the wrapper comes from, and must call no gh.
             for i, s in enumerate(steps):
                 env = s.get("env", {}) or {}

@@ -748,7 +748,7 @@ class WorkflowTest(unittest.TestCase):
             runner["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
             "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-            "'ubuntu-24.04' || 'cmux-linux' }}",
+            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
         )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:

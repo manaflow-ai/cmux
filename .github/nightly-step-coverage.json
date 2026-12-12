@@ -308,9 +308,6 @@
         }
       },
       "build-nightly-app": {
-        "Look up nightly-next arm64 app for RC reuse": {
-          "nightly_only": "looks up an eligible nightly-next arm64 Release artifact when building a universal RC; pull requests build neither release"
-        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
@@ -758,6 +755,9 @@
         "Build the tip while its tree publishes": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Resolve cmux-tui client commit": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
@@ -776,8 +776,8 @@
         "Record pending tree dependency": {
           "nightly_only": "records the selected nightly build's attempt-scoped cmux-tui tree dependency for publication recovery; pull requests do not select or publish a nightly tree"
         },
-        "Select the GitHub App pool for cmux-tui tree reads": {
-          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        "Take a CI pool token over the routing App (choose-read-token)": {
+          "nightly_only": "picks a CI pool token from repository secrets by its remaining rate limit; pull requests read no secrets"
         },
         "Mint the glaeda read token for the build-commit choice": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
@@ -1592,12 +1592,6 @@
         }
       },
       "pick-nightly-build-runner": {
-        "Mint the Intel RC xl-pick token": {
-          "nightly_only": "mints a routing GitHub App token for the initial Intel RC runner pick; pull requests hold no App key"
-        },
-        "Pick an idle xl builder for an Intel RC": {
-          "nightly_only": "selects an idle xl runner from the live fleet for an Intel RC build using the routing App token"
-        },
         "Require the Xcode 27.2 route receipt": {
           "nightly_only": "fails a verify_xcode_27_2 NIGHTLY NEXT dispatch (#69631) whose watch marker did not upload or whose picked Mac is not an Xcode 27.2 one; only that dispatch runs it. tests/test_nightly_build_runner.py checks the route it guards"
         },
@@ -2083,9 +2077,6 @@
         }
       },
       "nightly-next-build": {
-        "Record arm64 product for RC reuse": {
-          "nightly_only": "records a successful nightly-next arm64 Release artifact for later RC reuse; pull requests publish no eligible artifact"
-        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
@@ -2324,9 +2315,6 @@
         }
       },
       "nightly-next-prebuild": {
-        "Record arm64 product for RC reuse": {
-          "nightly_only": "records a successful nightly-next arm64 Release artifact for later RC reuse; pull requests publish no eligible artifact"
-        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },

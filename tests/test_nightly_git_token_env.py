@@ -13,7 +13,7 @@ went out with no credential:
 - every `git fetch` a step runs after the checkout: resolve-cmux-tui-client-commit.sh's deepen failed 5 of 5
   tries and lost resolve-nightly-cmux-tui-client (run 45771096425).
 
-The step "Give git this job's token" (anchor git-token) runs on a Mac before each job's first
+The step "Give git this job's token" (anchor github-token-for-git) runs on a Mac before each job's first
 checkout and writes GIT_CONFIG_* entries to GITHUB_ENV: an empty http.<server>/.extraheader (which clears any
 header a checkout left in .git/config) and then the job's token as one Authorization header, masked. Two
 Authorization headers make GitHub answer 400, so the test counts them. A step that sets its own GIT_CONFIG_COUNT

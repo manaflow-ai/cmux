@@ -52,6 +52,17 @@ def expand_step_aliases(source: str) -> str:
 text = expand_step_aliases(text)
 
 
+def expand_uses_aliases(source: str) -> str:
+    """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
+    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
+    anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
+    return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
+                  lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
+
+
+text = expand_uses_aliases(text)
+
+
 def expand_key_aliases(source: str) -> str:
     """Resolve `key: &name` anchors and `key: *name` aliases as YAML (and so GitHub) does, so every
     checkout's `ref:` is read as the value it runs with. A scalar anchor (`ref: &tui-build-sha-ref ${{ ... }}`,
@@ -194,43 +205,43 @@ workflow_sha = "${{ github.sha }}"
 matrix_tools = {
     ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
-    "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
     "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
 }
-# Each job's tooling checkouts, in order, with the exact sparse paths of each.
+# Each job's tooling checkouts, in order, with the exact sparse paths of each (one set: every checkout).
 admission_tools = {"scripts/ci", ".github/scripts/nightly"}
-reel_tools = {"scripts", ".github/actions/pr-media-publish"}
 tool_checkouts = {
-    "supersede-queued-nightly-next": [{"scripts/ci"}],
-    "admit-nightly-next-source": [admission_tools],
-    "admit-manual-nightly-next-source": [admission_tools],
-    "release-manual-nightly-next-source": [admission_tools],
-    "release-unadopted-nightly-next-source": [admission_tools],
-    "macos-matrix-vm": [matrix_tools],
-    "macos-matrix-vm-fallback": [matrix_tools],
-    "publish-nightly-reel": [reel_tools, reel_tools | {"/scripts/ci/"}],
-    # The shadow comparison reads recent git history and excludes the iOS verification tree.
-    "shadow-release-publisher": [{"/*", "!/cmux-next-ios/verify/", "/scripts/ci/result_key.py"}],
+    "admit-nightly-next-source": (1, admission_tools),
+    "release-unadopted-nightly-next-source": (1, admission_tools),
+    "admit-manual-nightly-next-source": (1, admission_tools),
+    "release-manual-nightly-next-source": (1, admission_tools),
+    # Supersedes queued nightly-next runs before anything builds; it ships nothing.
+    "supersede-queued-nightly-next": (1, {"scripts/ci"}),
+    "macos-matrix-vm": (1, matrix_tools),
+    "macos-matrix-vm-fallback": (1, matrix_tools),
+    # The host git mirror first, then actions/checkout, which also names cmux-infra's scripts/ci overlay path.
+    "publish-nightly-reel": (2, [{"scripts", ".github/actions/pr-media-publish"},
+                                 {"scripts", ".github/actions/pr-media-publish", "/scripts/ci/"}]),
+    # The shadow comparison reads recent git history. It produces no public release.
+    "shadow-release-publisher": (1, {"/*", "!/cmux-next-ios/verify/"}),
 }
-for name, expected_paths in tool_checkouts.items():
+for name, (count, sparse_paths) in tool_checkouts.items():
     if name not in workflow_jobs:
         continue
     checkouts = [
         step.get("with", {}) for step in workflow_jobs[name]["steps"]
         if step.get("uses", "").startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))
     ]
-    check(len(checkouts) == len(expected_paths), f"{name} must keep its tooling checkout")
-    for checkout, sparse_paths in zip(checkouts, expected_paths):
+    check(len(checkouts) == count, f"{name} must keep its tooling checkout")
+    for index, checkout in enumerate(checkouts):
+        expected_paths = sparse_paths[index] if isinstance(sparse_paths, list) and index < len(sparse_paths) else sparse_paths
         ref = workflow_sha
         if name == "publish-nightly-reel" and not any(step.get("id") == "clips" for step in workflow_jobs[name]["steps"]):
             ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
         check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
         sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-        actual_paths = set(sparse.split())
-        check(actual_paths == sparse_paths, f"{name} tooling checkout: missing {sorted(sparse_paths - actual_paths)}, "
-              f"unexpected {sorted(actual_paths - sparse_paths)}")
+        check(set(sparse.split()) == expected_paths, f"{name} must check out its expected tooling paths: {sorted(set(sparse.split()))}")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -442,6 +453,10 @@ for line in blocks.get("build-nightly-app", "").splitlines():
     if "key: xcode-compilation-release-" in line:
         check(line.rstrip().endswith(BUILD_SHA), f"build-nightly-app cache key must use build_sha: {line.strip()}")
 
+test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
+result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
+
 
 def check_tree_read_pool():
     readers = {"Resolve cmux-tui client commit", "Prefetch the cmux-tui client while the tree publishes",
@@ -504,10 +519,6 @@ esac
             check(result.returncode == 0 and result.stdout.strip() == "none" and calls.read_text().splitlines() == expected,
                   f"tree reads with primary {primary!r} must use {expected}: {result.stdout}{result.stderr}")
 
-
-test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
-result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
 if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
     check_tree_read_pool()
