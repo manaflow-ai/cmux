@@ -15,7 +15,8 @@ dependencies, dev-, build- and target dependencies, `[workspace.dependencies]` a
 git which of each package's files the list leaves out: it builds a throwaway repo with each package's Cargo.toml and
 one file under its src/, runs `git sparse-checkout set` with the list verbatim (`--no-cone` when the step says
 `sparse-checkout-cone-mode: false`, else `--cone`, actions/checkout's default), and reads `git ls-files -t`.
-A job that runs cargo only through a script it calls is not seen. There is no allowlist.
+A job that runs cargo through build-web-bundles.sh counts; a job that runs scripts/cmux-next/sparse_cargo_paths.py --add
+after its checkout adds the closure itself. Only the workspace checkout (no `path`) is judged. There is no allowlist.
 
 Run: python3 tests/test_ci_sparse_cargo_path_deps.py
 """
@@ -28,11 +29,18 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
 
 import yaml
+# scripts/cmux-next/sparse_cargo_paths.py, loaded by path: the workflows call it, so the test and they share one closure.
+import importlib.util as _gen_importlib  # noqa: E402
+_gen_spec = _gen_importlib.spec_from_file_location(
+    "sparse_cargo_paths", Path(__file__).resolve().parents[1] / "scripts/cmux-next/sparse_cargo_paths.py")
+sparse_cargo_paths = _gen_importlib.module_from_spec(_gen_spec)
+_gen_spec.loader.exec_module(sparse_cargo_paths)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -44,6 +52,12 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "cmux-tui/Cargo.toml"
 CARGO = re.compile(r"(^|[\s;&|(`])cargo\s+(\+\S+\s+)?(build|check|clippy|test|nextest|run|doc|bench|metadata)\b")
+# Scripts that run cargo on the cmux-tui workspace themselves: a job that runs one is a cargo job, and its sparse list
+# must carry the workspace manifest too. build-web-bundles.sh runs webviews/scripts/gen-github-refs-wasm.mjs (#79065);
+# the web bundle publish's sparse push checkout had no cmux-tui/ and every push run failed (run 48623994795).
+CARGO_VIA = re.compile(r"scripts/cmux-next/build-web-bundles\.sh")
+# The generator: a job that runs it after its checkout adds the closure itself, so its list needs none of it.
+GENERATOR = re.compile(r"scripts/cmux-next/sparse_cargo_paths\.py\s+--add\b")
 
 
 @functools.cache
@@ -63,45 +77,9 @@ def tracked(folder: str) -> list[str]:
     return out
 
 
-def path_sources(manifest: dict) -> list[str]:
-    """Every `path = ...` a manifest's dependency tables and [patch] name."""
-    tables: list[dict] = []
-
-    def deps(t: dict) -> None:
-        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
-            tables.append(t.get(key) or {})
-        for target in (t.get("target") or {}).values():
-            deps(target)
-
-    deps(manifest)
-    tables.append((manifest.get("workspace") or {}).get("dependencies") or {})
-    tables.extend((manifest.get("patch") or {}).values())
-    return [spec["path"] for table in tables for spec in table.values() if isinstance(spec, dict) and "path" in spec]
-
-
 def workspace_packages() -> list[str]:
     """The folders of every package cargo loads for the cmux-tui workspace, repo-relative."""
-    root = tomllib.loads((ROOT / WORKSPACE).read_text())
-    ws = root.get("workspace") or {}
-    excluded = {os.path.normpath(os.path.join("cmux-tui", e)) for e in ws.get("exclude") or []}
-    todo = []
-    for member in ws.get("members") or []:
-        for hit in sorted(glob.glob(str(ROOT / "cmux-tui" / member / "Cargo.toml"))):
-            rel = os.path.relpath(os.path.dirname(hit), ROOT)
-            if rel not in excluded:
-                todo.append(rel)
-    todo += [os.path.normpath(os.path.join("cmux-tui", p)) for p in path_sources(root)]
-    seen: set[str] = set()
-    while todo:
-        pkg = todo.pop()
-        if pkg in seen:
-            continue
-        seen.add(pkg)
-        manifest = ROOT / pkg / "Cargo.toml"
-        if not manifest.is_file():
-            continue
-        todo += [os.path.normpath(os.path.join(pkg, p)) for p in path_sources(tomllib.loads(manifest.read_text()))]
-    return sorted(seen | {"cmux-tui"})
+    return sparse_cargo_paths.workspace_packages(ROOT)[0]
 
 
 def needed_files(packages: list[str]) -> list[str]:
@@ -115,8 +93,8 @@ def needed_files(packages: list[str]) -> list[str]:
     return files
 
 
-def checkouts() -> list[tuple[str, str, list[str], bool]]:
-    """(file, job, sparse patterns, cone) for each sparse actions/checkout in a job that runs cargo."""
+def checkouts() -> list[tuple[str, str, list[str], bool, bool]]:
+    """(file, job, sparse patterns, cone, via a script) for each sparse actions/checkout in a job that runs cargo."""
     found = []
     docs = sorted(ROOT.glob(".github/workflows/*.yml")) + sorted(ROOT.glob(".github/actions/*/action.yml"))
     for doc in docs:
@@ -126,19 +104,26 @@ def checkouts() -> list[tuple[str, str, list[str], bool]]:
             jobs["(composite)"] = data["runs"]
         for name, job in jobs.items():
             steps = (job or {}).get("steps") or []
-            if not any(CARGO.search(str(s.get("run") or "")) for s in steps if isinstance(s, dict)):
+            runs = [str(s.get("run") or "") for s in steps if isinstance(s, dict)]
+            via = any(CARGO_VIA.search(r) for r in runs)
+            if not via and not any(CARGO.search(r) for r in runs):
+                continue
+            if any(GENERATOR.search(r) for r in runs):
                 continue
             for step in steps:
                 if not isinstance(step, dict) or not str(step.get("uses") or "").startswith("actions/checkout@"):
                     continue
                 w = step.get("with") or {}
+                # Only the workspace checkout: a side checkout under a path (a node pin, a tools folder) runs no cargo.
+                if str(w.get("path") or ".").strip("./"):
+                    continue
                 sparse = w.get("sparse-checkout")
                 if not sparse or "${{" in str(sparse):
                     continue
                 patterns = [line.strip() for line in str(sparse).splitlines()
                             if line.strip() and not line.strip().startswith("#")]
                 cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
-                found.append((str(doc.relative_to(ROOT)), name, patterns, cone))
+                found.append((str(doc.relative_to(ROOT)), name, patterns, cone, via))
     return found
 
 
@@ -173,16 +158,38 @@ class SparseCargoPathDepsTest(unittest.TestCase):
     def test_every_cargo_sparse_checkout_carries_the_workspace(self):
         files = needed_files(workspace_packages())
         misses, judged = [], {}
-        for doc, job, patterns, cone in checkouts():
+        for doc, job, patterns, cone, via in checkouts():
             key = (tuple(patterns), cone)
             if key not in judged:
                 judged[key] = left_out(patterns, cone, files)
             builds, missing = judged[key]
-            if builds and missing:
+            if via and not builds:
+                misses.append(f"{doc} job {job}: runs cargo through a script but its sparse-checkout leaves out "
+                              f"{WORKSPACE}")
+            elif builds and missing:
                 dirs = sorted({os.path.dirname(m).removesuffix("/src") for m in missing})
                 misses.append(f"{doc} job {job}: its sparse-checkout leaves out {', '.join(dirs)}")
         self.assertEqual(misses, [], "cargo loads every package of the cmux-tui workspace; add these folders:\n"
                          + "\n".join(misses))
+
+
+    def test_the_generator_adds_the_whole_closure_to_a_sparse_checkout(self):
+        files = needed_files(workspace_packages())
+        with tempfile.TemporaryDirectory(prefix="sparse-gen-") as tmp:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            env.pop("BASH_ENV", None)
+            run = lambda *a: subprocess.run(a, cwd=tmp, env=env, capture_output=True, text=True, check=True)
+            run("git", "init", "-q")
+            for f in files:
+                p = Path(tmp) / f
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text((ROOT / f).read_text() if f.endswith("Cargo.toml") else "x\n")
+            run("git", "add", "-A")
+            run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+            run("git", "sparse-checkout", "set", "--no-cone", "/webviews/")
+            res = run(sys.executable, "-I", str(ROOT / "scripts/cmux-next/sparse_cargo_paths.py"), "--add")
+            skipped = [line[2:] for line in run("git", "ls-files", "-t").stdout.splitlines() if line.startswith("S ")]
+            self.assertEqual(skipped, [], res.stdout)
 
 
 if __name__ == "__main__":
