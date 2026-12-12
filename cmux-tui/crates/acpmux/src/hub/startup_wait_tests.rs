@@ -196,12 +196,12 @@ async fn deferred_peer_start_resumes_only_the_interrupted_handshake_once() {
     first.peer("m0").unwrap().open_link_for_tests();
     first.note_pending_dials(dir.path());
     first.begin_shutdown();
-    drop(first);
+    first.seal();
     let second = Hub::started_lazily_for_test(dir.path(), 2).await;
     assert!(!second.peer("m0").unwrap().idle_parked(), "the handshake was abandoned");
     assert!(second.peer("m1").unwrap().idle_parked());
     second.begin_shutdown();
-    drop(second);
+    second.seal();
     let third = Hub::started_lazily_for_test(dir.path(), 2).await;
     assert!(third.peer("m0").unwrap().idle_parked(), "the handoff was replayed");
     third.begin_shutdown();
