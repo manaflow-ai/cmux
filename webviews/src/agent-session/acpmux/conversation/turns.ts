@@ -4225,7 +4225,12 @@ function lastSplittingSteer(turn: readonly AcpmuxRow[]): number {
 /// own turn: "Working for" under the message, timed from it, same row (`turnHeaderId` of the message)
 /// as its "Worked for". Undefined when nothing was sent into the turn, the family draws no "Worked
 /// for", another arm folds it, or the final answer came after the message (the concluding
-/// projection draws that whole).
+/// projection draws that whole). Also undefined under the live arms that keep finished runs in sight
+/// (liveTurnWork `open`, `runs`): under `open` a steer changes nothing drawn above it until the turn
+/// ends (transcript-steer-and-fold-order.md S6, Leo, 2026-11-21: "why are you folding these after my
+/// message while you're in teh middle of a turn?") and a call still running at the send finishes below
+/// it (S3, `afterSends`); folding the stretch at the send is that page's withdrawn runner-up 1. Under
+/// `runs` each finished run folds into its own summary line instead (live-turn-open-runs.test.tsx).
 function steeredLiveTurn(
   user: AcpmuxRow,
   turn: AcpmuxRow[],
@@ -4239,6 +4244,8 @@ function steeredLiveTurn(
   turnStartedAtMs: number | undefined,
 ): AcpmuxRow[] | undefined {
   if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
+  const work = experimentArm(liveTurnWork);
+  if (work === "open" || work === "runs") return undefined;
   let at = -1;
   // ES2022 has no findLastIndex (tsconfig `lib`).
   if (umbrellaSteers()) at = lastSplittingSteer(turn);
