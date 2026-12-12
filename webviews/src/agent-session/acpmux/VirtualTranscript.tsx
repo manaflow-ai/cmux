@@ -249,6 +249,7 @@ import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve, roomWithLeftAbove } from "./conversation/olderReserve";
 import {
   floorEnd,
+  HELD_ROOM_MAX_MS,
   HELD_ROOM_QUIET_MS,
   type HeldRoom,
   heldBlank,
@@ -5925,6 +5926,15 @@ function TranscriptView({
     heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
     return () => clearTimeout(heldRoomTimer.current);
   }, [blank, measured, dockSpace, dockTray, dockNotice, giveHeldRoomBack]);
+  // The same room goes by its age too (HELD_ROOM_MAX_MS): rows that never stop (many subagents and
+  // background tasks reporting in mid-turn) restart the quiet wait above at every measure, so it never ran
+  // and the room only grew (Leo, 2026-12-04: "what's up with this big gap after failed command").
+  const holding = blank > 0.5;
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setTimeout(giveHeldRoomBack, HELD_ROOM_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [holding, giveHeldRoomBack]);
   // Reader's wheel down at the end over a tray list opened on it: the room under the last row takes the list now, below the view, and the wheel scrolls into it (the view follows again at the end), so rows under the list are a scroll away, not a fold.
   useEffect(() => {
     const node = ref.current;

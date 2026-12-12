@@ -59,6 +59,7 @@ import {
   promptCame,
   stackTrayGiven,
 } from "./listStackRoom";
+import { HELD_ROOM_MAX_MS } from "../conversation/roomUnder";
 import { type TailRoom, TAIL_ROOM_QUIET_MS, tailRoomFor } from "./listTailRoom";
 
 /// How far under the view the end lies before Jump to latest shows, in px.
@@ -424,6 +425,8 @@ export class ListEngine {
   /// back or toggled since (`stackChanged`), the next pass makes its frame anew, as for `tailStale`.
   private stack: StackBase | undefined;
   private tailTimer: unknown;
+  /// The room held's age limit (`HELD_ROOM_MAX_MS`): runs from when room is first held, whatever the view does.
+  private tailMaxTimer: unknown;
   /// The wait for the room kept for a sent prompt's row to end (`stackSoon`).
   private stackTimer: unknown;
   private readonly roomWatchers = new Set<(dropped: number) => void>();
@@ -660,6 +663,8 @@ export class ListEngine {
     this.clock.cancelTimer(this.slackTimer);
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
+    this.clock.cancelTimer(this.tailMaxTimer);
+    this.tailMaxTimer = undefined;
     this.clock.cancelTimer(this.stackTimer);
     this.stackTimer = undefined;
     this.clock.cancelTimer(this.newerAsk.again);
@@ -1261,6 +1266,8 @@ export class ListEngine {
     this.stack = undefined;
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
+    this.clock.cancelTimer(this.tailMaxTimer);
+    this.tailMaxTimer = undefined;
     this.clock.cancelTimer(this.stackTimer);
     this.stackTimer = undefined;
     this.footed = false;
@@ -1541,6 +1548,8 @@ export class ListEngine {
   private dropTailRoom() {
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
+    this.clock.cancelTimer(this.tailMaxTimer);
+    this.tailMaxTimer = undefined;
     if (!this.tail || this.tail.hold <= 0) return;
     this.tail = { prompt: this.tail.prompt, hold: 0 };
     this.tailStale = true;
@@ -1553,7 +1562,16 @@ export class ListEngine {
     if (held <= 0.5 || !this.pinned) {
       this.clock.cancelTimer(this.tailTimer);
       this.tailTimer = undefined;
+      this.clock.cancelTimer(this.tailMaxTimer);
+      this.tailMaxTimer = undefined;
       return;
+    }
+    // Rows that never stop never leave the view still: the room goes by its age as well.
+    if (this.tailMaxTimer === undefined) {
+      this.tailMaxTimer = this.clock.timer(() => {
+        this.tailMaxTimer = undefined;
+        this.giveTailRoomBack();
+      }, HELD_ROOM_MAX_MS);
     }
     const still =
       before !== undefined &&

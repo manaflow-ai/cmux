@@ -9,7 +9,7 @@
 //
 // Pure: no DOM, no clock. `listEngine.ts` keeps the result and adds it to the room under the rows.
 
-import { HELD_ROOM_QUIET_MS, ROWS_MOVED_PX } from "../conversation/roomUnder";
+import { HELD_ROOM_QUIET_MS, ROWS_MOVED_PX, TAIL_HOLD_MAX_PX } from "../conversation/roomUnder";
 import { type LayoutGeometry } from "../conversationGeometry";
 import { type AcpmuxRow } from "../model";
 import { newestPromptIndex } from "../transcript/arrivals";
@@ -79,6 +79,6 @@ export function tailRoomFor(
   const change = now.end - now.geometry.topAt(to) - (before.end - before.geometry.topAt(from));
   const gave = change < -ROWS_MOVED_PX && now.running && now.follows ? -change : 0;
   const grew = change > ROWS_MOVED_PX ? change : 0;
-  const hold = Math.max(0, base.hold + gave - grew);
+  const hold = Math.min(TAIL_HOLD_MAX_PX, Math.max(0, base.hold + gave - grew));
   return hold === base.hold ? base : { prompt, hold };
 }

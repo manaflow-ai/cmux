@@ -162,7 +162,7 @@ export function tailHoldFor(
   const change = same ? tail - base.tail : 0;
   const gave = change < -ROWS_MOVED_PX && input.running === true ? -change : 0;
   const grew = change > ROWS_MOVED_PX ? change : 0;
-  const hold = same ? Math.max(0, base.hold + gave - grew) : 0;
+  const hold = same ? Math.min(TAIL_HOLD_MAX_PX, Math.max(0, base.hold + gave - grew)) : 0;
   return { hold, next: { prompt: input.prompt, tail, hold } };
 }
 
@@ -179,6 +179,17 @@ export function heldBlank(under: Pick<RoomUnder, "tailHold" | "trayHold" | "noti
 /// How long rows and stack stay still before held blank room goes (`heldBlank`): past a tool row's
 /// swap for its result and a Thinking block's fold into the next call, short of a turn waiting.
 export const HELD_ROOM_QUIET_MS = 600;
+
+/// The longest blank room a hold keeps under the last row, whatever the view does meanwhile. The quiet wait
+/// above starts anew at every row that moves, so a chat whose rows never stop (a coordinator's many
+/// subagents and background-task rows coming in mid-turn) never went quiet and the room only grew: a gap of
+/// 300 px above the composer after a "Background task failed" row (Leo, 2026-12-04: "what's up with this
+/// big gap after failed command"), filled late by the rows that came after it.
+export const HELD_ROOM_MAX_MS = 2400;
+
+/// The most room the running turn's tail may hold (`tailHold`) at once: a Thinking block's fold or a live
+/// line giving way is worth a few lines, never a screen.
+export const TAIL_HOLD_MAX_PX = 160;
 
 /// The one release rule: rows grew in a pass after the chat opened at its latest row, in the chat
 /// drawn last. Holds the stack keeps let go in that pass.

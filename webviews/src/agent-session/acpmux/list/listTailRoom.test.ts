@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type LayoutGeometry } from "../conversationGeometry";
 import type { AcpmuxRow } from "../model";
 import { makeRig, makeRows } from "./listTestRig";
+import { HELD_ROOM_MAX_MS, TAIL_HOLD_MAX_PX } from "../conversation/roomUnder";
 import { TAIL_ROOM_QUIET_MS, tailRoomFor } from "./listTailRoom";
 
 // The rig's page (listEngine.test.ts): a view 400 px high, rows 50 px with 8 px between them, 16 px
@@ -111,6 +112,27 @@ describe("the room a running turn's rows give back", () => {
     rig.render();
     rig.advance(100);
     expect(rig.scroller.scrollTop).toBe(END - 35);
+  });
+
+  test("a view whose rows never stop still gives the room back by its age, and holds at most TAIL_HOLD_MAX_PX", () => {
+    const { rig } = running();
+    // Rows that shrink and grow again every 400 ms (a busy chat's notices coming and going): the view is never
+    // still for the quiet wait, so only the room's age takes it back.
+    let at = 0;
+    let peak = 0;
+    for (let step = 0; step < 14; step += 1) {
+      rig.resize("row-99", step % 2 === 0 ? 20 : 50);
+      rig.render();
+      peak = Math.max(peak, rig.frame.tail?.hold ?? 0);
+      rig.advance(400);
+      at += 400;
+    }
+    expect(at).toBeGreaterThan(HELD_ROOM_MAX_MS);
+    expect(peak).toBeLessThanOrEqual(TAIL_HOLD_MAX_PX);
+    rig.resize("row-99", 20);
+    rig.advance(HELD_ROOM_MAX_MS);
+    rig.render();
+    expect(rig.frame.tail?.hold ?? 0).toBe(0);
   });
 
   test("with no turn running a shorter row brings the rows down, as a view at its end does", () => {
