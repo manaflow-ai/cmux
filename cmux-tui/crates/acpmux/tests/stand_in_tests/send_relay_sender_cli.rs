@@ -11,14 +11,13 @@ use crate::daemon_env;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::path::Path;
+use std::process::{Command, Output};
 use std::time::Duration;
 
-fn scratch(tag: &str) -> PathBuf {
+fn scratch() -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
-    let dir = std::env::temp_dir().join(format!("amx-rly-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = daemon_env::Scratch::new("amx-rly-s");
     fs::create_dir_all(dir.join("p")).unwrap();
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -34,10 +33,14 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn cli(dir: &Path, args: &[&str]) -> Output {
+fn command(dir: &Path) -> Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
-    cmd.output().unwrap()
+    cmd.env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd
+}
+
+fn cli(dir: &Path, args: &[&str]) -> Output {
+    command(dir).args(args).output().unwrap()
 }
 
 fn text(o: &Output) -> String {
@@ -53,8 +56,7 @@ struct Shutdown<'a>(&'a Path);
 
 impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
-        let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
-        let _ = fs::remove_dir_all(self.0);
+        let _ = command(self.0).args(["daemon", "shutdown", "--end-agents"]).output();
     }
 }
 
@@ -67,7 +69,7 @@ fn relayed_thread(dir: &Path, machine: &str) -> Option<Value> {
 
 #[test]
 fn a_relayed_send_with_or_without_from_is_a_verified_agents_message_in_the_inbox() {
-    let dir = scratch("s");
+    let dir = scratch();
     let _shutdown = Shutdown(&dir);
     // A chat that ran a turn: another agent's message to it goes to its inbox.
     let made = cli(&dir, &["run", "-n", "lane", "warm up"]);

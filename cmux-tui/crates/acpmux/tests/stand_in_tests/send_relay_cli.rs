@@ -12,18 +12,17 @@ use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
 /// A state folder whose config names a relay that records each call in `relayed` (its argv,
 /// `ACPMUX_FROM` and stdin, one line per call) and in `labels` (`ACPMUX_FROM_SUBAGENT` and
 /// `ACPMUX_FROM_LABEL`), prints a delivery id and exits 7 for the session `refuse`.
-fn scratch(tag: &str) -> PathBuf {
+fn scratch(tag: &str) -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
-    let dir = std::env::temp_dir().join(format!("amx-rly-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = daemon_env::Scratch::new(&format!("amx-rly-{tag}"));
     fs::create_dir_all(dir.join("p")).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let relay = dir.join("relay");
@@ -57,19 +56,25 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+fn command(dir: &Path) -> Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args)
-        .env("ACPMUX_HOME", dir)
+    cmd.env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(dir.join("p"))
+        .current_dir(dir.join("p"));
+    cmd
+}
+
+fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut child = command(dir)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut input = child.stdin.take().unwrap();
     if let Some(text) = stdin {
         input.write_all(text.as_bytes()).unwrap();
@@ -103,8 +108,7 @@ struct Shutdown<'a>(&'a Path);
 
 impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
-        let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
-        let _ = fs::remove_dir_all(self.0);
+        let _ = command(self.0).args(["daemon", "shutdown", "--end-agents"]).output();
     }
 }
 
@@ -193,7 +197,7 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     let mut command = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
     command
         .args(["send", "--timeout", "1", "far/coordinator", "hello"])
-        .env("ACPMUX_HOME", &dir)
+        .env("ACPMUX_HOME", dir.path())
         .env("ACPMUX_LOGIN_ENV", "0")
         .current_dir(dir.join("p"))
         .stdin(Stdio::null())
@@ -240,7 +244,7 @@ fn w5s_a_subagents_relayed_send_names_the_subagent_as_a_label() {
     let as_agent_from = |subagent: Option<&str>, from: Option<&str>| {
         let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
         cmd.args(["send", "--no-wait", "far/coordinator", "from the lane"])
-            .env("ACPMUX_HOME", &dir)
+            .env("ACPMUX_HOME", dir.path())
             .env("ACPMUX_LOGIN_ENV", "0")
             .env_remove("ACPMUX_FROM")
             .env_remove("ACPMUX_CALLER_SUBAGENT")
