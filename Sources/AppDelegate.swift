@@ -18216,20 +18216,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
     }
 
-    /// Public entry for the sidebar group `+` right-click context menu: runs a
-    /// resolved configured action and, on success for "new workspace" style
+    /// The `+` on a sidebar group header and its "New Workspace in Group" menu
+    /// items. A `ui.newWorkspace.action` applies here as it does for Cmd-N
+    /// inside the group, and its workspace still joins the group from the
+    /// anchor's cwd. With no action, or one that could not start, the group
+    /// gets a plain workspace.
+    @discardableResult
+    func performWorkspaceGroupNewWorkspaceAction(
+        tabManager: TabManager,
+        groupId: UUID,
+        placement: WorkspaceGroupNewPlacement
+    ) -> Bool {
+        if let action = mainWindowContext(for: tabManager)?.cmuxConfigStore?.resolvedNewWorkspaceAction(),
+           runWorkspaceGroupConfiguredAction(
+               action,
+               tabManager: tabManager,
+               groupId: groupId,
+               placement: placement
+           ) {
+            return true
+        }
+        return tabManager.createWorkspaceInGroup(groupId: groupId, placement: placement) != nil
+    }
+
+    /// Public entry for the sidebar group `+` and its right-click context menu:
+    /// runs a resolved configured action and, on success for "new workspace" style
     /// builtIns, joins the newly-created workspace to the given group.
     @discardableResult
     func runWorkspaceGroupConfiguredAction(
         _ action: CmuxResolvedConfigAction,
         tabManager: TabManager,
-        groupId: UUID
+        groupId: UUID,
+        placement explicitPlacement: WorkspaceGroupNewPlacement? = nil
     ) -> Bool {
         guard let context = mainWindowContexts.values.first(where: { $0.tabManager === tabManager }) else {
             return false
         }
         let anchorId = tabManager.workspaceGroups.first { $0.id == groupId }?.liveAnchorWorkspaceId
         let groupPlacement: WorkspaceGroupNewPlacement = {
+            if let explicitPlacement { return explicitPlacement }
             let cwd = anchorId.flatMap { id in
                 tabManager.tabs.first(where: { $0.id == id })?.currentDirectory
             }
