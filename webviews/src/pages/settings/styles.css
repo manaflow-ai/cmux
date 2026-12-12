@@ -4789,6 +4789,59 @@ button.menu-disclosure {
   color: var(--ds-color-attention);
 }
 
+/* The current and saved palettes above the library rows. */
+.library-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  margin-block-end: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-separator);
+  border-radius: var(--ds-radius-lg);
+}
+
+.library-preview-heading,
+.library-preview-states {
+  display: flex;
+  gap: var(--ds-space-3);
+}
+
+.library-preview-heading {
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.library-preview-entry {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-preview-states {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.library-preview-state {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+}
+
+.library-preview-strip {
+  display: flex;
+  min-height: var(--ds-control-row);
+  overflow: hidden;
+  border: 1px solid var(--ds-color-separator);
+  border-radius: var(--ds-radius-md); /* concentric-allow: decorative color swatches only */
+}
+
+.library-preview-swatch {
+  flex: 1;
+  min-width: 0;
+}
+
 /* A PR entry's lines (`cmux customize use pr:N`): what it cannot carry wraps as one muted sentence
    each, and the last refresh's note keeps the attention color while the entry is off (it says why
    it turned off) and reads muted while it is on. */

@@ -155,6 +155,12 @@ export function CustomizeLibraryView({
   );
   const windowed = layout !== "cards";
   const listing_ = listing !== null && entries.length > 0;
+  const previewEntry = useMemo(
+    () =>
+      entries.find((entry) => entry.on && entry.thumbnail.swatches.length > 0) ??
+      entries.find((entry) => entry.thumbnail.swatches.length > 0),
+    [entries],
+  );
   const confirmTitle = removing ? t("settingsPage.customizeLibrary.removeTitle", removing) : "";
   const card = useRef<HTMLElement>(null);
   const confirm = useRef<HTMLDivElement>(null);
@@ -191,6 +197,7 @@ export function CustomizeLibraryView({
           {t("settingsPage.customizeLibrary.help")}
         </div>
       )}
+      {listing_ && previewEntry && <LibraryPreview entry={previewEntry} />}
       <div
         className="rows"
         ref={windowed ? rowWindow.list : undefined}
@@ -253,6 +260,46 @@ export function CustomizeLibraryView({
         </div>
       )}
     </section>
+  );
+}
+
+const CURRENT_APPEARANCE_SWATCHES = ["var(--ds-color-surface)", "var(--ds-color-fg)", "var(--ds-color-accent)"];
+
+/** Compares the Settings page's current appearance with colors saved in the library entry. */
+function LibraryPreview({ entry }: { entry: LibraryEntry }) {
+  const swatches = entry.thumbnail.swatches.slice(0, 6);
+  const title = entry.code ? codeTitle(entry.code) : entry.name;
+  return (
+    <div
+      className="library-preview"
+      data-library-preview=""
+      aria-label={`${t("settingsPage.rowLayout.preview")}: ${title}`}
+    >
+      <div className="library-preview-heading">
+        <span className="row-title">{t("settingsPage.rowLayout.preview")}</span>
+        <span className="row-help library-preview-entry">{title}</span>
+      </div>
+      <div className="library-preview-states">
+        <div className="library-preview-state" data-library-preview-current="">
+          <span className="row-help">{t("settingsPage.customizeLibrary.currentAppearance")}</span>
+          <LibraryPreviewSwatches swatches={CURRENT_APPEARANCE_SWATCHES} />
+        </div>
+        <div className="library-preview-state" data-library-preview-saved="">
+          <span className="row-help">{t("settingsPage.theme.palette")}</span>
+          <LibraryPreviewSwatches swatches={swatches} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LibraryPreviewSwatches({ swatches }: { swatches: string[] }) {
+  return (
+    <span className="library-preview-strip" aria-hidden="true">
+      {swatches.map((color, index) => (
+        <span className="library-preview-swatch" key={`${color}-${index}`} style={{ backgroundColor: color }} />
+      ))}
+    </span>
   );
 }
 
