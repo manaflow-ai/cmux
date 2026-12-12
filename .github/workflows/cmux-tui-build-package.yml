@@ -296,7 +296,12 @@ jobs:
           MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
           # linux_runners() in scripts/ci/cmux_tui_select_targets.py repeats these two for a caller's targets_matrix;
           # tests/test_cmux_tui_select_targets.py fails when they drift.
-          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+          # Owned first; once the overflow switch is on (ci_overflow_watchdog.py sets CI_OVERFLOW_LINUX after a job waited
+          # its after_s with no owned runner), a build leg takes the switch's 16 vCPU label (CI_OVERFLOW_LINUX_L), cold.
+          # The NIGHTLY's own tree (nightly-next) keeps its owned labels: a feed job never moves with the switch
+          # (tests/test_ci_linux_overflow_switch_read.py).
+          # Leo, 2026-12-10, paraphrased: "why isn't it overflowing to namespace or ... any of our like 7 + ... servers".
+          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
           # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
           # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
           # memory.max 14 GiB (hq#36694, 2026-11-28 11:58Z) the acpmux lib's rustc alone was SIGKILLed by the
@@ -324,7 +329,7 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-owned-build-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
