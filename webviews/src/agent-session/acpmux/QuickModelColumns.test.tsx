@@ -2320,6 +2320,31 @@ test("UnsignedTopStrip renders lead/detail with Switch model and Add account act
   }
 });
 
+for (const [auth, detail] of [
+  ["signedIn", "CLI credential detected"],
+  ["unknown", "Sign-in status unknown"],
+] as const) {
+  test(`OpenCode account distinguishes CLI selection from ${auth} authentication`, async () => {
+    const opencode: QuickFamily = {
+      id: "opencode",
+      name: "OpenCode",
+      mark: "opencode",
+      accountFamily: "opencode",
+      models: [model("opencode", "Big Pickle")],
+      more: [],
+    };
+    await openMenu([claude, opencode], "medium", undefined, {
+      family: "opencode",
+      current: "opencode-Big Pickle",
+      accounts: { accounts: [], family: "opencode" },
+      signInCtx: { harnessAuth: { claude: "signedIn", opencode: auth } },
+    });
+    await openCard();
+    expect(cardWho().name).toBe("CLI login");
+    expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent).toBe(detail);
+  });
+}
+
 test("footer defaults built-in CLI login label to discovered email address instead of CLI login", async () => {
   const { rememberAccountEmails, setAccountLabel } = await import("../../pages/shared/accountLabels");
   rememberAccountEmails({ "codex-login": "lucas@manaflow.ai" });

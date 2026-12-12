@@ -1614,6 +1614,14 @@ function Columns({
   const builtinSignedIn =
     builtinMeta?.signedIn !== undefined ? builtinMeta.signedIn : !notConnected && !builtinKnownSignedOut;
   const includeBuiltin = !notConnected && (builtinSignedIn || !accounts.list?.active);
+  // OpenCode stores credentials per provider. A selected CLI fallback alone proves nothing
+  // about sign-in, and a saved credential need not cover the selected model.
+  const cliStatus =
+    owner?.id !== "opencode" || signIn
+      ? undefined
+      : ownerHealthAuth === "signedIn"
+        ? "CLI credential detected"
+        : "Sign-in status unknown";
   const mergedGroups: MergedPickerAccountGroup[] =
     showAccountsForOwner && accounts.list
       ? mergePickerAccounts({
@@ -1668,7 +1676,7 @@ function Columns({
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : custom || email ? signIn : cliStatus;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1734,7 +1742,7 @@ function Columns({
           ? (builtinEmail ?? signIn)
           : builtinEmail
             ? signIn
-            : undefined;
+            : cliStatus;
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
     : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
