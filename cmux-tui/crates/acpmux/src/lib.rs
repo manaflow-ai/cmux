@@ -106,6 +106,7 @@ pub mod ci_log_cache;
 pub mod cited_memory;
 pub mod class;
 pub mod claude_auth;
+mod claude_base_url;
 mod claude_cloud_auth;
 pub mod claude_inbox_relay;
 pub mod claude_peers;

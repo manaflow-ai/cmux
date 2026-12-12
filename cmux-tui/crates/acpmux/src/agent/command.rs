@@ -717,6 +717,19 @@ fn build_harness_command(
         if let Some(headers) = crate::subrouter_session::custom_headers(get) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
+        // The base URL Claude Code will use: a settings file's wins over the launch env
+        // (`claude_base_url.rs`), so the routing checks below see a route named only there.
+        let launch_env: std::collections::BTreeMap<String, String> =
+            command_env_with(&cmd, !remote_environment).into_iter().collect();
+        let settings_url = crate::claude_base_url::from_settings(&launch_env, cwd);
+        let routed = |env: &[(String, String)], k: &str| -> Option<String> {
+            if k == "ANTHROPIC_BASE_URL"
+                && let Some(url) = &settings_url
+            {
+                return Some(url.clone());
+            }
+            env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+        };
         // The sr and sr2 launchers reach their gateway with no base URL of their own.
         let launcher = [Some(program.as_str()), Some(name), family]
             .into_iter()
@@ -725,13 +738,13 @@ fn build_harness_command(
         // Interactive or background (subrouter_priority.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let get = |k: &str| routed(&env, k);
         if let Some(headers) = crate::subrouter_priority::custom_headers(get, launcher) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
         // sr2 cost labels (sr2_cost_labels.rs), over the lines set just above.
         let env = command_env_with(&cmd, !remote_environment);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let get = |k: &str| routed(&env, k);
         if let Some(headers) = crate::sr2_cost_labels::custom_headers(get) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
@@ -739,7 +752,7 @@ fn build_harness_command(
         // mark the daemon's own env carries.
         cmd.env_remove(crate::sr2_priority::PERSON_ENV);
         let env = command_env_with(&cmd, !remote_environment);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let get = |k: &str| routed(&env, k);
         let sr2_launcher = crate::sr2_priority::is_sr2_launcher(program)
             || crate::sr2_priority::is_sr2_launcher(name)
             || family.is_some_and(crate::sr2_priority::is_sr2_launcher);
