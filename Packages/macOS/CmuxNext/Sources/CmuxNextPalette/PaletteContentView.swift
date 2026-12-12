@@ -315,7 +315,9 @@ final class PaletteContentView: NSView {
             view.layoutSubtreeIfNeeded()
             for child in view.subviews { displayTree(child) }
             view.needsDisplay = true
-            view.displayIfNeeded()
+            // `displayIfNeeded` skips windowless views. `display(_:)` forces their drawRect into
+            // the backing store that `cacheDisplay` composites later.
+            view.display(view.bounds)
         }
         displayTree(body)
     }
