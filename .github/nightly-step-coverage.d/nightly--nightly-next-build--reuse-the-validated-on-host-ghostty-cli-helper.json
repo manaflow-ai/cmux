@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Reuse the validated on-host Ghostty CLI helper",
+  "plumbing": true,
+  "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
+}
