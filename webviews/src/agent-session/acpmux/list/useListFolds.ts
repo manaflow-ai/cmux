@@ -10,7 +10,7 @@
 // A collapsible's header asks to be held with `ANCHORED_COLLAPSE_EVENT` (conversation/useAnchoredCollapse.ts).
 // This list answers it: unanswered, the header moves the scroller itself.
 
-import React, { Component, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import React, { createElement, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { pageAway } from "../../shared/pageReveal";
 import { foldMotion, foldMs } from "../conversation/fold";
@@ -51,6 +51,7 @@ import { type LayoutGeometry } from "../conversationGeometry";
 import { noteFoldCopyOrphan } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import type { AcpmuxRow } from "../model";
+import { BeforeCommit } from "./BeforeCommit";
 import type { HoldWait } from "./listEngine";
 
 /// The engine as this file reads it.
@@ -87,21 +88,6 @@ class FoldMotions {
 
 /// What a turn's end is read from: one commit's rows.
 export type TurnRows = { rows: readonly AcpmuxRow[]; sessionId: string | undefined; rowsAreCopy: boolean };
-
-/// Reads the page before a commit changes it: `read` runs after the render and before any DOM write,
-/// with the last commit's `view` and this one's. Draws nothing.
-export class BeforeCommit<View> extends Component<{ view: View; read: (before: View, now: View) => void }> {
-  override getSnapshotBeforeUpdate(previous: { view: View }) {
-    this.props.read(previous.view, this.props.view);
-    return null;
-  }
-
-  override componentDidUpdate() {}
-
-  override render() {
-    return null;
-  }
-}
 
 export type ListFoldProps = {
   rows: readonly AcpmuxRow[];
@@ -431,6 +417,6 @@ export function useListFolds(
   }, [motions, threadRef, endFlip]);
 
   const foldOpening = useCallback(() => motions.current.fold?.opening === true, [motions]);
-  const watch = <BeforeCommit<TurnRows> view={{ rows, sessionId, rowsAreCopy }} read={beforeCommit} />;
+  const watch = createElement(BeforeCommit<TurnRows>, { view: { rows, sessionId, rowsAreCopy }, read: beforeCommit });
   return { toggleRow, runDisclosure, foldOpening, watch };
 }
