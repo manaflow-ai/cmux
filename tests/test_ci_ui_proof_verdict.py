@@ -1516,5 +1516,30 @@ class BaseMergeCarryTest(unittest.TestCase):
         self.assertEqual(state, "pending")
         self.assertTrue(desc.startswith(u.NO_LOOK))
 
+
+class RerunGateOneReadTest(unittest.TestCase):
+    """hot-verify's gate rerun finds the job with one check-runs read, never an actions/runs/N/jobs read (glaeda-gh refused
+    the old runs-then-jobs walk as a sweep: receipt 72107-ef623284bcd4)."""
+
+    def test_one_read_named_hot_verify_then_the_rerun(self) -> None:
+        reads = []
+
+        def fake_run(cmd, **kw):
+            reads.append(cmd)
+            out = json.dumps({"check_runs": [{
+                "name": u.GATE_JOB, "status": "completed", "conclusion": "failure",
+                "details_url": "https://github.com/o/r/actions/runs/111/job/222"}]})
+            return mock.Mock(stdout=out, returncode=0)
+
+        with mock.patch.object(u.subprocess, "run", fake_run), \
+                mock.patch.object(u.proof_record, "rerun_gate_job", return_value="ok") as rr:
+            msg = u.rerun_gate("o/r", HEAD)
+        self.assertEqual(len(reads), 1)
+        self.assertNotIn("/jobs", " ".join(reads[0]))
+        self.assertIn("check-runs", " ".join(reads[0]))
+        rr.assert_called_once_with("o/r", "111", "222")
+        self.assertIn("job 222", msg)
+
+
 if __name__ == "__main__":
     unittest.main()

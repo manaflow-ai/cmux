@@ -1646,16 +1646,24 @@ def post_record(repo: str, pr: int, body: str, tokens: list[str], sleep=time.sle
 
 
 def rerun_gate(repo: str, sha: str) -> str:
-    """Rerun the PR's ui proof status job at SHA (gh, the brokered CLI on a fleet host) so it reads a new record."""
+    """Rerun the PR's ui proof status job at SHA (gh, the brokered CLI on a fleet host) so it reads a new record.
+
+    One read finds the job: the head's check run of that name (its id is the job id, its details_url names the run).
+    Before 2026-12-02 this listed the head's pr-router runs and then each run's jobs (up to 6 reads), as whoever's
+    session ran it, so a coordinator's 30-run sweep allowance went on it and glaeda-gh refused the read
+    ("runner-occupancy sweep"): the gate was not rerun (receipt ~/.cache/pr-capture/hot-verify/72107-ef623284bcd4.json).
+    The check-runs read is no actions/runs/N/jobs read, so it never counts toward that sweep: one read per rerun."""
     def gh(*args):
         return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout or "null")
     try:
-        runs = gh("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5")
-        for run in (runs or {}).get("workflow_runs", []):
-            for j in gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", []):
-                if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
-                    how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
-                    return f"reran {GATE_JOB} (job {j['id']}; {how})"
+        found = gh("api", f"repos/{repo}/commits/{sha}/check-runs?check_name={urllib.parse.quote(GATE_JOB)}"
+                          "&filter=latest&per_page=5")
+        for c in (found or {}).get("check_runs", []):
+            seen = re.search(r"/actions/runs/(\d+)/job/(\d+)", str(c.get("details_url") or c.get("html_url") or ""))
+            if seen and c.get("name") == GATE_JOB and c.get("status") == "completed" \
+                    and c.get("conclusion") != "skipped":
+                how = proof_record.rerun_gate_job(repo, seen.group(1), seen.group(2))
+                return f"reran {GATE_JOB} (job {seen.group(2)}; {how})"
     except subprocess.CalledProcessError as e:
         return f"gate not rerun: {e}: {e.stderr or ''}".rstrip(": ")
     except (OSError, ValueError) as e:
