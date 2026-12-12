@@ -82,6 +82,22 @@ describe("session flow", () => {
     expect(t.scope).toBe("view");
   });
 
+  it("answers a request approved at once with the viewer's ticket, the one it pushes", async () => {
+    const { host, viewer } = await setup();
+    const res = await viewer.call("POST", "/v1/sessions", { hostId: host.id, scope: "view" });
+    expect(res.json.session).toMatchObject({ state: "approved", hubApproval: "permission" });
+    const sid = res.json.session.id;
+    // The reply carries it, so a viewer whose socket misses the push still connects at once.
+    expect(res.json.ticket).toMatchObject({ sessionId: sid, role: "viewer", scope: "view", peer: { id: host.id } });
+    const pushed = await viewer.user!.next((f) => f.type === "session.ticket" && f.sessionId === sid);
+    expect(pushed.ticket).toBe(res.json.ticket.ticket);
+    // A request the host still decides has no ticket yet.
+    await host.call("PUT", `/v1/permissions/${host.id}/${viewer.id}`, { scope: "ask" });
+    const asked = await viewer.call("POST", "/v1/sessions", { hostId: host.id, scope: "view" });
+    expect(asked.json.session.state).toBe("pending");
+    expect(asked.json.ticket).toBeUndefined();
+  });
+
   it("always stores the chosen scope so the next request is approved at once", async () => {
     const { host, viewer } = await setup();
     await host.call("PUT", `/v1/permissions/${host.id}/${viewer.id}`, { scope: "ask" });

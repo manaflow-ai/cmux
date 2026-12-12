@@ -572,7 +572,13 @@ public final class DeviceHub {
 
     /// From this device as viewer: asks `host` for a session.
     public func requestSession(host: String, scope: SessionScope) async throws -> HubSession {
-        try await perform { try await $0.requestSession(host: host, scope: scope) }
+        let answer = try await perform { try await $0.requestSessionAnswer(host: host, scope: scope) }
+        // The hub approved at once and answered with the viewer ticket: kept as its push would be, so
+        // the request's answer starts the stream without waiting for a push a reconnecting socket misses.
+        if let ticket = answer.ticket, ticket.sessionId == answer.session.id, ticket.role == .viewer, tickets[ticket.sessionId] == nil {
+            tickets[ticket.sessionId] = ticket
+        }
+        return answer.session
     }
 
     /// From this device as viewer: a fresh viewer ticket for an approved or live session.

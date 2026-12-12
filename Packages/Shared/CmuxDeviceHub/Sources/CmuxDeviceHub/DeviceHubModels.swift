@@ -172,6 +172,17 @@ public struct HubSession: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// `POST /v1/sessions`'s answer: the session, and the viewer ticket of a session the hub approved
+/// at once (nil from an older hub, or while the host decides).
+public struct SessionRequestAnswer: Sendable, Equatable {
+    public var session: HubSession
+    public var ticket: SessionTicket?
+
+    public init(session: HubSession, ticket: SessionTicket? = nil) {
+        self.session = session; self.ticket = ticket
+    }
+}
+
 public enum SessionDecision: String, Codable, Sendable, Equatable {
     case deny, once, always
 }

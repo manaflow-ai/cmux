@@ -162,6 +162,29 @@ import Testing
         #expect(relay["sealed"] as? [String: String] == ["d2": "b2"] && relay["enabled"] as? Bool == true && relay["priority"] as? Int == 0)
     }
 
+    /// A hub that approves at once answers with the viewer ticket beside the session; one that does not decode is
+    /// read as none (the push brings it), and an older hub's answer has none.
+    @Test func anApprovedRequestCarriesItsViewerTicket() async throws {
+        let ticket = #"{"sessionId":"s1","ticket":"h.p.s","signalURL":"wss://hub.example/v1/sessions/s1/ws","ice":[],"peer":{"id":"h1","name":"Studio","signingKey":"BASE64"},"role":"viewer","scope":"view","ownerKind":"user"}"#
+        let answers = AnswerQueue([
+            #"{"session":{"id":"s1","state":"approved","scope":"view"},"ticket":\#(ticket)}"#,
+            #"{"session":{"id":"s1","state":"approved","scope":"view"},"ticket":{"sessionId":"s1"}}"#,
+            #"{"session":{"id":"s1","state":"approved","scope":"view"}}"#,
+        ])
+        let hub = StubHub { request in
+            if request.url.path == "/v1/auth/stack" {
+                return (200, #"{"session":"hub-session","userId":"user-1","expiresAt":1800003600000}"#)
+            }
+            return (200, answers.next())
+        }
+        let client = makeClient(hub)
+        let approved = try await client.requestSessionAnswer(host: "h1", scope: .view)
+        #expect(approved.session == HubSession(id: "s1", state: .approved, scope: .view))
+        #expect(approved.ticket?.sessionId == "s1" && approved.ticket?.role == .viewer && approved.ticket?.ticket == "h.p.s")
+        #expect(try await client.requestSessionAnswer(host: "h1", scope: .view).ticket == nil)
+        #expect(try await client.requestSessionAnswer(host: "h1", scope: .view) == SessionRequestAnswer(session: HubSession(id: "s1", state: .approved, scope: .view)))
+    }
+
     @Test func protocolErrorsDecodeToTheirCodes() async throws {
         let hub = StubHub.routes(["POST /v1/sessions": (403, #"{"error":{"code":"scope_exceeds_permission","message":"view only"}}"#),
                                   "GET /v1/devices": (409, #"{"error":{"code":"host_offline","message":"offline"}}"#),
@@ -226,6 +249,14 @@ import Testing
 }
 
 /// A flag that reads true once.
+/// Canned answers, one per call, in order.
+final class AnswerQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String]
+    init(_ answers: [String]) { self.answers = answers }
+    func next() -> String { lock.withLock { answers.removeFirst() } }
+}
+
 final class Mutexed: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Bool

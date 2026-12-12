@@ -1353,9 +1353,14 @@ export class UserDO extends DurableObject<Env> {
     if (!this.online(hostId)) throw new ApiError(409, "host_offline", "the host is not connected");
     const id = this.insertSession(me.id, hostId, scope, null);
     this.audit("requested", { viewerId: me.id, hostId, scope, sessionId: id });
+    // An approval at once answers with the viewer's ticket too: the push of the same ticket can
+    // miss a viewer whose User DO socket is reconnecting, and its fallback (`/reattach` after a
+    // wait) cost 8 s and restarted the host's serve mid-connect. Only while still open: an end
+    // during the approval leaves the reply without one.
+    let viewerTicket: WireTicket | undefined;
     if (rank(perm) >= rank(scope)) {
       this.audit("approved", { viewerId: me.id, hostId, scope, sessionId: id, detail: "permission" });
-      await this.approveOrEnd(this.session(id)!, c);
+      viewerTicket = (await this.approveOrEnd(this.session(id)!, c))?.find((t) => t.role === "viewer");
     } else {
       // The host decides with its own session, which has no Stack token: the viewer's billing
       // answer is read now and kept on the session, so the host's approval mints the relay.
@@ -1371,6 +1376,7 @@ export class UserDO extends DurableObject<Env> {
         scope: s.scope,
         hubApproval: rank(perm) >= rank(scope) ? "permission" : "requested",
       },
+      ...(viewerTicket && this.stillOpen(id) ? { ticket: viewerTicket } : {}),
     });
   }
 
@@ -1420,9 +1426,9 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /** Approves, or ends the session (approve_failed) when the Session DO or tickets cannot be set up. */
-  private async approveOrEnd(s: SessionRow, c: CallContext, pushed: Pushed | null = null) {
+  private async approveOrEnd(s: SessionRow, c: CallContext, pushed: Pushed | null = null): Promise<[WireTicket, WireTicket] | null> {
     try {
-      await this.approve(s, c, pushed);
+      return await this.approve(s, c, pushed);
     } catch (err) {
       console.error("session approve failed", err instanceof Error ? err.message : String(err));
       const current = this.session(s.id);
@@ -1444,9 +1450,9 @@ export class UserDO extends DurableObject<Env> {
    * other requests while this awaits, so a session ended meanwhile (sharing
    * off, removal, access lowered) is checked after every await and gets no ticket.
    */
-  private async approve(s: SessionRow, c: CallContext, pushed: Pushed | null = null) {
+  private async approve(s: SessionRow, c: CallContext, pushed: Pushed | null = null): Promise<[WireTicket, WireTicket] | null> {
     this.sql.exec("UPDATE sessions SET state = 'approved', scope = ? WHERE id = ? AND state != 'ended'", s.scope, s.id);
-    if (!this.stillOpen(s.id)) return;
+    if (!this.stillOpen(s.id)) return null;
     // Ask billing now (in parallel with the Session DO init); fail closed.
     const entitled = this.sessionEntitlement(s, c);
     const viewer = this.device(s.viewer_id)!;
@@ -1467,13 +1473,14 @@ export class UserDO extends DurableObject<Env> {
     ));
     // Ended during init: endSession closed the Session DO (a close that got there
     // first makes init refuse), so there is nothing to start.
-    if (!this.stillOpen(s.id)) return;
+    if (!this.stillOpen(s.id)) return null;
     if (!init.ok) throw stepError("init", new Error(`session init ${init.status}`));
     const answer = await atStep("entitlement", entitled);
     const ice = await atStep("relay", this.relayIce(s.id, answer));
     const tickets = await atStep("tickets", this.issueTickets(s, c, ice, answer, TICKET_TTL_S, false, pushed));
-    if (!tickets) return;
+    if (!tickets) return null;
     for (const ticket of tickets) this.send(ticket.role === "viewer" ? viewer.id : host.id, { type: "session.ticket", ...ticket });
+    return tickets;
   }
 
   /** Mints fresh tickets for the same approved viewer/host pair. */
