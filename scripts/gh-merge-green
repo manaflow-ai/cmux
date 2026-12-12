@@ -218,7 +218,10 @@ gh() {
     "$gh_bin" "$@" 2>"$errors" || status=$?
     pause=$((busy_pause << tries))
     # In a CI job, a pause that would run past the job's end (JOB_END_EPOCH) gives up instead.
-    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] && grep -Eq 'login request slots.*stayed busy' "$errors" &&
+    # The gh-quota shim's hub wait expiring (exit 75, "is still running this call") means gh never ran: the call
+    # was not judged in time, so it is asked again like a busy slot (cmux#81680's final merge, 2026-12-12).
+    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] &&
+        grep -Eq 'login request slots.*stayed busy|gh-quota: the gh hub .* is still running this call' "$errors" &&
         { [ -z "${JOB_END_EPOCH:-}" ] || [ $(($(date +%s) + pause + 90)) -lt "$JOB_END_EPOCH" ]; }; then
       sleep "$pause"
       tries=$((tries + 1))
@@ -950,10 +953,12 @@ if [ "$has_ci" -eq 0 ]; then
   # only Actions check runs. Both endpoints are pinned to the evaluated head.
   if ! statuses_json=$(gh api "repos/$repo/commits/$sha/statuses?per_page=100" --paginate --slurp 2>/dev/null); then
     owner="${repo%/*}"; name="${repo#*/}"
+    # GitHub answers status: null for a commit with no legacy status
+    # contexts (only check runs). That is zero contexts, not an unreadable head.
     if ! statuses_json=$(gh api graphql \
       -f query='query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){... on Commit{status{contexts{context state description targetUrl}}}}}}' \
       -f owner="$owner" -f name="$name" -f expr="$sha" \
-      --jq '[[.data.repository.object.status.contexts[] | {context,state:(.state|ascii_downcase),description,targetUrl}]]' 2>/dev/null); then
+      --jq 'if .data.repository.object == null then error("no such commit") else [[(.data.repository.object.status.contexts // [])[] | {context,state:(.state|ascii_downcase),description,targetUrl}]] end' 2>/dev/null); then
       refuse "not green: cannot read status contexts for $sha" 'restore GitHub API access or GraphQL access, then retry'
     fi
     echo "note: used GraphQL fallback to inspect legacy status contexts for $sha" >&2
@@ -1651,7 +1656,8 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
   else
     merge_error=$(cat "$merge_error_file")
     rm -f "$merge_error_file"
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | head -n 1 || true)
+    # The shim's own progress notes ("gh-quota: waiting up to 80s for the gh hub ...") are not gh's reason.
+    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)' | head -n 1 || true)
     refuse_with_details \
       "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
       "$merge_error" \
