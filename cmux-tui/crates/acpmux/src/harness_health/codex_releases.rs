@@ -3,7 +3,7 @@
 //! still decides what the session can select.
 use super::{HarnessHealth, channel::Channel, latest};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 const CODEX_CATALOG_BASE: &str = "https://raw.githubusercontent.com/openai/codex";
@@ -26,7 +26,7 @@ pub(super) fn is_codex_cli(argv: &[String], family: &str) -> bool {
 pub(crate) fn version_changed_harnesses(
     before: &[HarnessHealth],
     after: &[HarnessHealth],
-) -> std::collections::BTreeSet<String> {
+) -> BTreeSet<String> {
     after
         .iter()
         .filter(|row| {
@@ -37,6 +37,70 @@ pub(crate) fn version_changed_harnesses(
         })
         .map(|row| row.id.clone())
         .collect()
+}
+
+/// Tracks installed-version transitions recorded under `HealthService::checking` and deduplicates
+/// refresh triggers per `(harness, version)` so a failing probe never loops on every health check.
+#[derive(Default)]
+pub(super) struct VersionRefresh {
+    pending: BTreeMap<String, String>,
+    claimed: HashMap<String, String>,
+}
+
+impl VersionRefresh {
+    pub(super) fn record_changes(&mut self, before: &[HarnessHealth], after: &[HarnessHealth]) {
+        let changed = version_changed_harnesses(before, after);
+        for row in after {
+            if changed.contains(&row.id)
+                && let Some(version) = row.version.as_ref()
+            {
+                self.pending.insert(row.id.clone(), version.clone());
+            }
+        }
+    }
+
+    pub(super) fn claim(
+        &mut self,
+        extra_stale: impl IntoIterator<Item = (String, String)>,
+    ) -> BTreeSet<String> {
+        let mut candidates = std::mem::take(&mut self.pending);
+        for (id, version) in extra_stale {
+            candidates.entry(id).or_insert(version);
+        }
+        let mut out = BTreeSet::new();
+        for (id, version) in candidates {
+            if self.claimed.get(&id).is_some_and(|seen| seen == &version) {
+                continue;
+            }
+            self.claimed.insert(id.clone(), version);
+            out.insert(id);
+        }
+        out
+    }
+}
+
+impl super::HealthService {
+    pub(super) fn record_version_changes(&self, before: &[HarnessHealth], after: &[HarnessHealth]) {
+        self.version_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_changes(before, after);
+    }
+
+    /// Claims any harnesses whose installed version changed during a check or diverged from their
+    /// cached live-model version, deduplicated per `(harness, version)`.
+    pub(crate) fn claim_version_refreshes(
+        &self,
+        extra_stale: impl IntoIterator<Item = (String, String)>,
+    ) -> BTreeSet<String> {
+        if self.fixed() {
+            return Default::default();
+        }
+        self.version_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .claim(extra_stale)
+    }
 }
 
 #[cfg(test)]
@@ -101,6 +165,7 @@ pub(super) async fn fill_from(
             continue;
         }
         let (Some(old), Some(new)) = (&row.version, &row.latest) else { continue };
+        let key = (old.clone(), new.clone());
         if let Some(saved) = previous.iter().find(|r| {
             r.channel == row.channel
                 && r.package == row.package
@@ -109,9 +174,9 @@ pub(super) async fn fill_from(
                 && r.new_codex_models.is_some()
         }) {
             row.new_codex_models = saved.new_codex_models.clone();
+            answers.entry(key).or_insert_with(|| saved.new_codex_models.clone());
             continue;
         }
-        let key = (old.clone(), new.clone());
         if let Some(added) = answers.get(&key) {
             row.new_codex_models = added.clone();
             continue;

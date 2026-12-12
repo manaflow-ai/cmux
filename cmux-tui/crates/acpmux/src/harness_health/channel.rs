@@ -120,11 +120,31 @@ pub fn detect(program: &str, path: Option<&Path>, home: &Path) -> Install {
 }
 
 /// Whether `path` (usually already canonicalized) lives under `home/folder`, accounting for
-/// symlinks in the prefix (for example `~/.codex -> .codex.noindex` on macOS).
+/// symlinks in directory prefixes (for example `~/.codex -> .codex.noindex` on macOS) without
+/// following a symlink on a final file entry such as `~/.local/bin/agy`.
 fn matches_native(path: &Path, home: &Path, folder: &str) -> bool {
     let target = home.join(folder);
-    path.starts_with(&target)
-        || std::fs::canonicalize(&target).is_ok_and(|canon| path.starts_with(canon))
+    if path.starts_with(&target) {
+        return true;
+    }
+    match std::fs::symlink_metadata(&target) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            // A symlinked directory prefix (e.g. `~/.codex -> .codex.noindex`) resolves to a
+            // directory; a symlinked binary file (e.g. `~/.local/bin/agy -> .../node_modules/...`)
+            // must NOT match as a native standalone file.
+            std::fs::metadata(&target).is_ok_and(|m| m.is_dir())
+                && std::fs::canonicalize(&target).is_ok_and(|canon| path.starts_with(canon))
+        }
+        Ok(meta) if meta.is_dir() => {
+            std::fs::canonicalize(&target).is_ok_and(|canon| path.starts_with(canon))
+        }
+        Ok(_) => target
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+            .zip(target.file_name())
+            .is_some_and(|(parent, name)| path == parent.join(name)),
+        Err(_) => false,
+    }
 }
 
 /// `@scope/name/bin/x` -> `@scope/name`; `name/bin/x` -> `name`.

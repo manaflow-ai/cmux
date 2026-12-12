@@ -356,7 +356,12 @@ impl Cache {
 
     /// The CLI version recorded alongside `harness`'s cached list, if any.
     pub fn recorded_version(&self, harness: &str) -> Option<String> {
-        let file: CacheFile<Vec<LiveModel>> =
+        #[derive(Deserialize)]
+        struct VersionOnly {
+            #[serde(default)]
+            version: Option<String>,
+        }
+        let file: VersionOnly =
             serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
         file.version
     }

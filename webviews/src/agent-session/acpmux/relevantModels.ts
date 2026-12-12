@@ -99,6 +99,9 @@ export function olderInMenu<T extends Model>(menu: Iterable<T>, running?: string
   };
   const newest = new Map<string, T>();
   for (const model of models) {
+    // An unavailable model (for example a greyed-out model requiring a CLI update) must not
+    // outdate and fold the user's working model of the same product line into "More models".
+    if ((model.offers ?? [model]).every((offer) => !!offer.unavailable)) continue;
     const key = line(model);
     if (!key) continue;
     const previous = newest.get(key);

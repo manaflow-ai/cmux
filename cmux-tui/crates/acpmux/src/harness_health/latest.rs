@@ -131,17 +131,18 @@ pub fn url(install: &Install, sources: &Sources) -> Option<String> {
 /// The version in a source's answer for `channel`.
 pub fn parse(channel: Channel, body: &Value) -> Option<String> {
     let text = match channel {
-        Channel::Brew => body.pointer("/versions/stable"),
+        Channel::Brew => body.pointer("/versions/stable").and_then(Value::as_str),
         // A cask's version may carry a build after a comma (`1.2.3,4567`).
-        Channel::BrewCask => body.get("version"),
+        Channel::BrewCask => body.get("version").and_then(Value::as_str),
         // Codex's native channel answers `{"tag_name": "rust-v0.177.3"}`;
         // Claude's native bucket answers the bare version (see `fetch_json`).
         _ => body
             .get("version")
-            .or_else(|| body.get("tag_name"))
-            .or_else(|| body.is_string().then_some(body)),
+            .and_then(Value::as_str)
+            .or_else(|| body.get("tag_name").and_then(Value::as_str))
+            .or_else(|| body.as_str()),
     }?;
-    let text = text.as_str()?.split(',').next()?.trim();
+    let text = text.split(',').next()?.trim();
     let text = text.strip_prefix("rust-v").unwrap_or(text);
     (!text.is_empty()).then(|| text.to_owned())
 }

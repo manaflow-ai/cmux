@@ -179,6 +179,7 @@ pub struct HealthService {
     /// People waiting behind `checking` or `updating`: a background check or update holding
     /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
     person: crate::background_cli::PersonWaits,
+    version_refresh: Mutex<codex_releases::VersionRefresh>,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -569,6 +570,7 @@ impl HealthService {
     /// Sets where to ask and keep the copy, and reads the saved copy.
     pub fn attach(&self, settings: Settings) {
         if let Some(rows) = &settings.fixture {
+            self.record_version_changes(&previous, &rows);
             self.replace_rows(rows.clone());
             *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
             return;
@@ -719,6 +721,7 @@ impl HealthService {
         for row in &mut rows {
             let kept = previous.iter().find(|p| {
                 p.id == row.id
+                    && p.program == row.program
                     && p.channel == row.channel
                     && p.package == row.package
                     && p.latest.is_some()
@@ -729,7 +732,7 @@ impl HealthService {
             let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
             let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
             match (fresh, url) {
-                (Some(p), _) if !check_latest => {
+                (Some(p), Some(_)) if !check_latest => {
                     row.latest = p.latest.clone();
                     row.latest_checked_at = p.latest_checked_at;
                 }
@@ -769,6 +772,7 @@ impl HealthService {
         if let Some(path) = settings.cache.as_deref() {
             save(path, &rows);
         }
+        self.record_version_changes(&previous, &rows);
         self.replace_rows(rows.clone());
         rows
     }

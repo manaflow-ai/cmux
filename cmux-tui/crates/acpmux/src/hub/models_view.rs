@@ -382,15 +382,25 @@ impl Hub {
                     "Included in Codex {version}. Update Codex to check availability for this account."
                 );
                 for (id, display) in new {
-                    if live.iter().any(|m| m.id == *id) {
-                        continue;
-                    }
-                    if let Some(existing) = models.iter_mut().find(|m| {
+                    let existing = models.iter_mut().find(|m| {
                         m["id"].as_str() == Some(id)
                             || m["aliases"]
                                 .as_array()
                                 .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id)))
-                    }) {
+                    });
+                    let live_has = live.iter().any(|m| {
+                        m.id == *id
+                            || existing.as_deref().is_some_and(|e| {
+                                e["id"].as_str() == Some(m.id.as_str())
+                                    || e["aliases"].as_array().is_some_and(|a| {
+                                        a.iter().any(|v| v.as_str() == Some(m.id.as_str()))
+                                    })
+                            })
+                    });
+                    if live_has {
+                        continue;
+                    }
+                    if let Some(existing) = existing {
                         existing.set("codexUpdateVersion", json!(version));
                         existing.set("unavailable", json!(reason));
                     } else {

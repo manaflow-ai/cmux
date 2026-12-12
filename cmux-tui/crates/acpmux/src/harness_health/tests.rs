@@ -490,6 +490,22 @@ fn native_codex_standalone_detects_symlinked_home_and_parses_release_channel() {
     assert_eq!(url, format!("{}/channels/latest", sources.codex));
     let body = json!({"tag_name": "rust-v0.177.3", "assets": []});
     assert_eq!(latest::parse(Channel::Native, &body).as_deref(), Some("0.177.3"));
+    let null_ver = json!({"version": null, "tag_name": "rust-v0.177.3"});
+    assert_eq!(latest::parse(Channel::Native, &null_ver).as_deref(), Some("0.177.3"));
+    let numeric_ver = json!({"version": 1, "tag_name": "rust-v0.177.3"});
+    assert_eq!(latest::parse(Channel::Native, &numeric_ver).as_deref(), Some("0.177.3"));
+
+    // A symlinked file at ~/.local/bin/agy pointing to an npm package must keep its npm channel,
+    // not be misclassified as a native standalone file.
+    let npm_agy = root.join("prefix/lib/node_modules/some-agy/bin/agy");
+    std::fs::create_dir_all(npm_agy.parent().unwrap()).unwrap();
+    std::fs::write(&npm_agy, "#!/bin/sh\n").unwrap();
+    let agy_link = home.join(".local/bin/agy");
+    symlink(&npm_agy, &agy_link).unwrap();
+    let canonical_agy = std::fs::canonicalize(&agy_link).unwrap();
+    let agy_install = channel::detect(agy_link.to_str().unwrap(), Some(&canonical_agy), &home);
+    assert_eq!(agy_install.channel, Channel::Npm);
+    assert_eq!(agy_install.package.as_deref(), Some("some-agy"));
 
     let _ = std::fs::remove_dir_all(root);
 }
@@ -559,6 +575,23 @@ fn live_models_cache_version_and_version_change_detection() {
     let after = vec![row("codex", Some("0.177.3")), row("claude", Some("2.1.0"))];
     let changed = super::version_changed_harnesses(&before, &after);
     assert_eq!(changed.into_iter().collect::<Vec<_>>(), vec!["codex"]);
+
+    // Version refresh claiming deduplicates per `(harness, version)` so a failing probe never loops.
+    let service = HealthService::new();
+    service.record_version_changes(&before, &after);
+    assert_eq!(service.claim_version_refreshes([]).into_iter().collect::<Vec<_>>(), vec!["codex"]);
+    assert!(
+        service.claim_version_refreshes([("codex".to_owned(), "0.177.3".to_owned())]).is_empty(),
+        "same (harness, version) must not re-trigger"
+    );
+    assert_eq!(
+        service
+            .claim_version_refreshes([("codex".to_owned(), "0.178.0".to_owned())])
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec!["codex"],
+        "a newer version triggers again"
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }

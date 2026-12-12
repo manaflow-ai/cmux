@@ -71,15 +71,14 @@ impl Hub {
             // and a sign-in the login shell exports is not seen: a check
             // waits for startup, as the daemon's own does (`run_health`).
             self.wait_startup().await;
-            let before = self.health.rows();
             rows = self.health.check(self.health_subjects().await, check_latest).await;
-            self.refresh_for_version_changes(&before, &rows).await;
         } else {
             // Even a persisted health snapshot needs the current profile's login command:
             // account-home changes are not reflected in the cached row.
             self.wait_startup().await;
             rows = self.health.first_check(self.health_subjects().await).await;
         }
+        self.refresh_for_version_changes(&rows, None).await;
         if update {
             self.announce_harnesses().await;
             let hub = self.clone();
@@ -119,11 +118,13 @@ impl Hub {
                 .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
                 .map(|(id, _)| id.clone())
                 .collect();
+            let rows = self.health.check(self.health_subjects().await, false).await;
             if !updated.is_empty() {
                 self.move_to_installed(&updated);
-                self.probe_live_models(false, Some(updated)).await;
+                self.probe_live_models(false, Some(updated.clone())).await;
             }
-            self.health.check(self.health_subjects().await, false).await
+            self.refresh_for_version_changes(&rows, Some(&updated)).await;
+            rows
         } else {
             rows
         };
@@ -201,8 +202,9 @@ impl Hub {
                 .collect();
             if !changed.is_empty() {
                 self.move_to_installed(&changed);
-                self.probe_live_models(false, Some(changed)).await;
+                self.probe_live_models(false, Some(changed.clone())).await;
             }
+            self.refresh_for_version_changes(&rows, Some(&changed)).await;
         }
         ran
     }
@@ -273,35 +275,39 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            let before = self.health.rows();
             let rows = self.health.check_in_background(self.health_subjects().await).await;
-            self.refresh_for_version_changes(&before, &rows).await;
+            self.refresh_for_version_changes(&rows, None).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
     }
 
     /// An external CLI upgrade (for example `codex update` run in a terminal, or an upgrade
-    /// behind a wrapper script whose own file metadata stays unchanged)
-    /// shows up as a new `version` in a health check. Drain stale pooled sessions and re-probe
-    /// those harnesses' live model lists in the background so pickers pick up new models without
-    /// waiting for the age TTL or a daemon restart.
+    /// behind a wrapper script whose own file metadata stays unchanged) shows up as a new
+    /// `version` in a health check. Drain stale pooled sessions and re-probe those harnesses'
+    /// live model lists in the background once per `(harness, version)` so pickers pick up new
+    /// models without waiting for the age TTL or a daemon restart.
     async fn refresh_for_version_changes(
         self: &Arc<Self>,
-        before: &[crate::harness_health::HarnessHealth],
-        after: &[crate::harness_health::HarnessHealth],
+        rows: &[crate::harness_health::HarnessHealth],
+        already_refreshed: Option<&std::collections::BTreeSet<String>>,
     ) {
-        let mut changed = crate::harness_health::version_changed_harnesses(before, after);
-        let live_candidates: Vec<(String, String)> = after
+        if self.health.fixed() {
+            return;
+        }
+        let live_candidates: Vec<(String, String)> = rows
             .iter()
             .filter_map(|row| {
                 let version = row.version.as_ref()?;
-                (self.live_models_for(&row.id).is_some() && !changed.contains(&row.id))
-                    .then(|| (row.id.clone(), version.clone()))
+                (self.live_models_for(&row.id).is_some()
+                    && !already_refreshed.is_some_and(|done| done.contains(&row.id)))
+                .then(|| (row.id.clone(), version.clone()))
             })
             .collect();
-        if !live_candidates.is_empty() {
-            let stale_cached = tokio::task::spawn_blocking(move || {
+        let stale_cached = if live_candidates.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || {
                 let cache =
                     crate::live_models::Cache::new(crate::live_models::Cache::default_dir());
                 live_candidates
@@ -309,12 +315,16 @@ impl Hub {
                     .filter(|(id, current)| {
                         cache.recorded_version(id).is_some_and(|recorded| recorded != *current)
                     })
-                    .map(|(id, _)| id)
                     .collect::<Vec<_>>()
             })
             .await
-            .unwrap_or_default();
-            changed.extend(stale_cached);
+            .unwrap_or_default()
+        };
+        let mut changed = self.health.claim_version_refreshes(stale_cached);
+        if let Some(done) = already_refreshed {
+            for id in done {
+                changed.remove(id);
+            }
         }
         if changed.is_empty() {
             return;
