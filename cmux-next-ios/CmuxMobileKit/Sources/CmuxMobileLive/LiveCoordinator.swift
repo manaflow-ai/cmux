@@ -923,7 +923,7 @@ public final class LiveCoordinator {
         activeTeamChanged()
     }
 
-    private func presenceUpdate(_ update: PresenceListener.Update, teamID: String) {
+    func presenceUpdate(_ update: PresenceListener.Update, teamID: String) {
         guard store.activeTeamID == teamID else { return }
         switch update {
         case .connected(let connected):
@@ -931,7 +931,9 @@ public final class LiveCoordinator {
         case .snapshot(let macs):
             applyMacs(macs, teamID: teamID, askedAt: removedMacs.mark)
         case .mac(let mac) where mac.removed == true:
-            forgetMac(mac.deviceId)
+            // Deleted on another device (the Mac app's unpair, another phone): the same
+            // forgetting as this phone's Remove, keys included.
+            macDeleted(mac.deviceId)
         case .mac(let mac):
             // A Mac came or went: discovery looks now (another team's Mac to follow, or the
             // fast wait again) instead of at its backed-off cadence.
@@ -1327,9 +1329,16 @@ public final class LiveCoordinator {
         } catch let failure as LiveAPI.Failure where failure.status == 404 {
             // Already gone (removed on another device): the outcome the user asked for.
         }
+        macDeleted(id)
+    }
+
+    /// A Mac the account deleted, from this phone or another device: gone from
+    /// every list, an answer already on its way does not bring it back, and the
+    /// phone stops trusting its keys (its identity pin, and the push trust the
+    /// notification extension checks), so a re-added Mac pins its key again.
+    func macDeleted(_ id: String) {
         removedMacs.removed(id)
         forgetMac(id)
-        // Its identity pin goes too: a re-added Mac pins its key again.
         (pairing?.pins ?? .standard).forget(id)
         pairing?.push?.forget(mac: id)
     }
