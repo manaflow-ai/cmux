@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import CoreGraphics
 public import Foundation
 import ImageIO
@@ -115,9 +116,11 @@ public struct PaletteImageChoicePage {
 @MainActor final class PaletteRestingPreview {
     static let delay: TimeInterval = 0.12
     private let preview: @MainActor (String?) -> Void
-    /// The clock the rest is timed on (tests may pass their own).
-    private let clock: any Clock<Duration>
-    private var waiting: Task<Void, Never>?
+    /// The rest's one-shot deadline (timed on the clock tests may pass).
+    private let rest: DemandTimer
+    /// Bumped by every schedule and leave, so a rest whose fire was already claimed when a newer pick came does not
+    /// preview a stale value.
+    private var generation = 0
     private var shown: String??
     /// A preview ran, so leaving shows the saved value again.
     private var previewed = false
@@ -125,31 +128,30 @@ public struct PaletteImageChoicePage {
     /// `showing`: the value the window shows when the step opens (the saved one), which needs no preview.
     init(_ preview: @escaping @MainActor (String?) -> Void, showing: String? = nil, clock: any Clock<Duration> = ContinuousClock()) {
         self.preview = preview
-        self.clock = clock
+        rest = DemandTimer(owner: "palette.resting-preview", clock: clock)
         shown = showing.map { .some($0) }
     }
 
     func schedule(_ value: String?) {
-        waiting?.cancel()
+        generation += 1
+        rest.cancel()
         guard shown != .some(value) else { return }
-        let clock = clock
-        // task-owner: this preview (a newer schedule or leave cancels it); ends after one rest
-        waiting = Task { [weak self] in
-            do { try await clock.sleep(for: .seconds(Self.delay)) } catch { return }  // cancelled: a newer pick or leave
-            self?.show(value)
+        let generation = generation
+        rest.schedule(after: .seconds(Self.delay)) { @MainActor [weak self] in
+            guard let self, self.generation == generation else { return }  // a newer pick or leave
+            self.show(value)
         }
     }
 
     func leave() {
-        waiting?.cancel()
-        waiting = nil
+        generation += 1
+        rest.cancel()
         guard previewed else { return }
         previewed = false
         preview(nil)
     }
 
     private func show(_ value: String?) {
-        waiting = nil
         shown = .some(value)
         previewed = true
         preview(value)

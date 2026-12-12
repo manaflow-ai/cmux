@@ -51,14 +51,12 @@ extension TabStripView {
         let order = model.orderMovingSelection(to: drag.currentIndex)
         guard !drag.cancelled, displayed.contains(where: { $0.id == drag.id }), order != current else {
             sync(fromModel: false)
-            relayout(animated: !reduceMotion)
             return
         }
         orderOverride = order
         multiReorderTarget = order
         sync(fromModel: false)
         model.send(.reorderTabs(order))
-        relayout(animated: !reduceMotion)
     }
 }
 

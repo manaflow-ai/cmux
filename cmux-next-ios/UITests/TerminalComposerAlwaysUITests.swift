@@ -242,8 +242,11 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
     /// Pixels of `rect` that are the kept frame's prompt green.
     private static func greenPixels(_ image: UIImage, in rect: CGRect) throws -> Int {
         let data = try pixels(image, in: rect)
-        return stride(from: 0, to: data.count, by: 4).filter {
-            Int(data[$0 + 1]) > Int(data[$0]) + 60 && Int(data[$0 + 1]) > Int(data[$0 + 2]) + 60
-        }.count
+        // Typed, one comparison per line: as one closure expression the compiler gave up on it.
+        let isGreen: (Int) -> Bool = { i in
+            let red = Int(data[i]), green = Int(data[i + 1]), blue = Int(data[i + 2])
+            return green > red + 60 && green > blue + 60
+        }
+        return stride(from: 0, to: data.count, by: 4).filter(isGreen).count
     }
 }
