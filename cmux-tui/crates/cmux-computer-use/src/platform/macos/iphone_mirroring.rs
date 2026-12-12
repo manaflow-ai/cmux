@@ -53,6 +53,11 @@ fn walk_prompt(element: &Ax, depth: usize, found: &mut AxWindow) {
     }
 }
 
+/// kAXMenuItemModifiers bits (0 to 15) as a float for the attribute's comparison.
+fn modifiers_bits(modifiers: i64) -> u8 {
+    u8::try_from(modifiers).unwrap_or(u8::MAX)
+}
+
 /// The menu item under `element` whose shortcut is `key` with `modifiers`.
 fn find_menu_item(element: &Ax, key: &str, modifiers: i64, depth: usize) -> Option<Ax> {
     if depth >= MENU_DEPTH {
@@ -60,7 +65,10 @@ fn find_menu_item(element: &Ax, key: &str, modifiers: i64, depth: usize) -> Opti
     }
     if element.string("AXRole").as_deref() == Some("AXMenuItem")
         && element.string("AXMenuItemCmdChar").is_some_and(|c| c.eq_ignore_ascii_case(key))
-        && element.number("AXMenuItemCmdModifiers").map_or(0.0, |m| m) == modifiers as f64
+        && (element.number("AXMenuItemCmdModifiers").unwrap_or(0.0)
+            - f64::from(modifiers_bits(modifiers)))
+        .abs()
+            < 0.5
     {
         return Some(element.clone());
     }

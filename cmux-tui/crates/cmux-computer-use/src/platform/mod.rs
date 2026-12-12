@@ -86,7 +86,9 @@ pub fn iphone_mirroring(
 ) -> Option<Arc<dyn crate::iphone_mirroring::Backend>> {
     #[cfg(target_os = "macos")]
     {
-        Some(Arc::new(macos::MacMirroring::new(Arc::clone(desktop))))
+        let mirroring: Arc<dyn crate::iphone_mirroring::Backend> =
+            Arc::new(macos::MacMirroring::new(Arc::clone(desktop)));
+        Some(mirroring)
     }
     #[cfg(not(target_os = "macos"))]
     {
