@@ -2233,6 +2233,10 @@ jobs:
         if: ${{ matrix.group == 'quality-determinism' }}
         run: python3 tests/test_shell_surface_scoped_keys.py
 
+      - name: Validate no feedback tracker client package
+        if: ${{ matrix.group == 'quality-determinism' }}
+        run: python3 tests/test_no_feedback_tracker_client_package.py
+
       - name: Validate focused Dock shortcut routing guard
         if: ${{ matrix.group == 'quality-determinism' }}
         run: python3 tests/test_dock_shortcut_routing_guard.py
