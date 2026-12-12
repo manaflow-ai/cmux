@@ -168,6 +168,7 @@ struct AgentInventoryProviderBridgeTests {
             try await f.wait("invalidate")
             let calls = try await f.state()
             #expect(calls.first?["opted_in"] == .bool(true))
+            #expect(calls.first?["families"] == .array([.string("agent_cli"), .string("action")]))
             #expect(calls.last?["sequence"] == .string("9007199254740993"))
             await f.finish()
         } catch { await f.finish(); throw error }
