@@ -6,6 +6,7 @@
  * the machine users get.
  */
 import {
+  devboxDriftAwaitingRebake,
   devboxImageLadderProblems,
   devboxSourceDriftProblems,
   imageManifestProblems,
@@ -16,7 +17,7 @@ const manifest = readImageManifest();
 const problems = [
   ...imageManifestProblems(manifest),
   ...devboxImageLadderProblems(manifest),
-  ...devboxSourceDriftProblems(manifest),
+  ...devboxSourceDriftProblems(manifest).filter((problem) => !devboxDriftAwaitingRebake(problem)),
 ];
 if (problems.length > 0) {
   console.error(`devbox image manifest is invalid:\n  ${problems.join("\n  ")}`);
