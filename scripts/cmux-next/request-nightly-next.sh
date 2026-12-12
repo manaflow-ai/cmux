@@ -730,45 +730,6 @@ request_tree_pending() {
 }
 
 
-# name_tree_publisher <sha>: after a missing-tree refusal, say which run should
-# have published the commit's tree, so a stuck feed names its cause in the tick
-# log ("tick-tree-wait": on 2026-12-01 38 of 54 ticks refused "cannot resolve a
-# published cmux-tui tree" for 69 min and none said which publisher was missing
-# or red). Constant cost: the first refused commit of a tick job reads its
-# cmux-tui-artifacts runs (one call) and, for a failed run, its failed jobs
-# (one more); every later refused commit of the job prints the read command
-# only (a stamp in RUNNER_TEMP keyed by the run, as backfill's). Never fails:
-# a read failure says so and goes on.
-name_tree_publisher() { # <sha>
-  local commit="$1" stamp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-tree-publisher-named-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
-  local cmd="gh run list -R $repo -w cmux-tui-artifacts.yml -c $commit"
-  if [[ "${NIGHTLY_NEXT_NAME_TREE_PUBLISHER:-1}" != 1 || -e "$stamp" ]]; then
-    echo "  publisher: cmux-tui-artifacts.yml for ${commit:0:12} (\`$cmd\`)"
-    return 0
-  fi
-  : > "$stamp" 2>/dev/null || true
-  local runs newest id state failed
-  if ! runs="$(gh api "repos/$repo/actions/workflows/cmux-tui-artifacts.yml/runs?head_sha=$commit&per_page=5" \
-      --jq '.workflow_runs[] | [.id, .status, (.conclusion // "-"), .event, .html_url] | @tsv' 2>/dev/null)"; then
-    echo "  publisher: cmux-tui-artifacts.yml for ${commit:0:12}: its runs could not be read (\`$cmd\`)"
-    return 0
-  fi
-  if [[ -z "$runs" ]]; then
-    echo "  publisher: no cmux-tui-artifacts.yml run for ${commit:0:12} (coalesced into a newer push's window, or its push started none); the tip's backfill builds it"
-    return 0
-  fi
-  newest="$(head -n1 <<<"$runs")"
-  IFS=$'\t' read -r id state _ _ _ <<<"$newest"
-  state="$(awk -F'\t' '{ print $2 "/" $3 " (" $4 ")" }' <<<"$newest")"
-  echo "  publisher: cmux-tui-artifacts.yml run $id for ${commit:0:12}, $state: $(cut -f5 <<<"$newest")"
-  if [[ "$newest" == *$'\tcompleted\t'* && "$newest" != *$'\tcompleted\tsuccess\t'* && "$id" =~ ^[0-9]+$ ]] \
-      && failed="$(gh api "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" \
-           --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' 2>/dev/null)" \
-      && [[ -n "$failed" ]]; then
-    echo "  publisher's failed job(s): $failed"
-  fi
-}
-
 # backfill <reason>: one cmux-tui-artifacts dispatch on feat-cmux-next, which
 # marks every recent commit whose tree is ready (mark-tree-commits) and builds
 # the tip's tree when it has none. At most one per job (the nightly-next tick
@@ -861,7 +822,6 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
     2) exit 1 ;;
   esac
   echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet"
-  name_tree_publisher "$sha"
   # The feat-cmux-next tip with no cmux-tui-artifacts run at all (a push that
   # started none, such as a GITHUB_TOKEN push) gets one, and so does a tip whose
   # only runs are push runs starved of a runner past the limit (starved_runs). A

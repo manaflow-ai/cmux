@@ -162,12 +162,6 @@ if [[ "\$1" == api && "\$2" == repos/*/actions/workflows/cmux-tui-artifacts.yml/
   while read -r id s e; do [[ "\$s" == "\$want_sha" && "\$e" == "\$want_event" ]] && echo "\$id"; done < "$TMP/gh-starved"
   exit 0
 fi
-# The refusal's publisher read (name_tree_publisher: head_sha and per_page=5 only, its --jq's TSV):
-# \$TMP/gh-publisher-runs, else a failed read.
-if [[ "\$1" == api && "\$2" == repos/*/actions/workflows/cmux-tui-artifacts.yml/runs\?head_sha=*\&per_page=5 ]]; then
-  [[ -f "$TMP/gh-publisher-runs" ]] || exit 1
-  cat "$TMP/gh-publisher-runs"; exit 0
-fi
 if [[ "\$1" == api && "\$2" == repos/*/actions/runs/*/jobs\?* ]]; then
   id="\${2#repos/*/actions/runs/}"; id="\${id%%/*}"
   [[ -f "$TMP/gh-jobs-\$id" ]] || exit 1
@@ -211,13 +205,11 @@ STUB
 chmod +x "$TMP/bin/curl" "$TMP/bin/gh"
 
 request() { # <args...> -> output in $out, exit in $status
-  # NIGHTLY_NEXT_PRECHECK_PENDING=wait unless PRECHECK_PENDING says otherwise (empty: the script's default,
-  # promote since #71437): the precheck cases below assert waiting; the default's own case sets it empty.
   status=0
   : > "$TMP/gh.log"
   out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_DISPATCH PATH="$TMP/bin:$PATH" \
     RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" NIGHTLY_NEXT_PROMOTE_BUILDING_TREE="${BUILDING-1}" \
-    NIGHTLY_NEXT_PRECHECK_PENDING="${PRECHECK_PENDING-wait}" bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
+    bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
 }
 mkdir -p "$TMP/runner"
 dispatched() { grep -qx "workflow run nightly.yml --repo o/r --ref main -f promote_nightly_next_sha=$1" "$TMP/gh.log"; }
@@ -268,11 +260,11 @@ done
 # The default (NIGHTLY_NEXT_PRECHECK_PENDING=promote): a pending verdict no longer holds the commit back; the
 # nightly's own Release compile is its check. A red verdict still refuses (above, and again below).
 echo 503 > "$TMP/precheck/$head"
-RUN_ID=40 PRECHECK_PENDING= request --sha "$head" --release-compile-green
+RUN_ID=40 request --sha "$head" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$head" || fail "a pending verdict must promote by default:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "promoted without waiting for it" <<<"$out" || fail "the pending promotion must say why:" "$out"
 echo fail > "$TMP/precheck/$head"
-RUN_ID=41 PRECHECK_PENDING= request --sha "$head" --release-compile-green
+RUN_ID=41 request --sha "$head" --release-compile-green
 grep -q "precheck red" <<<"$out" || fail "a red verdict must still refuse under the default:" "$out"
 rm -f "$TMP/precheck/$head"
 
@@ -1201,29 +1193,18 @@ branch "$walk_tip"
 rm -f "$TMP/gh-runs" "$TMP/gh-runs-json"
 walk() { # <tick cache>: the tick's loop, newest first; stops at a request
   local c
-  : > "$TMP/git-network.log"; : > "$TMP/gh.log"; walked=0; walk_out=""; : > "$TMP/walk-gh.log"
+  : > "$TMP/git-network.log"; : > "$TMP/gh.log"; walked=0
   for c in $(git -C "$src" rev-list --first-parent -n 12 "$walk_tip"); do
     git_q -C "$src" checkout -q --detach "$c"
     PATH="$TMP/gitlog:$PATH" GH_TICK_CACHE="$1" request --tree-ready "$c"
-    walked=$((walked + 1)); walk_out+="$out"$'\n'; cat "$TMP/gh.log" >> "$TMP/walk-gh.log"
+    walked=$((walked + 1))
     [[ "$status" == 0 ]] || fail "a walked commit must not fail (exit $status):" "$out"
     ! grep -q '^requested nightly-next promotion' <<<"$out" || break
   done
 }
-printf '9001\tcompleted\tfailure\tpush\thttps://example.invalid/runs/9001\n' > "$TMP/gh-publisher-runs"
-printf 'build-linux / x86_64-unknown-linux-musl\n' > "$TMP/gh-jobs-9001"
-RUN_ID=walk-publisher walk "$TMP/walk-tick-1"
+walk "$TMP/walk-tick-1"
 (( walked == 12 )) || fail "the walk must pass over every unpublished commit, walked $walked"
 grep -q "cannot resolve a published cmux-tui tree" <<<"$out" || fail "an unpublished commit must be refused:" "$out"
-# The refusal names its publisher: one runs read (and one jobs read) per tick job, not per walked commit.
-(( $(grep -c 'cmux-tui-artifacts.yml/runs?head_sha=[0-9a-f]*&per_page=5 ' "$TMP/walk-gh.log") == 1 )) \
-  || fail "a 12-commit walk must read the publisher runs once:" "$(cat "$TMP/walk-gh.log")"
-grep -q 'publisher: cmux-tui-artifacts.yml run 9001 for .*completed/failure (push): https://example.invalid/runs/9001' <<<"$walk_out" \
-  || fail "the first refusal must name its publisher run:" "$walk_out"
-grep -q "publisher's failed job(s): build-linux / x86_64-unknown-linux-musl" <<<"$walk_out" \
-  || fail "a failed publisher must name its failed job:" "$walk_out"
-grep -q 'publisher: cmux-tui-artifacts.yml for' <<<"$out" || fail "a later refusal must name the publisher workflow:" "$out"
-rm -f "$TMP/gh-publisher-runs" "$TMP/gh-jobs-9001"
 ! grep -q 'workflow run nightly.yml' "$TMP/gh.log" || fail "no unpublished commit may be promoted:" "$(cat "$TMP/gh.log")"
 [[ "$(grep -c . "$TMP/git-network.log")" == 1 ]] \
   || fail "a walk over 12 unpublished commits must read origin once, got:" "$(cat "$TMP/git-network.log")"
