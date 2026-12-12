@@ -269,18 +269,20 @@ def variables_read(document: dict) -> list[str]:
 
 
 def simulate(name: str, runs: int, seed: int) -> set[str]:
-    """The jobs of workflow `name` that at least one sampled run starts."""
+    """Sample both successful chains and failures so deep publish jobs have a chance to start."""
     document = load(name)
     jobs = document["jobs"]
     variables = variables_read(document)
     rng = random.Random(seed)
     started: set[str] = set()
-    for _ in range(runs):
+    job_order = order(jobs)
+    for sample in range(runs):
+        all_success = sample % 2 == 0
         run = Run(sample_context(document, rng, variables), jobs)
-        for job in order(jobs):
+        for job in job_order:
             if run.admits(job):
                 started.add(job)
-                run.results[job] = "success" if rng.random() < 0.7 else "failure"
+                run.results[job] = "success" if all_success or rng.random() < 0.7 else "failure"
                 declared = jobs[job].get("outputs") or {}
                 # Half of the outputs are 'true', so a chain of flag checks several jobs deep is still sampled.
                 run.outputs[job] = ({key: "true" if rng.random() < 0.5 else rng.choice(OUTPUT_VALUES) for key in declared}

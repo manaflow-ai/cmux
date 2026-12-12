@@ -2699,12 +2699,12 @@ jobs:
 
   # The Blacksmith macOS 26 label the jobs after the build take (prepare, sign and notarize, verify,
   # deltas): 6 vCPU while its queue moves, else 12 vCPU, by the queue janitor's snapshot and the one
-  # stall rule (scripts/ci/classic_nightly_build_runner.py, ENABLED 0: no trusted pick). Picked once
-  # the build is done, so it reads the queues as they are when signing starts. `alternate` is the
+  # stall rule (scripts/ci/classic_nightly_build_runner.py, ENABLED 0: no trusted pick). This
+  # independent queue check overlaps the app build instead of delaying signing after it. `alternate` is the
   # other label, which a re-run takes so it never queues again on the label that stalled. Signing
   # stays on Blacksmith: never an owned label. Every step continues on error, so the job ends green.
   pick-classic-sign-runner:
-    needs: [decide, build-nightly-app]
+    needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
