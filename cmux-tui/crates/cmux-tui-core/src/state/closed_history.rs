@@ -976,81 +976,6 @@ impl Mux {
         }
     }
 
-    /// Fill a fresh screen whose first terminal tab `first` already exists.
-    /// The first terminal record reuses it (it started in that record's
-    /// directory); every other record becomes a new tab, in the splits the
-    /// screen had when its record has them, else in order in one pane.
-    /// Answers the pane the screen focuses.
-    fn fill_screen(
-        self: &Arc<Self>,
-        actor: &Actor,
-        first: SurfaceId,
-        screen: &Value,
-        reopened: &mut Reopened,
-    ) -> anyhow::Result<PaneId> {
-        let pane =
-            self.with_state(|state| state.pane_of(first)).context("new screen has no pane")?;
-        let (workspace, screen_id) = self.public_screen_of_pane(pane)?;
-        reopened.note_workspace(workspace);
-        reopened.screens.push(screen_id);
-        if let Some(name) = screen["name"].as_str()
-            && let Some(slot) = self.with_state(|state| {
-                state
-                    .screen_of(pane)
-                    .map(|(workspace, screen)| state.workspaces[workspace].screens[screen].id)
-            })
-        {
-            self.rename_screen_as(actor, slot, name.to_string());
-        }
-        let tabs = screen["tabs"].as_array().cloned().unwrap_or_default();
-        let reused = tabs.iter().position(|tab| tab["kind"] == "terminal");
-        if let Some(reused) = reused {
-            self.restore_tab_details(actor, first, &tabs[reused])?;
-        }
-        // A record with its layout comes back in its splits.
-        if let Some(shape) = super::closed_screen_layout::Shape::of(screen) {
-            let (made, focus) = self.rebuild_screen(actor, first, reused, screen, &shape)?;
-            for (tab, surface) in made {
-                reopened.note_tab(&tabs[tab], self.public_tab_of(surface)?);
-            }
-            if reused.is_none() {
-                reopened.tabs.push(self.public_tab_of(first)?);
-            }
-            return Ok(focus.unwrap_or(pane));
-        }
-        for (index, tab) in tabs.iter().enumerate() {
-            let surface = if Some(index) == reused {
-                first
-            } else {
-                self.reopen_tab_record(actor, pane, tab, false)?
-            };
-            reopened.note_tab(tab, self.public_tab_of(surface)?);
-        }
-        if reused.is_none() {
-            reopened.tabs.push(self.public_tab_of(first)?);
-        }
-        Ok(pane)
-    }
-
-    /// How the first terminal of a reopened screen starts: as its first
-    /// terminal record (directory, environment, archived screen), which
-    /// `fill_screen` then reuses.
-    fn first_terminal_spawn(
-        &self,
-        screen: &Value,
-    ) -> (TerminalSpawnOptions, Option<terminal_archive::SeedGuard<'_>>, Option<(u16, u16)>) {
-        match screen["tabs"]
-            .as_array()
-            .and_then(|tabs| tabs.iter().find(|tab| tab["kind"] == "terminal"))
-        {
-            Some(tab) => {
-                let (spawn, guard, size) = self.reopen_terminal_spawn(tab);
-                (spawn, Some(guard), size)
-            }
-            None => (TerminalSpawnOptions::new(None, Vec::new()), None, None),
-        }
-    }
-
     fn reopen_closed_screen(
         self: &Arc<Self>,
         actor: &Actor,
@@ -1116,11 +1041,17 @@ impl Mux {
             }
             None => false,
         };
-        let create = || self.new_workspace_with_spawn_as(actor, name, spawn, size);
+        // A first screen with no terminal (a chat, a page) starts from its first tab in an
+        // empty workspace: a terminal made to hold the place stayed as a tab it never had.
+        let page_first = screens.first().filter(|screen| Self::page_first(screen));
+        let create = || match page_first {
+            Some(screen) => self.reopen_first_tab_in_new_workspace(actor, name, &screen["tabs"][0]),
+            None => Ok(self.new_workspace_with_spawn_as(actor, name, spawn, size)?.id),
+        };
         let first = if known { NewWorkspacePlacement::Bottom.scoped(create)? } else { create()? };
         let (workspace, key) = self
             .with_state(|state| {
-                let (index, _) = state.screen_of(state.pane_of(first.id)?)?;
+                let (index, _) = state.screen_of(state.pane_of(first)?)?;
                 Some((state.workspaces[index].id, state.workspaces[index].key.clone()))
             })
             .context("reopened workspace is missing")?;
@@ -1130,30 +1061,32 @@ impl Mux {
         let mut focus = Vec::with_capacity(screens.len());
         for (index, screen) in screens.iter().enumerate() {
             let surface = if index == 0 {
-                first.clone()
+                first
             } else {
                 let (spawn, _seed, size) = self.first_terminal_spawn(screen);
-                self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?
+                self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?.id
             };
-            focus.push(self.fill_screen(actor, surface.id, screen, reopened)?);
+            focus.push(self.fill_screen(actor, surface, screen, reopened)?);
         }
-        // The screen that was shown is shown again, with its focused pane.
-        if let Some(pane) = record["active_screen"]
+        // The screen that was shown is shown again, with its focused pane. A workspace made
+        // empty (`page_first`) is shown only now, with its page in: never empty on screen.
+        let shown = record["active_screen"]
             .as_u64()
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| focus.get(index))
-        {
+            .or_else(|| focus.first().filter(|_| page_first.is_some()));
+        if let Some(pane) = shown {
             self.focus_pane_as(actor, *pane);
         }
         self.restore_workspace_presentation(actor, workspace, &record["presentation"]);
         if screens.is_empty() {
             let pane = self
-                .with_state(|state| state.pane_of(first.id))
+                .with_state(|state| state.pane_of(first))
                 .context("new workspace has no pane")?;
             let (workspace, screen) = self.public_screen_of_pane(pane)?;
             reopened.note_workspace(workspace);
             reopened.screens.push(screen);
-            reopened.tabs.push(self.public_tab_of(first.id)?);
+            reopened.tabs.push(self.public_tab_of(first)?);
         }
         Ok(())
     }
