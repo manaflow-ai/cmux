@@ -8,11 +8,7 @@ and every fix is rate-limited. It writes /run/cmux/machine-health.json:
 problems: what is wrong now and could not be fixed. fixed: the last 24 h of actions, at most 20.
 
   dns     A public name, and this machine's MagicDNS name when it is logged in to a tailnet,
-          resolve. The lookups leave the machine, so an idle machine makes them only every
-          dnsRecheckMinutes (a packet a minute keeps a provider's idle pause from ever firing): a
-          pass looks up when the last lookup failed, when none was made for dnsRecheckMinutes, or
-          on the first pass after the machine did not run (a resume, when the provider rewrites
-          the resolver). Once they have failed dnsFailuresBeforeHeal passes in a row (at most once per
+          resolve. Once they have failed dnsFailuresBeforeHeal passes in a row (at most once per
           15 min): restart systemd-resolved, relink /etc/resolv.conf to its stub if it is not, and
           check again. tailscaled is restarted too (so it picks resolved mode again) only when the
           config sets restartTailscaled: a restart drops every Tailscale SSH session and tunnel.
@@ -55,7 +51,6 @@ DEFAULTS = {
     "dnsNames": ["github.com"],
     "tailnetName": True,
     "dnsFailuresBeforeHeal": 3,  # passes in a row (one a minute); one slow lookup under load is not an outage
-    "dnsRecheckMinutes": 15,  # between lookups while they pass; 0 looks up every pass
     "restartTailscaled": False,  # opt in per host: the restart cuts every Tailscale SSH session and tunnel
     "diskPath": "/",
     "diskFloorBytes": None,  # max(min(10 GB, 20% of the disk), 5% of the disk)
@@ -81,7 +76,6 @@ FIXED_ACTIONS = re.compile("|".join([
 ]))
 HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]{0,62})(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,62}))*\.?")
 DNS_FAILURES_MAX = 60  # the count of failed dns passes kept in state saturates here, the largest dnsFailuresBeforeHeal
-RESUME_GAP_S = 180  # a pass this long after the last one (the timer runs every 60 s): the machine did not run
 ORDER = ["acpmux", "cmux", "dns", "disk", "ram", "peer", "loop"]
 UNIT_NAME = re.compile(r"[A-Za-z0-9@._:*?\[\]-]{1,100}")
 # What a unit check may restart: its own namespace only, a literal prefix then at most a narrow
@@ -407,17 +401,7 @@ class Pass:
             return None
         return ((s.get("Self") or {}).get("DNSName") or "").rstrip(".") or None
 
-    def dns_due(self):
-        """True when this pass should make the lookups (each one leaves the machine)."""
-        now, every = self.host.now(), self.config["dnsRecheckMinutes"] * 60
-        checked, passed = self.last.get("check:dns"), self.last.get("pass")
-        return (every <= 0 or self.dns_failures_was > 0 or checked is None or not 0 <= now - checked < every
-                or passed is None or not 0 <= now - passed < RESUME_GAP_S)
-
     def check_dns(self):
-        if not self.dns_due():
-            return
-        self.last["check:dns"] = self.host.now()
         names = list(self.config["dnsNames"]) + [n for n in [self.tailnet_name()] if n]
         failing = [n for n in names if not self.resolves(n)]
         self.dns_failures = min(self.dns_failures_was + 1, DNS_FAILURES_MAX) if failing else 0
@@ -588,7 +572,6 @@ class Pass:
     def report(self):
         day_ago = iso(self.host.now() - 86400)
         fixed = ([f for f in self.fixed_was if f.get("at", "") >= day_ago] + self.new_fixed)[-20:]
-        self.last["pass"] = self.host.now()
         state = {"since": self.since, "last": {k: v for k, v in self.last.items() if self.host.now() - v < 86400}, "fixed": fixed, "dnsFailures": self.dns_failures}
         ordered = sorted(self.problems, key=lambda p: ORDER.index(p["check"]))
         if len(ordered) <= MAX_PROBLEMS:
@@ -638,9 +621,6 @@ def config_problems(given):
     for key in ("tailnetName", "restartTailscaled"):
         if key in given and not isinstance(given[key], bool):
             problems.append(f"{key} must be true or false")
-    v = given.get("dnsRecheckMinutes")
-    if "dnsRecheckMinutes" in given and (isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1440):
-        problems.append("dnsRecheckMinutes must be a whole number from 0 to 1440")
     v = given.get("dnsFailuresBeforeHeal")
     if "dnsFailuresBeforeHeal" in given and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= DNS_FAILURES_MAX):
         problems.append("dnsFailuresBeforeHeal must be a whole number from 1 to 60")
