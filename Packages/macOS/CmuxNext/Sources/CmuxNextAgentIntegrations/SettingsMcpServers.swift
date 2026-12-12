@@ -28,9 +28,11 @@ public final class SettingsMcpServers: PageProvider {
         /// Who has it: `chat`, `chief`, `allChiefs`, `agents` or `everywhere`.
         var scope: String
         var tools: Int
-        /// A sign-in is waiting for the person; `page` is its sign-in page.
+        /// A sign-in is waiting for the person; `page` is its sign-in page and `code`, for a
+        /// device-code sign-in, the code they enter on it.
         var signingIn = false
         var page: String?
+        var code: String?
         /// The CLI's refusal of this row's last gesture, in its own words.
         var error: String?
     }
@@ -91,6 +93,7 @@ public final class SettingsMcpServers: PageProvider {
                     "state": .string(row.state), "problem": row.problem.map(JSONValue.string) ?? .null,
                     "scope": .string(row.scope), "tools": .number(Double(row.tools)),
                     "signingIn": .bool(row.signingIn), "page": row.page.map(JSONValue.string) ?? .null,
+                    "code": row.code.map(JSONValue.string) ?? .null,
                     "error": row.error.map(JSONValue.string) ?? .null,
                 ]
             }),
@@ -159,7 +162,8 @@ public final class SettingsMcpServers: PageProvider {
                 switch line["status"]?.stringValue {
                 case "waiting":
                     if let page = line["page"]?.stringValue, let url = URL(string: page), Self.isWebPage(url) {
-                        self?.set(name) { $0.page = page }
+                        let code = line["code"]?.stringValue
+                        self?.set(name) { $0.page = page; $0.code = code }
                         self?.openPage(url)
                     }
                 case "failed": failure = line["why"]?.stringValue ?? ""
@@ -215,7 +219,9 @@ public final class SettingsMcpServers: PageProvider {
         }
         for index in read.indices where signIns[read[index].name] != nil {
             read[index].signingIn = true
-            read[index].page = rows.first(where: { $0.name == read[index].name })?.page
+            let shown = rows.first(where: { $0.name == read[index].name })
+            read[index].page = shown?.page
+            read[index].code = shown?.code
         }
         rows = read
         problem = nil

@@ -64,8 +64,8 @@ function Row({
             </div>
           )}
           {row.signingIn && (
-            <div className="row-help" data-mcp-waiting="">
-              {t("settingsWindow.mcpServers.waiting")}
+            <div className="row-help selectable" data-mcp-waiting="">
+              {row.code ? t("settingsWindow.mcpServers.waitingCode", row.code) : t("settingsWindow.mcpServers.waiting")}
             </div>
           )}
           {row.error !== null && (

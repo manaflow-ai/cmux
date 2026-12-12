@@ -2125,6 +2125,8 @@ export type McpServerRow = {
   /** A sign-in awaits the person; `page` is its sign-in page. */
   signingIn: boolean;
   page: string | null;
+  /** A device-code sign-in's code, entered by the person on `page`; null for a browser sign-in. */
+  code?: string | null;
   /** The last gesture's refusal ("" when it gave no words). */
   error: string | null;
 };
