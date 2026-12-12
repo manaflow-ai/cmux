@@ -291,8 +291,13 @@ jobs:
           pin=Packages/macOS/CmuxNext/app-ffi-pin.json
           [ -f "$pin" ] || { echo "no $pin in this tree; nothing to pin"; exit 0; }
           current="$(jq -r .url "$pin")"
-          tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-            --jq '.[] | select(.draft == false) | select(.tag_name | test("^cmux-app-ffi-[0-9a-f]{40}$")) | .tag_name')"
+          # Run 46887281500: this read hit a spent installation budget ("API rate limit exceeded for installation")
+          # and set -e failed the whole timing. A failed read keeps the tree's pin, as a release-less tree does.
+          if ! tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq '.[] | select(.draft == false) | select(.tag_name | test("^cmux-app-ffi-[0-9a-f]{40}$")) | .tag_name')"; then
+            echo "::warning::could not list the app FFI releases (see above); keeping the tree's pin"
+            exit 0
+          fi
           for tag in $tags; do
             src="${tag#cmux-app-ffi-}"
             status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$src...$HEAD_SHA" --jq .status 2>/dev/null || true)"
@@ -300,7 +305,7 @@ jobs:
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/CCmuxAppFFI.xcframework.zip"
             if [ "$url" = "$current" ]; then echo "the pin already names $tag, the newest release this tree contains"; exit 0; fi
             sum="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets \
-              --jq '.assets[] | select(.name == "CCmuxAppFFI.xcframework.zip") | .digest' | sed 's/^sha256://')"
+              --jq '.assets[] | select(.name == "CCmuxAppFFI.xcframework.zip") | .digest' | sed 's/^sha256://')" || sum=""
             if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then echo "::warning::$tag has no zip digest; keeping the tree's pin"; exit 0; fi
             printf '{"url": "%s", "checksum": "%s"}\n' "$url" "$sum" > "$pin"
             echo "::notice::app FFI pin moved for this build only: $current -> $tag"
