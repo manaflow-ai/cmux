@@ -120,7 +120,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `agent-session-proxy-bind {link_guest: {share_id, guest_id}}`: the author of a live guest.
 pub(in crate::server) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Value, Refusal> {
     #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Link {
         share_id: String,
         guest_id: String,

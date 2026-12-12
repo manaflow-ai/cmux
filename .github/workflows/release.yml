@@ -346,15 +346,6 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        env:
-          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
-          CI_INFRA_LAY: scripts/ci
-          CI_INFRA_LAY_FROM: scripts/ci
-        run: *ci-infra-lay
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
       - name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
