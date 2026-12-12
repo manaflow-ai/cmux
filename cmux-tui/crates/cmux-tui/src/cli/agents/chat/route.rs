@@ -60,9 +60,9 @@ impl ChatRoute {
             Ok(answer) => answer,
             // A named daemon remains reachable when the app is stopped or restarting.
             Err(error)
-                if error["code"] == "app.unreachable"
+                if error.get("code").and_then(Value::as_str) == Some("app.unreachable")
                     && daemon_named
-                    && error["retryable"] == true =>
+                    && error.get("retryable").and_then(Value::as_bool) == Some(true) =>
             {
                 return Ok(route);
             }

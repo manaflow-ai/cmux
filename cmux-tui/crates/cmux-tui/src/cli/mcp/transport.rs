@@ -381,7 +381,7 @@ pub(super) fn app_method(
             "app.unreachable",
             app::connect_message(&socket, &error),
         );
-        failure.error["retryable"] = json!(app::socket_gone(&error));
+        failure.error.set("retryable", json!(app::socket_gone(&error)));
         failure
     })?;
     let key = if method == "action.run" {
