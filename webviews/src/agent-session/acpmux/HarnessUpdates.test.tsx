@@ -430,3 +430,13 @@ test("own-only off (the default): every outdated agent, as before", async () => 
   const view = await mount(claudeChatRows(), claudeOffer);
   expect(view.names()).toEqual(["claude", "codex", "opencode"]);
 });
+
+for (const version of [undefined, " ", "1.19.0"]) {
+  test(`Update keeps a retry when the host reports success with version ${JSON.stringify(version)}`, async () => {
+    const view = await mount([opencode]);
+    await view.click(view.rowOf("opencode")!.querySelector(".acpmux-harness-update-run"));
+    await act(async () => view.calls[0]!.resolve({ ok: true, version }));
+    expect(view.log.updated).toBe(0);
+    expect(view.rowOf("opencode")?.getAttribute("data-phase")).toBe("failed");
+  });
+}

@@ -104,3 +104,12 @@ test("Copilot can start before health loads and respects a configured login", ()
   expect(loginFor([], [], "github-copilot")).toBeUndefined();
   expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
 });
+
+test("a malformed finish cannot refresh accounts as signed in", async () => {
+  const { client } = fake({ accountSignInFinish: async () => ({ signedIn: "false" }) });
+  let refreshed = 0;
+  const via = localAccountSignIn({ client: () => client, openURL: () => undefined, onSignedIn: () => refreshed++ });
+  const reply = await via.run({ action: ACCOUNT_ACTIONS.finish, loginId: "login-1" });
+  expect(refreshed).toBe(0);
+  expect(reply.ok).toBe(false);
+});
