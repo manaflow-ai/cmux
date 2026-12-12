@@ -1079,6 +1079,16 @@ jobs:
           sparse-checkout: |
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
+            /scripts/ci/base_red_skip.py
+            /scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
+            /scripts/ci/cmux-next-steps/path-route-report-a-probe-that-failed-open.sh
+            /scripts/ci/cmux-next-steps/path-route-summarize-the-same-tree-cmux-tui.sh
+            /scripts/ci/cmux-next-steps/write-tree-wait-marker.sh
+            /scripts/ci/deadline_http.py
+            /scripts/ci/github_refusal.py
+            /scripts/ci/pool-token-pick.sh
+            /scripts/ci/reset-stale-submodules.sh
+            /scripts/cmux-next/pin-cmux-tui.sh
             /.gitmodules
       - name: Pause before the checkout retry
         if: steps.checkout.outcome == 'failure'
