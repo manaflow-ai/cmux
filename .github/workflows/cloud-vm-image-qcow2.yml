@@ -53,6 +53,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai'
     runs-on: cmux-need-secret-deploy
     timeout-minutes: 10
+    environment:
+      name: cmux-vm-production
+      deployment: false
     permissions:
       actions: read
       contents: read
