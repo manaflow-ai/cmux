@@ -293,6 +293,38 @@ pub(crate) fn env_for(
     out
 }
 
+/// Points an agent at the browser host of the cmux app that started this acpmux (`app_host`,
+/// when it answers), replacing the per-user default [`env_for`] pins. No app dials that default,
+/// so an agent's browser calls there went to a headless host of its own, whose tabs are not the
+/// ones the person sees, and a tab the person linked was "No open tab" (Leo, 2026-12-12: "clearly
+/// we just encountered humongously breaking behaviour"). An agent that names a host of its choosing, runs
+/// under a cmux daemon (`CMUX_TUI_SOCKET`: that daemon's host is its own) or whose profile blanks
+/// the variable keeps what it has.
+pub(crate) fn app_browser_host_pin(
+    pins: &mut Vec<(&'static str, OsString)>,
+    agent: impl Fn(&str) -> Option<String>,
+    profile_blank: impl Fn(&str) -> bool,
+    app_host: Option<PathBuf>,
+) {
+    let set = |key: &str| agent(key).is_some_and(|v| !v.is_empty());
+    if profile_blank(BROWSER_HOST_ENV) || set(BROWSER_HOST_ENV) || set("CMUX_TUI_SOCKET") {
+        return;
+    }
+    let Some(host) = app_host else { return };
+    pins.retain(|(key, _)| *key != BROWSER_HOST_ENV);
+    pins.push((BROWSER_HOST_ENV, host.into_os_string()));
+}
+
+/// The browser host of the cmux app whose daemon is on `daemon`, when something answers there:
+/// a crashed app leaves its socket file behind.
+#[cfg(unix)]
+pub(crate) fn listening_app_browser_host(daemon: Option<PathBuf>) -> Option<PathBuf> {
+    let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon?);
+    std::os::unix::net::UnixStream::connect(&host).is_ok().then_some(host)
+}
+
+const BROWSER_HOST_ENV: &str = "CMUX_BROWSER_HOST_SOCKET";
+
 /// `CLAUDE_CODE_TMPDIR=dir` for a Claude Code agent whose pins from
 /// [`env_for`] don't already name it, unless the profile (`profile`) sets
 /// or blanks it; a value the daemon inherited does not count. Claude Code roots its own scratch and its sandboxed
@@ -891,6 +923,73 @@ mod tests {
             501,
         );
         assert!(env.contains(&("XDG_RUNTIME_DIR", "/var/folders/ab/T/".into())));
+    }
+
+    #[test]
+    fn an_agent_gets_the_apps_browser_host_from_the_start() {
+        let dir = Path::new("/tmp/acpmux-501/t/0/s");
+        let app = PathBuf::from("/var/folders/ab/T/cmux-501/bh-0123456789ab/browser-host.sock");
+        let host = |pins: &[(&'static str, OsString)]| {
+            pins.iter()
+                .filter(|(k, _)| *k == "CMUX_BROWSER_HOST_SOCKET")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let tmp = |k: &str| (k == "TMPDIR").then(|| "/var/folders/ab/T/".to_owned());
+        // The per-user default pin gives way to the app's host: one pin, the app's.
+        let mut pins = env_for(dir, tmp, |_| false, true, None, 501);
+        assert_eq!(host(&pins).len(), 1, "{pins:?}");
+        app_browser_host_pin(&mut pins, tmp, |_| false, Some(app.clone()));
+        assert_eq!(host(&pins), vec![("CMUX_BROWSER_HOST_SOCKET", app.clone().into())]);
+        // A Linux agent, or one with a runtime dir, had no pin and gets the app's.
+        let xdg = |k: &str| (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1".to_owned());
+        let mut pins = env_for(dir, xdg, |_| false, false, None, 1);
+        app_browser_host_pin(&mut pins, xdg, |_| false, Some(app.clone()));
+        assert_eq!(host(&pins), vec![("CMUX_BROWSER_HOST_SOCKET", app.clone().into())]);
+        // No app answering: the pin stays as it was.
+        let mut pins = env_for(dir, tmp, |_| false, true, None, 501);
+        let before = pins.clone();
+        app_browser_host_pin(&mut pins, tmp, |_| false, None);
+        assert_eq!(pins, before);
+        // A host the agent named, a cmux daemon's agent, a profile that blanks it: untouched.
+        let own = |k: &str| match k {
+            "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
+            "CMUX_BROWSER_HOST_SOCKET" => Some("/x/b.sock".to_owned()),
+            _ => None,
+        };
+        let daemon = |k: &str| match k {
+            "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
+            "CMUX_TUI_SOCKET" => Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned()),
+            _ => None,
+        };
+        for agent in [&own as &dyn Fn(&str) -> Option<String>, &daemon] {
+            let mut pins = env_for(dir, agent, |_| false, true, None, 501);
+            let before = pins.clone();
+            app_browser_host_pin(&mut pins, agent, |_| false, Some(app.clone()));
+            assert_eq!(pins, before);
+        }
+        let blank = |k: &str| k == "CMUX_BROWSER_HOST_SOCKET";
+        let mut pins = env_for(dir, tmp, blank, true, None, 501);
+        app_browser_host_pin(&mut pins, tmp, blank, Some(app));
+        assert!(host(&pins).is_empty(), "{pins:?}");
+    }
+
+    #[test]
+    fn only_an_app_host_that_answers_is_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = dir.path().join("d.sock");
+        assert_eq!(listening_app_browser_host(None), None);
+        let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon);
+        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+        // A socket file nothing listens on (a crashed app's) is not an app host.
+        drop(std::os::unix::net::UnixListener::bind(&host).unwrap());
+        assert_eq!(listening_app_browser_host(Some(daemon.clone())), None);
+        std::fs::remove_file(&host).unwrap();
+        let live = std::os::unix::net::UnixListener::bind(&host).unwrap();
+        assert_eq!(listening_app_browser_host(Some(daemon)), Some(host.clone()));
+        // A long temp path puts the host under the shared fallback dir: leave nothing there.
+        drop(live);
+        let _ = std::fs::remove_file(&host);
     }
 
     #[test]

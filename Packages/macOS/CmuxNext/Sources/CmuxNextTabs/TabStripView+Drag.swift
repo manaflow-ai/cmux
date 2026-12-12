@@ -181,8 +181,9 @@ extension TabStripView {
             } else {
                 model.send(.removeFromGroup(drag.id, index: drag.currentIndex))
             }
+        } else {
+            relayout(animated: !reduceMotion)
         }
-        relayout(animated: !reduceMotion)
     }
 
     /// Escape during an in-strip drag springs the tab back to where it started.

@@ -145,6 +145,22 @@ import UIKit
         #expect(preferences.seenMessageID(id) == nil)
     }
 
+    /// The counter the two tests above read. A change posted off the main thread is counted
+    /// there, and a counter that is gone hears nothing: before, the first post here ended the
+    /// test process with a trap, as a later suite's defaults did to a counter left behind.
+    @Test func theWriteCounterCountsOnAnyThreadAndLeavesWithItsTest() async throws {
+        let suite = "chief-seen-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var writes: DefaultsWrites? = DefaultsWrites(defaults)
+        let change = OffMainChange(defaults: defaults)
+        await change.post()
+        #expect(writes?.count == 1)
+        writes = nil
+        // Nothing is left in the center to hear this one.
+        await change.post()
+    }
+
     #if canImport(UIKit)
     /// The conversation stays open and the app is left (the app switcher, the lock button, a
     /// swipe away): a relaunch must still know the message was seen.
@@ -218,20 +234,48 @@ import UIKit
     }
 }
 
-/// Counts changes to what it watches, as a SwiftUI view reading it would be drawn again
-/// (re-armed after each).
-/// Counts the writes to one defaults suite (its change notifications).
-@MainActor private final class DefaultsWrites {
-    private(set) var count = 0
+/// Counts the writes to one defaults suite (its change notifications), on whatever thread
+/// they are posted, and only while it lives. The center calls an observer on the posting
+/// thread and matches a notification's object by its address: a counter that stayed in the
+/// center after its test was called for a later suite's defaults made at that address, off
+/// the main thread, and reading its count as on the main actor there trapped (signal 5, no
+/// message, no test named: the whole Chief test process, 12 of 300 runs, 2026-12-12). So the
+/// count sits behind a lock, the suite is held as long as the observer, and the observer
+/// leaves with the counter.
+private final class DefaultsWrites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counted = 0
+    private let defaults: UserDefaults
     private var token: (any NSObjectProtocol)?
 
+    var count: Int { lock.withLock { counted } }
+
     init(_ defaults: UserDefaults) {
+        self.defaults = defaults
         token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.count += 1 }
+            self?.add()
         }
+    }
+
+    deinit { token.map(NotificationCenter.default.removeObserver) }
+
+    private func add() { lock.withLock { counted += 1 } }
+}
+
+/// Posts a suite's change notification from a thread that is not the main one, as a write to
+/// it made there does.
+private struct OffMainChange: @unchecked Sendable {
+    let defaults: UserDefaults
+
+    func post() async {
+        await Task.detached {
+            NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+        }.value
     }
 }
 
+/// Counts changes to what it watches, as a SwiftUI view reading it would be drawn again
+/// (re-armed after each).
 @MainActor private final class ListChanges {
     var count = 0
 

@@ -21,7 +21,19 @@ from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-TEXT = write_out_step_aliases(nightly_text())
+
+
+def write_out_scalar_aliases(text):
+    """Put each one-line env anchor's value in place of its aliases (#80393 shares
+    `NIGHTLY_COMPILE_ARCHS: &same-nightly-compile-archs-14 ${{ ... }}` that way)."""
+    anchors = dict(re.findall(r"(?m)^ +[A-Z][A-Z0-9_]*: &([A-Za-z0-9_-]+) (\S.*)$", text))
+    text = re.sub(r"(?m)^( +[A-Z][A-Z0-9_]*: )&[A-Za-z0-9_-]+ (?=\S)", r"\1", text)
+    for name, value in anchors.items():
+        text = re.sub(r"(?m)(: )\*" + re.escape(name) + r"$", lambda m: m.group(1) + value, text)
+    return text
+
+
+TEXT = write_out_scalar_aliases(write_out_step_aliases(nightly_text()))
 FOUR = ["appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml"]
 
 
@@ -225,6 +237,10 @@ def compile_commands(outputs):
         (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
         (root / "scripts/ci/nightly-steps/app-host-build-root.sh").write_text(
             (ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh").read_text())
+        # And the optional compile-output adapter (#75352); with no adapter installed it runs nothing.
+        (root / "scripts/ci/lib").mkdir(parents=True, exist_ok=True)
+        for helper in ("scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py"):
+            (root / helper).write_text((ROOT / helper).read_text())
         # And the SourcePackages preflight; with no .spm-cache in this root it resolves nothing.
         (root / "scripts/ci/spm_artifact_preflight.py").write_text(
             (ROOT / "scripts/ci/spm_artifact_preflight.py").read_text())
@@ -260,8 +276,11 @@ def compile_commands(outputs):
                    "CHANNEL_ICON_NAME": "AppIcon-Nightly",
                    "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                    "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
-            subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                           capture_output=True, text=True, check=True)
+            done = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
+                                  capture_output=True, text=True)
+            if done.returncode:
+                # Name the step and show what it printed: a bare CalledProcessError hides which line of the workflow drifted.
+                raise SystemExit(f"{owner} / {name}: exit {done.returncode}\n--- stdout\n{done.stdout[-4000:]}\n--- stderr\n{done.stderr[-4000:]}")
             if "background_build.py start" in script:
                 name = "acpmux" if "acpmux" in script else ("mobile-host" if "build-mobile-host.sh" in script else "optchat-chief")
                 subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",

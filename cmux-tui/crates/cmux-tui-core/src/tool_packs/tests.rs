@@ -146,6 +146,9 @@ fn a_pin_is_version_1_naming_known_well_formed_tools() {
     );
     // A pin that does not name the tool: the tool is in bin/ itself.
     assert_eq!(parse(&pin(1, NAME, url, SHA_A), "optchat-chief"), Ok(None));
+    // The Cloud v2 bridge is a pack too (CMUX-570): bin/cmux answers to its name.
+    let bridge = "https://files-next.cmux.com/tool-packs/x/cmux-cloud-v2-bridge.tar.zst";
+    assert!(parse(&pin(1, CLOUD_V2_BRIDGE, bridge, SHA_A), CLOUD_V2_BRIDGE).unwrap().is_some());
     assert_eq!(parse(&pin(2, NAME, url, SHA_A), NAME), Err(Code::BadManifest));
     assert_eq!(parse(&pin(1, NAME, url, "nothex"), NAME), Err(Code::BadManifest));
     assert_eq!(

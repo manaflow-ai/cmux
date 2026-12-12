@@ -136,7 +136,11 @@ jobs:
         # test/cmux-old.test.ts regenerates the committed spec from the v0.65.1 tag; the depth-1 checkout has no tags.
         run: |
           git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"
-          bun test --timeout 60000 test
+          # The rails refuse a runtime with injected code (guards.ts runtimeInjection, P3-2), reading the real
+          # process.execArgv. The CI API call log (scripts/ci/api_call_log/env.sh from ci-infra/stable, via BASH_ENV)
+          # preloads fetch_hook.cjs through BUN_OPTIONS/NODE_OPTIONS, so every production case refused on that
+          # instead of the refusal it asserts (run 48983774119). The suite runs in the runtime production runs in.
+          env -u BUN_OPTIONS -u NODE_OPTIONS bun test --timeout 60000 test
 
   # The Worker's schema gate now reads src/db/schema-requirements.ts (shared with the deploy gate).
   cmux-vm-schema-gate:

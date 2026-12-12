@@ -505,8 +505,30 @@ fn app_response(mode: AppMode, request: &Value) -> Value {
         "waited": true, "created": created, "replayed": false}})
 }
 
+/// The fake app's `system.identify` answer. The CLI asks it before a browser
+/// creation with no place (cli/beside.rs) and for a caller's `current` chain
+/// (cli/resolve.rs); this app places no caller, so the real app's answer for
+/// a caller it shows nowhere (ControlCaller.swift: `found: false`) leaves
+/// the route to the CLI, as these tests expect.
+fn identify_response(request: &Value) -> Value {
+    let mut result = json!({"app": "cmux-next", "bundle_id": "test.cmux-next.fake",
+        "version": "1.0.0", "build": "1"});
+    if let Some(caller) = request["params"].get("caller").filter(|caller| caller.is_object()) {
+        result["caller"] = json!({"is_caller": true, "agent_session": caller["agent_session"],
+            "terminal_id": caller["terminal_id"], "found": false});
+    }
+    json!({"id": request["id"], "ok": true, "result": result})
+}
+
+/// The fake app's `cloud.machines` answer (AppControl+Cloud.swift): no Cloud
+/// machines, so `--machine` names a machine the app does not run.
+fn cloud_machines_response(request: &Value) -> Value {
+    json!({"id": request["id"], "ok": true, "result": {"machines": [], "creations": []}})
+}
+
 /// An app control socket whose `openBrowser` creates `NEW_TAB` as `mode`
-/// allows. It stops waiting for a connection once `done` is set.
+/// allows. It answers the reads `system.identify` and `cloud.machines` (not
+/// actions) without recording them. It stops waiting for a connection once `done` is set.
 fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<Vec<Value>> {
     let listener = UnixListener::bind(socket).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -523,8 +545,15 @@ fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<V
                     while reader.read_line(&mut line).unwrap_or(0) > 0 {
                         let request: Value = serde_json::from_str(&line).unwrap();
                         line.clear();
-                        let response = app_response(mode, &request);
-                        received.lock().unwrap().push(request);
+                        let response = if request["method"] == "system.identify" {
+                            identify_response(&request)
+                        } else if request["method"] == "cloud.machines" {
+                            cloud_machines_response(&request)
+                        } else {
+                            let response = app_response(mode, &request);
+                            received.lock().unwrap().push(request);
+                            response
+                        };
                         if writeln!(writer, "{response}").is_err() {
                             break;
                         }

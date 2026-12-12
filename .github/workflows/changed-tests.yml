@@ -193,4 +193,7 @@ jobs:
           # A changed shell test that calls a workflow-guard module (yaml, bashlex) gets CI's pinned python3 first
           # on PATH, as the car guards do: scripts/ci/car-guard-python.sh.
           pinned="$(bash scripts/ci/car-guard-python.sh)"
-          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"
+          # A file that fails is run again at the merge parent (HEAD^1; fetch-depth 2 above): a red it shares test for
+          # test is the base's, warned and not counted. Base pushes never run this workflow, so no base run exists to
+          # compare with later (cmux#81615).
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run "${files[@]}"

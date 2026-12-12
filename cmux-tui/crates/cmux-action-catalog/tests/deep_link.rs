@@ -335,7 +335,9 @@ fn a_footer_link_and_what_the_page_opens_name_the_reference() {
     assert!(is_agent_reference(id));
     assert!(!is_agent_reference(&format!("{id}\n")));
     assert!(opens_agent_chat("cmux-dev-tag://agent/claude/s1", "cmux-dev-tag"));
-    assert!(!opens_agent_chat("cmux://agent/claude/s1", "cmux-dev-tag"));
+    // A link minted in any cmux build opens in every other build.
+    assert!(opens_agent_chat("cmux://agent/claude/s1", "cmux-dev-tag"));
+    assert!(!opens_agent_chat("other://agent/claude/s1", "cmux-dev-tag"));
 }
 
 #[test]
@@ -756,6 +758,45 @@ fn app_links_open_in_either_scheme() {
     assert_eq!(app_link(chief, "cmux-dev-x", false), None);
     assert!(app_link(chief, "cmux-dev-x", true).is_some());
     assert_eq!(app_link(&format!("{chief}?machine={MACHINE}"), "cmux-dev-x", true), None);
+}
+
+/// A workspace, tab or agent link opens in every build, whichever build minted it (Leo,
+/// 2026-12-12: "not just nightly obviously, but the releases as well and dev build").
+#[test]
+fn app_links_open_in_every_builds_scheme() {
+    let minted = ["cmux", "cmux-nightly", "cmux-rc", "cmux-dev", "cmux-dev-roster2", "cmux.next"];
+    let opening = ["cmux", "cmux-nightly", "cmux-rc", "cmux-dev-x"];
+    for from in minted {
+        for here in opening {
+            let at = |path: &str| app_link(&format!("{from}://{path}"), here, false);
+            assert_eq!(at(&format!("tab/{TAB}")), Some(tab(TAB)), "{from} in {here}");
+            assert_eq!(
+                at(&format!("workspace/{WORKSPACE}")),
+                Some(DeepLink::new(Target::Workspace(WORKSPACE.into()))),
+                "{from} in {here}"
+            );
+            assert_eq!(
+                at(&format!("agent/claude/{SESSION}")).map(|l| l.target),
+                Some(agent("claude", SESSION)),
+                "{from} in {here}"
+            );
+            assert!(opens_agent_chat(&format!("{from}://agent/codex/{SESSION}"), here));
+        }
+    }
+}
+
+#[test]
+fn only_cmux_build_schemes_are_build_schemes() {
+    for yes in ["cmux", "cmux-nightly", "cmux-rc", "cmux-dev", "cmux-dev-a1-b2", "cmux.next"] {
+        assert!(is_build_scheme(yes), "{yes}");
+    }
+    for no in
+        ["", "cmuxx", "cmux-", "cmux--x", "cmux-Nightly", "cmux_x", "xcmux", "https", "cmux-x."]
+    {
+        assert!(!is_build_scheme(no), "{no}");
+    }
+    assert_eq!(app_link(&format!("cmuxx://tab/{TAB}"), "cmux-nightly", false), None);
+    assert!(!opens_agent_chat(&format!("other://agent/codex/{SESSION}"), "cmux"));
 }
 
 #[test]
