@@ -61,7 +61,7 @@ def frozen_on_overflow(text: str) -> list[int]:
             if (m := FROZEN_LABEL.match(line)) and _overflows(RERUN_SPILL.sub("", m.group("value")))]
 # cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited while every owned
 # host was full (2026-12-09); it leaves on a re-run through CI_GATE_LINUX (attempt-routed, cmux#78052).
-OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate")
+OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate", "cmux-lane-host-linux")
 SECRET_READ = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_][A-Za-z0-9_]*")
 APP_TOKEN_MINT = "actions/create-github-app-token"
 # Jobs that hold a secret on an overflow runs-on until their owner moves them. Empty: the CI owner decided
@@ -232,10 +232,10 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
         self.assertTrue(names, "rule 2 sees no job at all")
 
     def test_the_lane_host_rule_sees_a_bare_lane_host_job(self) -> None:
-        bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
+        bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
         self.assertTrue(any(label in bare for label in OVERFLOW_LABELS) and OVERFLOW_VAR not in bare)
-        routed = bare.replace("|| 'cmux-linux'", "|| github.run_attempt > 1 && (vars.CI_GATE_LINUX || "
-                              "fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-linux'")
+        routed = bare.replace("|| 'cmux-lane-host-linux'", "|| github.run_attempt > 1 && (vars.CI_GATE_LINUX || "
+                              "fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux'")
         self.assertTrue(_overflows(routed))
 
     def test_the_runner_allowlist_sees_each_kind(self) -> None:

@@ -58,7 +58,7 @@ OVERFLOW_SWITCH = re.compile(
     # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
     # The owned control-job label (cmux-lane-host-linux) leaves the owned pool on a re-run: rescue's ATTEMPT_ROUTED
     # re-runs an attempt-1 job held past 120 s onto CI_GATE_LINUX (cmux#78052).
-    r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-linux'|"
+    r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-lane-host-linux'|"
     # The busiest switched jobs read their per-job CI_LINUX_SPLIT label first (cmux#79936), then the switch tail
     # `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`: exactly that form, keyed 'WORKFLOW/JOB', and nothing looser.
     r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
@@ -73,7 +73,7 @@ OVERFLOW_SWITCH = re.compile(
     # A credential-free lane-host job re-runs on the vendor gate (#78052): attempt 1 asks the owned lane hosts, a later
     # attempt the gate switch, else the 4-core overflow pool. The same kind of switch: unset, it runs where it did.
     r"|\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)"
-    r"\s*\|\|\s*'cmux-linux'\s*}}\s*(?:\s#.*)?$")
+    r"\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 NIGHTLY_MAC_RESERVATION = re.compile(
     r"(?:&[\w-]+\s+)?\${{\s*github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-xl'\s*\|\|\s*"
@@ -251,11 +251,11 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + size_set + "fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}")))
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + size_set + "fromJSON('[\"cmux-linux\",\"cmux-xl\"]') }}")))
         rerun = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || "
-        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-lane-host-linux' }}")))
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
-        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
