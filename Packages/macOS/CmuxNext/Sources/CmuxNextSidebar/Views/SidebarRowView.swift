@@ -250,9 +250,18 @@ class SidebarRowView: NSView {
         guard let layer else { return }
         // A selected row that runs into the card shows the content's own fill, as the folder tab does.
         let shown = runsIntoCard && isSelected && color != nil ? Palette.folderTabFill ?? color : color
+        let was = layer.backgroundColor
         ChromeHover.paint(layer, shown, animated: fadesNextFill, clearing: .hoverOut)
         fadesNextFill = false
+        // A cover a move gave the row holds the fill it had then: a new fill shows at once under it too.
+        if layer.backgroundColor != was { RowMotion.refill(self) }
     }
+
+    /// The opaque ground a move gave the row to pass over other rows on, while its cover runs (`RowMotion.passOver`).
+    var passOverGround: ThemeRGB?
+    /// Until when (media time) the row passes over other rows in a see-through window, which clips each row under it
+    /// to the part it is not over (`SidebarRowPassClip`).
+    var passesOverUntil: CFTimeInterval?
 
     /// The row paints a fill now (`paintFill`); debug.sidebar_rows `fill`.
     private(set) var paintsFill = false

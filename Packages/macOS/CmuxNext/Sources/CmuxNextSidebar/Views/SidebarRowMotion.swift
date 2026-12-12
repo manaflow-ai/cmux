@@ -42,6 +42,7 @@ struct RowMotion {
                 lines.changes()
             }
             SidebarDragSpring.stop(views)
+            SidebarRowPassClip.clear(in: list)
             leaving.forEach { Self.closed($0.0, in: list) }
             lines.leaving.forEach { $0.removeFromSuperview() }
             return
@@ -60,6 +61,7 @@ struct RowMotion {
                 }
             }
             SidebarDragSpring.stop(views)
+            SidebarRowPassClip.clear(in: list)
             // Movement off: the lines and history blocks land too, their earlier springs off (`move`'s snap).
             SidebarDragSpring.move(lines.springs + companions, in: list)
             leaving.forEach { Self.closed($0.0, in: list) }
@@ -68,7 +70,7 @@ struct RowMotion {
         }
         // Out of a window (or where nothing draws) the springs snap (`SidebarDragSpring.move`): no row opens.
         if list.window == nil || !Motion.canAnimate(in: list) { list.settleOpenings() }
-        passOver(in: list, from: old, to: layout)
+        let passing = passOver(in: list, from: old, to: layout)
         for (view, end) in leaving { view.closingEnd = end }
         let opens = appearing.map(\.0.opens)
         let generations = leaving.map(\.0.reuseGeneration)
@@ -85,7 +87,10 @@ struct RowMotion {
             for ((view, _), generation) in zip(leaving, generations) {
                 list.finishLeaving(view, generation: generation)
             }
-            if list.rowMoves == move { Self.land(list) }
+            if list.rowMoves == move {
+                Self.land(list)
+                SidebarRowPassClip.clear(in: list)
+            }
             list.pruneOffscreen()
         }
         let folds = Set(folding.map(ObjectIdentifier.init))
@@ -97,6 +102,9 @@ struct RowMotion {
                      in: list, ended: ended,
                      insert: insert, travel: travel)
         Self.fadeOut(folding)
+        // The move's springs are on the rows now: in a see-through window each row under a passing row is clipped
+        // by them (`SidebarRowPassClip`).
+        SidebarRowPassClip(passing: passing, rows: targets.map(\.0)).run(in: list)
     }
 
     /// `view`'s opacity to `alpha` on `token`'s render-server spring from the opacity on screen: the model value at once
@@ -252,7 +260,10 @@ struct RowMotion {
         let move = list.rowMoves
         let ended = RowMotionEnd { [view, weak list] in
             if view.opens == open { view.clipsToBounds = false }
-            if let list, list.rowMoves == move { Self.land(list) }
+            if let list, list.rowMoves == move {
+                Self.land(list)
+                SidebarRowPassClip.clear(in: list)
+            }
         }
         animate(frames: [(view, target)], companions: [], fades: [(view, 1)], in: list, ended: ended,
                 insert: opening.motion, travel: opening.travel)
@@ -266,86 +277,6 @@ struct RowMotion {
         { [weak list] in
             list?.settleOpenings()
             list?.reload(animated: false)
-        }
-    }
-
-    /// A moved selected row passes over the rows it trades places with: it draws above them, and it covers them
-    /// itself: its background shows its fill over the sidebar's opaque ground until the move has nearly settled, then
-    /// fades to its own fill (`passOverCover`, on the render server, gone once it ends), so a translucent selection
-    /// fill never shows a title through it while every crossed row stays drawn at full opacity (cx-bqm6, cx-ai79;
-    /// Leo 2026-11-08: "there's like still a bit of a flicker on that, like individual top group"). In a see-through
-    /// window no opaque color matches what is behind the rows, so there each crossed row still hides at once and
-    /// fades back in once the move has nearly settled.
-    private func passOver(in list: SidebarListView, from old: SidebarLayout, to layout: SidebarLayout) {
-        // A cover belongs to one move: a later update (the row moved again, stayed put or lost the selection) takes
-        // it off every row first, and only a row that passes over others in this move gets one again.
-        for view in list.rowViews.values { view.layer?.removeAnimation(forKey: Self.coverKey) }
-        // A dragged row is hidden under its lifted card, which already draws
-        // above the list: no row passes under it, so none hides (cx-ikxz).
-        // A row still opening (listed, then placed: New Workspace in New Group) draws nothing yet
-        // to pass over with: the rows it crosses stay as they are.
-        guard let key = list.selectedRowKey, !list.suppressed.contains(key), !appearing.contains(where: { $0.0.key == key }),
-              let before = old.row(for: key)?.y, let after = layout.row(for: key)?.y, before != after else { return }
-        let passed = targets.map(\.0).filter { view in
-            guard view.key != key, let was = old.row(for: view.key)?.y, let now = layout.row(for: view.key)?.y else { return false }
-            return (was < before) != (now < after)
-        }
-        // Only a row that crosses rows is raised: re-adding a view delays its
-        // first frames, so a row an insert pushes down would lag the new row
-        // opening above it (cx-ai79).
-        guard !passed.isEmpty, let view = list.rowViews[key], let layer = view.layer else { return }
-        if let top = list.subviews.last(where: { $0 is SidebarRowView }), view !== top {
-            list.addSubview(view, positioned: .above, relativeTo: top)
-        }
-        if let ground = Self.rowGround(of: list) {
-            // The fill the row shows once it lands (a selection this change made paints now), under the cover.
-            view.displayIfNeeded()
-            let fill = layer.backgroundColor
-            let cover = fill.flatMap(Self.rgb).map { $0.composited(over: ground) } ?? ground
-            if let hold = Motion.sidebar.passOverCover(.move, cover: cover.cgColor, fill: fill, in: list.window) {
-                layer.add(hold, forKey: Self.coverKey)
-            }
-            return
-        }
-        for view in passed {
-            guard let hide = Motion.sidebar.passOverAnimation(.move, in: list.window) else { return }
-            view.layer?.add(hide, forKey: "cmux.passOver")
-        }
-    }
-
-    private static let coverKey = "cmux.passOverCover"
-
-    private static func rgb(_ color: CGColor) -> ThemeRGB? {
-        guard let rgb = NSColor(cgColor: color)?.usingColorSpace(.sRGB) else { return nil }
-        return ThemeRGB(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent, alpha: rgb.alphaComponent)
-    }
-
-    /// The opaque color the sidebar shows behind its rows: the theme's sidebar background under what the sidebar's
-    /// own views paint over it (`appearance.surfaces.sidebar`, the rail's overlay). Nil in a see-through window
-    /// (translucent, frosted, glass, a picture), where the desktop or the picture shows through and no opaque color
-    /// matches it, and in a floating sidebar, whose card is overlay glass.
-    private static func rowGround(of list: SidebarListView) -> ThemeRGB? {
-        list.performWithTheme {
-            let scope = list.themeScope, tokens = scope.tokens
-            let backdrop = WindowBackdrop(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled,
-                                          selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity)
-            guard backdrop.isOpaque else { return nil }
-            var fills: [CGColor] = []
-            var ancestor = list.superview
-            while let view = ancestor {
-                if let fill = view.layer?.backgroundColor, fill.alpha > 0 { fills.append(fill) }
-                // A floating card sits on overlay glass (`floatGlass`, a sibling, not an ancestor): its color is not
-                // one this walk reads, so the crossed rows hide instead, as in a see-through window.
-                if let container = view as? SidebarContainerView {
-                    if !container.floatGlass.isHidden { return nil }
-                    break
-                }
-                if view === list.window?.contentView { break }
-                ancestor = view.superview
-            }
-            return fills.reversed().reduce(tokens.sidebarBackground.withAlpha(1)) { ground, fill in
-                rgb(fill).map { $0.composited(over: ground) } ?? ground
-            }
         }
     }
 }

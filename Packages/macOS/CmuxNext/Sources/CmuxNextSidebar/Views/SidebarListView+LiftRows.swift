@@ -27,6 +27,7 @@ extension SidebarListViewComponents {
         // list set on it for its place in the list rides on the card.
         view.reuseGeneration &+= 1
         view.clearFoldClip()
+        view.clearPassClip()
         view.layer?.zPosition = 0
         view.isVeiled = false
         if view.key == hoveredKey {
