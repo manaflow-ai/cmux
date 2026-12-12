@@ -158,8 +158,8 @@ impl Brain {
                     .as_deref()
                     .or(self.state.conversation.as_deref())?;
                 let last = turn.answers.last()?;
-                let in_thread = self.reply_threads.contains_key(last)
-                    || self.state.root_of(last) != *last;
+                let in_thread =
+                    self.reply_threads.contains_key(last) || self.state.root_of(last) != *last;
                 if !in_thread {
                     return None;
                 }

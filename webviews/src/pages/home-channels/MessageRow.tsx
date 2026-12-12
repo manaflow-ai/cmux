@@ -122,7 +122,13 @@ export const MessageRow = memo(function MessageRow({
         ) : (
           <>
             {message.parts.map((part, index) => (
-              <Part key={index} part={part} conversation={message.conversation} strings={strings} messageAt={message.createdAt} />
+              <Part
+                key={index}
+                part={part}
+                conversation={message.conversation}
+                strings={strings}
+                messageAt={message.createdAt}
+              />
             ))}
             {message.parts.some((part) => part.type === "attachment") && (
               <MessageAttachments

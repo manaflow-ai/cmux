@@ -515,8 +515,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        // The app's one login guard, shared with the browser host.
                                        loginGuards: services.loginGuards,
                                        // `browser.agentSecureStoreFill`, off by default.
-                                       secureStoreFillEnabled: { [weak settings] in
-                                           await MainActor.run { settings?.snapshot.browserAgentSecureStoreFill } ?? false
+                                       secureStoreFillEnabled: { [weak self] in
+                                           await self?.browserSecureStoreFillEnabled() ?? false
                                        })
                         .install(on: router)
                     services.apps.attach(router: router)
@@ -529,6 +529,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Share This Mac resumes when the person left it on.
             services.macScreenPages.activate()
         }
+    }
+
+    @MainActor
+    private func browserSecureStoreFillEnabled() -> Bool {
+        settings?.snapshot.browserAgentSecureStoreFill ?? false
     }
 
     /// Every quit (Cmd-Q, the Quit menu, the Dock, `cmux app quit`, power
