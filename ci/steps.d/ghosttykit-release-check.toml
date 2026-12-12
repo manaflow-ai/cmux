@@ -1,0 +1,25 @@
+# The pinned GhosttyKit release exists and matches its checksum. It was ci.yml's ghosttykit-release-check job, routed
+# by ci.yml's changes job (scripts/ci/detect_ci_change_areas.py ghosttykit_release); a change to the pin or the
+# download path runs it here, and the hourly full tier and the controller's ghosttykit_only dispatch run ci.yml's job.
+[step.ghosttykit-release-check]
+job = "linux"
+timeout = 1200
+title = "GhosttyKit release check"
+about = "the pinned Ghostty SHA has a published GhosttyKit release whose archive matches scripts/ghosttykit-checksums.txt"
+inputs = [
+  "ghostty",
+  "scripts/download-prebuilt-ghosttykit.sh",
+  "scripts/validate-xcframework-archive.py",
+  "scripts/ghosttykit-checksums.txt",
+  "tests/test_ci_ghosttykit_release_check.sh",
+]
+run = '''
+GHOSTTY_SHA="$(git ls-tree HEAD ghostty | awk '$4 == "ghostty" { print $3; exit }')"
+test -n "$GHOSTTY_SHA"
+echo "Pinned Ghostty SHA: $GHOSTTY_SHA"
+export GHOSTTY_SHA GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+# A change to the pin or its download path downloads and validates the archive in full; three resumed retries ride
+# out a github.com 504 or a stalled transfer.
+GHOSTTYKIT_DOWNLOAD_RETRIES=3 GHOSTTYKIT_DOWNLOAD_RETRY_DELAY=5 GHOSTTYKIT_VERIFY_BY_DIGEST=0 \
+  ./scripts/download-prebuilt-ghosttykit.sh --verify-only
+'''

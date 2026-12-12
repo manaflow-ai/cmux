@@ -22,9 +22,6 @@ KEY = "GLAEDA_ROUTE_APP_KEY"
 
 # caller file:job -> why it does not pass the key.
 ALLOWED = {
-    # 118e52e14907 (gate dispatch credentials by environment): ci-macos reads dispatch credentials only from its
-    # protected environment, so ci.yml deliberately passes none of them.
-    "ci.yml:macos": "dispatch credentials are environment-gated (118e52e14907)",
 }
 
 

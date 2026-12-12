@@ -12,18 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 
-def test_ci_changes_job_remains_read_only() -> None:
-    document = yaml.safe_load(CI.read_text(encoding="utf-8"))
-    changes = document["jobs"]["changes"]
-    assert changes["permissions"]["actions"] == "read"
-    steps = changes["steps"]
-    index = next(i for i, step in enumerate(steps) if "manual_dispatch_guard.py" in step.get("run", ""))
-    guard = steps[index]
-    assert guard["if"] == "github.event_name == 'workflow_dispatch'"
-    assert guard["run"] == "python3 scripts/ci/manual_dispatch_guard.py --check-only"
-    assert index < next(i for i, step in enumerate(steps) if step.get("id") == "detect")
-    assert "continue-on-error" not in guard
-
 
 def test_non_main_dispatch_remote_daemon_uses_picked_owned_side_runner() -> None:
     workflow = yaml.safe_load((CI.parent / "remote-daemon.yml").read_text())

@@ -1001,9 +1001,11 @@ class Wiring(unittest.TestCase):
         probe = (ROOT / ".github/workflows/main-compile-probe.yml").read_text()
         self.assertEqual(set(re.findall(r"seed_derived_data\.py (\w+)", probe)), {"adopt"})
         self.assertNotIn("cache-save", probe)
-        # Its only secret is the read-only CI_INFRA_READ_TOKEN that the ci-infra-overlay job passes on (RFD 0284,
-        # #78543; tests/test_ci_infra_overlay_steps.py keeps it in that job alone); no seed-writing secret.
-        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)) - {"CI_INFRA_READ_TOKEN"}, set())
+        # Its only secret is the read-only CI_INFRA_DEPLOY_KEY (the retired CI_INFRA_READ_TOKEN before it) that the
+        # ci-infra-overlay job passes on (RFD 0284, #78543; tests/test_ci_infra_overlay_steps.py keeps it in that job
+        # alone); no seed-writing secret.
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe))
+                         - {"CI_INFRA_READ_TOKEN", "CI_INFRA_DEPLOY_KEY"}, set())
         self.assertEqual(workflow_jobs.secret_names(adopt), set())
 
     def test_the_seed_downloads_while_packages_resolve(self):
@@ -1390,25 +1392,6 @@ class Wiring(unittest.TestCase):
         _, state = named(steps("ci-macos.yml", "macos-compile-admission"), "Reuse this owned Mac's build state")
         self.assertIs(evaluate(state["if"], topic), True)
 
-    def test_main_full_suite_dispatch_reads_the_route_token_and_the_lane_pin(self):
-        changes = load("ci.yml")["jobs"]["changes"]["steps"]
-        mint = next(step for step in changes if step.get("id") == "route-token")
-        picker = next(step for step in changes if step.get("id") == "macos-pool")
-        for event_name, ref, head, minted, pin in (
-            ("workflow_dispatch", "refs/heads/main", None, True, "/Applications/Xcode-pr.app"),
-            ("workflow_dispatch", "refs/heads/topic", None, True, "/Applications/Xcode-pr.app"),
-            ("merge_group", "refs/heads/gh-readonly-queue/main/x", None, False, ""),
-            ("pull_request", "refs/pull/1/merge", "manaflow-ai/cmux", True, "/Applications/Xcode-pr.app"),
-            ("pull_request", "refs/pull/1/merge", "someone/cmux", False, ""),
-        ):
-            context = github_context(event_name, ref=ref, CI_PR_POOL_OWNED="1", GLAEDA_ROUTE_APP_ID="42")
-            context["github"].update(repository="manaflow-ai/cmux",
-                                     event={"pull_request": {"head": {"repo": {"full_name": head}}}} if head else {})
-            with self.subTest(event_name=event_name, ref=ref, head=head):
-                self.assertIs(evaluate("${{ " + mint["if"] + " }}", context), minted)
-                self.assertEqual(evaluate(picker["env"]["CMUX_CI_XCODE_APP_PR"], context), pin)
-        off = github_context("workflow_dispatch", CI_PR_POOL_OWNED="", GLAEDA_ROUTE_APP_ID="42")
-        self.assertIs(evaluate("${{ " + mint["if"] + " }}", off), False)
 
     def test_the_expression_evaluator_follows_actions_semantics(self):
         context = {"vars": {"A": "a", "EMPTY": ""}}

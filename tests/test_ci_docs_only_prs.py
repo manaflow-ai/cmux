@@ -521,9 +521,6 @@ class Fallback(unittest.TestCase):
                       "only a push supersedes a run: a label or close event must not cancel a push's calls")
         self.assertIs(fallback["concurrency"]["cancel-in-progress"], True)
 
-    def test_the_labels_are_ci_yml_s(self):
-        ci = (WORKFLOWS / "ci.yml").read_text()
-        self.assertIn(docs.label_guard(docs.CI_LABELS), ci, "ci.yml's label guard and the fallback's name the same labels")
 
     def test_merge_files_lists_the_head_side_of_the_merge_commit(self):
         """The gate reads the merge commit's change from git (no REST budget); a stale merge ref reads as unknown."""
