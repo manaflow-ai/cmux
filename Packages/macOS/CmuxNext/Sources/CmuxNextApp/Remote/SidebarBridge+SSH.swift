@@ -45,7 +45,7 @@ extension SidebarBridge {
     /// What a chat that needs machine `machineID` finds its link doing: only a link that dropped or never came up reconnects on use
     /// (``MachineLinkState/reconnectsOnUse(_:)``), never an SSH session in use (G5) or one the person disconnected (R13: a chat's reconnect on its link drop undid the Disconnect).
     static func paneUse(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.Use {
-        switch SidebarBridgeRules().paneUse(waitsForUser: machines.sshSession(machineID).map { $0.waitsForUser || !$0.autoConnect } == true, header: machineHeader(machineID, in: machines)?.status) {
+        switch SidebarBridgeRules().paneUse(waitsForUser: machines.sshSession(machineID)?.waitsForUser == true, header: machineHeader(machineID, in: machines)?.status, reconnects: machines.sshSession(machineID)?.autoConnect ?? true) {
         case "up": .up
         case "coming": .coming
         case "down": .down

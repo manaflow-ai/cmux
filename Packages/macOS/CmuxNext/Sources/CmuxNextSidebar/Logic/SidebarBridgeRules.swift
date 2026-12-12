@@ -149,9 +149,10 @@ public nonisolated struct SidebarBridgeRules: Sendable {
 
     /// What a chat that needs a machine finds its link doing: `up`, `coming`, `down` (reconnect it) or `stuck`.
     /// Only a link that dropped reconnects on use; an SSH session waiting on its person, or no header, is stuck.
-    @MainActor public func paneUse(waitsForUser: Bool, header: SidebarMachine.Status?) -> String {
+    /// `reconnects` false (a machine the person disconnected): a link that is down stays down, one that is up or coming is used.
+    @MainActor public func paneUse(waitsForUser: Bool, header: SidebarMachine.Status?, reconnects: Bool = true) -> String {
         ask("pane_use", ["waits_for_user": .bool(waitsForUser), "link": RuleJSON(header?.linkState.rawValue),
-                         "reconnects_on_use": .bool(header.map(MachineLinkState.reconnectsOnUse) ?? false)], as: String.self) ?? "stuck"
+                         "reconnects_on_use": .bool(reconnects && (header.map(MachineLinkState.reconnectsOnUse) ?? false))], as: String.self) ?? "stuck"
     }
 
     /// A Machines section row's link as one ``MachineLinkState`` (`machine.list`): connected first, then
