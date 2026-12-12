@@ -768,7 +768,21 @@ fn a_replayed_or_forged_account_grant_is_refused() {
 fn enrollment_pins_only_the_own_key_and_a_peers_reported_key_becomes_an_ask() {
     let (_dir, authority) = fixture();
     let (mine, peer) = (key(), key());
-    open_window(&authority, NOW).unwrap();
+    open_window(&authority, NOW, EnrollmentWindowSource::Test).unwrap();
+    let window: Value =
+        serde_json::from_slice(&std::fs::read(authority.root().join("trust-window.json")).unwrap())
+            .unwrap();
+    assert_eq!(window["opened"], json!(NOW));
+    assert_eq!(window["until"], json!(NOW + ENROLL_WINDOW_MS));
+    assert_eq!(window["writer"]["source"], json!("test"));
+    assert_eq!(window["writer"]["pid"], json!(std::process::id()));
+    assert!(window["writtenAt"].as_u64().is_some());
+    let executable = std::env::current_exe().unwrap();
+    assert_eq!(window["writer"]["executable"], json!(executable.to_string_lossy()));
+    assert_eq!(
+        window["writer"]["executableName"],
+        json!(executable.file_name().unwrap().to_string_lossy())
+    );
     assert!(pin_enrolled(&authority, &public(&mine), "this Mac", ACCOUNT_ID, NOW).unwrap());
     assert!(!pin_enrolled(&authority, &public(&mine), "this Mac", ACCOUNT_ID, NOW).unwrap());
     // A listed peer of the account reports its app's key during the same window: an ask, not a
@@ -818,7 +832,7 @@ fn a_key_reported_after_the_window_is_not_pinned_and_asks_on_its_first_grant() {
         pin_enrolled(&authority, &public(&late), "late", ACCOUNT_ID, NOW),
         Err(TrustError::Invalid(_))
     ));
-    open_window(&authority, NOW).unwrap();
+    open_window(&authority, NOW, EnrollmentWindowSource::Test).unwrap();
     let after = NOW + ENROLL_WINDOW_MS + 1;
     assert!(matches!(
         pin_enrolled(&authority, &public(&late), "late", ACCOUNT_ID, after),
@@ -1165,7 +1179,7 @@ fn an_unreadable_grantors_file_refuses_and_is_never_rewritten() {
     assert_eq!(refused.reason, STORE);
     let id = grantor_id(&public(&k));
     assert_eq!(trust(&authority, &id, false, Some(ACCOUNT_ID), NOW), Err(TrustError::Store));
-    open_window(&authority, NOW).unwrap();
+    open_window(&authority, NOW, EnrollmentWindowSource::Test).unwrap();
     assert_eq!(
         pin_enrolled(&authority, &public(&key()), "x", ACCOUNT_ID, NOW),
         Err(TrustError::Store)

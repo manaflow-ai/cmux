@@ -202,7 +202,15 @@ pub fn enrolled(hub: &Arc<Hub>) {
     let hub = Arc::clone(hub);
     hub.clone().scope.spawn_until_cancelled("consent-enrollment", async move {
         let now = crate::store::now_ms();
-        if with_authority(move |authority| consent_grant::open_window(authority, now).is_ok()).await
+        if with_authority(move |authority| {
+            consent_grant::open_window(
+                authority,
+                now,
+                consent_grant::EnrollmentWindowSource::SignInEnroll,
+            )
+            .is_ok()
+        })
+        .await
             == Some(true)
         {
             collect_while_open(&hub).await;
@@ -255,7 +263,15 @@ async fn collect_while_open(hub: &Arc<Hub>) {
 /// "peers": [{daemonId, host, ok, reason?}]}`.
 pub async fn trust_refresh(hub: &Arc<Hub>) -> Value {
     let now = crate::store::now_ms();
-    if with_authority(move |authority| consent_grant::open_window(authority, now).is_ok()).await
+    if with_authority(move |authority| {
+        consent_grant::open_window(
+            authority,
+            now,
+            consent_grant::EnrollmentWindowSource::TrustRefresh,
+        )
+        .is_ok()
+    })
+    .await
         != Some(true)
     {
         return json!({"ok": false, "reason": consent_grant::STORE,

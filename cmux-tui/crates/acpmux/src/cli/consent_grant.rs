@@ -114,6 +114,29 @@ pub const ANY: &str = "*";
 /// How long after a person step here this machine's own app key is pinned with no prompt, in ms.
 pub const ENROLL_WINDOW_MS: u64 = 60_000;
 
+/// The person action that opened the account-wide enrollment window.
+///
+/// This is stored with the window so a later home walk can identify which local
+/// entry point wrote it without exposing any join credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnrollmentWindowSource {
+    SignInEnroll,
+    TrustRefresh,
+    CliJoin,
+    Test,
+}
+
+impl EnrollmentWindowSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SignInEnroll => "sign-in-enroll",
+            Self::TrustRefresh => "trust-refresh",
+            Self::CliJoin => "cli-join",
+            Self::Test => "test",
+        }
+    }
+}
+
 const GRANTORS: &str = "grantors.json";
 const ASK: &str = "grantor-ask.json";
 const LOG: &str = "grants.jsonl";
@@ -928,11 +951,34 @@ pub(crate) fn log_local(authority: &Authority, surface: &str, local: Option<bool
 /// Opens this machine's enrollment window at `now`: for [`ENROLL_WINDOW_MS`] its own app key is
 /// pinned with no prompt ([`pin_enrolled`]). Only a step the person takes here opens it: a
 /// sign-in (a join or a follow), a join line, Refresh trusted Macs.
-pub(crate) fn open_window(authority: &Authority, now: u64) -> Result<()> {
+pub(crate) fn open_window(
+    authority: &Authority,
+    now: u64,
+    source: EnrollmentWindowSource,
+) -> Result<()> {
     authority.prepare()?;
     let _lock = lock_waiting(authority)?;
     let until = now.saturating_add(ENROLL_WINDOW_MS);
-    write_json(&authority.root().join(WINDOW), &json!({"opened": now, "until": until}))
+    let mut writer = Map::new();
+    writer.insert("source".into(), json!(source.as_str()));
+    writer.insert("pid".into(), json!(std::process::id()));
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(path) = executable.to_str() {
+            writer.insert("executable".into(), json!(bounded(path)));
+        }
+        if let Some(name) = executable.file_name().and_then(|name| name.to_str()) {
+            writer.insert("executableName".into(), json!(bounded(name)));
+        }
+    }
+    write_json(
+        &authority.root().join(WINDOW),
+        &json!({
+            "opened": now,
+            "until": until,
+            "writtenAt": crate::store::now_ms(),
+            "writer": writer,
+        }),
+    )
 }
 
 /// Whether the enrollment window is open at `now`.
