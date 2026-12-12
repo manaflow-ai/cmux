@@ -1322,9 +1322,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          # The PR number from the event file: run_ci_guards.py cannot resolve the pull_request.number expression.
+          PR_NUMBER="$(python3 -c 'import json, os; e = json.load(open(os.environ["GITHUB_EVENT_PATH"])); print((e.get("pull_request") or {}).get("number") or "")' 2>/dev/null || true)"
           python3 tests/test_ci_workflow_growth_warn.py
           if [ -n "${BASE_SHA:-}" ] && ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA" || true
