@@ -436,6 +436,7 @@ jobs:
             scripts/ci/ui_review_advisory.py
             scripts/cmux-next/check-pr-split.py
             scripts/cmux-next/arch_counts.py
+            scripts/cmux-next/git_batch.py
             scripts/cmux-next/swift-logic-lines.py
             scripts/cmux-next/swift-logic-delta.py
             scripts/cmux-next/swift-logic-pr-status.py
