@@ -106,7 +106,10 @@ runs:
           mkdir -p "$dest" || fail "mkdir"
           paths=()
           while IFS= read -r p; do
-            p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"; p="${p#/}"; p="${p%/}"
+            p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+            # Ignore blank lines and sparse-checkout comments (# ...).
+            [[ -n "$p" && "$p" != \#* ]] || continue
+            p="${p#/}"; p="${p%/}"
             # A listed path this commit lacks matches nothing, as in a sparse actions/checkout.
             [ -n "$p" ] || continue
             if [[ "$p" == *[*?[]* ]]; then
@@ -131,15 +134,37 @@ runs:
           g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
             | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$stage/.git/packed-refs" || fail "refs"
           if [ -n "$MC_SPARSE" ]; then
+            use_no_cone=false
             if grep -qE '^[[:space:]]*[!/]?[*]|^[[:space:]]*!' <<<"$MC_SPARSE"; then
-              # Patterns (a `/*` or a `!/dir/` line), as actions/checkout with sparse-checkout-cone-mode: false
-              # (.github/checkout-lean.json). Cone mode reads `/*` as a directory named `*` and the tree comes
-              # out with no scripts/ (nightly-next train, run 48034302120: nightly_next_train_drive.py missing).
-              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
+              use_no_cone=true
+            else
+              while IFS= read -r p; do
+                p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+                [[ -n "$p" && "$p" != \#* ]] || continue
+                p="${p#/}"; p="${p%/}"
+                [ -n "$p" ] || continue
+                if [[ "$p" == *[*?[]* ]] || [ "$(g cat-file -t "$sha:$p" 2>/dev/null || true)" = "blob" ]; then
+                  use_no_cone=true
+                  break
+                fi
+              done <<<"$MC_SPARSE"
+            fi
+            if [ "$use_no_cone" = "true" ]; then
+              # Non-cone patterns (`/*`, `!/dir/`, globs, or individual files): cone mode only accepts directories
+              # and reads `/*` literally (nightly-next train, run 48034302120). Strip comments/blanks and anchor
+              # plain relative paths with `/` so they match from the repo root as actions/checkout does.
+              while IFS= read -r p; do
+                p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+                [[ -n "$p" && "$p" != \#* ]] || continue
+                case "$p" in
+                  /*|!*|\**) printf '%s\n' "$p" ;;
+                  *) printf '/%s\n' "$p" ;;
+                esac
+              done <<<"$MC_SPARSE" \
                 | git -C "$stage" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
             else
               # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
-              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
+              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
                 | git -C "$stage" sparse-checkout set --cone --stdin || fail "sparse-checkout"
             fi
           fi
