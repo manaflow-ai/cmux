@@ -192,19 +192,20 @@ fn stats_waiting_on_a_permission_answer() {
 }
 
 #[test]
-fn stats_permission_auto_closes_matching_question_without_interactive_wait() {
+fn stats_permission_auto_is_not_unanswered_and_delayed_decision_still_counts() {
     let store = MemoryStore::default();
     let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
-    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "auto"}));
-    log.push(DAY0 + 2 * MIN, "mux", "permission_auto", json!({"permissionId": "auto"}));
-    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "person"}));
-    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "person"}));
+    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 2 * MIN, "mux", "permission_auto", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 4 * MIN, "mux", "permission_auto", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "delayed"}));
 
     let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
-    assert_eq!((s.permission_requests, s.permission_auto), (2, 1));
+    assert_eq!((s.permission_requests, s.permission_auto), (2, 2));
     assert_eq!((s.permission_answered, s.permission_unanswered), (1, 0));
     assert_eq!(s.permission_wait_ms, 2 * MIN);
-    assert_eq!(s.permission_wait_avoided_ms, Some(2 * MIN));
+    assert_eq!(s.permission_wait_avoided_ms, None);
 }
 
 #[test]

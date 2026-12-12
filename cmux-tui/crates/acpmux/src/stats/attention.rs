@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 struct OpenQuestion {
     asked_at: u64,
+    automatic: bool,
 }
 
 #[derive(Default)]
@@ -34,17 +35,17 @@ impl Attention {
             "permission_request" if in_range => match id() {
                 // An id asked twice: the earlier ask is never answered.
                 Some(id) => {
-                    let question = OpenQuestion { asked_at: record.at };
+                    let question = OpenQuestion { asked_at: record.at, automatic: false };
                     if self.open.insert(id.to_owned(), question).is_some() {
                         self.unmatched += 1;
                     }
                 }
                 None => self.unmatched += 1,
             },
-            // An automatic answer is terminal and can answer a question that was already on screen.
+            // A policy switch can answer a question that was already on screen.
             "permission_auto" if in_range => {
-                if let Some(id) = id() {
-                    self.open.remove(id);
+                if let Some(question) = id().and_then(|id| self.open.get_mut(id)) {
+                    question.automatic = true;
                 }
             }
             // A reissued question keeps its id: the wait runs from the first
@@ -74,9 +75,10 @@ impl Attention {
     }
 
     /// Questions asked in the range with no answer in it: still open, or
-    /// lost when the daemon that asked died.
+    /// lost when the daemon that asked died. Automatic answers may remain
+    /// open until their bookkeeping decision arrives, but are not unanswered.
     pub fn unanswered(&self) -> u64 {
-        self.open.len() as u64 + self.unmatched
+        self.open.values().filter(|question| !question.automatic).count() as u64 + self.unmatched
     }
 }
 
