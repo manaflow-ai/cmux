@@ -1380,6 +1380,8 @@ async fn acpmux(
     // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
     let deflate = crate::link_deflate::asked(args);
     let mut message = MessageAssembler::default();
+    // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
+    let mut asked = crate::chat_traffic::Asked::default();
     // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
     let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
     let mut listening = !as_phone;
@@ -1467,6 +1469,7 @@ async fn acpmux(
                         (false, Some(lean)) => lean,
                         _ => text,
                     };
+                    asked.note(&text);
                     rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
                         break;
@@ -1486,7 +1489,9 @@ async fn acpmux(
                 let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
                 for text in rows.flush(std::time::Instant::now()) {
                     let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
-                    if sender.send(crate::link_deflate::frame(deflate, &text).await).await.is_err() {
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         lost = true;
                         break;
                     }
@@ -1513,7 +1518,9 @@ async fn acpmux(
                         }
                     }
                     let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
-                    if sender.send(crate::link_deflate::frame(deflate, &text).await).await.is_err() {
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         break;
                     }
                 }
