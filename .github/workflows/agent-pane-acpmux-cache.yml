@@ -75,7 +75,7 @@ jobs:
         if: "steps.cargo-cache.outputs.cache-hit != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build acpmux
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
         working-directory: cmux-tui

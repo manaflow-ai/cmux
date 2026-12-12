@@ -520,7 +520,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".receipt-verifier/scripts/ci"
       - name: Verify the local test receipt
         id: verify
         env:
@@ -972,10 +972,6 @@ jobs:
           key: ${{ matrix.root }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', format('{0}/Cargo.lock', matrix.root), format('{0}/rust-toolchain.toml', matrix.root), '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # cargo test runs a workspace's test binaries one at a time; nextest runs them side by side
       # (rust-workspaces.py test_commands). A failed install warns and the tests run through cargo test.
       - name: Install the pinned cargo-nextest

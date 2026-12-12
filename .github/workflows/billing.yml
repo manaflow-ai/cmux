@@ -457,11 +457,6 @@ jobs:
         working-directory: web
         run: bun install --frozen-lockfile
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.route.outputs.web == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "web/scripts/ci"
       # The selector's exit status is checked through the file, and an empty
       # list stops here: `bun test` with no paths would run the whole suite.
       - name: Billing tests
@@ -523,11 +518,6 @@ jobs:
           bun scripts/db-migrate.mjs
           bun scripts/db-migrate.mjs
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.route.outputs.web == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "web/scripts/ci"
       - name: Billing database tests
         if: ${{ !cancelled() && steps.route.outputs.web == 'true' }}
         working-directory: web
@@ -706,11 +696,6 @@ jobs:
           JOBS: "8"
         run: bash cmux-next-ios/rust/scripts/build-xcframework.sh
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && env.STOREKIT_KIND != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: StoreKit Testing (iOS simulator)
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
         # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a

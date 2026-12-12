@@ -66,7 +66,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "Native/OptChat/optchat-chief/scripts/ci"
+          path: scripts/ci
       - name: Build the eval runner and cases
         working-directory: Native/OptChat/optchat-chief
         run: |

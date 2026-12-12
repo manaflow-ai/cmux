@@ -120,7 +120,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Verify CAS replay artifact validation
         run: python3 tests/test_verify_cas_replay_artifact.py
 
@@ -264,7 +264,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
         run: |
@@ -301,11 +301,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked -p cmux-cas --bin cas-replay
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.r2-download.outcome != 'failure'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Verify cas-replay provenance and install it
         if: steps.r2-download.outcome != 'failure'
         run: |
@@ -442,11 +437,6 @@ jobs:
         if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Rebuild cas-replay after an R2 outage
         if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
         working-directory: cmux-tui
@@ -580,11 +570,6 @@ jobs:
         if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Rebuild cas-replay after an R2 outage
         if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
         working-directory: cmux-tui
@@ -595,11 +580,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked -p cmux-cas --bin cas-replay
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome != 'failure'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Verify cas-replay provenance and install it
         if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome != 'failure'
         run: |
@@ -732,7 +712,7 @@ jobs:
         if: "steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         working-directory: cmux-tui

@@ -600,10 +600,6 @@ jobs:
       - name: Test the harness
         run: bun test scripts/cmux-next/machine-join-e2e.test.ts
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build acpmux
         working-directory: cmux-tui
         run: |

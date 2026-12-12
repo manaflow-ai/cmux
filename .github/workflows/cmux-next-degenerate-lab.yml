@@ -301,11 +301,6 @@ jobs:
         working-directory: webviews
         run: bun install --frozen-lockfile
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.part == 'webview'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "webviews/scripts/ci"
       - name: Install system Chrome
         if: matrix.part == 'webview'
         working-directory: webviews

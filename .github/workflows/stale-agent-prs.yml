@@ -87,7 +87,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".cmux-ci/scripts/ci"
       - name: List or close stale agent PRs
         env:
           GH_TOKEN: ${{ github.token }}

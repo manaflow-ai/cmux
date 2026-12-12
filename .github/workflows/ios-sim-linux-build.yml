@@ -242,7 +242,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |
@@ -250,10 +250,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           echo "CMUX_SHOTDIFF=$PWD/target/release/cmux-shotdiff" >> "$GITHUB_ENV"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Look up the key
         id: lookup
         env:
@@ -397,7 +393,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |
@@ -405,10 +401,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           echo "CMUX_SHOTDIFF=$PWD/target/release/cmux-shotdiff" >> "$GITHUB_ENV"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Bless and save
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}

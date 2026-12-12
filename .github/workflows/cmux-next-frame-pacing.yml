@@ -107,7 +107,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build cmux-shotdiff and compute the frame-pacing input key
         id: key
         working-directory: cmux-tui
@@ -316,11 +316,6 @@ jobs:
           jq -r '"### Desktop frame-pacing input key\n\n- runtime: `" + .runtime + "`\n- engine: `" + .engine + "`\n- variant: `" + .variant + "`\n- key: `" + .key + "`\n- files: " + (.files|tostring)' \
             "$work/out/input-key.json" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Fling bench at 120 Hz
         if: steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')
         continue-on-error: true
@@ -329,11 +324,6 @@ jobs:
           FLINGS: ${{ inputs.flings || '3' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/bench.sh "$RUNNER_TEMP/frame-pacing" "$FLINGS"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # `frames` (cmux-next-motion-frames.yml, a pull request touching a motion area) drives only
       # golden.py's motion_frames: blank or late frames around Cmd-Shift-Enter, Cmd-P and Cmd-W.
       - name: Golden interactions at 120 Hz
@@ -344,11 +334,6 @@ jobs:
           GOLDEN_ONLY: ${{ !contains(env.SUITES, 'golden') && 'motion_frames' || '' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/golden.sh "$RUNNER_TEMP/frame-pacing"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'instant')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Cmd-N, Cmd-T, Cmd-D, Cmd-Shift-D through the real key path: key to visible frame and to
       # the daemon's confirm, idle and with every core busy (instant-new-surfaces). The guard: each
       # command shows in the first display frame after its key (p95) and its key handler stays
@@ -389,11 +374,6 @@ jobs:
             --budget-frames 1 --budget-key-ms 20 --out "$RUNNER_TEMP/frame-pacing/out" \
             --json "$RUNNER_TEMP/frame-pacing/out/ctrl-backtick.json"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'perf')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Launch, new tab and memory against Ardia/Helium/Dia (perf-launch-memory): cold and warm
       # launches to the first window frame (empty and realistic profiles), Cmd-T to the New Tab
       # page's frame, and the footprint of the app and every process it owns (Chromium helpers,
@@ -421,33 +401,18 @@ jobs:
             --cef-switches "disable-background-networking:disable-component-update:disable-features=SpareRendererForSitePerProcess,OptimizationHints,MediaRouter" || true
           scripts/ci/frame-pacing/console-session.sh /usr/bin/python3 scripts/cmux-next/bench_memory.py --app "$app" \
             --tabs 1,10,20 --urls real --settle 30 --measure 10 --out "$out/memory-tabs-real.json" || true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Warning only: exits 1 (an annotation and a red step) when an animation did not run.
       - name: Judge the golden interactions
         if: always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))
         continue-on-error: true
         run: python3 scripts/ci/frame-pacing/golden.py judge "$RUNNER_TEMP/frame-pacing/out/golden" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # bench.sh and golden.sh tear both down on exit; this covers a step killed by its timeout.
       - name: Remove the virtual display and the app
         if: always() && steps.gui.outputs.taken == 'true'
         continue-on-error: true
         run: scripts/ci/frame-pacing/console-session.sh /usr/bin/pkill -f "$RUNNER_TEMP/frame-pacing" || true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Summary
         if: always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')
         run: |
@@ -456,11 +421,6 @@ jobs:
             --receipt "$RUNNER_TEMP/frame-pacing/out/summary.json" \
             >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Receipt for a skipped bench
         if: always() && steps.gui.outputs.taken != 'true'
         env:

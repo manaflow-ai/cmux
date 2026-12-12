@@ -99,10 +99,6 @@ jobs:
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build acpmux
         id: build
         working-directory: cmux-tui

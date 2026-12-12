@@ -592,11 +592,6 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.xcf-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && contains(fromJSON('[\"shadow\",\"on\"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_IOS_KIT_SIM_FLEET == 'on'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The iOS simulator tests on the fleet pool (vars.CMUX_IOS_SIM_LINUX): this Mac builds them for testing and
       # packs the products, and a pool phone runs them (scripts/ci/ios-sim-linux-test.sh) while the macOS swift test
       # runs here. "shadow": the pool run is advisory and the simulator step below still runs, so both are timed on
@@ -623,11 +618,6 @@ jobs:
           ARTIFACT: kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/ci/kit_sim_fleet.sh wait
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && contains(fromJSON('[\"shadow\",\"on\"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.sim-fleet.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Is there a pool to run them? With no runner on the Linux simsdk pool the controller says simsdk false and
       # refuses the step, so the pack and its 813 MB upload (437 s before the Mac's swift test, run 45996304968) buy
       # nothing: both are skipped and the simulator step below runs the tests here, as it always does in shadow.
@@ -696,11 +686,6 @@ jobs:
             { echo "ready=false"; echo "reason=the simulator test build did not upload ($UPLOADED)"; } >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.sim-products.outputs.ready == 'true' && !startsWith(runner.name, 'blacksmith')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Submits from this owned Mac (a tailnet peer of the controller) and waits in the background, so the macOS
       # swift test below runs meanwhile; "Fleet pool result" collects it.
       - name: Start the fleet pool run
@@ -763,11 +748,6 @@ jobs:
         run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats
 
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # LiveCoordinator, the banner and the FFI-backed transport are iOS only, so
       # their tests run only here. A simulator destination builds the arm64 slice
       # the xcframework has.
@@ -861,11 +841,6 @@ jobs:
           echo "::error title=iOS simulator tests::$REASON (fleet pool; the failures are in the Fleet pool result step)"
           exit 1
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.sim-linux.outputs.verdict == 'none' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # With the pool as the check ("on"), this Mac runs the simulator tests only when the pool gave no verdict.
       - name: xcodebuild test (iOS simulator, Mac fallback)
         id: ios-sim-fallback
@@ -906,11 +881,6 @@ jobs:
           CMUX_INSTANT_PERF_OUT: ${{ runner.temp }}/instant-perf/macos.jsonl
         run: swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileInstantPerfTests
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && github.event_name != 'pull_request'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # The same bench on the simulator, alone, on the build above when there is one (TEST_RUNNER_ passes the
       # variable through to the test process).
       - name: Instant list bench (iOS simulator)
@@ -1014,11 +984,6 @@ jobs:
           RECEIPT: ${{ fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].receipt }}
           KEY: ${{ fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].key }}
         run: echo "::error title=same-tree audit::kit-tests failed on the tree of $KEY, whose receipt $RECEIPT passed it"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "success() && fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].record"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Write the same-tree receipt
         if: ${{ success() && fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].record }}
         env:
@@ -1086,11 +1051,6 @@ jobs:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
         run: bash scripts/ci/kit_sim_fleet.sh reach
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Fleet pool run
         id: pool
         if: ${{ steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public' }}

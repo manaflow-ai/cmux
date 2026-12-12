@@ -1820,7 +1820,9 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 
     def is_lay(self, step: dict) -> bool:
-        return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
+        return (step.get("name") == self.LAY
+                and (str(step.get("uses", "")).startswith("actions/download-artifact@")
+                     or step.get("uses") == "./.github/actions/ci-infra-lay")
                 and (step.get("with") or {}).get("path") == "scripts/ci")
 
     def on_failed_checkout(self, step: dict) -> bool:
@@ -4523,7 +4525,8 @@ sys.exit({reader_exit})
         self.assertNotIn("tip check's SwiftPM Release", step["run"])
         checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
-        self.assertEqual(checkout["with"]["sparse-checkout"], "scripts/ci")
+        # scripts/ci, and the action that lays ci-stable over it (RFD 0284).
+        self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", ".github/actions/ci-infra-lay"])
 
     def test_a_fleet_compile_failure_is_the_prs_red(self):
         result, output, _, _ = self.run_check("fail")

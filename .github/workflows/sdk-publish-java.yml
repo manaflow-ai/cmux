@@ -125,10 +125,6 @@ jobs:
           java -version
           javac -version
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui server
         working-directory: cmux-tui
         run: |

@@ -115,7 +115,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       # As cloud-chat-proof.yml's tagged build: the webviews build runs on node and the pinned bun.
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

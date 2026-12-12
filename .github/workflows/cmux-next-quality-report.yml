@@ -157,7 +157,7 @@ jobs:
         if: "steps.done.outputs.done != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
       # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
       # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.

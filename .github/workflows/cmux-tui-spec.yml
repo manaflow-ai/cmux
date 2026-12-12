@@ -405,10 +405,6 @@ jobs:
           echo "tier=$tier skip=$skip"
           { echo "tier=$tier"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Whether the change needs the crate graph at all (affected_jobs.py gate): it does when it touches this
       # workflow's push paths, a crate manifest or Rust source anywhere, or what `check` reads (the routed and
       # skipped workflows, the map, the router). A pull request that touches none skips the graph, its checkout
@@ -626,10 +622,6 @@ jobs:
           jobs="$(bash "$s" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Protocol changes need compat rules
         working-directory: cmux-tui
         run: |
@@ -838,11 +830,6 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: "cargo test -p acpmux --lib -- protocol::"
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -1157,11 +1144,6 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test -p acpmux --lib --test hub_integration
         id: test
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -1448,11 +1430,6 @@ jobs:
           fi
           [[ $(wc -l < "$V2_GATE_OUT") -ge 3 ]] || { echo "::error title=v2 row 8 gates::under 3 gate lines in $V2_GATE_OUT"; exit 1; }
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.tree.outputs.hit != 'true' && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sha != '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # feat-cmux-next's build for the R2 restore above, red or green (as rust-cache's cache-on-failure): dependencies
       # only, as rust-cache keeps (scripts/ci/cargo_target_strip.py; cmux-next.yml's fast-tier-cargo does the same).
       - name: Strip the workspace's own output before the R2 save
@@ -1694,11 +1671,6 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test -p acpmux --features sim --test sim
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -1823,11 +1795,6 @@ jobs:
           # base save unless it drew the same runner layout. Cargo's fingerprints check every reused crate.
           add-rust-environment-hash-key: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test -p cmux-remote --test carrier_sim
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -1996,11 +1963,6 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: rustup target add wasm32-unknown-unknown
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-remote-web for wasm32
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -2096,11 +2058,6 @@ jobs:
           jobs="$(bash "$s" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test -p cmux-remote-web
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -2135,11 +2092,6 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "webviews/scripts/ci"
       - name: Install webviews dependencies and Playwright's Chromium
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: webviews
@@ -2237,10 +2189,6 @@ jobs:
       - name: Test the changed-package clippy check
         run: python3 .github/scripts/test_cmux_tui_clippy_changed.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A replay checks the old tree with this run's script.
       - name: Keep this run's check scripts
         run: cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py scripts/ci/apt-ensure.sh scripts/ci/timeout.sh "$RUNNER_TEMP/"
@@ -2601,11 +2549,6 @@ jobs:
             echo "clippy is red (a compile error or a killed compiler): the panic ratchet and the frame work contracts are not run; fix the clippy errors first" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.clippy.outcome != 'skipped'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # Lists draw only their visible rows: no draw fn in a ratatui crate gains a walk or clone
       # of a whole collection (cmux-tui/crates/cmux-source-scan/src/visible_only.rs). It reads
       # the tree, so it runs on every change; its ratchet list only shrinks.

@@ -565,11 +565,6 @@ jobs:
           fi
           python3 scripts/ci/ci_steps.py run --job advisory --only "$PICKED"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.checkout.outcome == 'success' && steps.ev.outputs.stale != 'true' && contains(fromJSON('[\"opened\",\"synchronize\",\"reopened\",\"ready_for_review\"]'), steps.ev.outputs.action)"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The familiar-intent warning, which was main's intent-familiar-review.yml `warn` job: a base-context job
       # of its own on every head, queued up to 29 min for 0.1 min of work (2026-12-01, #70753). It runs here now, off
       # the head, from the base's copy of the script, and still only comments: never a check, never a red.

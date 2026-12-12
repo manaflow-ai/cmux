@@ -548,7 +548,7 @@ jobs:
         if: "steps.scope.outputs.is_ui == 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash

@@ -650,11 +650,6 @@ jobs:
           done
           exit "$status"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.VIA_STEP != '1'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The runner path (the fork-owner branch, on macos-26): this Mac runs every row itself.
       - name: CmuxMobileLinkFFI.xcframework key
         id: xcf-key

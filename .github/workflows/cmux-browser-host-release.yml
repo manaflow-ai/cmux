@@ -187,10 +187,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # 6d build command, through zig so the binary links against the glibc floor;
       # zig is also the C compiler QuickJS-ng (rquickjs) needs.
       - name: Build

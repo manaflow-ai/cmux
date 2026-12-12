@@ -147,7 +147,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".car-guard-tools/scripts/ci"
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -224,7 +224,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".car-guard-tools/scripts/ci"
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -391,7 +391,7 @@ jobs:
         if: "steps.fast-cache-restore.outputs.cache-matched-key != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".car-guard-tools/scripts/ci"
       - name: Lay ci-stable copied tests
         if: "steps.fast-cache-restore.outputs.cache-matched-key != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -403,10 +403,6 @@ jobs:
         continue-on-error: true
         run: python3 -I scripts/ci/e2e_warm_derived_data.py replay "$GITHUB_WORKSPACE" Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Run the car's Swift tests
         id: guards
         env:

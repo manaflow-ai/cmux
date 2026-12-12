@@ -119,10 +119,6 @@ jobs:
           mode: restore
           name: cmux-tui-session-move
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # The build and the run are separate steps, so a slow compile and a stuck test each name themselves.
       # 35 min: a cold build with no R2 entry (a toolchain or Cargo.lock change) must finish once so its save seeds
       # the next run; a warm one takes about 6 min.

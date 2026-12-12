@@ -142,10 +142,6 @@ jobs:
           word="$(python3 scripts/ci/test_compile_carry.py --repo "$GITHUB_REPOSITORY" --before "$BEFORE")" || word=compile
           if [[ "$word" == carry ]]; then echo "carried=true"; else echo "carried=false"; fi >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Leo, 2026-11-15: "if it's only needing to swap out the app, isn't there like a more minimal set of CI
       # that we can get it to do". A pull request cmux_next_route.py calls hot-only (every file a running app
       # takes live through hot-apply.py, or one that reaches no app tier; no full-ci or dev-build label) changes

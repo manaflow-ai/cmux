@@ -206,7 +206,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".fleet-client-src/scripts/ci"
       - name: Compile the planned test targets on a fleet Mac
         id: compile
         env:

@@ -480,10 +480,6 @@ jobs:
           find=(); [ "$FULL_CI" = true ] && find=(--no-find)
           python3 -I scripts/ci/pr_receipt.py lookup --check web-browser --branch "$HEAD_REF" --branch "$BASE_REF" \
             "${find[@]}" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The agent-pane-real-acpmux step builds acpmux on an ephemeral runner: with no cargo cache it compiled ~470
       # crates from scratch and could pass its 1800 s budget (job 138744570179, 2026-11-24). Restore the dependency
       # build agent-pane-acpmux-cache.yml saves from feat-cmux-next, only when that step is routed. Never saves here

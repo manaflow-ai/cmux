@@ -82,7 +82,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.red-checks-src/.github/actions/ci-infra-lay
         with:
           path: ".red-checks-src/scripts/ci"
       - name: Update the red checks line

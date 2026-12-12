@@ -333,7 +333,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".stable-tooling/scripts/ci"
       - name: Crash-class concurrency rules
         run: scripts/ci/crash-class-gate.sh
       - name: Crash-class rule tests
@@ -743,7 +743,7 @@ jobs:
           name: stable-next-signed
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
         with:
           path: ".stable-next-smoke/scripts/ci"
       - name: UI tests of cmux NEXT Stable (macOS 27)
@@ -803,7 +803,7 @@ jobs:
           name: stable-next-signed
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
         with:
           path: ".stable-next-smoke/scripts/ci"
       - name: UI tests of cmux NEXT Stable (macOS 26)

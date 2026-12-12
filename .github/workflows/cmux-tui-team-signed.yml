@@ -172,7 +172,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: "source/scripts/ci"
       - name: Read the tree key and whether its Team-signed set is published
         id: plan
         env:

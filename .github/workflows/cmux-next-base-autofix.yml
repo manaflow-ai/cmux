@@ -1302,10 +1302,6 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Always writes cargo.txt, so the autofix job takes this result (an empty patch when nothing needed repair) and
       # does not build again.
       - name: The cargo repairs
@@ -1617,11 +1613,6 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'
         shell: bash
@@ -1653,11 +1644,6 @@ jobs:
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.areas.outputs.clippy == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Init the ghostty-next submodule for clippy
         if: steps.areas.outputs.clippy == 'true'
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -1690,11 +1676,6 @@ jobs:
           path: /home/runner/cmux-tui-clippy-warm
           commit: "false"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.warm-read.outcome == 'success'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Link the warm clippy target
         id: warm
         if: steps.warm-read.outcome == 'success'
@@ -1840,10 +1821,6 @@ jobs:
           scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt"
           { echo "### Base autofix at ${GITHUB_SHA:0:12}"; echo; sed 's/^/- /' "$RUNNER_TEMP/autofix.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Commit the repairs
         id: commit
         env:

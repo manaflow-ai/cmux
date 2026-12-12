@@ -500,11 +500,6 @@ jobs:
           done
           python3 -I scripts/ci/fast_check_route.py route --workflow .github/workflows/cmux-next-fast-gates.yml --labels "$LABELS"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && format('{0}', vars.CI_FAST_COMPILE) != '0'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A dispatch is the run whose verdict lands the pull request (the head merged with the current tip), so it compiles
       # what the change touches there too: compile-rust runs on that merge and post folds its result into the status.
       # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list (a failed
@@ -542,11 +537,6 @@ jobs:
             { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.resolve.outputs.gone != 'true' && ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A local test receipt (scripts/ci/ci_receipt.py): a change tested locally counts as a CI pass, and the gates are
       # skipped. The receipt is a Fast checks run of the canonical `python3 scripts/ci/ci_receipt.py produce fast-gates`
       # on this head (`cmux-ci test`), which GitHub attests: no key. A valid receipt posts cmux-next/fast-gates success
@@ -1099,11 +1089,6 @@ jobs:
               echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Key the fallback concurrency comparison
         id: concurrency-key
         if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -1127,11 +1112,6 @@ jobs:
           job: fast-static-concurrency
           key: ${{ steps.concurrency-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.controller.outputs.verdict != 'pass'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Run the checks job's guards the change reaches
         id: static-guards
         if: ${{ steps.controller.outputs.verdict != 'pass' }}
@@ -1342,10 +1322,6 @@ jobs:
           echo "packages=$tests"
           echo "packages=$tests" >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: The build fleet's test-target compile at the head
         id: read
         timeout-minutes: 26
@@ -1537,11 +1513,6 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
       # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
       # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
@@ -1580,11 +1551,6 @@ jobs:
           job: compile-rust
           key: ${{ steps.tree-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch') && format('{0}', vars.CI_FAST_COMPILE_RUST_CONTROLLER) != '0'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Controller-placed Rust compile: read the verdict the build controller ran on the fleet pool before
       # installing toolchains or compiling on this runner; any missing or unavailable answer falls back to Actions below.
       # A dispatch (the landing verdict, on the head merged with the current tip) reads it too: before, only a
@@ -1612,11 +1578,6 @@ jobs:
               echo "::notice title=Rust compile::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 5
@@ -1637,11 +1598,6 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The merged tree's key above changes with every base commit (about 50 an hour on 2026-11-30), so a base merge, or a
       # land-tier label event whose merge commit took a newer base, compiled the same crates from the same files again:
       # #70609's base-merge head 26 min, #70747's ready-to-land run a second 21 min on an unchanged head. This key is
@@ -1675,11 +1631,6 @@ jobs:
           job: compile-rust-inputs
           key: ${{ steps.inputs-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Cap cargo jobs at this runner's memory
         if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' }}
         timeout-minutes: 1
@@ -1692,11 +1643,6 @@ jobs:
           jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Link the pool warm clippy target
         id: pool-link
         if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
@@ -1737,11 +1683,6 @@ jobs:
         run: |
           if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
@@ -1838,11 +1779,6 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A slot's tree is only ever filled by a job that records it, and this job never did: cmux-tui-spec.yml's clippy
       # job alone recorded the slot's tree, so a slot that job had not run on logged "pool warm clippy target: miss"
       # here every time (32 of 35 sampled jobs on 2026-11-29 drew a new slot) and the compile started from the cargo
@@ -1861,11 +1797,6 @@ jobs:
           bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
           if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # cmux-tui-clippy-changed.py's own selection (the changed crates and their dependents), counted without linting.
       # A fixed 25 min fit 4 crates and killed 10 (job 141549580123: clippy 15 min, then the test modules). Cold, a
       # crate costs about 3 min at -j1; 25 min floor, 60 cap.
@@ -2012,11 +1943,6 @@ jobs:
           job: compile-rust-inputs
           key: ${{ steps.inputs-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (!cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Red or green, as cmux-tui-spec.yml's clippy job: the tree is the slot's own and restore trusts a recorded mtime
       # only for a source whose content still matches.
       - name: Record the pool warm clippy target
@@ -2027,11 +1953,6 @@ jobs:
           POOL_DISK: ${{ steps.pool-link.outputs.disk }}
         run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Release the pool warm clippy target
         if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '') }}
         timeout-minutes: 2
@@ -2143,11 +2064,6 @@ jobs:
           else state=cold; fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.merge.outputs.reach == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-next-ios/rust/scripts/ci"
       - name: Compile the cmux-next-ios/rust workspace at the merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 20
@@ -2215,10 +2131,6 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Every Cargo.lock matches its manifests on the merge
         timeout-minutes: 9
         run: |
@@ -2278,10 +2190,6 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

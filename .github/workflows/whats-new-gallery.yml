@@ -164,11 +164,6 @@ jobs:
         if: ${{ steps.plan.outputs.count != '0' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.plan.outputs.count != '0'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-shotdiff for desktop input keys
         if: ${{ steps.plan.outputs.count != '0' }}
         working-directory: cmux-tui

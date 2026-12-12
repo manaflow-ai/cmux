@@ -102,7 +102,7 @@ jobs:
         if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".chat-size-base/scripts/ci"
       # Two release builds of acpmux and two 1 GB chats; the same room the acpmux sweep asks for, and more.
       - name: Make room on the pool host
         if: runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')

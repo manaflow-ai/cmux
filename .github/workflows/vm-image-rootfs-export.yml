@@ -126,7 +126,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "web/scripts/ci"
+          path: scripts/ci
       - name: Export the rootfs (and the qcow2 unless rootfs_only)
         env:
           FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}

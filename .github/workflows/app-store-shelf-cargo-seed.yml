@@ -113,11 +113,6 @@ jobs:
         if: ${{ steps.r2-cargo-target.outputs.cache-hit != 'true' }}
         run: ./scripts/install-zig-ci.sh
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.r2-cargo-target.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # The check's exact build (app-store-shelf-check.sh's command and flags), without running the tests.
       - name: Build the shelf check's test binary
         id: build

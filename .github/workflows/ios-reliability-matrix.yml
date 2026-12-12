@@ -120,7 +120,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-next-ios/rust/scripts/ci"
+          path: scripts/ci
       - name: cargo test (cmux-next-ios/rust workspace, matrix cells included)
         working-directory: cmux-next-ios/rust
         run: |
@@ -258,10 +258,6 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.ffi-key.outputs.key }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       - name: xcodebuild test (matrix cells)
         id: cells
         working-directory: cmux-next-ios/CmuxMobileKit

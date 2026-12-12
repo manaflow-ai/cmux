@@ -95,7 +95,7 @@ jobs:
         if: "steps.job-floor.outputs.held != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".cmux-ci/scripts/ci"
       - name: Clear stale full-ci
         if: steps.job-floor.outputs.held != 'true'
         env:

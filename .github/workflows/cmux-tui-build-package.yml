@@ -775,11 +775,6 @@ jobs:
           scripts/ci/cmux-tui-mac-warm-target.sh restore ${{ matrix.build_target }} \
             || echo "warning: mac warm target restore failed; building as is" >&2
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(matrix.cross == false) && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (native)
         if: ${{ (matrix.cross == false) && steps.stored.outputs.hit != 'true' }}
         env:
@@ -1206,11 +1201,6 @@ jobs:
           echo "::notice title=Cold Linux x86_64 leg sent to the warm route::no exact artifact or R2 cargo target on the owned runner; build-linux-retry can reuse the configured runner's warm target"
           exit 1
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
         if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -1351,11 +1341,6 @@ jobs:
           # of a warm leg (run 43497362002). "Stage binary" reads it as acpmux.
           cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "( failure() && steps.linux-cross.outcome == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (vars.FIXIT_HANDOFF || '1') != '0') && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # A Linux cross build red with a rustc compile error (`error[E`) on a feat-cmux-next push: the check
       # fixit-handoff bisects with (fixit_handoff.py CHECKS["cargo"]) runs under fixit-compile, which writes a
       # MachineApplicable patch when every error has one, else the handoff record; `signal` then sets
@@ -1381,11 +1366,6 @@ jobs:
             -- cargo check --locked -p cmux-tui-lib --lib --tests || true
           python3 -I ../scripts/ci/oops/fixit_handoff.py signal | { grep -x 'nofix=true' || true; } >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(matrix.cross == true && runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (macOS cross)
         if: ${{ (matrix.cross == true && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
@@ -1415,11 +1395,6 @@ jobs:
           # (a 16 GB mini ran out of memory building them at once).
           ../scripts/ci/cmux-tui-mac-cargo-builds.sh ${{ matrix.build_target }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "first-party-apps/cloud/server/scripts/ci"
       - name: Build cmux-cloud app server
         # The first-party Cloud app server (cmux/cloud) is its own Cargo
         # workspace with the same toolchain. The app supervisor runs it from
@@ -1443,11 +1418,6 @@ jobs:
             cargo build --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-browser-host
         # The browser host (cmux-tui crate cmux-browser-host) runs beside the
         # daemon, which finds it as the sibling of its own executable. The Mac
@@ -1623,11 +1593,6 @@ jobs:
           # hosts and bins in one command: every cargo invocation at once.
           ./scripts/ci/macos-cross.sh all "$sha" "$ghostty" "$CMUX_TUI_DISTRIBUTION_VERSION"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build agent screen-detection plugin
         # A macOS leg built on Linux already built it into the target directory (macos-cross.sh all).
         if: ${{ (inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}

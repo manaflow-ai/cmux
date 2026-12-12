@@ -723,11 +723,6 @@ jobs:
         with:
           engines: webkit
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "startsWith(matrix.part, 'web-ui')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "webviews/scripts/ci"
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews

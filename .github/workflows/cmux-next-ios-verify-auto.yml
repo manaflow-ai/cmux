@@ -440,11 +440,6 @@ jobs:
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.proved.outputs.go == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # ios_verify.py diffs merge-base...head (git diff --name-only reads trees, not blobs), so it needs
       # feat-cmux-next's history: that branch's alone, without blobs. checkout's fetch-depth 0 fetched every
       # branch and tag (44,922 refs) and took 3.5 of the job's 5.3 minutes (job 141049085298, 2026-11-28: the
@@ -835,7 +830,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: "main-floor/scripts/ci"
       - name: Read the GITHUB_TOKEN floor
         id: job-floor
         continue-on-error: true

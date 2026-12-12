@@ -353,10 +353,6 @@ jobs:
           restore-keys: |
             head-tier-facts-v1-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
       # outputs read it; marking the pull request ready runs the full tier on the same head.

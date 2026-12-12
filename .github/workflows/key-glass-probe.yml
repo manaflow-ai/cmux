@@ -63,7 +63,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-next-ios/rust/scripts/ci"
+          path: scripts/ci
       - name: Type over both paths
         working-directory: cmux-next-ios/rust
         env:

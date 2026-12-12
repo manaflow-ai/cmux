@@ -81,7 +81,7 @@ jobs:
         if: "steps.platform-token.outputs.token != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".cmux-platform/scripts/ci"
       - name: Every client Cloud op is one cmux-platform defines
         if: ${{ steps.platform-token.outputs.token != '' }}
         run: python3 scripts/ci/cloud_ops_served_by_platform.py --platform .cmux-platform

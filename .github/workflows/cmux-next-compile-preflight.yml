@@ -226,10 +226,6 @@ jobs:
         with:
           path: scripts/ci
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Does this change reach a web bundle
         id: touched
         env:

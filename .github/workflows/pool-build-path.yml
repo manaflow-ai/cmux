@@ -102,7 +102,7 @@ jobs:
         if: "steps.reach.outputs.hit == 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ env.ROOT }}/scripts/ci"
+          path: scripts/ci
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}

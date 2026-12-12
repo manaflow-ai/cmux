@@ -361,7 +361,7 @@ jobs:
         if: "steps.tree.outputs.hit != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -426,7 +426,7 @@ jobs:
         if: "!cancelled() && steps.tree.outputs.hit != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui

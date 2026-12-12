@@ -99,10 +99,6 @@ jobs:
           [[ "$got" == '["failure",["web.settings/default"]]' ]] || { echo "::error::seeded regression: got $got"; exit 1; }
           judge "Visual-change: web.settings/default: the button moved on purpose"
           test "$(jq -r .state "$RUNNER_TEMP/seeded-verdict.json")" = success
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Crate tests
         working-directory: cmux-tui
         run: |

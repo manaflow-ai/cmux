@@ -400,7 +400,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:

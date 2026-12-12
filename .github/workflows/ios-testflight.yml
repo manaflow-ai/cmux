@@ -861,10 +861,6 @@ jobs:
           restore-keys: |
             ios-spm-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Sanitize iOS SwiftPM cache
         run: |
           set -euo pipefail

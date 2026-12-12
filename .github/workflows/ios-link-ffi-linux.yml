@@ -203,7 +203,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".nightly-tree/scripts/ci"
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
 

@@ -627,7 +627,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ runner.temp }}/judge-root/scripts/ci"
+          path: scripts/ci
       - name: Judge the run
         id: judge
         env:
@@ -799,7 +799,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ runner.temp }}/judge-root/scripts/ci"
+          path: scripts/ci
       - name: Judge the run
         id: judge
         # A rate-limit deferral is expected control flow: the marker and the next two steps keep it out of the

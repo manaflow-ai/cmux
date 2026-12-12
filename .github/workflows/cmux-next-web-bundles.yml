@@ -154,10 +154,6 @@ jobs:
         with:
           engines: chromium-webkit
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "webviews/scripts/ci"
       - name: Install headless engines
         working-directory: webviews
         run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
@@ -223,10 +219,6 @@ jobs:
         with:
           engines: chromium-webkit
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "webviews/scripts/ci"
       - name: Install headless engines
         working-directory: webviews
         run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"

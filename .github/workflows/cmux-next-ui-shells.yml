@@ -86,7 +86,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ui-shells-scenes/.github/actions/ci-infra-lay
         with:
           path: ".ui-shells-scenes/scripts/ci"
       - name: Check every scene has a host and every host is built

@@ -52,7 +52,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       # Release: the 1 GB scan takes minutes in a debug build, which is why the test is ignored there.
       - name: Budgets at scale
         working-directory: cmux-tui

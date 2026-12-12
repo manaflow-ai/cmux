@@ -141,9 +141,9 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".base-red-src/scripts/ci"
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -175,10 +175,6 @@ jobs:
           POOL: ${{ steps.base-red-token-pool.outputs.token }}
           MINT: ${{ steps.base-red-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Red on the base right now?
         id: decide
         env:
@@ -274,7 +270,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build this pull request's Linux cmux-tui
         id: build-cmux-tui
         # Bounded well past a normal build (11 to 18 min, 28 on a busy runner): a runner that compiles several times
@@ -317,10 +313,6 @@ jobs:
           else
             echo "path=$PWD/$binary" >> "$GITHUB_OUTPUT"
           fi
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -503,7 +495,7 @@ jobs:
         if: "steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       # The journey's exact build command and environment (the workflow env holds the profile).
       - name: Build the journey's Linux cmux-tui
         id: build
@@ -520,11 +512,6 @@ jobs:
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "success() && steps.build.outcome == 'success'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Dependencies only, as fast-tier-cargo saves them (scripts/ci/cargo_target_strip.py).
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip

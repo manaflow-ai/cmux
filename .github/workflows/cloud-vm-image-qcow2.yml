@@ -309,7 +309,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "web/scripts/ci"
+          path: scripts/ci
       # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
       # not the repository's shared job-token hour; github.token only when no pool token has headroom.
       - name: Pick a CI pool token for the artifact wait

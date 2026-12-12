@@ -338,11 +338,6 @@ jobs:
               summary.write(text)
           print(text)
           PY
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && matrix.job == 'linux'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The cmux_next_ daemon tests' cargo build, for the next base run (RFD 0208: wall time on the critical path).
       # cmux-tui-test-target.sh keys a save by its build environment (host, C compiler, workspace path), and the
       # bucket's only saver was cmux-tui-artifacts.yml's daemon job on another runner family, which skips most pushes.

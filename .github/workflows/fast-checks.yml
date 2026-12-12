@@ -269,7 +269,7 @@ jobs:
         if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
@@ -316,11 +316,6 @@ jobs:
             (cd backend && bun install --frozen-lockfile)
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.setup == 'webviews'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".fast-checks-checkout/scripts/ci"
       - name: Prepare full webview tests
         if: inputs.setup == 'webviews'
         run: |
@@ -332,11 +327,6 @@ jobs:
             bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.setup == 'playwright'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".fast-checks-checkout/scripts/ci"
       - name: Install gallery dependencies and browsers
         if: inputs.setup == 'playwright'
         run: |
@@ -397,11 +387,6 @@ jobs:
             rmdir "$outside"
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.setup == 'rust'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".fast-checks-checkout/scripts/ci"
       - name: Initialize Rust native dependencies
         if: inputs.setup == 'rust'
         run: |
@@ -467,7 +452,7 @@ jobs:
         if: "contains(inputs.command, 'swift')"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: ".fast-checks-checkout/scripts/ci"
+          path: ".fast-checks-tools/scripts/ci"
       - name: Prefetch SwiftPM binary artifacts
         if: contains(inputs.command, 'swift')
         env:
@@ -501,7 +486,7 @@ jobs:
         if: "runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: ".fast-checks-checkout/scripts/ci"
+          path: ".fast-checks-venv-tool/scripts/ci"
       - name: Provide Python test dependencies
         if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
         timeout-minutes: 3

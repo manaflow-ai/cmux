@@ -341,9 +341,9 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./gate/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: "gate/scripts/ci"
       - name: Which device legs take a Mac
         id: devices
         env:
@@ -754,7 +754,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".review-gate/scripts/ci"
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked
       # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
@@ -1379,11 +1379,6 @@ jobs:
       - name: Set up pinned Rust
         if: ${{ steps.walks.outputs.families != '' }}
         uses: ./.github/actions/setup-cmux-tui-rust
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.walks.outputs.families != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-shotdiff
         if: ${{ steps.walks.outputs.families != '' }}
         working-directory: cmux-tui
@@ -1562,7 +1557,7 @@ jobs:
         if: "!cancelled()"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: "base/scripts/ci"
       - name: Screen diff
         if: ${{ !cancelled() }}
         continue-on-error: true

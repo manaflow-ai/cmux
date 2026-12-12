@@ -135,11 +135,6 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'accounts-probe' && inputs.target != 'platform-production' && !inputs.id_only"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Grant the operator plan only
         if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'accounts-probe' && inputs.target != 'platform-production' && !inputs.id_only
         env:
@@ -149,11 +144,6 @@ jobs:
           GRANT_EMAIL: ${{ inputs.grant_email }}
         run: python3 scripts/ci/cloud_capture_provision.py --grant-only "$GRANT_EMAIL"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.id_only && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Print the account's Stack user id only
         if: inputs.id_only && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:
@@ -163,11 +153,6 @@ jobs:
           TARGET: ${{ inputs.target || 'capture' }}
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --id-only
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Join the company team only
         if: inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only
         env:
@@ -177,11 +162,6 @@ jobs:
           TARGET: ${{ inputs.target || 'capture' }}
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --team-only
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Set the journey account's plan only
         if: inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only
         env:
@@ -191,11 +171,6 @@ jobs:
           PLAN: ${{ inputs.plan_only }}
         run: python3 scripts/ci/cloud_capture_provision.py --target journey-production --plan-only "$PLAN"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Make the probe teams only
         if: inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only
         env:
@@ -221,11 +196,6 @@ jobs:
           echo "::error::$ACTOR dispatched a password rotation. A rotation takes effect in Stack at once, and only a person with secrets write can store the new password (sealed_secrets.py put), so the consumers would sign in with the old one until then. Nothing was changed. Next step: a maintainer dispatches it and runs put in the same sitting (docs/ci-sealed-secrets.md). Read-only and grant-only modes (id_only, grant_email, probe_teams, team_only, plan_only) stay open to bots."
           exit 1
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Provision and seal
         if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:

@@ -461,10 +461,6 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-superseded-run-recheck.md
       - name: Check whether a newer push superseded this one
         id: stale
@@ -2237,10 +2233,6 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Move a rate-limited gh call to the next pool
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: '0'
@@ -2808,11 +2800,6 @@ jobs:
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         run: echo "TMPDIR=/tmp" >> "$GITHUB_ENV"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The ghostty-next git directory comes from the CI cache bucket (cmux-next-fast-tier-seed.yml seeds it
       # on every feat-cmux-next push), then git fetches the difference. A Freestyle runner cloned it from
       # github.com in 6.5 min (job 137551791655, 2026-11-23).
@@ -2820,11 +2807,6 @@ jobs:
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' && runner.os == 'Linux'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Install the build dependencies
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' && runner.os == 'Linux'
         run: |
@@ -2911,11 +2893,6 @@ jobs:
         timeout-minutes: 8
         run: scripts/ci/cmux-tui-test-target.sh restore
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test cmux_next_
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         # Below the job's 90: setup (about 12 min) + this + the cache save (about 10 min).
@@ -2940,11 +2917,6 @@ jobs:
           fi
           rm -rf "$home"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A feat-cmux-next push only, after a red test too (the compile is still good), before
       # rust-cache's post step prunes the workspace crates: at most one save an hour.
       - name: Save the cargo build to the CI cache bucket
@@ -4892,10 +4864,6 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Re-run the runs that deferred to this tree
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -6350,10 +6318,6 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read","pull_requests":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Start the cmux-next tree jobs a refused tree notify left
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || steps.cmux-bot-token.outputs.token || github.token }}
@@ -7018,11 +6982,6 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "needs.tree-preflight.outputs.tree_ready != 'true' && needs.cmux-next-daemon-tests.outputs.superseded != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # A try build (MAC_LIVE_ONLY) publishes no tree on purpose: nothing failed to report. It still hands the key on.
       - name: Report the unpublished tree to the cmux-next runs that wait for it
         if: needs.tree-preflight.outputs.tree_ready != 'true' && needs.cmux-next-daemon-tests.outputs.superseded != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))
@@ -7052,11 +7011,6 @@ jobs:
           overwrite: true
 
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.tree-preflight.outputs.red_known != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-deferred-owner-handoff.md
       - name: Hand the key to a run that deferred to this one
         id: handoff

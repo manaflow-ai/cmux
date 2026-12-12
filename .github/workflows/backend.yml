@@ -280,7 +280,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # A later push of a pull request that leaves every path this workflow runs on (`pull_request.paths`, this file
       # among them) as an earlier green run of this shard had them reuses that verdict (.github/actions/tree-result,
       # scripts/ci/paths_tree_key.py): on 11-23T22..11-24T22, 55 of 333 backend PR runs tested inputs identical to an
@@ -297,11 +297,6 @@ jobs:
           mode: restore
           job: api-workerd-${{ matrix.shard }}
           key: ${{ steps.inputs.outputs.key }}
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
@@ -336,11 +331,6 @@ jobs:
           key: bun-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/bun.lock', 'scripts/cmux-next/release/bun.lock') }}
           restore-keys: |
             bun-backend-${{ runner.os }}-${{ runner.arch }}-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # vitest-pool-workers and node:sqlite need a current Node. An exact pin, restored from the CI cache bucket on
       # every runner first (TOOLCHAIN_R2_ALL), so setup-node finds it in the tool cache and neither reads GitHub's
       # version manifest (refused when the installation's hour runs dry) nor copies a fresh download into the tool
@@ -361,11 +351,6 @@ jobs:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
         if: ${{ steps.tree.outputs.hit != 'true' }}
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/apps/api/scripts/ci"
       - name: API Worker tests (workerd), shard ${{ matrix.shard }} of 12
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/api
@@ -495,7 +480,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "backend/scripts/ci"
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -540,10 +525,6 @@ jobs:
           key: bun-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/bun.lock', 'scripts/cmux-next/release/bun.lock') }}
           restore-keys: |
             bun-backend-${{ runner.os }}-${{ runner.arch }}-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # vitest-pool-workers and node:sqlite need a current Node. An exact pin, restored from the CI cache bucket on
       # every runner first (TOOLCHAIN_R2_ALL), so setup-node finds it in the tool cache and neither reads GitHub's
       # version manifest (refused when the installation's hour runs dry) nor copies a fresh download into the tool
@@ -684,11 +665,6 @@ jobs:
           pattern: api-workerd-verdict-*
           path: ${{ runner.temp }}/api-workerd-verdict
           merge-multiple: true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && (needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/apps/api/scripts/ci"
       - name: Rerun API Worker shards that died without a test verdict
         id: shard-rerun
         if: ${{ !cancelled() && (needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
@@ -780,7 +756,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "backend/db/scripts/ci"
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -834,7 +810,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "backend/db/scripts/ci"
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -895,7 +871,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "backend/scripts/ci"
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1112,17 +1088,13 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1190,11 +1162,6 @@ jobs:
             exit 1
           fi
           echo "$out"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name != 'push' || steps.source.outputs.deploy == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/db/scripts/ci"
       # Staging first (plans/cmux-next/db-migrations-DESIGN.md): every Vitess migration runs on staging
       # before any production deploy request. Expand files apply before the Worker deploy (the old code
       # survives them); contract files apply after the smoke (the new code no longer uses what they drop).
@@ -1333,7 +1300,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1375,11 +1342,6 @@ jobs:
             echo "Dashboard inputs changed since ${last:0:12}; deploying."
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.changed.outputs.deploy == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.changed.outputs.deploy == 'true'
         shell: bash
@@ -1483,17 +1445,13 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1564,11 +1522,6 @@ jobs:
             exit 1
           fi
           echo "$out"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.source.outputs.deploy == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/apps/api/scripts/ci"
       # The deployed vars must equal wrangler.jsonc at the push's BEFORE commit (else drift, set out
       # of band: refused; a committed var the Worker still lacks is not drift, the deploy sets it). Then the repo is the source: a var the pushed commits change (an image
       # promotion, CLOUD_ALLOWED_TEAMS) deploys, and the step logs each change by name and value.
@@ -1674,17 +1627,13 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # Ancestry (the lineage recheck, rev-list, production's source SHA) needs feat-cmux-next's history, not
       # every branch and tag: fetch-depth 0 died "curl 28 ... bad pack header" on all three tries in promote-production
       # 138367811946, leaving the picked 3bbe7dc (the owner.state_full sign-in fix) unpromoted.
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1805,15 +1754,11 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "backend/scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1945,15 +1890,11 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2025,15 +1966,11 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: scripts/ci
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2095,7 +2032,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ github.workspace }}/scripts/ci"
+          path: ".build/node-pin/scripts/ci"
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -2165,7 +2102,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "backend/scripts/ci"
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

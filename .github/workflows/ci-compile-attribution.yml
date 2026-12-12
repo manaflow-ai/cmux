@@ -364,11 +364,6 @@ jobs:
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.pr.outputs.fix != '' || steps.pr.outputs.revert != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Link the pull request from the culprit comment
         if: ${{ steps.pr.outputs.fix != '' || steps.pr.outputs.revert != '' }}
         env:

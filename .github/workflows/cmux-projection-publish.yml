@@ -79,9 +79,9 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./ci-tools/.github/actions/ci-infra-lay
         with:
-          path: "src/cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build
         id: build
         shell: bash

@@ -53,7 +53,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - working-directory: cmux-tui
         run: |
           cargo fmt -p cmux-cloud-cli -p cmux-cloud-wire --check

@@ -490,11 +490,6 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.root.outputs.root != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "${{ matrix.workspace }}/scripts/ci"
       # Before the build: the times the products are built from. The fast tier
       # replays them onto every file whose content is unchanged.
       - name: Record the build's input times

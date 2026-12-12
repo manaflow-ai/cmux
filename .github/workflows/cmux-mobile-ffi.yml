@@ -150,10 +150,6 @@ jobs:
         working-directory: cmux-tui
         run: cargo fmt --check -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: clippy
         working-directory: cmux-tui
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire --all-targets --keep-going -- -D warnings
@@ -396,7 +392,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/crates/cmux-mobile-ffi/swift/scripts/ci"
+          path: scripts/ci
       - name: Swift fixture tests (iOS simulator slice)
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
@@ -553,10 +549,6 @@ jobs:
           unzip -q "$zip" -d "$RUNNER_TEMP/gradle"
           echo "$RUNNER_TEMP/gradle/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build host library and Kotlin bindings
         working-directory: cmux-tui
         run: |

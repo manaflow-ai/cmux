@@ -174,10 +174,6 @@ jobs:
           workspaces: cmux-tui -> target
           key: rust-1.91.0-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo check with MSRV
         working-directory: cmux-tui
         run: |
@@ -238,7 +234,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -510,10 +506,6 @@ jobs:
             echo "- hit rate: \`${hit_rate}%\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # ghostty-vt-sys must never fall back to another Ghostty tree. Prove the
       # build script refuses a missing source with the fix in its message.
       - name: ghostty-vt-sys refuses a missing libghostty-vt source
@@ -611,10 +603,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/crates/cmux-rd-ffi/scripts/ci"
       # cmux-rd-ffi is in the app FFI workspace (cmux-app-ffi, outside
       # cmux-tui's --workspace), so the cmux-tui lint/test steps never build it. Its tests pin the C header
       # against the exports and layouts (plans/cmux-next/remote-desktop.md 3).
@@ -626,10 +614,6 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/crates/cmux-layout-reducer-ffi/scripts/ci"
       # cmux-layout-reducer-ffi is in the app FFI workspace too: its C ABI
       # tests cover the sidebar reducer and the Tasks preview. The workspace's
       # one lock is cmux-app-ffi/Cargo.lock, and build-app-ffi.sh builds
@@ -733,10 +717,6 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build test binaries
         working-directory: cmux-tui
         env:
@@ -1083,7 +1063,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1140,11 +1120,6 @@ jobs:
         # cmux-holder-v3 is the frozen fixture of an old shipped holder: never edited, never linted.
         run: cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.clippy.outcome != 'skipped' && inputs.mode == 'focused' && inputs.test_filter != 'optchat_chief'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # Focused mode runs the requested filter here too (cx-jcfoz): before, this job ran only
       # its fixed groups, so a filtered dispatch reported macOS green without running the
       # test, and a macOS-only regression landed. No match fails, as on Linux.
@@ -1160,11 +1135,6 @@ jobs:
         shell: bash
         run: ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER" --test-threads=2
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.clippy.outcome != 'skipped' && inputs.mode == 'full'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # The fixed Mac test groups below run in full mode only. A focused run is
       # clippy plus the requested filter: before, every focused dispatch also ran
       # all of these groups and held a shared Mac runner for the whole job while
@@ -1357,17 +1327,13 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "cmux-tui/scripts/ci"
+          path: scripts/ci
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p cmux-tui --bin cmux-tui
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "Native/OptChat/chief-turn/scripts/ci"
       # The shared Claude Code turn crate and the Cloud Chief's Rust turn runner
       # (its own workspace; the runner's tests drive the real binary on Linux).
       - name: chief-turn test suite
@@ -1376,10 +1342,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "Native/OptChat/optchat-chief/scripts/ci"
       - name: optchat-chief test suite
         working-directory: Native/OptChat/optchat-chief
         run: |
@@ -1548,10 +1510,6 @@ jobs:
       - name: Test isolated TUI test-runner policy
         run: python3 .github/scripts/test_run_cmux_tui_core_tests_isolated.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       # No `cargo fmt --check` here: lint (linux) gates formatting (and uploads
       # the patch). Here a format-only diff ended the job before any test ran.
       - name: userland agent plugin package tests
@@ -1812,10 +1770,6 @@ jobs:
         shell: bash
         run: ld.lld --version
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Run Windows platform Cargo tests
         working-directory: cmux-tui
         shell: bash
@@ -2033,11 +1987,6 @@ jobs:
         with:
           engines: chromium
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "runner.os == 'Linux'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "web/scripts/ci"
       - name: Install system Chrome and chrome-headless-shell (Linux)
         if: runner.os == 'Linux'
         working-directory: web
@@ -2080,10 +2029,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
           workspaces: cmux-tui -> target
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Run configured Chrome CDP smoke
         working-directory: cmux-tui
         env:
@@ -2179,7 +2124,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2234,10 +2179,6 @@ jobs:
           java -version
           javac -version
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui server
         working-directory: cmux-tui
         run: |

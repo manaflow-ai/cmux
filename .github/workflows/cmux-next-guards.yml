@@ -801,7 +801,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".guard-base/scripts/ci"
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1140,11 +1140,6 @@ jobs:
         timeout-minutes: 2
         run: python3 tests/test_defaults_guard.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.defaults-snapshot.outcome == 'success' && steps.step-keys.outputs.defaults-snapshot != '' && steps.defaults-snapshot-receipt.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1172,11 +1167,6 @@ jobs:
         timeout-minutes: 1
         run: python3 scripts/cmux-next/check-group-menus.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.group-menus.outcome == 'success' && steps.step-keys.outputs.group-menus != '' && steps.group-menus-receipt.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1234,11 +1224,6 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: ""
         run: node webviews/scripts/pages/gen-strings.mjs
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && steps.page-strings.outcome == 'success' && steps.step-keys.outputs.page-strings != '' && steps.page-strings-receipt.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1275,11 +1260,6 @@ jobs:
           echo "ci-receipt shadow: $line" >> "$GITHUB_STEP_SUMMARY"
           echo "would_skip=$HIT" >> "$GITHUB_OUTPUT"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always()"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The same comparison per step: a step whose receipt was found and whose own run did not pass.
       - name: Step receipts vs this run (shadow)
         id: step-verdicts
@@ -1290,11 +1270,6 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: python3 scripts/ci/receipt_input_key.py step-verdicts static-checks --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Record the receipt (shadow)
         if: ${{ success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -1362,11 +1337,6 @@ jobs:
           echo "::notice title=traced-input audit::static-checks $line"
           echo "traced-input audit: static-checks $line" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled() && needs.static-checks.outputs.step_would_skip == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The step receipts' half (RFD 0148 row 34): trace only the steps that have their own receipt, each against
       # its own list. `audit STEP={"missed":0,...}` is a step whose list still covers every read.
       - name: Trace the steps with their own receipt and audit each list
@@ -2242,12 +2212,12 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".base-red-src/scripts/ci"
       - name: Lay ci-stable copied tests
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
           path: ".base-red-src/scripts/ci"
           what: tests
@@ -2293,10 +2263,6 @@ jobs:
           path: .base-red-verdict/tooling-tests.json
           key: base-red-v1-cmux-next-guards-tooling-tests-none
           restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Red on the base right now?
         id: decide
         env:
@@ -3001,11 +2967,11 @@ jobs:
           path: .base-red-src
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ".base-red-src/scripts/ci"
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
           path: ".base-red-src/scripts/ci"
           what: tests

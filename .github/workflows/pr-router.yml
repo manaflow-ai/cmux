@@ -209,11 +209,11 @@ jobs:
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-sparse/pr-router-route/.github/actions/ci-infra-lay
         with:
           path: ".ci-sparse/pr-router-route/scripts/ci"
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-sparse/pr-router-route/.github/actions/ci-infra-lay
         with:
           path: ".ci-sparse/pr-router-route/tests"
           what: tests
@@ -1339,11 +1339,11 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-sparse/pr-router-ios-fast-status/.github/actions/ci-infra-lay
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/scripts/ci"
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-sparse/pr-router-ios-fast-status/.github/actions/ci-infra-lay
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/tests"
           what: tests

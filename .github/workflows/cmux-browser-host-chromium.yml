@@ -61,7 +61,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "tests/browser-parity/scripts/ci"
+          path: scripts/ci
       # System Google Chrome, not Playwright's bundled Chromium (older than the CVE-2026-118306 fix).
       - name: Install system Google Chrome
         working-directory: tests/browser-parity
@@ -85,10 +85,6 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: Run the ignored real-Chromium tests
         working-directory: cmux-tui
         run: |

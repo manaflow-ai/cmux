@@ -150,11 +150,6 @@ jobs:
             echo "- key: \`cmux-duress-linux\`, exact hit: \`${CACHE_HIT:-false}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.crate.outputs.have == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "cmux-tui/scripts/ci"
       - name: cargo test -p cmux-duress
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
