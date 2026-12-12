@@ -853,6 +853,11 @@
 :is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label),
 :is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label)::before,
 :is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label)::after { transition: none !important; }
+/* A shown form takes `visibility: inherit`, never `visible`: it undoes its own hider below and keeps
+   whatever its row is. A forced `visible` drew through any ancestor's hide: while the live composer
+   showed through the chat's copy (chatSnapshot/liveComposer.ts) the live row was hidden only by its
+   root's inherited visibility, so the live "Opus Med" drew over the copy's "Opus 5.5 Medium" as a chat
+   loaded (Leo, 2026-11-29: "this happens a lot on loading chat pages"). */
 .acpmux-composer-bar .acpmux-composer-actions { position: relative; }
 .acpmux-fit-mic { display: inline-flex; }
 /* A mic hidden from the row by its menu leaves no empty slot (and no gap) before Send. */
@@ -860,7 +865,7 @@
 :is(.acpmux-composer-bar, .nt-pickers)[data-fit-model="family"] [data-fit-part="model"][data-fit-forms~="family"],
 :is(.acpmux-composer-bar, .nt-pickers)[data-fit-effort="short"] [data-fit-part="effort"][data-fit-forms~="short"] {
   position: static;
-  visibility: visible;
+  visibility: inherit;
   pointer-events: auto;
 }
 .acpmux-composer-bar [data-fit-part]:not([data-fit-forms~="full"]),
@@ -881,7 +886,7 @@
    its icon step still names the model. It comes after the hiders above, which it must beat. */
 :is(.acpmux-composer-bar, .nt-pickers)[data-fit-model="icon"] [data-fit-part="model"][data-fit-forms~="icon"] {
   position: static;
-  visibility: visible;
+  visibility: inherit;
   pointer-events: auto;
 }
 /* The row's measured last steps (composerRowFit.ts ROW_LAST_STEPS), for a row still too long at its icon step: the
@@ -912,7 +917,7 @@
 @container composer (max-width: 470px) {
   :is(.acpmux-composer-bar:where(:not(.acpmux-composer-foot[data-footer-look="plain"])), .nt-pickers) [data-fit-part="effort"][data-fit-forms~="short"] {
     position: static;
-    visibility: visible;
+    visibility: inherit;
     pointer-events: auto;
   }
   :is(.acpmux-composer-bar:where(:not(.acpmux-composer-foot[data-footer-look="plain"])), .nt-pickers) [data-fit-part="effort"]:not([data-fit-forms~="short"]) {
@@ -926,7 +931,7 @@
 @container composer (max-width: 440px) {
   .acpmux-composer-bar:where(:not(.acpmux-composer-foot[data-footer-look="plain"])) [data-fit-part="model"][data-fit-forms~="family"] {
     position: static;
-    visibility: visible;
+    visibility: inherit;
     pointer-events: auto;
   }
   .acpmux-composer-bar:where(:not(.acpmux-composer-foot[data-footer-look="plain"])) [data-fit-part="model"]:not([data-fit-forms~="family"]) {
@@ -975,7 +980,7 @@
 /* A listening mic stays in any row: its waveform shows the dictation and a click stops it. */
 .acpmux-composer-bar .acpmux-fit-mic[data-fit-part="mic"]:has(.acpmux-mic[aria-pressed="true"]) {
   position: static;
-  visibility: visible;
+  visibility: inherit;
   pointer-events: auto;
 }
 /* A tight row (#20548's narrow step): the group gap narrows and the card reaches 10px from the
