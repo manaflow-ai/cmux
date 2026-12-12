@@ -2,6 +2,7 @@
 public import SwiftUI
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextCompat
 
 /// Read-only sample data for the Debug UI-layer host.
 ///
@@ -43,6 +44,7 @@ public struct UiLayerPreviewView: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: 0) {
             sidebar
             HairlineDivider(.vertical, color: .secondary.opacity(0.2))

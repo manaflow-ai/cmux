@@ -20,7 +20,7 @@ fn only_an_answer_that_carried_starts_a_turn() {
 #[tokio::test]
 async fn a_stop_that_saw_the_turn_before_a_carry_stops_the_carried_turn() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -48,7 +48,7 @@ async fn a_stop_that_saw_the_turn_before_a_carry_stops_the_carried_turn() {
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -121,8 +121,9 @@ async fn a_stop_holds_across_a_carry() {
 
 /// A restart reads a carried turn from its record with the line it showed (`prompt_line.rs`),
 /// never the envelope of the message it carried; an older record without one, its client's.
-#[test]
-fn a_carried_turns_record_keeps_the_line_it_showed() {
+#[tokio::test]
+async fn a_carried_turns_record_keeps_the_line_it_showed() {
+    let (hub, _) = chat().await;
     let envelope = "[cmux agent message] from coord-deputy (acp:abc)\nMessage id: m1\n---\nMerged #1\n--- end of message m1 ---";
     let mut t = TurnInfo::prompted("cmux", envelope, "t-2", "p-2", Control::Local);
     t.show("coord-deputy: Merged #1");
@@ -131,10 +132,10 @@ fn a_carried_turns_record_keeps_the_line_it_showed() {
         next: t,
         continues: Continues::default(),
     };
-    let back = NextTurn::from_record(&next.record(Control::Local)).unwrap();
+    let back = NextTurn::from_record(&next.record(Control::Local, Value::Null), &hub, 0).unwrap();
     assert_eq!(back.next.masked_preview, "coord-deputy: Merged #1");
     let old = json!({"turnId": "t-3", "promptId": "p-3", "prompt": "[coord] Fix it", "client": "acpmux-cli#1", "seq": 2});
-    assert_eq!(NextTurn::from_record(&old).unwrap().next.masked_preview, "coord: Fix it");
+    assert_eq!(NextTurn::from_record(&old, &hub, 0).unwrap().next.masked_preview, "coord: Fix it");
 }
 
 #[tokio::test]
@@ -146,12 +147,12 @@ async fn trigger_quiet_carry_preserves_verified_origin_across_restart() {
     let (next, continues) = hub.carried_turn(&session, Some(&from), &carried);
     assert!(next.trigger);
     assert!(continues.trigger);
-    let record = NextTurn { carried, next, continues }.record(Control::Local);
-    let restored = NextTurn::from_record(&record).unwrap();
+    let record = NextTurn { carried, next, continues }.record(Control::Local, Value::Null);
+    let restored = NextTurn::from_record(&record, &hub, 0).unwrap();
     assert!(restored.next.trigger);
     assert!(restored.continues.trigger);
     let old = json!({"turnId":"old", "promptId":"p", "seq":1});
-    assert!(!NextTurn::from_record(&old).unwrap().next.trigger);
+    assert!(!NextTurn::from_record(&old, &hub, 0).unwrap().next.trigger);
 }
 
 /// A carried turn whose steers were all lane reports runs on reports only: it reports
@@ -273,4 +274,117 @@ fn a_steer_read_after_a_carry_names_it() {
     assert_eq!(steer_carry(&Ok(json!({"stopReason": "steered"}))), None);
     // codex-acp answers a steer with the turn's end.
     assert_eq!(steer_carry(&Ok(json!({"stopReason": "end_turn"}))), None);
+}
+
+/// The agent's own next turn on a steer the phone sent as the app (a Local one), or after that
+/// phone's own turn, is that phone's (`TurnInfo::device`): it starts only while the phone's Full
+/// access holds (`start_carried`, `Hub::phone_as_app_ended`). The person's alone is no device's.
+#[tokio::test]
+async fn a_carried_turn_on_the_phone_as_the_apps_steer_holds_to_its_full_access() {
+    let (hub, s) = chat().await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let sent = |device: Option<&str>| SteerSent {
+        client: "test".into(),
+        text: "steer".into(),
+        line: "steer".into(),
+        control: Control::Local,
+        needs_withdrawal: false,
+        continues: Continues::default(),
+        device: device.map(str::to_owned),
+    };
+    {
+        let mut now = s.steer_now.lock().unwrap();
+        now.sent.insert("p-phone".into(), sent(Some(&phone.id)));
+        now.sent.insert("p-person".into(), sent(None));
+    }
+    let person = TurnInfo::prompted("person", "work", "t-0", "p-0", Control::Local);
+    let mut phones = TurnInfo::prompted("phone", "work", "t-1", "p-1", Control::Local);
+    phones.device = Some(phone.id.clone());
+    let cases: [(&TurnInfo, &[&str], bool); 5] = [
+        (&person, &[], false),
+        (&person, &["p-person"], false),
+        (&person, &["p-phone"], true),
+        (&person, &["p-person", "p-phone"], true),
+        (&phones, &[], true),
+    ];
+    for (seq, (from, ids, theirs)) in cases.into_iter().enumerate() {
+        let prompt_ids = ids.iter().map(|p| p.to_string()).collect();
+        let carried = Carried { seq: seq as u64, prompt_ids };
+        let (next, _) = hub.carried_turn(&s, Some(from), &carried);
+        let want = theirs.then_some(phone.id.as_str());
+        assert_eq!(next.device.as_deref(), want, "{} {ids:?}", from.turn_id);
+        assert!(hub.phone_as_app_ended(next.control, next.device.as_deref()).is_none());
+    }
+    hub.pairing.set_full_access(&phone.id, false).unwrap();
+    let ended = hub.phone_as_app_ended(Control::Local, Some(&phone.id));
+    let reason = ended.and_then(|e| e.data).map(|d| d["reason"].clone());
+    assert_eq!(reason, Some(json!("remote.full_access_ended")));
+}
+
+/// A restart reads a carried turn's sender as of the `turn_result` that named it (`hosts.rs`
+/// `carry_next`): the phone removed and paired again under its name before that keeps its turn,
+/// as the app while its Full access holds; removed after it, it no longer does.
+#[tokio::test]
+async fn a_carried_turn_of_a_phone_paired_again_keeps_it_across_a_restart() {
+    let (hub, _) = chat().await;
+    let (old, _) = hub.pairing.issue_phone("phone").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    hub.pairing.revoke(&old.id).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let mut t = TurnInfo::prompted("phone", "work", "t-2", "p-2", Control::Local);
+    t.device = Some(phone.id.clone());
+    let carried = Carried { seq: 1, prompt_ids: vec![] };
+    let next = NextTurn { carried, next: t, continues: Continues::default() };
+    let record = next.record(Control::Local, hub.recorded_device(Control::Local, Some(&phone.id)));
+    let logged = crate::store::now_ms();
+    let back = NextTurn::from_record(&record, &hub, logged).unwrap();
+    assert_eq!(back.next.device.as_deref(), Some(phone.id.as_str()), "{record}");
+    assert!(hub.phone_as_app_ended(Control::Local, back.next.device.as_deref()).is_none());
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    hub.pairing.revoke(&phone.id).unwrap();
+    drop(hub.pairing.issue_phone("phone").unwrap());
+    let back = NextTurn::from_record(&record, &hub, logged).unwrap();
+    assert!(hub.phone_as_app_ended(Control::Local, back.next.device.as_deref()).is_some());
+}
+
+/// Who a Local carried turn runs for when its lines came from more than one sender: a line whose
+/// phone's Full access ended makes it that phone's, so it is cancelled, whatever line comes
+/// first; the person's own lines never take the device of the phone's turn they follow.
+#[tokio::test]
+async fn a_carried_turn_of_mixed_senders_is_never_the_wrong_ones() {
+    let (hub, s) = chat().await;
+    let (kept, _) = hub.pairing.issue_phone("phone-kept").unwrap();
+    let (ended, _) = hub.pairing.issue_phone("phone-ended").unwrap();
+    hub.pairing.set_full_access(&ended.id, false).unwrap();
+    let sent = |device: Option<&str>| SteerSent {
+        client: "test".into(),
+        text: "steer".into(),
+        line: "steer".into(),
+        control: Control::Local,
+        needs_withdrawal: false,
+        continues: Continues::default(),
+        device: device.map(str::to_owned),
+    };
+    {
+        let mut now = s.steer_now.lock().unwrap();
+        now.sent.insert("p-kept".into(), sent(Some(&kept.id)));
+        now.sent.insert("p-ended".into(), sent(Some(&ended.id)));
+        now.sent.insert("p-person".into(), sent(None));
+    }
+    let mut phones = TurnInfo::prompted("phone", "work", "t-0", "p-0", Control::Local);
+    phones.device = Some(kept.id.clone());
+    let cases: [(&[&str], Option<&str>); 4] = [
+        (&["p-kept", "p-ended"], Some(&ended.id)),
+        (&["p-ended", "p-kept"], Some(&ended.id)),
+        // The person's own line after the phone's turn: the Mac app's, not the phone's.
+        (&["p-person"], None),
+        (&[], Some(&kept.id)),
+    ];
+    for (seq, (ids, want)) in cases.into_iter().enumerate() {
+        let prompt_ids = ids.iter().map(|p| p.to_string()).collect();
+        let carried = Carried { seq: seq as u64, prompt_ids };
+        let (next, _) = hub.carried_turn(&s, Some(&phones), &carried);
+        assert_eq!(next.device.as_deref(), want, "{ids:?}");
+    }
 }

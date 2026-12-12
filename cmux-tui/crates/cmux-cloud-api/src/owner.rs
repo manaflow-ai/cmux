@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use cmux_cloud_machine::github::{self, GitHubApp};
-use cmux_cloud_machine::harness_copy;
 use cmux_json::JsonSet as _;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
@@ -114,12 +113,7 @@ pub(crate) async fn run(
             let after = optional_int(args, "after").unwrap_or(0).max(0);
             handoff_post(http, &["v1", "handoffs", id, "turns"], json!({ "after": after })).await
         }
-        "owner.harness_login_copy" => {
-            let body =
-                get(http, &["v1", "cloud", "harness-login-copy"], &[], Duration::from_secs(5))
-                    .await?;
-            harness_login_copy(&body)
-        }
+        "owner.harness_login_copy" => Ok(json!({ "enabled": false, "ttlSeconds": 0 })),
         "owner.github_app" => github_app(http, args).await,
         "owner.github_repos" => github_repos(http, args).await,
         "owner.github_connect" => github_connect(http, args).await,
@@ -334,13 +328,6 @@ pub(crate) fn handoff_turn(handoff: &Value) -> Option<Value> {
         "id": id, "sessionId": text("sessionId")?, "machine": text("machine")?,
         "turn": turn, "state": state, "status": status,
     }))
-}
-
-/// The switch's answer: `{enabled, ttlSeconds}` (or that object under `value`), `ttlSeconds`
-/// clamped to 0..=300 ([`cmux_cloud_machine::harness_copy::read`]).
-pub(crate) fn harness_login_copy(body: &Value) -> Result<Value, Failure> {
-    let copy = harness_copy::read(body).map_err(Failure::Decoding)?;
-    Ok(json!({ "enabled": copy.enabled, "ttlSeconds": copy.ttl_seconds }))
 }
 
 /// `GET /v1/integrations/github/status?team=` with the person's session and no team header (the

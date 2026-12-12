@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(clap::Args, Debug, Clone, Default)]

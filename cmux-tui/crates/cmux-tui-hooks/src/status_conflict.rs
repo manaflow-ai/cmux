@@ -51,6 +51,19 @@ fn install_conflict(provider: Provider, path: &Path) -> Option<Conflict> {
         Format::Nested { .. } | Format::Flat { .. } | Format::AntigravityJson => {
             target_kind_conflict(path, false)
         }
+        Format::KiroGlobalJson { .. } => target_kind_conflict(path, false).or_else(|| {
+            match super::kiro_global::is_unowned_existing_file(path) {
+                Ok(true) => Some(Conflict::new(
+                    "not_owned",
+                    format!("{} exists and is not owned by cmux-tui", path.display()),
+                )),
+                Ok(false) => None,
+                Err(error) => Some(Conflict::new(
+                    "unreadable",
+                    format!("cannot read {}: {error}", path.display()),
+                )),
+            }
+        }),
         Format::Plugin { .. } => {
             target_kind_conflict(path, false).or_else(|| foreign_plugin_conflict(path))
         }

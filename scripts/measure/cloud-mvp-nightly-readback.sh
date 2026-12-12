@@ -14,6 +14,11 @@
 #     --artifact .build/cloud-mvp-nightly-readback/report.tgz --timeout 2400
 #   build=VERSION  a NIGHTLY's build number (CFBundleVersion, e.g. 4592220755201): its DMG on files-next.cmux.com
 #   dmg=URL        any NIGHTLY DMG (default: the newest in the NEXT feed)
+#   proof=first-send-reconnect  drive one Cloud first send after the isolated agent socket drops.
+#                  Requires build=VERSION, source=SHA, and the display step's delivered sign-in.
+#                  Archives only the receipt.
+#   proof=cloud-start-timing  measure New Tab, Cloud selection, folder setup and first reply with the Cloud v2 picker.
+#                  Requires the display step's delivered sign-in. Archives only the receipt.
 # Leo, 2026-11-26 (ask-bcaf32b275): "austin was also really wanting to have a demo of the auto/hybrid cloud thing.
 # and have it in the nightly. can we put our mvp in?"
 # Prints CMR PASS/FAIL lines with numbers, then the receipt (CLOUD_MVP_READBACK {json}); report.tgz holds result.json,
@@ -23,15 +28,30 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-mvp-nightly-readback"
-rm -rf "$out" && mkdir -p "$out"
-dmg="" build=""
+dmg="" build="" source_sha="" proof=mvp
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
+    source=*) source_sha="${arg#source=}" ;;
+    proof=first-send-reconnect|proof=cloud-start-timing) proof="${arg#proof=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+if [[ "$proof" == first-send-reconnect ]]; then
+  if [[ ! "$build" =~ ^[0-9]{6,20}$ || ! "$source_sha" =~ ^[0-9a-f]{40}$ || -n "$dmg" ]]; then
+    echo "CMR FAIL rig: first-send-reconnect needs build=VERSION and source=SHA from the NIGHTLY publication" >&2
+    exit 2
+  fi
+elif [[ -n "$source_sha" ]]; then
+  echo "source=SHA requires proof=first-send-reconnect" >&2
+  exit 2
+fi
+if [[ "$proof" != mvp && ( -z "${CMUX_CI_STEP_KEY:-}" || ! -r "${CMUX_CI_SIGNIN_FILE:-}" ) ]]; then
+  echo "CMR FAIL rig: $proof needs a display step with a delivered agent session" >&2
+  exit 3
+fi
+rm -rf "$out" && mkdir -p "$out" || exit 3
 if [[ -n "$build" ]]; then
   [[ "$build" =~ ^[0-9]+$ ]] || { echo "build=VERSION takes a NIGHTLY build number" >&2; exit 2; }
   dmg="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
@@ -45,24 +65,41 @@ echo "CMR host macOS $(sw_vers -productVersion) dmg $dmg"
 # No session (a submitter without the agent account): the run still goes, signed out, and reads the app up to the
 # Cloud gate; its chats then stop at "Sign In to Use Cloud", which is the rig's (exit 3), not the product's.
 [[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || echo "CMR SKIP sign-in: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent); running signed out"
-rec_ready="$(python3 scripts/measure/launch_reveal_record.py preflight 2>&1)" \
-  || { echo "CMR FAIL rig: cannot record: $rec_ready"; exit 3; }
-echo "CMR recorder: $rec_ready"
+if [[ "$proof" == mvp ]]; then
+  rec_ready="$(python3 scripts/measure/launch_reveal_record.py preflight 2>&1)" \
+    || { echo "CMR FAIL rig: cannot record: $rec_ready"; exit 3; }
+  echo "CMR recorder: $rec_ready"
+fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/cloud-mvp-readback.XXXXXX")"
 mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
+# cmux#79237 (2026-12-10) closed Cloud behind the cloud-environments-release gate in every NIGHTLY until the flag
+# server opens it, so the copy's New Tab picker had no Cloud row ("the composer never showed Cloud", run 48799655116).
+# This read-back proves Cloud itself, so its copy opens that one gate (CMUX_FEATURE_FLAGS overrides in every build).
+# The composer also has a bundle-level visibility flag. side-instance's --bundle-env sets it before the copy is
+# sealed because the bundle's LSEnvironment wins over values passed to `open --env`.
+gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true --env CLOUD_ENVIRONMENTS_ENABLED=true)
 name="cloudmvp"
 rec_pid=""
 cleanup() {
-  [[ -n "$rec_pid" ]] && kill -TERM "$rec_pid" 2>/dev/null && wait "$rec_pid" 2>/dev/null
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  # The copy's own keychain (prepare made it) goes before the copy's folder, the step HOME's list and default back.
-  [[ -n "${app:-}" ]] && { python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
-    --config "${config:-$work}" --out "$out" || echo "CMR keychain: the copy's keychain was not put back" >&2; }
-  "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  rm -rf "$work"
+  local cleanup_status=0
+  if [[ -n "$rec_pid" ]]; then
+    kill -TERM "$rec_pid" 2>/dev/null
+    wait "$rec_pid" 2>/dev/null
+  fi
+  if [[ -n "${app:-}" ]]; then
+    "$side" stop "$name" >/dev/null 2>&1 || cleanup_status=1
+    # Restore the step's keychain state before removing the copy that owns it.
+    python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
+      --config "${config:-$work}" --out "$out" || cleanup_status=1
+    "$side" remove "$name" >/dev/null 2>&1 || cleanup_status=1
+  fi
+  if [[ -n "${mnt:-}" ]]; then
+    hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
+  fi
+  rm -rf "$work" || cleanup_status=1
+  return "$cleanup_status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -73,7 +110,8 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell >&2 || exit 3
+"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
+  --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
 
@@ -115,7 +153,42 @@ step_keychain() {
 step_keychain || { echo "CMR FAIL rig: could not make the step's own unlocked keychain in $HOME"; exit 3; }
 
 # Settings and sign-in before the first launch, in the copy's own config and token store only.
-python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" || exit 3
+python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" \
+  --build "$build" --source "$source_sha" --proof "$proof" || exit 3
+
+if [[ "$proof" != mvp ]]; then
+  # source the copy's environment only after prepare consumed the delivered session file
+  eval "$("$side" cli-env "$name")"
+  CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front "${gate_env[@]}" -- --skip-onboarding >&2 || exit 3
+  driver=scripts/measure/cloud-mvp-nightly-readback.py
+  python3 "$driver" run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
+    --control-socket "$("$side" socket "$name")" --config "$config" --folder "$folder" --dmg "$dmg" \
+    --build "$build" --source "$source_sha" --proof "$proof" --out "$out"
+  status=$?
+  removed=false
+  if cleanup; then
+    removed=true
+  else
+    echo 'CMR FAIL rig: isolated copy cleanup failed' >&2
+    status=3
+  fi
+  trap - EXIT
+  rm -f -- "$out/token-store-path" "$out/stack-project"
+  python3 -I - "$out/result.json" "$removed" "$status" <<'PY' || exit 3
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+result = json.loads(path.read_text())
+result["local_copy_removed"] = sys.argv[2] == "true"
+result["status"] = int(sys.argv[3])
+path.write_text(json.dumps(result, indent=2) + "\n")
+print("CLOUD_FIRST_SEND_READBACK " + json.dumps(result))
+PY
+  tar -czf "$out/report.tgz" -C "$out" result.json || exit 3
+  exit "$status"
+fi
 
 python3 scripts/measure/launch_reveal_record.py record "$out/video" 1500 >"$out/rec.log" 2>&1 &
 rec_pid=$!
@@ -128,7 +201,7 @@ grep -q '^READY' "$out/rec.log" || { echo "CMR FAIL rig: recorder did not start:
 # The New Tab page, its composer and its Runs On control are a CEF page, which builds no accessibility tree unless
 # the app is launched with CMUX_NEXT_ACCESSIBILITY=1 (run 46142896615 read 0 nodes and called the control missing).
 eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
-CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
+CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front "${gate_env[@]}" -- --skip-onboarding >&2 || exit 3
 # Fail fast when the copy's bundled CLI can't reach the copy's daemon (exit 2: the step's environment, the rig's).
 # A sentinel-only model catalog is also a rig precondition failure: without a usable model, the readback cannot
 # exercise a normal chat and any later UI failure would be misleading. Other app-health failures still go through

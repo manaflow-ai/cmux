@@ -206,6 +206,7 @@ pub(crate) use file_io::{
 use ghostty_config::*;
 use ghostty_helper::*;
 pub(crate) use ghostty_helper::{is_ghostty_config_helper_invocation, run_ghostty_config_helper};
+pub(crate) use ghostty_theme_mode::is_dark_appearance;
 use ghostty_theme_mode::*;
 use keys::*;
 pub use keys::{Chord, Keys};

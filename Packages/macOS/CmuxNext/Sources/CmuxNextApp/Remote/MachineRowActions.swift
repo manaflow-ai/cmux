@@ -7,8 +7,8 @@ public import CmuxNextServer
 
 extension AcpmuxPersonLine: JoinedDialLine {}
 
-/// The machine rows' actions: New Workspace on a joined Mac over the hub (the hosts sidebar's
-/// `openJoined`), and a joined machine's Check, Rotate Credential and Revoke… in the registry.
+/// The machine rows' actions: New Workspace on a joined Mac over the hub, and a joined machine's
+/// Check, Rotate Credential and Revoke… in the registry.
 @MainActor enum MachineRowActions {
     /// New Workspace on a joined Mac reached through the hub alone, over the app's acpmux, servers and registry.
     /// `newWorkspace` replaces its New Workspace (`cmux file open --machine` opens a page there instead).
@@ -33,7 +33,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
     static func fileOpener(_ services: AppServices) -> MachineFileOpener<PaneController> {
         let machines = services.machines, windows = services.windows, daemon = { (id: String) in machines.daemon(machine: id) }
         return MachineFileOpener(
-            connected: { (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
+            connected: { (machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
             joined: { (services.joinedMachines.machines, services.serverReach.signedIn.joinedByMachine) }, refreshJoined: { await services.joinedMachines.refresh() },
             dial: { await signedInDial(services, newWorkspace: { _ in true }).open($0) },
             shownPane: { daemon($0)?.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).compactMap { services.paneController(for: $0) }.first },

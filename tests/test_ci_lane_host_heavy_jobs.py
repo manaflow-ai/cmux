@@ -11,8 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY = {"cloud-journey-pr.yml": ("journey", "seed"), "cloudflare-relay.yml": ("cloudflare-relay",),
-         "migrate-journey-pr.yml": ("migrate",), "backend.yml": ("journey-staging",)}
-POOL_ASK = """fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]')"""
+         "migrate-journey-pr.yml": ("migrate",)}
+POOL_ASK = """fromJSON('["cmux-linux","cmux-has-netem"]')"""  # the GCP pair runs no VMs (test_ci_netem_route_owned.py)
 BARE = re.compile(r"'cmux-fleet-linux-x64' }}|^cmux-fleet-linux-x64$")
 DOCKER_RUN = re.compile(r"(^|[\s;&|(])docker\s+(build|run|buildx|compose|push|pull|login|load|image)")
 
@@ -29,7 +29,7 @@ class LaneHostHeavyJobs(unittest.TestCase):
             for job_id in ids:
                 with self.subTest(f"{name}#{job_id}"):
                     runs_on = str(jobs[job_id]["runs-on"])
-                    self.assertIn("""fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]')""", runs_on)
+                    self.assertIn(POOL_ASK, runs_on)
                     self.assertNotRegex(runs_on, r"'cmux-fleet-linux-x64' }}")
 
     def test_no_docker_job_runs_on_the_bare_fleet_label(self):

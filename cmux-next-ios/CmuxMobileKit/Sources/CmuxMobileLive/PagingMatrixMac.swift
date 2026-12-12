@@ -1,0 +1,499 @@
+// DEBUG and Demo builds only: the Workspaces paging matrix (verify/paging-matrix/README.md).
+#if DEBUG
+import CmuxMobileModel
+import CmuxMobileTransport
+import Foundation
+import OSLog
+
+/// The Workspaces list read while the Mac changes under it: a batch of changes lands exactly between
+/// page k and page k+1 of the phone's whole-list read, and the list the phone then shows must be the
+/// Mac's, row for row, with no jump of the row being read.
+public enum PagingMatrix {
+    /// What the Mac does between two pages.
+    public enum Change: String, CaseIterable, Sendable {
+        /// The last 100 rows go to the top, then the first 100 to the bottom.
+        case farReorder = "far-reorder"
+        /// 500 rows the phone already holds close.
+        case closeDelivered = "close-delivered"
+        /// 500 rows the phone has not read yet close.
+        case closeUndelivered = "close-undelivered"
+        /// 200 new workspaces at the top.
+        case bulkCreate = "bulk-create"
+        /// 500 renames across the list, long and short in turn (rows change size).
+        case resizingRenames = "resizing-renames"
+        /// 60 agents start or stop asking the person (rows enter and leave Needs You).
+        case needsYou = "needs-you"
+        /// 300 rows change group, and the groups swap places.
+        case groupMoves = "group-moves"
+        /// Every one of the above, in turn.
+        case mixed
+    }
+
+    /// When the batch lands.
+    public enum Point: String, CaseIterable, Sendable {
+        case afterFirst = "after-page-1"
+        case middle
+        case beforeLast = "before-last"
+
+        /// The page (0-based) after which the batch lands, of `pages`.
+        public func page(of pages: Int) -> Int {
+            switch self {
+            case .afterFirst: 0
+            case .middle: max(0, pages / 2 - 1)
+            case .beforeLast: max(0, pages - 2)
+            }
+        }
+    }
+
+    /// One row of the Mac's list, as the phone must show it.
+    public struct Row: Equatable, Sendable {
+        public var key: String
+        public var name: String
+        public var needsYou: Bool
+    }
+}
+
+/// A Mac whose list a phone reads while it changes (`PagingMatrix`): answers setup, `list-workspaces`
+/// as live pages (`after`, cut from the list as it is now) or, with `snapshots`, as the pages of one
+/// copy plus the `since` catch-up, and sends the tree events the daemon sends for each change
+/// (`workspace-added`, `-closed`, `-moved`, `-renamed`, `-changed` with their entities, and
+/// `agent-changed`). Rows are about 640 bytes, cut 100 to a page (a 64 KiB page of the daemon's).
+actor PagingMatrixMac: LinkChannel {
+    nonisolated let id: UInt32 = 1
+    nonisolated let snapshots: Bool
+    nonisolated let perPage: Int
+    private let change: PagingMatrix.Change
+    private let point: PagingMatrix.Point
+    private let pageDelay: Double
+
+    private var order: [Int]
+    private var names: [Int: String] = [:]
+    private var groupOf: [Int: String] = [:]
+    /// Agents asking the person (Needs You), and every surface that ever had an agent.
+    private var blocked: Set<Int> = []
+    private var agents: Set<Int> = []
+    private var groups = ["build", "review"]
+    private var nextID: Int
+    private var workspaceRevision = 1
+    private var treeRevision = 1
+    private let epoch = "pm-epoch"
+    private var seq = 0
+    private enum Entry { case changed(Int), removed(Int), order, groups }
+    private var ring: [(seq: Int, entry: Entry)] = []
+    private var snapshot: (id: String, order: [Int], rows: [Int: [String: Any]], groups: [String], revision: String)?
+    private var snapshotsMade = 0
+
+    /// The read now: pages answered, the rows they held, and whether the batch went.
+    private var pagesThisRead = 0
+    private var delivered: Set<Int> = []
+    private var fired = false
+    private var batchPage = -1
+    /// The phone's read is over: the last page (live), or the catch-up (snapshots) was answered.
+    private(set) var readOver = false
+    private(set) var requests: [String] = []
+
+    private var inbox: [Data] = []
+    private var receiver: CheckedContinuation<Data?, Never>?
+    private var closed = false
+    private let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
+
+    init(count: Int, snapshots: Bool, change: PagingMatrix.Change, point: PagingMatrix.Point,
+         perPage: Int = 100, pageDelay: Double = 0.03) {
+        self.snapshots = snapshots
+        self.change = change
+        self.point = point
+        self.perPage = perPage
+        self.pageDelay = pageDelay
+        order = Array(1...count)
+        nextID = count + 1
+        for id in order {
+            names[id] = "Task \(id): \(Self.tasks[id % Self.tasks.count])"
+            switch id % 10 {
+            case 3: groupOf[id] = "build"
+            case 7: groupOf[id] = "review"
+            default: break
+            }
+            // Every 50th row runs an agent; half of them start out asking the person.
+            if id % 50 == 0 {
+                agents.insert(id)
+                if id % 100 == 0 { blocked.insert(id) }
+            }
+        }
+    }
+
+    private static let tasks = ["Refactor the dialer", "Fix the relay drop", "Add transport tests", "Port the Feed to UIKit",
+                                "Profile the terminal", "Review PR #46856", "Write the migration", "Trim the sidebar"]
+
+    /// The Mac's list now, in its order.
+    func rows() -> [PagingMatrix.Row] {
+        order.map { PagingMatrix.Row(key: Self.key($0), name: names[$0] ?? "", needsYou: blocked.contains($0)) }
+    }
+
+    /// The pages a whole read of the list starts with.
+    func pageCount() -> Int { (order.count + perPage - 1) / perPage }
+
+    static func key(_ id: Int) -> String { "pm-ws-\(id)" }
+
+    private func row(_ id: Int) -> [String: Any] {
+        var tab: [String: Any] = ["surface": id, "kind": "pty", "title": "zsh", "cwd": "/Users/aziz/Development/p\(id)"]
+        if agents.contains(id) { tab["title"] = "codex" }
+        var row: [String: Any] = [
+            "id": id, "key": Self.key(id), "name": names[id] ?? "",
+            "screens": [["id": id, "active": true, "active_pane": id,
+                         "panes": [["id": id, "active_tab": 0, "tabs": [tab]]]]],
+        ]
+        if let group = groupOf[id] { row["group"] = group }
+        return row
+    }
+
+    private var groupsJSON: [[String: Any]] {
+        groups.enumerated().map { ["id": $0.element, "name": $0.element, "index": $0.offset] }
+    }
+
+    private var revisionText: String { "pm-\(treeRevision)" }
+
+    private func note(_ entry: Entry) {
+        seq += 1
+        ring.append((seq, entry))
+        treeRevision += 1
+    }
+
+    // MARK: The batch
+
+    private func applyBatch(_ change: PagingMatrix.Change) {
+        switch change {
+        case .farReorder:
+            for id in Array(order.suffix(100)).reversed() { move(id, to: 0) }
+            for id in Array(order.prefix(100)) { move(id, to: order.count - 1) }
+        case .closeDelivered, .closeUndelivered:
+            let want = change == .closeDelivered
+            for id in order.filter({ delivered.contains($0) == want }).prefix(500) { close(id) }
+        case .bulkCreate:
+            for index in 0..<200 { add("New task \(index)") }
+        case .resizingRenames:
+            let step = max(1, order.count / 500)
+            for (index, id) in stride(from: 0, to: order.count, by: step).map({ order[$0] }).prefix(500).enumerated() {
+                names[id] = index % 2 == 0
+                    ? "\(index) " + String(repeating: "a much longer task name ", count: 6)
+                    : "\(index)"
+                note(.changed(id))
+                workspaceRevision += 1
+                push(["event": "workspace-renamed", "workspace": id, "workspace_revision": workspaceRevision, "entity": row(id)])
+            }
+        case .needsYou:
+            for id in agents.sorted().prefix(60) {
+                if blocked.contains(id) { blocked.remove(id) } else { blocked.insert(id) }
+                push(["event": "agent-changed", "surface": id, "state": blocked.contains(id) ? "blocked" : "working",
+                      "agent": "codex", "updated_at_ms": Int(Date().timeIntervalSince1970 * 1000)])
+            }
+        case .groupMoves:
+            let step = max(1, order.count / 300)
+            let choices: [String?] = ["build", "review", nil]
+            for (index, id) in stride(from: 0, to: order.count, by: step).map({ order[$0] }).prefix(300).enumerated() {
+                groupOf[id] = choices[index % 3]
+                note(.changed(id))
+                workspaceRevision += 1
+                push(["event": "workspace-changed", "workspace": id, "workspace_revision": workspaceRevision, "entity": row(id)])
+            }
+            groups.reverse()
+            note(.groups)
+        case .mixed:
+            for part: PagingMatrix.Change in [.resizingRenames, .closeDelivered, .farReorder, .bulkCreate, .closeUndelivered,
+                                              .needsYou, .groupMoves] {
+                applyBatch(part)
+            }
+        }
+    }
+
+    private func move(_ id: Int, to index: Int) {
+        guard let from = order.firstIndex(of: id) else { return }
+        order.remove(at: from)
+        let to = min(index, order.count)
+        order.insert(id, at: to)
+        note(.changed(id))
+        note(.order)
+        workspaceRevision += 1
+        push(["event": "workspace-moved", "workspace": id, "index": to, "workspace_revision": workspaceRevision, "entity": row(id)])
+    }
+
+    private func close(_ id: Int) {
+        guard let at = order.firstIndex(of: id) else { return }
+        order.remove(at: at)
+        names[id] = nil
+        groupOf[id] = nil
+        blocked.remove(id)
+        agents.remove(id)
+        note(.removed(id))
+        note(.order)
+        workspaceRevision += 1
+        push(["event": "workspace-closed", "workspace": id, "workspace_revision": workspaceRevision])
+    }
+
+    private func add(_ name: String) {
+        let id = nextID
+        nextID += 1
+        names[id] = name
+        order.insert(id, at: 0)
+        note(.changed(id))
+        note(.order)
+        workspaceRevision += 1
+        push(["event": "workspace-added", "workspace": id, "index": 0, "workspace_revision": workspaceRevision, "entity": row(id)])
+    }
+
+    // MARK: list-workspaces
+
+    private func listWorkspaces(_ request: [String: Any]) -> (data: [String: Any], last: Bool) {
+        var data: [String: Any] = ["registry_id": "pm-registry", "generation": "pm-gen", "workspace_revision": workspaceRevision]
+        if let since = request["since"] as? [String: Any] {
+            return (catchUp(since), true)
+        }
+        if let known = request["known"] as? [String: Any], known["tree_revision"] as? String == revisionText {
+            return (["unchanged": true], false)
+        }
+        guard let limit = request["limit"] as? Int else {
+            data["tree_revision"] = revisionText
+            data["workspaces"] = order.map(row)
+            data["groups"] = groupsJSON
+            return (data, false)
+        }
+        let after = max(0, request["after"] as? Int ?? 0)
+        let rows: [Int]
+        let cut: [Int: [String: Any]]?
+        if after == 0 {
+            pagesThisRead = 0
+            delivered = []
+        } else {
+            pagesThisRead += 1
+            // The batch lands between page k and page k+1 of the read: before this page is cut.
+            if !fired, pagesThisRead == batchPage + 1 {
+                fired = true
+                log.notice("PAGING-MATRIX batch \(self.change.rawValue, privacy: .public) before page \(self.pagesThisRead + 1, privacy: .public)")
+                applyBatch(change)
+            }
+        }
+        if request["snapshot"] as? Bool == true, snapshots {
+            snapshotsMade += 1
+            let copy = Dictionary(uniqueKeysWithValues: order.map { ($0, row($0)) })
+            snapshot = ("pm-snap-\(snapshotsMade)", order, copy, groups, revisionText)
+            data["epoch"] = epoch
+            data["seq"] = seq
+        } else if let asked = request["snapshot"] as? String {
+            guard snapshot?.id == asked else {
+                return (["snapshot_expired": true, "workspaces": [] as [Any], "total": 0], false)
+            }
+        }
+        if let held = snapshot, request["snapshot"] != nil, request["snapshot"] as? Bool != false {
+            rows = held.order
+            cut = held.rows
+            data["snapshot"] = held.id
+            data["page_tree_revision"] = held.revision
+            data["groups"] = held.groups.enumerated().map { ["id": $0.element, "name": $0.element, "index": $0.offset] }
+        } else {
+            rows = order
+            cut = nil
+            data["groups"] = groupsJSON
+        }
+        let end = min(rows.count, after + min(limit, perPage))
+        let page = Array(rows[min(after, end)..<end])
+        delivered.formUnion(page)
+        data["workspaces"] = page.map { cut?[$0] ?? row($0) }
+        data["total"] = rows.count
+        if end < rows.count {
+            data["next"] = end
+        } else if cut != nil {
+            snapshot = nil
+        }
+        if cut == nil, after == 0, end == rows.count { data["tree_revision"] = revisionText }
+        return (data, end >= rows.count && cut == nil)
+    }
+
+    private func catchUp(_ since: [String: Any]) -> [String: Any] {
+        guard since["epoch"] as? String == epoch, let from = since["seq"] as? Int, from <= seq else {
+            return ["since_stale": true, "workspaces": [] as [Any], "epoch": epoch, "seq": seq]
+        }
+        var changed: [Int] = []
+        var seen: Set<Int> = []
+        var removed: [Int] = []
+        var orderChanged = false
+        var groupsChanged = false
+        for (at, entry) in ring where at > from {
+            switch entry {
+            case .changed(let id): if seen.insert(id).inserted { changed.append(id) }
+            case .removed(let id): removed.append(id)
+            case .order: orderChanged = true
+            case .groups: groupsChanged = true
+            }
+        }
+        let alive = Set(order)
+        var reply: [String: Any] = [
+            "delta": true, "epoch": epoch, "seq": seq, "workspaces": [] as [Any],
+            "changed": changed.filter(alive.contains).map(row),
+            "removed": removed.filter { !alive.contains($0) },
+            "tree_revision": revisionText, "workspace_revision": workspaceRevision,
+        ]
+        if orderChanged { reply["order"] = order }
+        if groupsChanged { reply["groups"] = groupsJSON }
+        return reply
+    }
+
+    // MARK: LinkChannel
+
+    func send(_ data: Data) {
+        for line in data.split(separator: 0x0A) {
+            guard let request = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  let id = request["id"] as? String else { continue }
+            let command = request["cmd"] as? String ?? request["operation"] as? String ?? ""
+            requests.append(command)
+            var reply: [String: Any] = ["id": id, "ok": true, "data": [String: Any]()]
+            var delay = 0.0
+            switch command {
+            case "identify":
+                var capabilities = [WorkspaceSync.knownCapability, WorkspaceSync.pagesCapability]
+                if snapshots { capabilities.append(WorkspaceSync.snapshotCapability) }
+                reply["data"] = ["app": "cmux-tui", "version": "paging-matrix", "protocol": 1, "capabilities": capabilities]
+            case "list-workspaces":
+                if batchPage < 0 { batchPage = point.page(of: pageCount()) }
+                let (data, last) = listWorkspaces(request)
+                reply["data"] = data
+                if request["limit"] != nil, request["since"] == nil { delay = pageDelay }
+                if last { readOver = true }
+            case "list-agents":
+                let now = Int(Date().timeIntervalSince1970 * 1000)
+                reply["data"] = ["agents": agents.sorted().map {
+                    ["surface": $0, "state": blocked.contains($0) ? "blocked" : "working", "agent": "codex", "updated_at_ms": now]
+                }]
+            case "list-notifications":
+                reply["data"] = ["notifications": [] as [Any]]
+            case "sidebar_layout.get":
+                reply = ["id": id, "ok": false, "error": ["code": "unsupported", "message": "paging matrix"]]
+            default:
+                break
+            }
+            guard var bytes = try? JSONSerialization.data(withJSONObject: reply) else { continue }
+            bytes.append(0x0A)
+            if delay > 0 {
+                // Each page a little after it is asked, as a long list over a link arrives.
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(delay))
+                    await self?.push(bytes: bytes)
+                }
+            } else {
+                push(bytes: bytes)
+            }
+        }
+    }
+
+    func receive() async -> Data? {
+        if !inbox.isEmpty { return inbox.removeFirst() }
+        if closed { return nil }
+        return await withCheckedContinuation { receiver = $0 }
+    }
+
+    func close(code: String, reason: String) {
+        closed = true
+        inbox = []
+        receiver?.resume(returning: nil)
+        receiver = nil
+    }
+
+    private func push(_ object: [String: Any]) {
+        guard !closed, var bytes = try? JSONSerialization.data(withJSONObject: object) else { return }
+        bytes.append(0x0A)
+        push(bytes: bytes)
+    }
+
+    private func push(bytes: Data) {
+        guard !closed else { return }
+        if let receiver {
+            self.receiver = nil
+            receiver.resume(returning: bytes)
+        } else {
+            inbox.append(bytes)
+        }
+    }
+}
+
+/// One cell of the matrix on the real live path: the fake Mac (`PagingMatrixMac`) bound to a real
+/// `WorkspaceSync`, wired to `store` as `LiveCoordinator` wires it (`onTree`, `onFirstRows`, `onRows`).
+@MainActor
+public final class PagingMatrixRun {
+    public let sync: WorkspaceSync
+    private let mac: PagingMatrixMac
+    private let store: AppStore
+    private let macID: String
+    /// Store writes from the sync, and the ids each tree write held (a row the Mac kept throughout
+    /// that a later write left out is a flash).
+    public private(set) var writes = 0
+    public private(set) var treeIDs: [[String]] = []
+    /// Rows a write held twice.
+    public private(set) var duplicateWrites = 0
+
+    public init(store: AppStore, macID: String, count: Int, snapshots: Bool, change: PagingMatrix.Change,
+                point: PagingMatrix.Point) {
+        self.store = store
+        self.macID = macID
+        mac = PagingMatrixMac(count: count, snapshots: snapshots, change: change, point: point)
+        sync = WorkspaceSync(deviceID: "paging-matrix", deviceName: "iPhone")
+        sync.onTree = { [weak self] tree in
+            guard let self else { return }
+            self.note(tree.workspaces)
+            self.store.replaceWorkspaces(macID: self.macID, with: tree.workspaces)
+        }
+        sync.onFirstRows = { [weak self] part in
+            guard let self, !part.workspaces.isEmpty else { return }
+            self.note(part.workspaces)
+            self.store.replaceWorkspaces(macID: self.macID, with: part.workspaces)
+        }
+        sync.onRows = { [weak self] tree, ids, _ in
+            guard let self else { return }
+            self.writes += 1
+            self.store.updateWorkspaces(macID: self.macID, rows: self.sync.changedRows(in: tree, ids: ids),
+                                        keepingPlaces: self.sync.rowsAheadOfTree)
+        }
+    }
+
+    private func note(_ rows: [Workspace]) {
+        writes += 1
+        let ids = rows.map(\.id)
+        if Set(ids).count != ids.count { duplicateWrites += 1 }
+        treeIDs.append(ids)
+    }
+
+    public var snapshots: Bool { mac.snapshots }
+
+    /// Binds the fake Mac: the setup asks for the first page, and the read goes on from there.
+    public func start() async {
+        WorkspaceSync.notePages(true, macID: macID)
+        await sync.bind(mac, macID: macID, owner: MockMacLink())
+    }
+
+    /// Waits until the read is over and the sync has drained what the Mac sent, then `quiet` seconds
+    /// with no store write. False past `timeout`.
+    public func settle(quiet: Double = 1.5, timeout: Double = 120) async -> Bool {
+        let start = ProcessInfo.processInfo.systemUptime
+        var lastWrites = writes
+        var quietSince = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - start < timeout {
+            try? await Task.sleep(for: .milliseconds(100))
+            let now = ProcessInfo.processInfo.systemUptime
+            if writes != lastWrites || sync.backlog > 0 {
+                lastWrites = writes
+                quietSince = now
+                continue
+            }
+            if await mac.readOver, now - quietSince >= quiet { return true }
+        }
+        return false
+    }
+
+    /// The Mac's list now.
+    public func macRows() async -> [PagingMatrix.Row] { await mac.rows() }
+
+    public func requests() async -> [String] { await mac.requests }
+
+    public func stop() async {
+        await mac.close(code: "eof", reason: "paging matrix cell done")
+        await sync.unbind()
+    }
+}
+#endif

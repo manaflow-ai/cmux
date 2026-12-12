@@ -3,6 +3,7 @@ import CmuxNextUiLayerPreview
 import Foundation
 import Observation
 import SwiftUI
+import UiShellScenes
 import UiShellShootKit
 
 // The host as a small desktop app: real draggable windows that wear the installed cmux NEXT's

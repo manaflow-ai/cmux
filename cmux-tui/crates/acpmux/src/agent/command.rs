@@ -399,7 +399,7 @@ fn build_harness_command(
         if remote_environment { None } else { family },
     );
     if !remote_environment {
-        crate::login_env::restore_machine_tokio(&mut cmd);
+        crate::machine_env_files::apply_with_machine_env(&mut cmd, cwd);
     }
     // Every other harness's login, from the daemon's env, the login shell or
     // machine env (`foreign_login.rs`). The profile's env, applied below, may
@@ -479,11 +479,14 @@ fn build_harness_command(
             .env("ACPMUX_HOME", crate::config::home())
             // Its caller token and the socket it is for (hub/person.rs (a)); the cmux CLI's caller.
             .envs(crate::person_tokens::caller_env(id))
-            .env(crate::agent_tools::AGENT_SESSION_ENV, id);
+            .env(crate::agent_tools::AGENT_SESSION_ENV, id)
+            // Stable identity aliases used by repo tooling. Keep the routing marker above too.
+            .env(crate::agent_tools::AGENT_SESSION_ID_ENV, id)
+            .env(crate::agent_tools::AGENT_HARNESS_ENV, family_name.as_str());
         // RFD 0060 Weft move 3 (`laneGhCarrier`, off by default): lane-gh over the carrier forward
         // this daemon holds, while one of its owners is healthy; a profile's own value wins.
         #[cfg(unix)]
-        if let Some(socket) = crate::cli::host_broker_forward::healthy_held_socket()
+        if let Some(socket) = crate::host_broker_forward::healthy_held_socket()
             && !cmd.as_std().get_envs().any(|(k, _)| k == LANE_GH_SOCKET_ENV)
             && !env.contains_key(LANE_GH_SOCKET_ENV)
         {
@@ -493,6 +496,10 @@ fn build_harness_command(
         // one, which proves no caller (`cli_caller.rs`, bench round 4 A5).
         if let Some(bin) = crate::cli_caller::own_bin() {
             cmd.env(crate::cli_caller::BIN_ENV, bin);
+            #[cfg(target_os = "macos")]
+            if !remote_environment {
+                cmd.env(crate::warm_shell::ENABLE_ENV, "1");
+            }
         }
         // Opt-in (off unless ACPMUX_HOOK_TOKEN_FILE names a file): a local Claude Code session
         // gets that file's token as HOOK_DAEMON_TOKEN, so an http hook can send
@@ -808,6 +815,8 @@ fn build_harness_command(
     }
     if let Some(mut names) = thread_env {
         names.push(crate::agent_tools::AGENT_SESSION_ENV.to_owned());
+        names.push(crate::agent_tools::AGENT_SESSION_ID_ENV.to_owned());
+        names.push(crate::agent_tools::AGENT_HARNESS_ENV.to_owned());
         names.sort();
         names.dedup();
         cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));

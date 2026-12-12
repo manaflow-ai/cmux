@@ -39,3 +39,20 @@ fn status_keeps_a_peers_autocloud_badges_only() {
     );
     assert_eq!(got["id"], "p1");
 }
+
+/// Hub-discovered peers carry no URL; they distinguish personal devices (`where: "device"`) from
+/// Cloud machines (`where: "cloud"`). Keep `where` so the pane never lists a personal Mac under
+/// Cloud machines, while dropping hub routing metadata (`via`, `deviceHub`).
+#[test]
+fn status_and_reconnect_keep_hub_peer_where_and_drop_hub_metadata() {
+    for method in ["_acpmux/status", "_acpmux/peer_reconnect"] {
+        let reply = r#"{"jsonrpc":"2.0","id":9,"result":{"peers":[{"name":"macbook-pro-189","connected":true,"state":"connected","via":"hub","where":"device","deviceHub":{"listed":false}},{"name":"cloud-chats-11","connected":true,"state":"connected","via":"hub","where":"cloud"}]}}"#;
+        let text = cmux_agent_pane_policy::ffi::filter_reply(method, reply, "\"p2\"").unwrap();
+        let got: Value = serde_json::from_str(&text).unwrap();
+        let peers = got["result"]["peers"].as_array().unwrap();
+        assert_eq!(peers[0]["where"], "device", "{method}");
+        assert_eq!(peers[1]["where"], "cloud", "{method}");
+        assert!(peers[0].get("via").is_none(), "{method}");
+        assert!(peers[0].get("deviceHub").is_none(), "{method}");
+    }
+}

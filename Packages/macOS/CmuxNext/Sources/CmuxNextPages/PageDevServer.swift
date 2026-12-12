@@ -27,6 +27,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// keeps them equal). The agent pane has its own override (`CMUX_NEXT_AGENT_PANE_DEV_URL`); an
     /// app page is never served from it.
     static let pageIDs: Set<String> = [
+        "cmux.add-device",
         "cmux.apps",
         "cmux.artifacts",
         "cmux.bookmarks",
@@ -35,7 +36,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.chief-usage",
         "cmux.chief-views",
         "cmux.cloud",
-        "cmux.cloud-progress",
+        "cmux.cloud-pricing",
         "cmux.debug-settings",
         "cmux.diff",
         "cmux.editor",

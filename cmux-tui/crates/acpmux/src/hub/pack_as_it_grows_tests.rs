@@ -12,7 +12,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
 }
 
 fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -147,8 +147,15 @@ async fn a_growing_log_has_its_pack_sealed_unasked_and_no_append_waits_for_it() 
     let first = sealed_by_worker(&hub, id, 2).await;
     assert!(first.segments.iter().take(2).all(|s| s.raw >= 4 << 20));
 
-    // Past a third mark: extended from the sealed end.
+    // Past a third mark: extended from the sealed end. The turn is held across the growth, as
+    // in (c): the mark's seal runs once every record is stored. Unheld, it can run at the mark
+    // itself, packing only the records stored by then (the module docs: "one whose append is
+    // under way waits for the next seal"), and its third segment fills only at the next mark,
+    // 4 MiB on, which this log never reaches ("2 sealed of 3" under CI load).
+    let held = PackTurn::take(id);
     grow(&hub, &session, &sessions, (12 << 20) + (1 << 20), &mut text);
+    assert_eq!(sealed(&manifest(&hub, id)), 2, "nothing more sealed while the turn is held");
+    drop(held);
     sealed_by_worker(&hub, id, 3).await;
     // Once more by hand, so the pack covers every record appended.
     let last = hub.seal_pack(id).unwrap().unwrap();

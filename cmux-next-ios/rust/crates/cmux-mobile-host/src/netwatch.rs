@@ -5,8 +5,14 @@
 //!
 //! macOS reports address and interface changes on a routing socket
 //! (`PF_ROUTE`): no polling. A burst of messages is coalesced over
-//! [`SETTLE`], then signaling and the live endpoints are refreshed, even if the local
-//! address is unchanged (the NAT or interface may have changed).
+//! [`SETTLE`]. Signaling and the live endpoints are then refreshed only when the Mac's
+//! primary path changed: the local address its traffic to the internet leaves from
+//! ([`Primary`]). Interfaces that carry no such traffic come and go all the time (the
+//! Xcode/CoreDevice tunnel to a cabled iPhone on every `devicectl` call, AWDL, Personal
+//! Hotspot bridges, VPN utuns that do not take the default route); reconnecting signaling
+//! for them closes the Mac's socket, and the service tells every phone the Mac went
+//! offline until the new one connects (Aziz, 2026-12-09: "Your Macs are offline" flipping
+//! on and off while the ios-next pipeline installed on the phones).
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -71,6 +77,7 @@ async fn watch() -> std::io::Result<()> {
     }
     let socket = AsyncFd::with_interest(fd, Interest::READABLE)?;
     let mut buffer = vec![0u8; 2048];
+    let mut primary = Primary::now();
     loop {
         // Wait for a message about addresses or interfaces.
         loop {
@@ -88,9 +95,51 @@ async fn watch() -> std::io::Result<()> {
                 read = read(&socket, &mut buffer) => { read?; }
             }
         }
-        tracing::info!("the Mac's network changed; refreshing signaling and endpoints");
+        let next = Primary::now();
+        if !next.differs_from(&primary) {
+            tracing::debug!(primary = ?next, "an interface changed but the Mac's primary path did not; nothing to refresh");
+            continue;
+        }
+        tracing::info!(from = ?primary, to = ?next, "the Mac's network changed; refreshing signaling and endpoints");
+        crate::timeline::Event::new("net", "path_changed").emit();
+        primary = next;
         changed();
     }
+}
+
+/// The local addresses the Mac's internet traffic leaves from, one per family: what
+/// the kernel picks for a UDP socket connected to a public address (connecting a UDP
+/// socket sends nothing). `None`: no route for that family.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Primary {
+    v4: Option<std::net::IpAddr>,
+    v6: Option<std::net::IpAddr>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Primary {
+    fn now() -> Self {
+        Self { v4: source_for("1.1.1.1:53"), v6: source_for("[2606:4700:4700::1111]:53") }
+    }
+
+    /// Whether the change is worth a refresh. Gaining or losing a route for a family, or
+    /// any changed address, is; an unreadable reading on both sides (no network at all,
+    /// twice) is not.
+    fn differs_from(&self, before: &Self) -> bool {
+        self != before
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn source_for(target: &str) -> Option<std::net::IpAddr> {
+    let target: std::net::SocketAddr = target.parse().ok()?;
+    let bind: std::net::SocketAddr =
+        if target.is_ipv4() { "0.0.0.0:0".parse().ok()? } else { "[::]:0".parse().ok()? };
+    let socket = std::net::UdpSocket::bind(bind).ok()?;
+    socket.connect(target).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then_some(ip)
 }
 
 #[cfg(target_os = "macos")]
@@ -138,5 +187,32 @@ mod tests {
         assert!(!relevant(&[0x40, 0, 5, 0x1]));
         assert!(!relevant(&[0x40, 0, 5, 0x7]));
         assert!(!relevant(&[0x40, 0]));
+    }
+
+    fn primary(v4: Option<&str>, v6: Option<&str>) -> Primary {
+        Primary { v4: v4.map(|a| a.parse().unwrap()), v6: v6.map(|a| a.parse().unwrap()) }
+    }
+
+    #[test]
+    fn an_unchanged_primary_path_refreshes_nothing() {
+        // A CoreDevice tunnel to an iPhone coming up leaves the Wi-Fi addresses as they were.
+        let before = primary(Some("172.20.21.222"), Some("2601:db8::5"));
+        assert!(!before.clone().differs_from(&before));
+    }
+
+    #[test]
+    fn a_new_primary_address_or_a_lost_route_refreshes() {
+        let wifi = primary(Some("172.20.21.222"), None);
+        assert!(primary(Some("192.168.1.20"), None).differs_from(&wifi));
+        assert!(primary(None, None).differs_from(&wifi));
+        assert!(primary(Some("172.20.21.222"), Some("2601:db8::5")).differs_from(&wifi));
+    }
+
+    #[test]
+    fn the_primary_reading_names_no_unspecified_address() {
+        let now = Primary::now();
+        for ip in [now.v4, now.v6].into_iter().flatten() {
+            assert!(!ip.is_unspecified());
+        }
     }
 }

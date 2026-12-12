@@ -29,7 +29,7 @@ pub(super) fn seek_to_seq(file: &mut SegmentFile, seq: u64) -> Result<()> {
     let from = match file {
         SegmentFile::Cold(_) if cold_seek_off() => return Ok(()),
         SegmentFile::Cold(cold) => cold.offset_of_seq(seq)?,
-        SegmentFile::Local(_) => super::start_of_seq(file, seq)?,
+        SegmentFile::Local(_) => super::log_line::start_of_seq(file, seq)?,
     };
     file.seek(SeekFrom::Start(from))?;
     Ok(())

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 const ENV: &str = "ACPMUX_MOVE_PEERS";
 
 #[derive(Debug, Deserialize)]
+// skew: strict local configuration: an ignored peer selector could run a move with the wrong binary or state
 #[serde(deny_unknown_fields)]
 struct Selector {
     binary: Option<String>,
@@ -16,7 +17,7 @@ fn selectors(raw: &str) -> Result<BTreeMap<String, Selector>> {
     let peers: BTreeMap<String, Selector> = serde_json::from_str(raw)
         .context("ACPMUX_MOVE_PEERS must be a JSON object keyed by exact SSH destination")?;
     for (host, selector) in &peers {
-        crate::cli::hosts::checked_host(host)
+        crate::hosts::checked_host(host)
             .with_context(|| format!("invalid ACPMUX_MOVE_PEERS SSH destination {host:?}"))?;
         if selector.binary.is_none() && selector.acpmux_home.is_none() {
             bail!("ACPMUX_MOVE_PEERS selector for {host:?} needs binary or acpmux_home");
@@ -28,7 +29,7 @@ fn selectors(raw: &str) -> Result<BTreeMap<String, Selector>> {
             if let Some(path) = path
                 && (!path.starts_with('/')
                     || path == "/"
-                    || !crate::cli::hosts::plain_path(path)
+                    || !crate::hosts::plain_path(path)
                     || path.split('/').any(|part| matches!(part, "." | "..")))
             {
                 bail!(

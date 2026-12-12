@@ -260,6 +260,11 @@ pub struct ViewParams {
 pub struct ViewDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_return: Option<crate::store::LastReturn>,
+    /// The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on
+    /// another of their clients moved it past what this one sent, and a line drawn from this one's
+    /// own cursor goes over replies they read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_through: Option<u64>,
 }
 
 /// `_acpmux/seen`: the person had the chat's rows through `seq` on screen while attending it

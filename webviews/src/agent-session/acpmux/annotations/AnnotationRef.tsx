@@ -1,33 +1,22 @@
 // "Annotation N" in a reply: the agent's `:cmux-annotation{index="N" id="ID"}` for an annotation the
 // person sent (annotationModel.ts). Hovering it shows the selected text and the comment; a click goes
 // to the text when the transcript still draws it, else opens the card.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
 import { AnnotationList } from "./AnnotationChip";
+import { useKeptHover } from "./useKeptHover";
 import { revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
-
-const CLOSE_DELAY_MS = 100;
 
 export function AnnotationRef({ index, id }: { index: number; id?: string }) {
   const t = useT();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const { open, setOpen, show, hideSoon, keep, card } = useKeptHover(anchor);
   useSentAnnotationsVersion();
   const annotation = sentAnnotation(index, id);
   const label = t("annotation.label", { number: index });
-  const show = () => {
-    clearTimeout(timer.current);
-    setOpen(true);
-  };
-  const hideSoon = () => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
-  };
   return (
     <>
       <Button
@@ -47,12 +36,14 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
       {open && annotation && anchor ? (
         <AnnotationList
           anchor={anchor}
+          cardRef={card}
           annotations={[annotation]}
           start={index}
           below
           editable={false}
           onEnter={show}
           onLeave={hideSoon}
+          onKeep={keep}
           onGo={(item) => revealAnnotation(item)}
           onEdit={() => {}}
           onDelete={() => {}}
