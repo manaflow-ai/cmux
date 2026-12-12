@@ -700,6 +700,18 @@ def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
     return (dest / ROUTE).is_file()
 
 
+def rules_tree_of(repo: Path, tree: Path, tip: str) -> bool:
+    """TREE is a live worktree of REPO checked out at TIP. A persistent runner keeps the cache between jobs but checks
+    the repository out fresh at the same path (2026-12-12, five PRs in 40 min): a kept tree then still has its files,
+    but its .git names the old clone's worktrees/ entry, gone with it, so git there answers "not a git repository"
+    and every commit read failed as "<sha> is not in .../rules/<tip>". Such a tree is made again."""
+    common = git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    mine = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    if not common or not mine or os.path.realpath(common) != os.path.realpath(mine):
+        return False
+    return git(tree, "rev-parse", "--verify", "-q", "HEAD", check=False) == tip
+
+
 def rules_root(repo: Path) -> Path:
     """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
     (the newest RULES_KEEP kept, besides any another process still reads). It shares REPO's objects and refs, so git
@@ -710,7 +722,7 @@ def rules_root(repo: Path) -> Path:
     dest = cache / tip
     with open(cache / ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (dest / ROUTE).is_file():
+        if not (dest / ROUTE).is_file() or not rules_tree_of(repo, dest, tip):
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
             if not recycle_rules_root(repo, cache, dest, tip):

@@ -1744,6 +1744,23 @@ class RecycledCheckoutTest(unittest.TestCase):
             self.assertFalse(trees[0].exists())
             self.assertTrue(trees[1].exists())
 
+    def test_a_kept_rules_tree_of_a_clone_that_is_gone_is_made_again(self):
+        # 2026-12-12 (five PRs in 40 min): a persistent runner keeps ~/.cache between jobs but checks the repository
+        # out fresh at the same path. The kept rules/<tip> worktree still had its files, so rules_root reused it, but
+        # its .git pointed into the old clone's worktrees/, gone with it: git there answered "not a git repository"
+        # and the plan failed "<tip> is not in .../rules/<tip> (fetch feat-cmux-next)".
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            first = self.rules_trees(repo, heads[:1])[0]
+            src = repo.with_name("src")
+            repo.rename(src)
+            subprocess.run(["git", "clone", "-q", str(src), str(repo)], check=True, capture_output=True)
+            again = self.rules_trees(repo, heads[:1])[0]
+            self.assertEqual(again, first)
+            self.assertTrue(hv.hot().have_commit(again, heads[0]))
+            self.assertEqual(hv.git(again, "rev-parse", "HEAD"), heads[0])
+
     def test_a_recycled_rules_tree_takes_todays_sparse_patterns(self):
         # Side effect 3: a tree made under older RULES_SPARSE kept them after `worktree move` + checkout.
         with tempfile.TemporaryDirectory() as tmp, \
