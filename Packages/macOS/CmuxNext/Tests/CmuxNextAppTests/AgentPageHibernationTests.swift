@@ -245,6 +245,29 @@ struct AgentPageHibernationTests {
         #expect(rig.tabs.existingView("tab_\(work)") == nil, "a chat whose work ended kept its page")
     }
 
+    /// Hidden working chats keep their pages only up to the cap, the most recently seen (Leo, 2026-11-30: "there may
+    /// well be hundreds of chats. we need to cap a few dozen based off recency"): an older working chat lets its page go.
+    @Test func hiddenWorkingChatsPastTheCapLetTheOldestPagesGo() async throws {
+        let rig = Rig()
+        defer { rig.window.closeAfterTest() }
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
+        rig.hibernation.pages.busyCap = 2
+        var pages: [String: AgentPaneView] = [:]
+        for index in 0..<4 {
+            rig.turns.apply(session: "s-work\(index)", state: .working, lastMessage: nil, muted: false, title: nil, detail: AgentChatDetail())
+            pages["tab_work\(index)"] = try rig.hiddenChat("tab_work\(index)", session: "s-work\(index)")
+            rig.elapsed += .seconds(1)
+        }
+        rig.advance(minutes: 2)
+        await rig.settle { rig.tabs.existingView("tab_work0") == nil && rig.tabs.existingView("tab_work1") == nil }
+        #expect(rig.tabs.existingView("tab_work0") == nil, "the oldest hidden working chat past the cap kept its page")
+        #expect(rig.tabs.existingView("tab_work1") == nil, "a hidden working chat past the cap kept its page")
+        #expect(rig.tabs.existingView("tab_work2") === pages["tab_work2"], "a recent working chat within the cap let its page go")
+        #expect(rig.tabs.existingView("tab_work3") === pages["tab_work3"], "the newest working chat let its page go")
+        #expect(rig.hibernation.keepsPage("tab_work3") == .agentBusy)
+        #expect(HiddenChatPages<AgentPageHibernation>.busyHiddenCap == 24)
+    }
+
     /// An idle release loses nothing typed: the draft's chips, the shell command and the scroll place
     /// come back to the page built on reopen (the draft's text the page settles into acpmux before it
     /// answers, and acpmux replays it), and a page holding an unsaved send or edit stays until it is saved.
