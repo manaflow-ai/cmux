@@ -57,15 +57,17 @@ fn snapshot_locates_all_tabs_and_maps_current_uuid_to_the_public_workspace() {
     assert!(snapshot.request(None, None, "", None).is_err());
 }
 
+/// A tab the snapshot has not placed yet (mid-move) is left out instead of failing the roster.
 #[test]
-fn moved_chat_found_via_agent_without_env_and_missing_topology_is_an_error() {
+fn moved_chat_found_via_agent_without_env_and_unplaced_tabs_are_left_out() {
     let mut data = app();
     data["tabs"][0]["extra"] = Value::Null;
     data["tabs"][0]["agent"] = json!({"session": "chat", "bound": true});
     let mut snapshot: Snapshot = serde_json::from_value(data).unwrap();
     assert_eq!(snapshot.request(None, None, "chat", None).unwrap()["workspace"], OTHER);
     snapshot.panes.clear();
-    assert!(snapshot.request(Some(WS), None, "", None).is_err());
+    let params = snapshot.request(Some(WS), None, "", None).unwrap();
+    assert_eq!(params["tabs"], json!([]));
 }
 
 #[cfg(unix)]
