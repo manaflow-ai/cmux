@@ -39,6 +39,9 @@
   marked.use({ gfm: true, breaks: false, extensions: [mathBlock, mathInline] });
   marked.use({
     renderer: {
+      // The web page has a native action bridge. Treat Markdown HTML as text so
+      // a Feed body cannot install event handlers or call cmuxMobile itself.
+      html: function (token) { return escapeHTML(token.text); },
       code: function (token) {
         var lang = (token.lang || '').split(/\s/)[0].toLowerCase();
         var body;

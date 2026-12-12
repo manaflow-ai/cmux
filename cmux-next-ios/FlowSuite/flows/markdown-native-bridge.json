@@ -1,0 +1,20 @@
+{
+  "id": "markdown-native-bridge",
+  "title": "Untrusted Markdown displayed in iOS Feed cannot inject HTML event handlers or call the native tap bridge; ordinary Markdown remains readable",
+  "source": [
+    "regression:CMUX-3027"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/WebMarkdownHTMLBoundaryTests"
+  ],
+  "ui": [],
+  "scripts": [
+    "node cmux-next-ios/scripts/tests/markdown-web-security.test.cjs"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/render.js",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/template.html",
+    "cmux-next-ios/scripts/tests/markdown-web-security.test.cjs",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WebMarkdownHTMLBoundaryTests.swift"
+  ]
+}
