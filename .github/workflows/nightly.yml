@@ -6253,7 +6253,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: *shared-runs-on-10
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     continue-on-error: true
     strategy:
       fail-fast: false
