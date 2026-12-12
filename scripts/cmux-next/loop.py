@@ -146,8 +146,11 @@ INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/"
 INERT_SUFFIXES = (".md",)
 INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+# The CEF shim (CEFShim/) is built and embedded only by a full build (embed-cef.sh): an incremental reload relinks the
+# app and keeps the shim it already embedded, so a slot at a shim change ran the old shim, the change unseen (2026-12-12:
+# a lease at a PR whose fix was in the shim embedded the shim of the main build before it).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
-               "Info.plist")
+               "Info.plist", "Packages/macOS/CmuxNext/CEFShim/*")
 EXIT_CLEAN = 3
 EXIT_NONE_FREE = 4
 EXIT_LEASED = 5
@@ -639,6 +642,22 @@ def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
     return got.returncode == 0 and got.stdout.split()[:1] == [sha]
 
 
+def is_partial_clone(repo: Path) -> bool:
+    """True when REPO is a blobless or treeless clone: `git push` from it packs through is_promisor_object."""
+    for key in ("extensions.partialclone", "remote.origin.promisor"):
+        got = run(["git", "-C", str(repo), "config", "--get", key], check=False)
+        if got.returncode == 0 and got.stdout.strip() not in ("", "false"):
+            return True
+    return False
+
+
+def pushed_tip(repo: Path, branch: str, sha: str) -> bool:
+    """True when origin/BRANCH is exactly SHA, so the slot can fetch it from origin without our objects."""
+    got = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}"],
+              check=False)
+    return got.returncode == 0 and got.stdout.strip() == sha
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -655,6 +674,10 @@ def cmd_push(args) -> int:
             sha = local.stdout.strip() if local.returncode == 0 else None
         if not sha:
             fetch_ref = branch_name
+        elif repo and is_partial_clone(repo) and pushed_tip(repo, branch_name, sha):
+            # A thin pack from a blobless clone walks every promisor object (17 min, 732 CPU-s, 2 GB seen): the
+            # slot fetches the pushed commit itself instead.
+            fetch_ref, want_sha, sha = branch_name, want_sha or sha, None
     elif not repo:
         raise SystemExit("loop push: not in a git checkout; name a branch")
     else:
@@ -2974,6 +2997,10 @@ SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+# Xcode's build database keeps a key set per configured target hash and never drops the old ones: a slot Mac,
+# 2026-12-12, dd-live's build.db at 5.7 GB (191,327 keys), grown by a link flag that changed per symbol set
+# (live-code/build.sh now alternates two names). Over the cap, XCBuildData goes; the next build plans again.
+BUILD_DB_CAP_GB = float(os.environ.get("LOOP_BUILD_DB_CAP_GB", "2"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 # The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
@@ -3216,6 +3243,22 @@ def trim_snapshots(p, report: list) -> None:
             drop(copies[-1], f"base snapshot over {SNAPSHOT_CAP_GB:g} GiB", report)
 
 
+def trim_build_db(seat: Path, report: list, cap_gb: float | None = None) -> None:
+    """A seat's XCBuildData goes when its build.db is over LOOP_BUILD_DB_CAP_GB and no build runs."""
+    cap = (BUILD_DB_CAP_GB if cap_gb is None else cap_gb) * GIB
+    xcb = seat / "Build/Intermediates.noindex/XCBuildData"
+    try:
+        size = (xcb / "build.db").stat().st_size
+    except OSError:
+        return
+    if size <= cap:
+        return
+    if builds_running() or held(xcb):
+        report.append({"path": str(xcb), "skipped": "a build is running"})
+        return
+    drop(xcb, f"build.db {size / GIB:.1f} GiB, over {cap / GIB:g} GiB", report)
+
+
 def trim_cas(report: list) -> None:
     """A slot's compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
     one database; removing single files from it corrupts it). The slot refills it on its next build. The older
@@ -3320,6 +3363,8 @@ def trim_disk(slots: list) -> dict:
                         inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
                         not held(inactive)):
                     drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+            for seat in (p["dd"], p["dd_debug"]):
+                trim_build_db(seat, report)
             if not held(p["cargo"]):
                 budget_profile(p, report)
                 trim_cargo(p, report)

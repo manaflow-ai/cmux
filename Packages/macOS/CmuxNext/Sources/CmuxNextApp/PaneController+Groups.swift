@@ -43,9 +43,12 @@ extension PaneController {
             guard let tab = tab(tabID) else { return }
             let index = index.map { StripOrder.groupIndex($0, moving: tabID, group: id, in: self) }
             groupCommand(.add, groupWrites.add([tab], to: TabGroupID_(id), index: index))
-        case .removeFromGroup(let tabID, _):
+        case .removeFromGroup(let tabID, let index):
             guard let tab = tab(tabID) else { return }
-            groupCommand(.remove, groupWrites.remove([tab]))
+            let afterRemove: (@MainActor () -> Void)? = index.map { StripOrder.paneIndex(forDisplayIndex: $0, moving: tabID, in: self) }.map { idx in
+                { [weak self] in guard let self else { return }; TabMoves.move(tab, to: self.pane, index: idx, services: self.services, from: self) { [weak self] ok in if ok { StripOrder.settle([self]) } else { self?.resyncStrip() } } }
+            }
+            groupCommand(.remove, groupWrites.remove([tab]), onSuccess: afterRemove)
         case .createGroup(let item, let tabs):
             // Writes stay on the token path until the daemon takes `#RRGGBB` for tab groups (cx-wqn5).
             groupCommand(.create, groupWrites.create(tabs.compactMap { tab($0) }, name: item.name, color: item.colorToken.rawValue))
@@ -99,35 +102,35 @@ extension PaneController {
         }
     }
 
-    /// After a drag moved `tab` into this pane: joins `group` (or leaves its
-    /// group when nil) if membership differs. Needs tab-groups-v1.
-    func syncGroupMembership(of tab: TabModel, to group: String?) {
+    /// After a drag moved `tab` into this pane: joins `group` (at `index` when given) or leaves its group.
+    /// Returns true when an async group command was started (which settles the strip on completion).
+    @discardableResult
+    func syncGroupMembership(of tab: TabModel, to group: String?, index: Int? = nil) -> Bool {
         switch PaneIntentRules.groupMembership(current: tab.tabGroup?.rawValue, target: group, tabGroups: daemon.supports(DaemonCapability.tabGroups.rawValue)) {
-        case .keep: return
-        case .join: if let group { groupCommand(.add, groupWrites.add([tab], to: CmuxNextDaemon.TabGroupID(rawValue: group))) }
-        case .leave: groupCommand(.remove, groupWrites.remove([tab]))
+        case .keep: return false
+        case .join: guard let group else { return false }; groupCommand(.add, groupWrites.add([tab], to: CmuxNextDaemon.TabGroupID(rawValue: group), index: index)); return true
+        case .leave: groupCommand(.remove, groupWrites.remove([tab])); return true
         }
     }
 
-    /// Sends a group command with a fresh transaction, shown at once
-    /// through the store's intent log when it has an `intent`.
-    /// This pane's group membership writes (`TabGroupWrites`), shared with the tab group actions.
     var groupWrites: TabGroupWrites { TabGroupWrites(pane: pane, daemon: daemon) }
 
-    /// A group command's daemon label and its v2 path (`pane_intents_group_command`); the body learns the path.
     func groupCommand(_ command: PaneIntentRules.GroupCommand, intent: Intent? = nil,
                       _ body: @escaping @Sendable (DaemonConnection, ClientTransactionID, Bool) async throws -> Void) {
         let (label, v2) = PaneIntentRules.groupCommand(command, stateGroups: usesStateGroups)
         groupCommand(label, intent: intent) { try await body($0, $1, v2) }
     }
 
-    func groupCommand(_ command: PaneIntentRules.GroupCommand, _ body: @escaping TabGroupWrites.Body) { groupCommand(PaneIntentRules.groupCommand(command, stateGroups: usesStateGroups).label, body) }
+    func groupCommand(_ command: PaneIntentRules.GroupCommand, _ body: @escaping TabGroupWrites.Body, onSuccess: (@MainActor () -> Void)? = nil) {
+        groupCommand(PaneIntentRules.groupCommand(command, stateGroups: usesStateGroups).label, body, onSuccess: onSuccess)
+    }
 
     func groupCommand(_ label: String, intent: Intent? = nil,
-                      _ body: @escaping @Sendable (DaemonConnection, ClientTransactionID) async throws -> Void) {
+                      _ body: @escaping @Sendable (DaemonConnection, ClientTransactionID) async throws -> Void,
+                      onSuccess: (@MainActor () -> Void)? = nil) {
         Task {
             let ok = await daemon.runGroupCommand(label, intent: intent, body)
-            if ok { StripOrder.settle([self]) } else { resyncStrip() } // one ordering source (R38)
+            if ok { if let onSuccess { onSuccess() } else { StripOrder.settle([self]) } } else { resyncStrip() } // one ordering source (R38)
         }
     }
 }

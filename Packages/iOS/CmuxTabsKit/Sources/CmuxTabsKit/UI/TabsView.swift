@@ -257,7 +257,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                            safeLeading: safeLeading, safeTrailing: safeTrailing)
     }
 
-    var body: some View {
+    /// The screen's layers, with the modifiers that place them.
+    @ViewBuilder private var screenStack: some View {
         let layout = toolbarLayout
         ZStack(alignment: .topLeading) {
             overview
@@ -469,6 +470,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
+    }
+
+    /// `screenStack` with the handlers of the strip, the dock, the grid and the active tab.
+    private var screenWithTabEvents: some View {
+        screenStack
         .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
             guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
@@ -557,6 +563,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if let old, old == staticCardID { source.resumeLiveContent(old) }
             staticCardID = source.showStaticCard(for: new) ? new : nil
         }
+    }
+
+    // `body` is three pieces, each type-checked on its own: as one expression (the screen's
+    // stack and every modifier on it) the compiler gave up on it ("unable to type-check this
+    // expression in reasonable time", ios-sim-linux-build run 48996955262).
+    var body: some View {
+        screenWithTabEvents
         .onAppear {
             zoomDriver.onSettle = { phase in
                 if phase == .page {

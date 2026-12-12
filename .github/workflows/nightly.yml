@@ -6922,7 +6922,8 @@ jobs:
       ZIG_DOWNLOAD_ATTEMPTS: "8"
       CMUX_CI_FLEET_CACHE_OFF: "1"
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
-      NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
+      # This lane and its prebuild/hedge only produce the arm64 DMG. Intel publishes separately.
+      NIGHTLY_COMPILE_ARCHS: arm64
       CHANNEL_ICON_NAME: *channel-icon-name
       NIGHTLY_VARIANT: arm64
       BUNDLE_REMOTE_DAEMON_ASSETS: *same-bundle-remote-daemon-assets-24
@@ -6936,8 +6937,8 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
-      NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
-      NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+      NIGHTLY_LEGACY_VARIANT: universal
+      NIGHTLY_FEEDS: appcast-arm64.xml
       NIGHTLY_TRACK: *same-decide-track-4
       PUBLISH_TOOLING: *pub-tooling
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
@@ -7316,27 +7317,9 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
           mode: start
-      - name: Upload unsigned app for signer shadow
-        if: *same-if-40
-        id: signer-shadow-upload
-        continue-on-error: true
-        uses: *a-upload
-        with:
-          name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: *same-path-50
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-      - name: Retry unsigned app upload for signer shadow
-        if: "!cancelled() && steps.signer-shadow-upload.outcome == 'failure' && (vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT)"
-        uses: *a-upload
-        with:
-          name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: *same-path-50
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          overwrite: true
+      # No GitHub artifact copy of the unsigned app: the shadow reads the fleet store copy the step above puts
+      # (sign-shadow-submit.sh artifact-put), and nothing downloaded cmux-nightly-prepared-app-shadow-*. That upload
+      # held every NIGHTLY 4-5 min (run 49023447807, 2026-12-12: 21:08:41-21:13:06Z) before signing.
       - name: Finish the webview checks before any signing secret
         if: ${{ !env.LEFT_SLOT }}
         id: webview-checks
@@ -7498,6 +7481,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
+      # The size budget is advisory and runs beside the smoke; the stray-process refusal below counts a still-running
+      # helper as a leftover and failed the job (run 49006096952 on a fleet Mac: the previous-DMG download was slow,
+      # smoke cannot-run, then 5 processes of size-budget refused). Join it (bounded), stop it if it overruns.
+      - name: Finish the bundle size budget before the stray-process check
+        if: ${{ !cancelled() && !env.LEFT_SLOT }}
+        continue-on-error: true
+        run: |
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" size-budget --timeout 240 \
+            || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"

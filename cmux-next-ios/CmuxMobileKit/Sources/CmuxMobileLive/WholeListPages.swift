@@ -512,7 +512,9 @@ extension WorkspaceSync {
     /// keep their order after it), takes its `groups` when it has them, and takes its revisions,
     /// registry and generation. The tree holds the snapshot's revision (`snapshotRevision`) only
     /// when the catch-up changed nothing: then the tree is the one the daemon holds at that revision.
-    /// Anything else (`since_stale`, an error, a reply that is not one) leaves `joined` as it is.
+    /// It also takes the delta's cursor (`epoch`, `seq`): the place the next catch-up starts from.
+    /// Anything else (`since_stale`, an error, a reply that is not one) leaves `joined` as it is,
+    /// with no cursor.
     nonisolated static func mergeCatchUp(joined: Data, catchUp: Data, snapshotRevision: String?) -> Data {
         guard var whole = (try? JSONSerialization.jsonObject(with: joined)) as? [String: Any] else { return joined }
         guard let reply = (try? JSONSerialization.jsonObject(with: catchUp)) as? [String: Any],
@@ -521,6 +523,14 @@ extension WorkspaceSync {
         guard delta["delta"] as? Bool == true else { return joined }
         let wrapped: [String: Any]? = whole["data"] as? [String: Any]
         var fields: [String: Any] = wrapped ?? whole
+        mergeDelta(delta, into: &fields, snapshotRevision: snapshotRevision)
+        if wrapped != nil { whole["data"] = fields } else { whole = fields }
+        return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
+    }
+
+    /// ``mergeCatchUp(joined:catchUp:snapshotRevision:)`` on a tree's fields (`workspaces`, `groups`,
+    /// the revisions) and a `delta` reply's: what `WorkspaceProjection` merges into the rows it holds.
+    nonisolated static func mergeDelta(_ delta: [String: Any], into fields: inout [String: Any], snapshotRevision: String?) {
         var rows: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
         let changed: [[String: Any]] = delta["changed"] as? [[String: Any]] ?? []
         let removed: [Int] = delta["removed"] as? [Int] ?? []
@@ -579,8 +589,14 @@ extension WorkspaceSync {
         } else if still, let snapshotRevision {
             fields["tree_revision"] = snapshotRevision
         }
-        if wrapped != nil { whole["data"] = fields } else { whole = fields }
-        return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
+        // The cursor the catch-up gave: the tree is the Mac's at it, so the next list asks only
+        // what changed past it (`WorkspaceProjection.cursor`), not the whole tree again.
+        fields.removeValue(forKey: "epoch")
+        fields.removeValue(forKey: "seq")
+        if let epoch = delta["epoch"] as? String, let seq = delta["seq"] as? Int {
+            fields["epoch"] = epoch
+            fields["seq"] = seq
+        }
     }
 
     /// One `list-workspaces` page's reply.

@@ -125,12 +125,16 @@ extension TabStripView {
         // person's gesture (a drag, a group drag, a drop settling) appears or leaves at once while the
         // gesture's other springs keep running. Reorders keep their motion.
         let ids = Set(ordered.map(\.id))
-        let adding = ordered.contains { cells[$0.id] == nil }
-        let removing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) }
+        // A tab taking another's place (`TabStripModel.successors`) keeps its predecessor's cell in place,
+        // so a pure stand-in handover neither adds nor removes/closes a tab.
+        let handed = model.takeSuccessions(shown: Set(cells.keys), next: ids)
+        let handedFrom = Set(handed.values)
+        let adding = ordered.contains { cells[$0.id] == nil && handed[$0.id] == nil }
+        let removing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) && !handedFrom.contains($0) }
         // A tab that moved to another pane is shown there, and one handed to a drag (`detachedID`, a detached group)
         // is under the pointer: either leaves here with no close (`departures`; review F2 on #37735).
         let departing = model.departures.union(modelOrdered.lazy.filter { $0.id == self.detachedID || ($0.groupID != nil && $0.groupID == self.groups.detachedGroupID) }.map(\.id))
-        let closing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) && !departing.contains($0) }
+        let closing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) && !departing.contains($0) && !handedFrom.contains($0) }
         // Connected Tab Sheet inserts new tabs directly in place so the tab, its x, and + match the instant folder rim.
         let connectsSheet = isPaneTabRow && CornerFlush.isShellActive && TabLayoutStyle.current.connectsActiveTab && !DesignSettings.shared.gooeyTabs.isOn
         let structureAnimates = (!adding || (!connectsSheet && Motion.tabs.animates(.newTab, in: window))) && !(removing && ordered.isEmpty)
@@ -138,15 +142,13 @@ extension TabStripView {
         let animated = hasSynced && !reduceMotion && animating && (structureAnimates || inGesture)
         // Added/closed cells move only outside a gesture; a sync that adds no tab never re-tokens the strip.
         let cellsAnimate = animated && structureAnimates && !inGesture
-        // A tab taking another's place (`TabStripModel.successors`) gets its cell's place; that cell goes now.
-        let handed = model.takeSuccessions(shown: Set(cells.keys), next: ids)
         if MotionTrace.isEnabled {
-            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated) added=\(ordered.filter { cells[$0.id] == nil }.map(\.id.rawValue))"
-                + " removed=\(cells.keys.filter { !ids.contains($0) }.map(\.rawValue)) handed=\(handed.map { "\($0.value.rawValue)>\($0.key.rawValue)" })")
+            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated) added=\(ordered.filter { cells[$0.id] == nil && handed[$0.id] == nil }.map(\.id.rawValue))"
+                + " removed=\(cells.keys.filter { !ids.contains($0) && !handedFrom.contains($0) }.map(\.rawValue)) handed=\(handed.map { "\($0.value.rawValue)>\($0.key.rawValue)" })")
         }
         // A cell handed to its successor stays on the strip as that successor.
         let successor = Dictionary(handed.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
-        for (id, cell) in cells where !ids.contains(id) && !dying.contains(id) && !handed.values.contains(id) {
+        for (id, cell) in cells where !ids.contains(id) && !dying.contains(id) && !handedFrom.contains(id) {
             if cellsAnimate, !departing.contains(id) {
                 // Chrome: it shrinks to the close width with its left edge pinned to the previous
                 // tab's right edge (`relayout` pins x), no fade; it goes when the tween ends.
