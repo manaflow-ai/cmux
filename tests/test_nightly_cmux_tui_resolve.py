@@ -205,6 +205,7 @@ workflow_sha = "${{ github.sha }}"
 matrix_tools = {
     ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
+    "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
     "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
