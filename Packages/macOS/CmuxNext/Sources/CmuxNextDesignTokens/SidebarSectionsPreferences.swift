@@ -162,7 +162,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// default since 2026-12-05, Lawrence's pick in #75022), its row's dot, a leading rail (classic's
     /// look; Lawrence 2026-11-09, "red dot on left feels weird") or the whole row's fill. `showColors`
     /// off draws none of them.
-    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .glass
+    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .dot
     /// `sidebar.showLocalMachine`: with more than one machine listed, this Mac's workspace rows
     /// carry its machine mark too. Off by default (Leo 2026-10-20): only another machine's rows
     /// are marked, since that is the news; this Mac is where a row runs unless it says otherwise.

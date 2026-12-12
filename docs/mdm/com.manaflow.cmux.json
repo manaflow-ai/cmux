@@ -8684,7 +8684,7 @@
       "type" : "string"
     },
     "workspaceColors.indicatorStyle" : {
-      "default" : "glass",
+      "default" : "dot",
       "description" : "How a workspace's color shows in the sidebar.",
       "enum" : [
         "glass",

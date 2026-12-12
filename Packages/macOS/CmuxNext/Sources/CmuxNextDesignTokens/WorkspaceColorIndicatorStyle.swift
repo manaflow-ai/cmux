@@ -1,6 +1,6 @@
 /// `workspaceColors.indicatorStyle` (#25653): how a workspace's color shows on its sidebar row.
-/// `glass` (the default since 2026-12-05, Lawrence's pick of the color styles in #75022) tints the
-/// row with a glass wash of the color, lit along its top edge (a colored tab draws the same tint in
+/// `dot` is the default (2026-12-09: a glass-tinted row read as a group header, Aziz 2026-12-07); `glass`
+/// (Lawrence's pick of the color styles in #75022) tints the row with a glass wash of the color, lit along its top edge (a colored tab draws the same tint in
 /// every style: tab colors have no setting of their own); `dot` draws the color as the row's swatch before its name, `leftRail` (classic's look)
 /// as a bar down the row's leading edge, in the row's leading inset so its title keeps the
 /// one left edge, `fill` as the whole row's background, so a colored workspace

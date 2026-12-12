@@ -1354,7 +1354,7 @@
               }
             }
           ],
-          "default": "glass",
+          "default": "dot",
           "keywords": [
             "sidebar",
             "workspace",
