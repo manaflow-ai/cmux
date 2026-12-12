@@ -159,7 +159,7 @@ jobs:
     # The run's router mints GLAEDA_ROUTE_APP_KEY tokens for GitHub API reads only (no signing or release
     # secret). Fork pull requests stay on hosted Ubuntu. Trusted internal pull requests use the one-job JIT
     # runner to avoid the owned-pool admission tail; non-PR events keep the base's persistent light runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') || github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
