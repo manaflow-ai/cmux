@@ -13,6 +13,27 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_STUB_LOG"
+# The REST ref calls (base-autofix-propose.sh place_base) act on the bare remote, as GitHub's API does on its repo.
+if [[ "$1" == api ]]; then
+  method=GET path=""; sha=""; ref=""
+  shift
+  while (($#)); do
+    case "$1" in
+      -X) method="$2"; shift ;;
+      -f) case "$2" in sha=*) sha="${2#sha=}" ;; ref=*) ref="${2#ref=}" ;; esac; shift ;;
+      -F) shift ;;
+      --silent) ;;
+      *) path="$1" ;;
+    esac
+    shift
+  done
+  case "$method $path" in
+    "POST repos/o/r/git/refs") git --git-dir="$GH_STUB_REMOTE" update-ref "$ref" "$sha" "" ;;
+    "PATCH repos/o/r/git/refs/heads/"*) git --git-dir="$GH_STUB_REMOTE" update-ref "refs/heads/${path#repos/o/r/git/refs/heads/}" "$sha" ;;
+    "DELETE repos/o/r/git/refs/heads/"*) git --git-dir="$GH_STUB_REMOTE" update-ref -d "refs/heads/${path#repos/o/r/git/refs/heads/}" ;;
+  esac
+  exit 0
+fi
 case "$1 $2" in
   "pr list") [[ -f "$GH_STUB_OPEN" ]] && cat "$GH_STUB_OPEN" || true ;;
   "pr create")
@@ -24,6 +45,23 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH" GH_STUB_LOG="$tmp/gh.log" GH_STUB_OPEN="$tmp/open"
 
 git init -q --bare "$tmp/remote.git"
+export GH_STUB_REMOTE="$tmp/remote.git"
+# GitHub refuses a push that makes the proposal branch new: its workflow-file check against the default branch
+# times out (run 48991046388: "Unable to determine if workflow can be created or updated due to timeout"). A push
+# that touches a workflow file is refused too: the push token has no workflows permission.
+cat > "$tmp/remote.git/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+while read -r old new ref; do
+  if [[ "$ref" == refs/heads/base-autofix-repair && "$old" =~ ^0+$ ]]; then
+    echo "Unable to determine if workflow can be created or updated due to timeout" >&2; exit 1
+  fi
+  if [[ "$ref" == refs/heads/base-autofix-repair && ! "$new" =~ ^0+$ ]] \
+    && git diff --name-only "$old" "$new" | grep -q '^\.github/workflows/'; then
+    echo "refusing to allow a GitHub App to create or update workflow without workflows permission" >&2; exit 1
+  fi
+done
+HOOK
+chmod +x "$tmp/remote.git/hooks/pre-receive"
 git init -q "$tmp/w" && cd "$tmp/w"
 git remote add origin "$tmp/remote.git"
 echo a > f; git add f; git commit -q -m base; base="$(git rev-parse HEAD)"
@@ -57,7 +95,9 @@ git reset -q --hard "$base"; repair c
 out="$(run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "reuse: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not replaced"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "second pull request opened"
-grep -q '^pr edit 7 .*--add-label base-autofix' "$tmp/gh.log" || fail "the reused pull request is not labelled"
+# The label goes on by REST (cmux#80845), not gh pr edit.
+grep -qF 'api -X POST repos/o/r/issues/7/labels -f labels[]=base-autofix' "$tmp/gh.log" \
+  || fail "the reused pull request is not labelled: $(cat "$tmp/gh.log")"
 
 # 5. The label cannot be set (missing label, no grant): the pull request still opens, unlabelled.
 rm -f "$GH_STUB_OPEN"; : > "$GH_STUB_LOG"
@@ -65,7 +105,16 @@ git reset -q --hard "$base"; repair d
 out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "no label lost the pull request: $out"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 2 ]] || fail "no retry without the label: $(cat "$tmp/gh.log")"
 
-# 6. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
+# 6. A repair that also touches a workflow file: the rest is proposed, the workflow file stays as the base has it.
+git reset -q --hard "$base"; mkdir -p .github/workflows; echo w > .github/workflows/x.yml; echo e > f
+git add -A; git commit -qm "chore(next): base autofix at x"
+out="$(run 2>&1)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "workflow-touching repair not proposed: $out"
+grep -q "left for a human: .github/workflows/x.yml" < <(printf '%s\n' "$out") || fail "the held workflow file is not named: $out"
+pushed="$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)"
+[[ "$(git show "$pushed:f")" == e ]] || fail "the rest of the repair was not proposed"
+git cat-file -e "$pushed:.github/workflows/x.yml" 2>/dev/null && fail "a workflow file reached the proposal"
+
+# 7. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
 #    still run into it; only the jobs that push straight to the branch (Mac exports, graph, pin) stay skipped.
 workflow="$here/../../../.github/workflows/cmux-next-base-autofix.yml"
 job_if() { awk -v j="  $1:" '$0 == j {f=1; next} f && /^  [a-z0-9-]+:$/ {exit} f && /\$\{\{/ {print; exit}' "$workflow"; }

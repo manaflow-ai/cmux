@@ -26,8 +26,39 @@ with_token() {
   fi
 }
 with_pr_token() { if [[ -n "$pr_token" ]]; then GH_TOKEN="$pr_token" "$@"; else "$@"; fi; }
+with_api_token() { if [[ -n "$token" ]]; then GH_TOKEN="$token" "$@"; else "$@"; fi; }
+
+# Puts the proposal branch at BASE_SHA through the REST API, never a git push: GitHub checks the workflow files of
+# a pushed new branch against the default branch (main, far from feat-cmux-next), and that check timed out on
+# every try of every run (run 48991046388, 16:04Z 2026-12-12: "Unable to determine if workflow can be created or
+# updated due to timeout; `workflows` scope may be required"). An existing branch moves (its pull request stays
+# open); one that will not move is made again.
+place_base() {
+  local refs="repos/${GITHUB_REPOSITORY:?}/git/refs"
+  if [[ -n "$previous" ]] \
+    && with_api_token gh api -X PATCH "$refs/heads/$proposal" -f sha="$base_sha" -F force=true --silent; then
+    return 0
+  fi
+  [[ -z "$previous" ]] || with_api_token gh api -X DELETE "$refs/heads/$proposal" --silent 2>/dev/null || true
+  with_api_token gh api -X POST "$refs" -f ref="refs/heads/$proposal" -f sha="$base_sha" --silent
+}
 
 files="$(git diff --name-only "$base_sha" HEAD)"
+# The push token holds contents: write and no workflows permission, so a repair that touches a workflow file
+# could never reach the proposal branch and every run would end red on it. Those files stay as the base has them;
+# the warning names them for a human, and the rest of the repair still waits for review.
+held="$(grep '^\.github/workflows/' <<<"$files" || true)"
+if [[ -n "$held" ]]; then
+  echo "::warning title=Base autofix proposal::the push token cannot change workflow files; left for a human: $(paste -sd ' ' - <<<"$held")" >&2
+  held_paths=(); while IFS= read -r path; do held_paths+=("$path"); done <<<"$held"
+  git restore --source="$base_sha" --staged --worktree -- "${held_paths[@]}"
+  if git diff --cached --quiet "$base_sha"; then
+    git reset -q --soft "$base_sha"
+  else
+    git commit -q --amend --no-edit
+  fi
+  files="$(git diff --name-only "$base_sha" HEAD)"
+fi
 if [[ -z "$files" ]]; then
   echo "The repair changes nothing against ${base_sha:0:12}; no pull request."
   exit 0
@@ -42,14 +73,13 @@ if [[ -n "$previous" ]] && with_token git fetch --no-recurse-submodules --quiet 
   && git diff --quiet "$previous" HEAD -- $files; then
   echo "The same repair already waits on $proposal (${previous:0:12})."
 else
-  # Two pushes, as base-autofix-land.sh's sources branch does: the branch at BASE_SHA first, then the repair
-  # commit, so GitHub's workflow-file check never walks a long range (that check times out here).
+  # The branch at BASE_SHA first (place_base: the API, no push), then the repair commit pushed on it, so the
+  # push's range is the repair alone and GitHub's workflow-file check has nothing long to walk.
   pushed=""
   for attempt in 1 2 3; do
-    ((attempt > 1)) && with_token git push --quiet "$remote" ":refs/heads/$proposal" 2>/dev/null
-    if with_token git push --quiet --force "$remote" "$base_sha:refs/heads/$proposal" \
-      && with_token git push --quiet "$remote" "HEAD:refs/heads/$proposal"; then pushed=1; break; fi
+    if place_base && with_token git push --quiet "$remote" "HEAD:refs/heads/$proposal"; then pushed=1; break; fi
     echo "::warning title=Base autofix proposal::push to $proposal refused (attempt $attempt of 3)" >&2
+    previous="$(with_token git ls-remote "$remote" "refs/heads/$proposal" | cut -f1)" || previous=""
   done
   if [[ -z "$pushed" ]]; then
     echo "::error::the repair reached neither $branch nor $proposal; the next run makes it again" >&2
