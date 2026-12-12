@@ -25,13 +25,11 @@ import Foundation
 import UniformTypeIdentifiers
 import CmuxNextMobileHost
 import CmuxNextWebUpdates
-
 /// Builds the app's React pages with their routes (its own type, not an `AppServices` member:
 /// that type's line budget is frozen).
 @MainActor
 struct PageFactory {
     unowned let services: AppServices
-
     /// The History page (react-pages.md 2): ``HistoryCookieBackupsPageProvider`` takes `cmux.history.` (the app's
     /// cookie backups, a remove or clear only on a click) and relays the rest. Nil only when the resources are missing.
     func historyWebPage() -> PageWebView? {
@@ -132,7 +130,6 @@ struct PageFactory {
     }
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
     static let settingsEngineOptions = PageEngineOptions(requiresWebKit: .pooledInstantOpen)
-
     /// The React Settings page (R82) on `route` (`#/settings/<section>?focus=<key>`). Its namespace
     /// goes to `SettingsPageProvider` (interim owner; the daemon relay once the config actor
     /// serves `settings.*`), `cmux.app.` to the native ops.
@@ -161,14 +158,12 @@ struct PageFactory {
         }
         return page
     }
-
     func pageRoutes(for page: PageDescriptor) -> [PageRoute] {
         let relay = DaemonPageRelay(services: services)
         let native = AppPageNativeProvider(services: services, page: page)
         native.forward = { op, params, context in try await relay.call(op, params: params, context: context) }
         return page.namespaces.map { PageRoute(prefix: $0, provider: relay) } + [PageRoute(prefix: "cmux.app.", provider: native)]
     }
-
     /// Settings > Updates' row of other machines from the daemon update board: a machine that
     /// cannot update in place gets the Update button.
     static func otherMachines(_ board: DaemonUpdateBoard) -> ChannelsPageProvider.Machines? {
