@@ -26,14 +26,8 @@ final class AgentPageMediaResource: PageDynamicResourceSource, PageRangedResourc
     /// A remote chat's media (read through its transport) goes the usual way.
     func detachedResource(for request: PageResourceRequest, range: String?) -> (@Sendable () async -> PageRangedResource?)? {
         guard request.prefix == Self.prefix, let source = AgentPaneSchemeHandler.mediaSource(for: request.url) else { return nil }
-        let file: URL, gate: Task<Bool, Never>?
-        switch source {
-        case .file(let url): (file, gate) = (url, nil)
-        case .checked(let url, let check): (file, gate) = (url, check)
-        case .remote: return nil
-        }
+        guard case .file(let file) = source else { return nil }
         return {
-            if let gate, !(await gate.value) { return nil }
             guard let slice = await AgentPaneSchemeHandler.readSlice(of: file, range: range) else { return nil }
             return PageRangedResource(status: slice.status, headers: slice.headers, data: slice.data)
         }

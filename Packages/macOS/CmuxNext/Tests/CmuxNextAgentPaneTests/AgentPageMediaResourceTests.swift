@@ -134,31 +134,37 @@ struct AgentPageMediaResourceTests {
         #expect(first.rangeHeaders["Content-Range"] == "bytes 0-\(AgentPaneSchemeHandler.mediaChunk - 1)/\(AgentPaneSchemeHandler.mediaChunk * 3)")
     }
 
-    /// An attached video's URL is handed out while its reference check runs: its ranges wait on
-    /// the check, and a failed check revokes the grant, so nothing of it is ever served.
-    @Test func aCheckedGrantServesOnlyAfterItsCheckPasses() async throws {
-        let (folder, file, data) = try Self.clip(100)
+    /// A reference movie (or anything with no self-contained tracks) is refused before any URL
+    /// exists, by the same track check the pane always ran: no grant, and the snapshot is removed,
+    /// so the page gets `mediaRefused`, never a URL that 404s later.
+    @Test func aRefusedSnapshotGetsNoURLAndIsRemoved() async throws {
+        let (folder, file, _) = try Self.clip(100)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let (gate, open) = AsyncStream.makeStream(of: Bool.self)
-        let check = Task { for await passed in gate { return passed }; return false }
-        let url = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(file, until: check), on: AgentPaneMediaGrants.pageOrigin)))
-        let request = try #require(PageSchemeHandler.dynamicRequest(for: url, page: .agent))
-        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=0-9", source: AgentPageResources(session: { nil }, allowed: { false })))
-        let waiting = Task.detached { await read() }
-        open.yield(true)
-        let answer = await waiting.value
-        #expect(answer.status == 206 && answer.body == data.subdata(in: 0 ..< 10))
-        AgentPaneMediaGrants.shared.settle(file, passed: true)
-        #expect(AgentPaneMediaGrants.shared.check(for: url) == nil && AgentPaneMediaGrants.shared.file(for: url) == file)
+        // Bytes that are no movie fail the real check, as a reference movie does.
+        #expect(await AgentPaneMediaGrants.shared.grant(snapshot: file, wanted: { true }) == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
 
-        let (refusedFolder, refusedFile, _) = try Self.clip(100)
-        defer { try? FileManager.default.removeItem(at: refusedFolder) }
-        let refused = Task { false }
-        let refusedURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(refusedFile, until: refused), on: AgentPaneMediaGrants.pageOrigin)))
-        let refusedRequest = try #require(PageSchemeHandler.dynamicRequest(for: refusedURL, page: .agent))
-        let refusedRead = try #require(PageSchemeHandler.detachedResponse(to: refusedRequest, range: "bytes=0-9", source: AgentPageResources(session: { nil }, allowed: { false })))
-        #expect(await refusedRead().status == 404)
-        AgentPaneMediaGrants.shared.settle(refusedFile, passed: false)
-        #expect(AgentPaneMediaGrants.shared.file(for: refusedURL) == nil)
+        let (refFolder, refFile, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: refFolder) }
+        #expect(await AgentPaneMediaGrants.shared.grant(snapshot: refFile, wanted: { true }, selfContained: { _ in false }) == nil)
+        #expect(!FileManager.default.fileExists(atPath: refFolder.path))
+
+        let (okFolder, okFile, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: okFolder) }
+        let src = try #require(await AgentPaneMediaGrants.shared.grant(snapshot: okFile, wanted: { true }, selfContained: { _ in true }))
+        let url = try #require(URL(string: src))
+        #expect(AgentPaneMediaGrants.shared.file(for: url) == okFile)
+    }
+
+    /// A chat that moves while its snapshot is checked gets no grant, and the snapshot is still
+    /// removed: the removal belongs to the snapshot, not to where the chat is now.
+    @Test func aSnapshotOfAChatThatMovedIsRemoved() async throws {
+        let (folder, file, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        nonisolated(unsafe) var moved = false
+        let granted = await AgentPaneMediaGrants.shared.grant(
+            snapshot: file, wanted: { !moved }, selfContained: { _ in moved = true; return true })
+        #expect(granted == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }
