@@ -86,7 +86,7 @@ extension WindowManager {
             if visible.isEmpty, !claims.pending.values.contains(window.id), !services.remoteSpaces.coordinator.waitsForHost(in: state.profileID),
                let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
                 state.enterProfile(fallback); visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
-            } else if visible.isEmpty, !claims.pending.values.contains(window.id), services.remoteSpaces.coordinator.spaceAway(from: state.profileID) != nil { leaving.append(state) }
+            } else if visible.isEmpty, !claims.pending.values.contains(window.id), services.remoteSpaces.coordinator.spaceAway(from: state.profileID, instance: spaceInstances.instance(of:)) != nil { leaving.append(state) }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).
             var wanted = preferred[window.id] ?? [], gone = state.workspaceID.map { !visible.contains($0) } ?? false
             if state.profileID != room, let remembered = state.profileWorkspaces[state.profileID] { wanted.append(remembered) }
@@ -95,7 +95,7 @@ extension WindowManager {
                 (controller(for: window.id)?.sidebar.model).map { [$0.drawnWorkspaceOrder().map(\.rawValue), $0.allWorkspaces.map(\.id.rawValue)] } ?? []) { select($0, in: state, keepsCreation: true, keepsPage: gone && !wanted.contains($0 ?? ""), via: gesture ? "repair" : "reconcile-repair") }
         }
         for state in leaving { Task { [weak self, weak state] in // task-owner: one switch, next turn (switchProfile's transition would run this repair inside itself); asked again then: the window open, still in that Space
-            guard let self, let state, registry.value.window(state.id)?.isOpen == true, states[state.id] === state, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID) else { return }; switchProfile(away, in: state) } }
+            guard let self, let state, registry.value.window(state.id)?.isOpen == true, states[state.id] === state, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID, instance: spaceInstances.instance(of:)) else { return }; switchProfile(away, in: state) } }
     }
 
     /// Makes the first open receiver key, else our frontmost window.

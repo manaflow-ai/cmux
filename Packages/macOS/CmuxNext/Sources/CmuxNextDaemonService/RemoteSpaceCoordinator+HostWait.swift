@@ -16,7 +16,7 @@ extension RemoteSpaceCoordinator {
 
     /// Whether `space` is bound to an SSH host, live, connecting or forgotten: no window ever draws, lands or reveals a
     /// workspace of another Space or of This Mac there (D3). A launch leaves such a window as restored, and the window
-    /// repair decides (``keepsWindows(in:)``, ``RemoteSpaceCoordinator/spaceAway(from:)``): one rule at launch and later.
+    /// repair decides (``keepsWindows(in:)``, ``RemoteSpaceCoordinator/spaceAway(from:instance:)``): one rule at launch and later.
     public func isHostSpace(_ space: ProfileID) -> Bool {
         resolution(for: space).isHost
     }

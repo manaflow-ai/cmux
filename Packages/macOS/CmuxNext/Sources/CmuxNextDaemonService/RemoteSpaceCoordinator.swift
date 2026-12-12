@@ -180,12 +180,13 @@ public final class RemoteSpaceCoordinator {
     /// The Space a window in `space` goes to when `space`'s host was forgotten (``hostForgotten(_:)``) and the window has
     /// no workspace in another Space: the Default Space, or when that is `space` itself or not on This Mac, the first
     /// Space on This Mac (never a host's, which can wait, nor a cmux Cloud Space, whose new workspace starts a machine).
-    /// Nil for any other Space, and when no Space on This Mac is left.
-    public func spaceAway(from space: ProfileID) -> ProfileID? {
+    /// Only a Space of `space`'s own instance (`instance`: a Space's instance, the window's is its Space's): a switch to a
+    /// Space of another instance leaves the window where it is. Nil for any other Space, and when no such Space is left.
+    public func spaceAway(from space: ProfileID, instance: (ProfileID) -> String? = { _ in nil }) -> ProfileID? {
         guard hostForgotten(space) else { return nil }
-        let spaces = [ProfileID.defaultProfile] + host.localDaemon().store.profileIDs
+        let spaces = [ProfileID.defaultProfile] + host.localDaemon().store.profileIDs, own = instance(space)
         return spaces.first { other in
-            guard other != space, case .local = resolution(for: other) else { return false }
+            guard other != space, instance(other) == own, case .local = resolution(for: other) else { return false }
             return true
         }
     }
