@@ -114,10 +114,11 @@ pub unsafe extern "C" fn gr_observe(chat: u32, ptr: *const u16, len: usize) -> u
     let chat = (chat != u32::MAX).then_some(chat);
     with(|store| {
         let mut at = 0;
-        while at + 4 <= batch.len() {
-            let row = u32::from(batch[at]) | (u32::from(batch[at + 1]) << 16);
-            let size = (u32::from(batch[at + 2]) | (u32::from(batch[at + 3]) << 16)) as usize;
-            let text = &batch[at + 4..(at + 4 + size).min(batch.len())];
+        while let Some(&[row_low, row_high, size_low, size_high]) = batch.get(at..at + 4) {
+            let row = u32::from(row_low) | (u32::from(row_high) << 16);
+            let size = (u32::from(size_low) | (u32::from(size_high) << 16)) as usize;
+            let text = batch.get(at + 4..).unwrap_or(&[]);
+            let text = text.get(..size).unwrap_or(text);
             store.observe_in(chat, text, row);
             at += 4 + size;
         }
