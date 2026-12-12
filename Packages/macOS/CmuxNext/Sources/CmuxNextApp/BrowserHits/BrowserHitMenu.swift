@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextDaemon
 
 /// The rows a page right-click shows for its link, image and selection,
 /// the same in WebKit and Chromium (R123): generated from the
@@ -74,5 +76,26 @@ enum BrowserHitMenu {
         case "browser.link.copy" where target.linkURL?.scheme?.lowercased() == "mailto": BrowserHitStrings.copyEmailAddress
         default: nil
         }
+    }
+}
+
+extension BrowserPageRequests {
+    /// The page's right-click menu, including the host's link and share rows.
+    func presentContextMenu(_ request: BrowserContextMenuRequest, of page: any BrowserTab, key: String,
+                            pane: PaneModel, services: AppServices) {
+        let leading = hitItems(for: request.target, tab: key)
+        // WebKit shows its own menu: the rows go into it.
+        if let insert = request.insertLeading { return insert(leading) }
+        let target = ActionTargetRef(kind: .tab, id: key)
+        let host = services.registry.makeContextMenu(for: .browserPage, target: target,
+                                                     entries: services.registry.browserPageAfterEngineMenu,
+                                                     implied: .browserFocused)
+        let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
+                                                 services: services) + ActionRegistry.foldersLast(host.items + PageShareMenu.items(for: page.state.url))
+        host.removeAllItems()
+        // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
+        // The engine's menu puts a separator before the extra rows; one more only after rows of ours.
+        let customize = services.registry.customizeMenuItem(for: .browserPage).map { extra.isEmpty ? [$0] : [NSMenuItem.separator(), $0] } ?? []
+        services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize, leavingOut: BrowserContextMenuItem.leftOutChromiumRows)
     }
 }

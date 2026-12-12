@@ -148,3 +148,22 @@ final class BrowserDownloadList {
         }
     }
 }
+
+extension BrowserPageRequests {
+    func addDownload(_ item: BrowserDownload, key: String, services: AppServices) {
+        downloads.add(item, tab: key, keep: !services.cache.browserTabs.isIncognitoTab(key)) { [weak services] notice in
+            guard let services, let entry = services.cache.existingBrowser(key) else { return }
+            // A finished download opens the Downloads popup under the tab's
+            // button, as Chrome's bubble does; the notice is for a tab not on screen.
+            if notice.finished, BrowserToolbarHandlers.showDownloads(for: entry, services: services, finished: true) { return }
+            let chrome = entry.state
+            // A blocked download offers the blocking site's Site
+            // settings, where its automatic-downloads choice changes
+            // (the same path as browser.download.openBlockedSiteSettings).
+            let action = notice.siteSettingsOrigin.map { origin -> (title: String, run: () -> Void) in
+                (title: BrowserHitStrings.siteSettings, run: { [weak self] () -> Void in _ = self?.openBlockedSiteSettings(site: origin, tab: key) })
+            }
+            chrome.showNotice(notice.text, action: action)
+        }
+    }
+}
