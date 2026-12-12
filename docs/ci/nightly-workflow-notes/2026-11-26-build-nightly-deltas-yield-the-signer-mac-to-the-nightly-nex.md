@@ -2,7 +2,7 @@
 
 Moved out of `.github/workflows/nightly.yml` to keep it under GitHub's workflow file size limit (`tests/test_ci_workflow_file_size.py`); the workflow keeps a `# Why:` line where it stood.
 
-Before the keyed job asks for the signer Mac; scripts/ci/nightly_deltas_yield.py. Two signers (ultra1, cmux15)
+Before the keyed job asks for the signer Mac; scripts/ci/nightly_deltas_yield.py. Two signer Macs
 do not wait for the loop (a build may still wait; see the script); one-mini mode or NIGHTLY_NEXT_SIGNERS=1 waits.
 
 2026-12-11: #78425 dropped the step when generate-nightly-deltas left the signer; #79999 put generate-nightly-deltas
