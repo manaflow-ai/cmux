@@ -525,15 +525,16 @@ jobs:
         continue-on-error: true
         with:
           pattern: linux-fallback-*
-          path: handed
+          # The runner's temp directory: an earlier run's .tsv left in a persistent workspace would plan a fallback.
+          path: ${{ runner.temp }}/handed
           merge-multiple: true
       - name: Plan
         id: plan
         shell: bash
         run: |
-          if compgen -G "handed/*.tsv" > /dev/null; then
+          if compgen -G "$RUNNER_TEMP/handed/*.tsv" > /dev/null; then
             echo "needed=1" >> "$GITHUB_OUTPUT"
-            cat handed/*.tsv
+            cat "$RUNNER_TEMP"/handed/*.tsv
           else
             echo "needed=0" >> "$GITHUB_OUTPUT"
           fi
