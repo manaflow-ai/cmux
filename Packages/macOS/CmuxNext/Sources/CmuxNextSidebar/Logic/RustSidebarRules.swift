@@ -10,8 +10,8 @@ nonisolated enum RustSidebarRules {
     struct JoinEntry: Codable, Equatable, Sendable { var group: String; var joined = false }
     struct JoinNode: Encodable { var kind: String; var id: String?; var members: [String]? }
     struct Due: Decodable { var id: String; var group: String }
-    struct SeedMachine: Encodable { var id: String; var local: Bool; var status: String; var needs_attention: Bool }
-    struct SeedSection: Encodable { var id: String; var machine: SeedMachine?; var has_workspaces: Bool }
+    struct SeedMachine: Encodable, Equatable { var id: String; var local: Bool; var status: String; var needs_attention: Bool }
+    struct SeedSection: Encodable, Equatable { var id: String; var machine: SeedMachine?; var has_workspaces: Bool }
     struct SeedState: Codable, Equatable, Sendable { var saved: [String] = []; var settled = false; var suppressed: [String] = [] }
     struct SeedStep: Decodable { var reset_grace: Bool; var fill: String }
     struct SeedEntry: Decodable { var live: Int?; var saved: String? }
