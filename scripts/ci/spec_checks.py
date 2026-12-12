@@ -34,6 +34,8 @@ import subprocess
 import sys
 import tempfile
 from typing import IO, Iterable, Sequence
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
@@ -152,6 +154,8 @@ class Result:
 # This file as loaded, before a base rerun swaps the tree: the rerun runs the change's wrapper, never the base's copy
 # (which may lack `exec` or take other arguments).
 WRAPPER = Path(__file__).read_text()
+# The wrapper imports its sibling ci_process_tree: the copy runs with this tree's helper beside it.
+PROCESS_TREE = Path(__file__).with_name("ci_process_tree.py").read_text()
 
 
 def run_one(repo: Path, check: Check, audit: bool) -> Result:
@@ -159,12 +163,13 @@ def run_one(repo: Path, check: Check, audit: bool) -> Result:
         trace = Path(tmp) / "reads.txt"
         wrapper = Path(tmp) / "spec_checks_exec.py"
         wrapper.write_text(WRAPPER)
+        (Path(tmp) / "ci_process_tree.py").write_text(PROCESS_TREE)
         command = [sys.executable, "-I", str(wrapper), "exec", "--trace", str(trace)]
         for folder in check.path:
             command += ["--path", folder]
         command += ["--", *check.argv]
         try:
-            done = subprocess.run(command, cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            done = run_bounded(command, cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS, check=False)
             rc, output = done.returncode, done.stdout
         except subprocess.TimeoutExpired as stopped:

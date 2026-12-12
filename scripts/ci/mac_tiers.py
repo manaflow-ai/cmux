@@ -23,6 +23,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -53,11 +55,11 @@ def read_event(path: str | None) -> dict:
 def base_rev(root: Path) -> str | None:
     """The merge commit's first parent, when HEAD is a merge commit (a pull request's checkout)."""
     try:
-        done = subprocess.run(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^2"],
+        done = run_bounded(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^2"],
                               capture_output=True, text=True, timeout=30)
         if done.returncode != 0:
             return None
-        done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD^1"], capture_output=True, text=True,
+        done = run_bounded(["git", "-C", str(root), "rev-parse", "HEAD^1"], capture_output=True, text=True,
                               timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None

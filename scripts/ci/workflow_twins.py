@@ -79,6 +79,10 @@ def identity(document: dict) -> tuple[frozenset[str], frozenset[str]]:
 LITERAL = re.compile(r"'((?:[^'\\]|\\.)*)'")
 LABEL = re.compile(r"[a-z0-9][a-z0-9.-]*")
 NOT_A_LABEL = {"manaflow-ai", "1", "0", "on", "off", "true", "false"}
+# A literal on either side of == or != is a value compared against (`inputs.name == 'pr-router'`), and one a
+# function call takes (`startsWith(vars.CI_GATE_LINUX, 'blacksmith-')`) is its argument: never a runner.
+_LIT = r"'(?:[^'\\]|\\.)*'"
+COMPARED = re.compile(rf"(?:==|!=)\s*{_LIT}|{_LIT}\s*(?:==|!=)|[(,]\s*{_LIT}(?=\s*[,)])")
 
 
 def runs_on(job: dict) -> str:
@@ -95,7 +99,8 @@ def runs_on(job: dict) -> str:
     value = " ".join(value.split())
     if "${{" not in value:
         return value
-    labels = {text for text in LITERAL.findall(value) if LABEL.fullmatch(text) and text not in NOT_A_LABEL}
+    labels = {text for text in LITERAL.findall(COMPARED.sub(" ", value))
+              if LABEL.fullmatch(text) and text not in NOT_A_LABEL}
     return " ".join(sorted(labels))
 
 

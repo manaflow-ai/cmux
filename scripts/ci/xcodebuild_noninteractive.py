@@ -19,7 +19,7 @@ from typing import BinaryIO
 # through importlib, so mirror the other CI helpers' import path setup.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_process_tree import terminate_pid  # noqa: E402
+from ci_process_tree import run_bounded, terminate_pid  # noqa: E402
 
 
 SWIFT_CRASH_PROMPT = b"Press space to interact, D to debug, or any other key to quit"
@@ -136,7 +136,7 @@ def app_host_pids(derived_data_path: str) -> list[int]:
         return []
     pattern = re.escape(derived_data_path.rstrip("/")) + r"/Build/Products/[^/]+/cmux[^/]*\.app/Contents/MacOS/"
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["pgrep", "-f", pattern],
             capture_output=True,
             text=True,
@@ -166,7 +166,7 @@ def sample_app_host(log_file: BinaryIO | None, stdout_fd: int) -> None:
         return
     for pid in app_host_pids(derived_data_path)[:2]:
         try:
-            result = subprocess.run(
+            result = run_bounded(
                 [sampler, str(pid), "2", "-mayDie"],
                 capture_output=True,
                 timeout=45,
@@ -190,7 +190,7 @@ def sample_app_host(log_file: BinaryIO | None, stdout_fd: int) -> None:
 
 def compiler_process_snapshot(root_pid: int, timeout: float) -> list[tuple[int, str]]:
     """Only compiler descendants of this invocation; never print argv or env."""
-    result = subprocess.run(
+    result = run_bounded(
         ["ps", "-axo", "pid=,ppid=,time=,etime=,state=,comm="],
         capture_output=True, text=True, timeout=timeout, check=False,
     )
@@ -242,7 +242,7 @@ def sample_compilers(root_pid: int, log_file: BinaryIO | None, stdout_fd: int) -
         sampler = shutil.which("sample")
         remaining = deadline - time.monotonic()
         if sampler and candidates and remaining > 0:
-            result = subprocess.run([sampler, str(candidates[0]), "1", "-mayDie"],
+            result = run_bounded([sampler, str(candidates[0]), "1", "-mayDie"],
                                     capture_output=True, timeout=min(3, remaining), check=False)
             # Do not emit sample's process metadata/command line. Stack lines
             # follow the Call graph header on macOS; omit other sections.

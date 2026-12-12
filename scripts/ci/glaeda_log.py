@@ -16,6 +16,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEADLINE = 30  # seconds: a local read of a few MB; past it the caller reads GitHub
 MAX_BYTES = 256 * 1024 * 1024  # as main_fix_evidence's MAX_OUTPUT: glaeda-gh keeps logs up to 64 MiB
@@ -38,7 +41,7 @@ def cached_job_log(repo: str, job_id: object) -> str | None:
     if exe is None or job <= 0 or "/" not in str(repo):
         return None
     try:
-        done = subprocess.run([exe, "log", "job", str(repo), str(job)], stdin=subprocess.DEVNULL,
+        done = run_bounded([exe, "log", "job", str(repo), str(job)], stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=DEADLINE, check=False)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -65,7 +68,7 @@ def cached_run(repo: str, run_id: object) -> dict | None:
         return None
     key = f"run:{str(repo).lower()}/{run}"
     try:
-        done = subprocess.run([exe, "read"], input=json.dumps({"keys": [{"key": key}]}).encode(),
+        done = run_bounded([exe, "read"], input=json.dumps({"keys": [{"key": key}]}).encode(),
                               capture_output=True, timeout=DEADLINE, check=False)
         entry = (json.loads(done.stdout or b"{}").get("entries") or {}).get(key) if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError):

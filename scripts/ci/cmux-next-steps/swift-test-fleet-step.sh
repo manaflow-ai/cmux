@@ -73,6 +73,8 @@ step() {
 timeout_cmd=(bash "$root/scripts/ci/timeout.sh" --kill-after=30)
 
 pkg=Packages/macOS/CmuxNext
+# Bound the warm workspace's .build on every exit (pass, fail, early exit or a TERM), not only after a full run.
+trap 'bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24' EXIT
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || { printf '%s\n' "${results[@]}"; exit 1; }
 
@@ -91,6 +93,7 @@ step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 
 if [[ -n "$SWIFT_TARGETS" ]]; then
   # Like the native job, use the package's test binaries and resource bundles only after they build.
+  bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18
   if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
     step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
     if [[ -n "$suites_only" ]]; then

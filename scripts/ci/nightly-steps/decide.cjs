@@ -107,8 +107,21 @@ const isMainRef = requestedRef === 'main';
 // `rc-dry/<name>` is the RC build outside rc/** (rc/** is admin-only by ruleset, and only it, main and v* reach the
 // release environment): the RC track and variants, never signed, notarized or published. `rc/dry/<name>` stays
 // a publish-nothing RC too.
-const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/');
-const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun;
+// RC_DRY (nightly.yml's rc_dry dispatch input, 'intel') makes a dispatched run the same RC dry run on any branch:
+// rc-intel-dry-run.yml dispatches it on feat-cmux-next, since moving an rc-dry/ ref to the tip is refused without
+// the workflows scope (the tip changes .github/workflows), and the App token must not get that scope.
+const rcDryInput = context.eventName === 'workflow_dispatch' ? (process.env.RC_DRY || '').trim() : '';
+if (rcDryInput && rcDryInput !== 'intel') {
+  core.setFailed(`rc_dry is '' or 'intel', not '${rcDryInput}'`);
+  return;
+}
+// Only a version branch, rc/vX.Y.Z (scripts/release/cut-rc.sh refuses any other name), publishes the RC channel. Any
+// other rc/<name> (a test lane such as rc/tui-reuse-x86-64-only, merged up from feat-cmux-next) runs as a dry run,
+// so a green test push can never replace the RC that testers install from files.cmux.com/rc.
+const isRcVersionRef = /^rc\/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/.test(requestedRef);
+const isRcDryRun = requestedRef.startsWith('rc-dry/') || (requestedRef.startsWith('rc/') && !isRcVersionRef)
+  || rcDryInput === 'intel';
+const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun; // RC_DRY: an rc dry run by input
 // `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
 // + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
 // artifacts only): no tag, release, feed or appcast. Leo, 2026-12-10: "make sure it's only for the release
@@ -228,7 +241,8 @@ core.setOutput('profile_channel', nightlyProbe ? 'NIGHTLY' : notaryProbe ? 'RELE
 core.setOutput('channel', channel);
 core.setOutput('track', track);
 // An RC dry run names no environment: no job of it may hold the signing or publishing secrets.
-core.setOutput('environment', isNextRef ? 'release-next' : isRcDryRun ? '' : 'release');
+if (isRcDryRun) core.setOutput('environment', '');
+else core.setOutput('environment', isNextRef ? 'release-next' : 'release');
 core.setOutput('channel_upper', channel.toUpperCase());
 core.setOutput('bundle_id', channelIdentity.bundleId);
 core.setOutput('app_name', channelIdentity.appName);
@@ -517,6 +531,7 @@ const nextNotWriter = track === 'nightly-next' && shouldPublish && !notaryDispat
 if (nextNotWriter) {
   core.warning(`nightly-next writer is '${nextWriter || '<unset>'}' (repository variable NIGHTLY_NEXT_WRITER), not mac: this Mac pipeline builds and publishes nothing. Make the Mac the writer: gh variable set NIGHTLY_NEXT_WRITER -R manaflow-ai/cmux --body mac`);
 }
+core.setOutput('decision_reason', nextNotWriter ? 'Nightly-next is configured to use a different writer.' : decisionReason);
 core.setOutput('should_build', shouldBuild && !pushThrottled && !nextNotWriter ? 'true' : 'false');
 core.setOutput('head_sha', headSha);
 core.setOutput('force', forceBuild ? 'true' : 'false');

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -69,6 +70,41 @@ def repo_of(where: Any) -> str:
     return m[1] if m else ""
 
 
+try:
+    import proc_guard  # tools/ has it beside this file; cmux CI's copy (scripts/ci) has none
+except ImportError:
+    proc_guard = None
+
+
+def _guard_killpg(pgid: int, sig: int) -> None:
+    """Signal the group read_bounded started: through proc_guard when it is beside this file, else with its checks
+    inline (a Popen patched by a test holds a mock pid that reads as 1, and killpg(1) is kill(-1))."""
+    if proc_guard is not None:
+        proc_guard.killpg(pgid, sig)
+    elif type(pgid) is int and pgid > 1:
+        os.killpg(pgid, sig)
+
+
+def read_bounded(argv: list[str], timeout: float, env: Mapping[str, str]) -> str:
+    """ARGV's stdout, as subprocess.run(capture_output=True, text=True) reads it, but a timeout stops the command's
+    whole session, not only the process it started (cmux#41752 review F1). Inline, not ci_process_tree.run_bounded:
+    this file is byte-identical in tools/, which has no ci_process_tree beside it."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(env),
+                               start_new_session=True)
+    try:
+        return process.communicate(timeout=timeout)[0]
+    except BaseException:
+        try:
+            _guard_killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+
+
 def remote_repo(cwd: Any, remote: str = "origin") -> str:
     """OWNER/NAME that REMOTE (a name or a URL) of the repo at CWD fetches from, else ""."""
     if repo_of(remote) and ("/" in str(remote)):
@@ -78,8 +114,7 @@ def remote_repo(cwd: Any, remote: str = "origin") -> str:
         # cmux CI's copy has no git_env beside it)
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("GIT_") or k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")}
-        url = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", remote], capture_output=True, text=True,
-                             timeout=10, env=env).stdout.strip()
+        url = read_bounded(["git", "-C", str(cwd), "remote", "get-url", remote], 10, env).strip()
     except (OSError, subprocess.SubprocessError):
         url = ""
     return repo_of(url) or repo_of(Path(str(cwd)).resolve())
@@ -102,8 +137,7 @@ def cached_head(repo: str, number: int) -> str:
     except Exception:  # noqa: BLE001  (absent or unanswered: gh answers)
         pass
     try:
-        out = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=READ_TIMEOUT_S,
-                             env={**os.environ, "GH_PROMPT_DISABLED": "1"}).stdout.strip().lower()
+        out = read_bounded(["gh", *args], READ_TIMEOUT_S, {**os.environ, "GH_PROMPT_DISABLED": "1"}).strip().lower()
     except (OSError, subprocess.SubprocessError):
         return ""
     return out if SHA_RE.fullmatch(out) else ""

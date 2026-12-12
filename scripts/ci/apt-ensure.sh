@@ -72,30 +72,42 @@ fi
 echo "apt-ensure: installing ${missing[*]}"
 export DEBIAN_FRONTEND=noninteractive
 # 9>&-: a service a package starts must not inherit the lock and hold it after this script ends.
-# A mirror that stalls mid-download used to hang apt-get until the step's 5-minute timeout killed the job (cmux#77422,
-# jobs 147536483084 and 147566106785, 2026-12-08: both stopped after the last index Get). Bound every apt-get: a
-# 20 s network timeout, 3 retries, and a hard `timeout` per attempt, with a second attempt of each.
-apt_opts=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
-# Through scripts/ci/timeout.sh: a bare `timeout` is GNU's on Linux and missing on a Mac, so cmux's
-# CiScriptsCallPortableTimeout guard refuses it (tests/test_cmux_next_fast_gates.py). A copy kept without timeout.sh
-# beside it runs unbounded, still under apt's own network limits above.
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-bounded() {
-  local limit="$1"; shift
-  if [ -f "$here/timeout.sh" ]; then bash "$here/timeout.sh" --kill-after=5 "$limit" "$@"; else "$@"; fi
-}
-updated=0
-for attempt in 1 2; do
-  if bounded 50 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" update 9>&-; then updated=1; break; fi
-  echo "apt-ensure: apt-get update attempt $attempt failed or timed out" >&2
-done
-[ "$updated" -eq 1 ] || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
-installed=0
-for attempt in 1 2; do
-  if bounded 80 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install -y "${missing[@]}" 9>&-; then installed=1; break; fi
-  echo "apt-ensure: apt-get install attempt $attempt failed or timed out" >&2
-done
-[ "$installed" -eq 1 ] || true
+# Through apt-retry.sh beside this file: every apt-get call bounded, a stalled or unreachable mirror swapped for the
+# next one, a mirror mid-sync retried. Unbounded, a stalled mirror held "Install Linux build dependencies" past its
+# 5-minute limit (cmux#77041, #77030 twice, 2026-12-08). A copy of this script with no apt-retry.sh beside it (a
+# workflow's kept copy in RUNNER_TEMP) runs apt-get as before, each call bounded through timeout.sh.
+retry="$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh"
+if [ -f "$retry" ]; then
+  bash "$retry" -y "${missing[@]}" 9>&-
+else
+  # A mirror that stalls mid-download used to hang apt-get until the step's 5-minute timeout killed the job (cmux#77422,
+  # jobs 147536483084 and 147566106785, 2026-12-08: both stopped after the last index Get). Bound every apt-get: a
+  # 20 s network timeout, 3 retries, and a hard `timeout` per attempt, with a second attempt of each.
+  apt_opts=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60)
+  # Through scripts/ci/timeout.sh: a bare `timeout` is GNU's on Linux and missing on a Mac, so cmux's
+  # CiScriptsCallPortableTimeout guard refuses it (tests/test_cmux_next_fast_gates.py). A copy kept without timeout.sh
+  # beside it runs unbounded, still under apt's own network limits above.
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  bounded() {
+    local limit="$1"; shift
+    if [ -f "$here/timeout.sh" ]; then bash "$here/timeout.sh" --kill-after=5 "$limit" "$@"; else "$@"; fi
+  }
+  updated=0
+  for attempt in 1 2; do
+    if bounded 50 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" update 9>&-; then updated=1; break; fi
+    echo "apt-ensure: apt-get update attempt $attempt failed or timed out" >&2
+  done
+  [ "$updated" -eq 1 ] || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+  installed=0
+  for attempt in 1 2; do
+    if [ "$attempt" -gt 1 ] && command -v dpkg >/dev/null 2>&1; then
+      bounded 60 ${as_root[@]+"${as_root[@]}"} dpkg --configure -a 9>&- || true
+    fi
+    if bounded 150 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install -y "${missing[@]}" 9>&-; then installed=1; break; fi
+    echo "apt-ensure: apt-get install attempt $attempt failed or timed out" >&2
+  done
+  [ "$installed" -eq 1 ] || true
+fi
 
 still=()
 while IFS= read -r package; do still+=("$package"); done < <(missing_packages "${missing[@]}")

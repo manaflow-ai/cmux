@@ -55,6 +55,13 @@ them beside their own Swift (the daemon ABI floor only), which the nightly-live 
    "targets": {"aarch64-apple-darwin": {"cmux-tui": {"url", "sha256", "size"},
                                         "cmux-tui-app-host": {...}, ...}}}
 
+With --purpose mac-live --machine-path the payload names cmux-tui/<commit>/machine/<name>-aarch64-apple-darwin,
+the other url every `cmux app try` takes (cmux-host updater::channel::allowed_urls): a PR try build
+(cmux-tui-artifacts.yml publish-try-mac-live, inputs.mac_live_only) builds only the darwin leg and writes no
+commit manifest, so its files never take the names a full build of the same commit publishes.
+try-upload puts those files there (write-once; a file already there is kept and its bytes named) and writes
+the manifest of what it put, {"commit", "binaries"}, for --manifest.
+
 With --screen-sharing-helper F (mac-live only; F is the helper record of the commit's helper source key,
 scripts/ci/screen_sharing_helper_release.py) it also names the NIGHTLY's signed Screen Sharing helper, the zip
 cmux-tui/<commit>/cmux-screen-sharing-helper-aarch64-apple-darwin.zip, downloaded and checked like the binaries,
@@ -119,7 +126,8 @@ but an installer that asks for a version by name does not enforce it.
 Usage:
   cmux-machine-channel.py payload (--manifest M | --binaries-dir B [--machine-path]) --commit SHA
       --committed-at T --download-dir D --out P [--purpose linux-release --channel C [--cargo-version V] [--min-sequence N]]
-      [--tree-key K] [--purpose mac-live --live-from F [--screen-sharing-helper R]]
+      [--tree-key K] [--purpose mac-live --live-from F [--screen-sharing-helper R] [--machine-path]]
+  cmux-machine-channel.py try-upload --binaries-dir B --commit SHA --out M
   cmux-machine-channel.py payload --purpose mac-app --commit SHA --zip APP.ZIP --url URL --run-id ID --out P
   cmux-machine-channel.py step --current F --keys KEYS --inventory J --out P [--min-seconds S] [--min-updated N]
   cmux-machine-channel.py alias --tree-release R --keys KEYS --tree-key K --channel C --commit SHA
@@ -268,7 +276,7 @@ def live_from(args):
 
 def mac_live(args):
     """The Mac live update payload of a commit manifest (--manifest only: the darwin build is not this job's)."""
-    if not args.manifest or not args.live_from or args.machine_path or args.channel or args.cargo_version:
+    if not args.manifest or not args.live_from or args.channel or args.cargo_version:
         fail("--purpose mac-live takes --manifest and --live-from only")
     if args.tree_key and not re.fullmatch(r"[0-9a-f]{40}", args.tree_key):
         fail(f"bad tree key {args.tree_key!r}")
@@ -283,7 +291,7 @@ def mac_live(args):
             continue  # a companion this build does not have: `app try` removes the app's, as hot-apply does
         if not re.fullmatch(r"[0-9a-f]{64}", str(sha or "")):
             fail(f"no sha256 for {published} ({args.manifest})")
-        url = f"{FILES}/{args.commit}/{published}"
+        url = f"{FILES}/{args.commit}/{'machine/' if args.machine_path else ''}{published}"
         path = os.path.join(args.download_dir, published)
         subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", path, f"{url}?channel=1"],
                        check=True)
@@ -733,6 +741,40 @@ def repoint(args):
         out.write(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
+def try_upload(args):
+    """A try build's darwin bin files to cmux-tui/<commit>/machine/, write-once, and the manifest of their bytes."""
+    if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+        fail(f"bad commit {args.commit!r}")
+    endpoint = os.environ.get("R2_ENDPOINT")
+    if not endpoint:
+        fail("try-upload needs R2_ENDPOINT and the R2 credentials")
+    upload = os.path.join(os.path.dirname(os.path.abspath(__file__)), "upload-r2-object.py")
+    binaries = {}
+    for name in MAC_LIVE_NAMES:
+        published = f"{name}-{MAC_LIVE_TARGET}"
+        path = os.path.join(args.binaries_dir, published)
+        if not os.path.isfile(path):
+            if name == "cmux-tui":
+                fail(f"{args.binaries_dir} has no {published}")
+            continue
+        key = f"cmux-tui/{args.commit}/machine/{published}"
+        r2 = [sys.executable, upload, "--endpoint-url", endpoint, "--bucket", "cmux-binaries", "--key", key]
+        done = subprocess.run(r2 + ["--file", path, "--write-once", "--conflict-exit-code", "75",
+                                    "--cache-control", "public, max-age=31536000, immutable"])
+        if done.returncode == 75:
+            # Another attempt of this commit wrote it first: name the bytes the prefix serves.
+            kept = path + ".kept"
+            if subprocess.run(r2 + ["--download-to", kept]).returncode != 0 or not os.path.getsize(kept):
+                fail(f"{key} holds other bytes and could not be read")
+            os.replace(kept, path)
+            print(f"kept the bytes {key} already serves")
+        elif done.returncode != 0:
+            fail(f"uploading {key} failed (exit {done.returncode})")
+        binaries[published] = sha256_file(path)
+    with open(args.out, "w") as out:
+        json.dump({"commit": args.commit, "binaries": binaries}, out, indent=2, sort_keys=True)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -764,6 +806,9 @@ def main(argv):
                    help="--purpose cloud-machine: sign the staged rollout share (rollout.pct); default every machine")
     p.add_argument("--internal-pct", type=int,
                    help="with --rollout-pct: the internal ring's share (rollout.rings.internal.pct); default one ring")
+    tu = sub.add_parser("try-upload", help="a try build's darwin bin files to cmux-tui/<commit>/machine/")
+    for name in ("--binaries-dir", "--commit", "--out"):
+        tu.add_argument(name, required=True)
     st = sub.add_parser("step", help="the Cloud machine channel's next staged rollout share, gated on the inventory")
     for name in ("--current", "--keys", "--inventory", "--out"):
         st.add_argument(name, required=True)
@@ -808,6 +853,8 @@ def main(argv):
         return step(args)
     elif args.command == "first-pct":
         return first_pct(args)
+    elif args.command == "try-upload":
+        try_upload(args)
     else:
         payload(args)
     return 0

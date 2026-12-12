@@ -60,6 +60,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
 # its own text. Standard library only, so the soak needs nothing outside scripts/ci.
@@ -196,7 +199,7 @@ class Soak:
         call = " ".join(args)[:200]
         # errors="replace": a client killed mid-character must not lose its hang's stderr, or the report.
         proc = subprocess.Popen([self.bin, *args], env=self.env, cwd=self.root / "proj", stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             stdout, stderr = proc.communicate(timeout=seconds or self.call_seconds)
         except subprocess.TimeoutExpired:
@@ -215,7 +218,7 @@ class Soak:
                 with self.lock:
                     if self.capture is not None:
                         self.capture.setdefault("error", f"capture failed: {e!r}")
-            proc.kill()
+            terminate_tree(proc)
             try:
                 _, said = proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
@@ -276,7 +279,7 @@ class Soak:
             # A file an earlier soak left in --out is not this capture.
             path.unlink(missing_ok=True)
             if sys.platform == "darwin":
-                done = subprocess.run(["/usr/bin/sample", str(pid), "2", "-mayDie", "-file", str(path)],
+                done = run_bounded(["/usr/bin/sample", str(pid), "2", "-mayDie", "-file", str(path)],
                                       capture_output=True, text=True, timeout=CAPTURE_SECONDS,
                                       stdin=subprocess.DEVNULL)
                 if not path.is_file():
@@ -363,7 +366,7 @@ class Soak:
         """The daemon's startup phases (`daemon status --json` `gauges.startup`): the slow ones, the spawn gate's
         time, or why they could not be read. Outside `cli`: a status that does not answer is not a hang."""
         try:
-            done = subprocess.run([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
+            done = run_bounded([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
                                   capture_output=True, text=True, errors="replace", timeout=seconds,
                                   stdin=subprocess.DEVNULL)
             phases = json.loads(done.stdout)["gauges"]["startup"]

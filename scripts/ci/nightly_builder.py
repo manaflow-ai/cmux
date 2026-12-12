@@ -21,6 +21,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 WORKFLOW = ".github/workflows/nightly.yml"
@@ -145,7 +147,7 @@ def _free_bytes(path: Path) -> int:
 
 
 def _heads() -> dict:
-    out = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git",
+    out = run_bounded(["git", "ls-remote", f"https://github.com/{REPO}.git",
                           "refs/heads/feat-cmux-next", "refs/heads/nightly-next"],
                          capture_output=True, text=True, timeout=60, check=True).stdout
     heads = {}
@@ -181,7 +183,7 @@ def _last_jobs(limit: int = 6) -> list[str]:
 
 
 def _notify(text: str) -> None:
-    subprocess.run(["osascript", "-e", f'display notification {json.dumps(text)} with title "cmux-next nightly builder"'],
+    run_bounded(["osascript", "-e", f'display notification {json.dumps(text)} with title "cmux-next nightly builder"'],
                    capture_output=True, timeout=10)
 
 

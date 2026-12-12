@@ -90,6 +90,11 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+try:
+    from ci_process_tree import run_bounded  # noqa: E402
+except ModuleNotFoundError:  # a fleet capture can stage just this validator (copy_app): then subprocess.run's bound
+    run_bounded = subprocess.run
 
 PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 # A caller that drives the rendered app further (scripts/ci/stable_next_ui_journey.py) sets this to
@@ -261,7 +266,7 @@ def gui_session_problem() -> str | None:
     if sys.platform != "darwin" or os.environ.get("CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK") == "1":
         return None
     try:
-        name = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, timeout=10).stdout.strip()
+        name = run_bounded(["launchctl", "managername"], capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return "launchctl managername did not answer"
     return None if name == "Aqua" else f"this process is in a {name or 'unknown'} session, not Aqua (no GUI)"
@@ -332,7 +337,7 @@ def copy_app(source: Path, root: Path) -> Path:
         if apfs_clone.clone_directory(source, dest):
             return dest
     if shutil.which("ditto"):
-        subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
+        run_bounded(["ditto", str(source), str(dest)], check=True, timeout=600)
     else:
         shutil.copytree(source, dest, symlinks=True)
     return dest
@@ -342,7 +347,7 @@ def copy_app_from_dmg(dmg: Path, root: Path) -> Path:
     mount = root / "mnt"
     mount.mkdir()
     try:
-        subprocess.run(["hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount)],
+        run_bounded(["hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount)],
                        check=True, stdout=subprocess.DEVNULL, timeout=300)
         apps = sorted(mount.glob("*.app"))
         if not apps:
@@ -374,7 +379,7 @@ def forget_apps(root: Path) -> list[str]:
             if os.path.islink(bundle):  # never take back, through a link, an app the run did not make
                 continue
             try:
-                if subprocess.run([LSREGISTER, "-u", bundle], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                if run_bounded([LSREGISTER, "-u", bundle], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=60).returncode == 0:
                     forgotten.append(bundle)
             except (OSError, subprocess.SubprocessError):
@@ -388,7 +393,7 @@ def detach(mount: Path) -> None:
         return
     for args in (["hdiutil", "detach", str(mount)], ["hdiutil", "detach", "-force", str(mount)]):
         try:
-            if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120).returncode == 0:
+            if run_bounded(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120).returncode == 0:
                 return
         except (OSError, subprocess.SubprocessError):
             pass
@@ -510,7 +515,7 @@ class DefaultsAside:
         self.lock = None
 
     def defaults(self, *args: str) -> int:
-        return subprocess.run([self.tool, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        return run_bounded([self.tool, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=60).returncode
 
     def holds_keys(self) -> bool:
@@ -603,7 +608,7 @@ def defaults_before(bundle_id: str) -> dict:
     if not tool:
         return {}
     try:
-        done = subprocess.run([tool, "export", bundle_id, "-"], capture_output=True, timeout=60)
+        done = run_bounded([tool, "export", bundle_id, "-"], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         return {"error": f"defaults export: {error}"}
     if done.returncode != 0:
@@ -706,7 +711,7 @@ def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     try:
         # Its caller retries for 30 s and a final worker endpoint request can take another 10 s.
-        done = subprocess.run([str(cli), "computer-use", "status", "--json"], env=env, cwd=env["HOME"],
+        done = run_bounded([str(cli), "computer-use", "status", "--json"], env=env, cwd=env["HOME"],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
         reply = json.loads(done.stderr if done.returncode else done.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -1079,7 +1084,7 @@ def not_of_launch(path: Path, pid: int, app: Path, earlier: frozenset[int], star
 def user_processes() -> list[tuple[int, str]]:
     """(pid, command line) of this user's other processes."""
     try:
-        out = subprocess.run(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
+        out = run_bounded(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
                              capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -1114,7 +1119,7 @@ def terminal_host_pids(root: Path) -> list[int]:
             continue
         try:
             # Only this pid: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
-            lines = subprocess.run(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
+            lines = run_bounded(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
                                    capture_output=True, text=True, timeout=30).stdout.splitlines()
         except (OSError, subprocess.SubprocessError):
             continue
@@ -1249,7 +1254,7 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
         return []
     start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since))
     try:
-        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", start, "--predicate",
+        out = run_bounded(["/usr/bin/log", "show", "--style", "compact", "--start", start, "--predicate",
                               f"processID == {int(pid)} AND (messageType == error OR messageType == fault)"],
                              capture_output=True, text=True, timeout=90).stdout
     except (OSError, subprocess.SubprocessError):
@@ -1295,7 +1300,7 @@ def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal
         return None
     path = out / "fresh-home.png"
     try:
-        ok = subprocess.run(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL,
+        ok = run_bounded(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, timeout=20).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False

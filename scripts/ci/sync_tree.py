@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Make DESTINATION an exact copy of SOURCE in place, copying only what changed.
+
+canonical-build-root.sh copies the checkout to a fixed build root. Where the two sit on one APFS volume a
+clonefile(2) of the whole tree costs about a second (apfs_clone.py); across volumes the clone cannot work, and
+the copy fell back to `cp -cpR` of the whole checkout after an `rm -rf` of the last one. On the NIGHTLY publisher
+the job's workspace lives on its own volume and the kept host build root on the data volume: the copy of a
+197,000-file checkout took 110 s and the removal 12 s, every run, for a tree that changed in a few hundred files.
+
+This walks both trees once (os.scandir, no per-file process), and per entry:
+- a file whose size, mtime (nanoseconds) and mode match is kept;
+- a changed or new file is copied beside its target and renamed over it (shutil.copy2: data, mode, ns times);
+- a symlink is compared by its target text and remade when different;
+- a path whose type changed is removed first; an entry absent in SOURCE is removed.
+Entries named by --keep (top-level names) are neither copied nor removed: the caller owns them (the host build
+root links .spm-cache to its kept packages and drops build-universal itself).
+
+The quick check is the one rsync and make use, at nanosecond precision (openrsync truncates to seconds). The kept
+checkout's files change through git and the build steps, which both write a new mtime.
+
+The quick check is a heuristic. For timestamp-preserving checkouts or sampled verification, --verify-content
+also reads both files on a quick-check hit. Identical files are still kept in place.
+
+Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]... [--verify-content]
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import stat
+import sys
+import time
+from pathlib import Path
+
+
+class Counts:
+    def __init__(self) -> None:
+        self.seen = 0
+        self.copied = 0
+        self.copied_bytes = 0
+        self.removed = 0
+        self.links = 0
+
+
+def remove(path: str) -> None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts) -> None:
+    tmp = f"{dst}.sync-tree.{os.getpid()}"
+    try:
+        shutil.copy2(src, tmp, follow_symlinks=False)
+        os.utime(tmp, ns=(entry_stat.st_atime_ns, entry_stat.st_mtime_ns), follow_symlinks=False)
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    counts.copied += 1
+    counts.copied_bytes += entry_stat.st_size
+
+
+def same_content(source: str, destination: str) -> bool:
+    with open(source, "rb") as left, open(destination, "rb") as right:
+        while True:
+            chunk = left.read(256 * 1024)
+            if chunk != right.read(256 * 1024):
+                return False
+            if not chunk:
+                return True
+
+
+def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_content: bool) -> None:
+    try:
+        dst_entries = {entry.name: entry for entry in os.scandir(dst)}
+    except FileNotFoundError:
+        dst_entries = {}
+    seen: set[str] = set()
+    for entry in os.scandir(src):
+        name = entry.name
+        if name in keep:
+            seen.add(name)
+            continue
+        seen.add(name)
+        counts.seen += 1
+        target = os.path.join(dst, name)
+        st = entry.stat(follow_symlinks=False)
+        have = dst_entries.get(name)
+        have_st = have.stat(follow_symlinks=False) if have is not None else None
+        if stat.S_ISLNK(st.st_mode):
+            link = os.readlink(entry.path)
+            if have_st is not None and stat.S_ISLNK(have_st.st_mode) and os.readlink(target) == link:
+                continue
+            if have_st is not None:
+                remove(target)
+                counts.removed += 1
+            os.symlink(link, target)
+            counts.links += 1
+        elif stat.S_ISDIR(st.st_mode):
+            if have_st is not None and not stat.S_ISDIR(have_st.st_mode):
+                remove(target)
+                counts.removed += 1
+                have_st = None
+            if have_st is None:
+                os.mkdir(target)
+            if have_st is None or stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
+                os.chmod(target, stat.S_IMODE(st.st_mode))
+            sync_dir(entry.path, target, frozenset(), counts, verify_content)
+        elif stat.S_ISREG(st.st_mode):
+            if have_st is not None:
+                if (stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
+                        and have_st.st_mtime_ns == st.st_mtime_ns
+                        and (not verify_content or same_content(entry.path, target))):
+                    if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
+                        os.chmod(target, stat.S_IMODE(st.st_mode))
+                    continue
+                if not stat.S_ISREG(have_st.st_mode):
+                    remove(target)
+                    counts.removed += 1
+            copy_file(entry.path, target, st, counts)
+        # Sockets, fifos and devices are not part of a checkout: skipped, as cp -R would fail on them.
+    for name in dst_entries.keys() - seen:
+        if name in keep:
+            continue
+        remove(os.path.join(dst, name))
+        counts.removed += 1
+
+
+def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset(), *,
+              verify_content: bool = False) -> Counts:
+    if not source.is_dir() or source.is_symlink():
+        raise NotADirectoryError(f"{source} is not a directory")
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        destination.unlink()
+    destination.mkdir(parents=True, exist_ok=True)
+    counts = Counts()
+    sync_dir(str(source), str(destination), keep, counts, verify_content)
+    return counts
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--keep", action="append", default=[], help="top-level name the sync leaves alone")
+    parser.add_argument("--verify-content", action="store_true", help="compare bytes when size and mtime match")
+    args = parser.parse_args(argv[1:])
+    started = time.monotonic()
+    try:
+        counts = sync_tree(args.source, args.destination, frozenset(args.keep), verify_content=args.verify_content)
+    except OSError as error:
+        print(f"sync_tree: {error}", file=sys.stderr)
+        return 1
+    print(f"sync_tree: {counts.seen} entries checked, {counts.copied} files copied "
+          f"({counts.copied_bytes / 2**20:.1f} MiB), {counts.links} links made, {counts.removed} removed "
+          f"in {time.monotonic() - started:.1f} s", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

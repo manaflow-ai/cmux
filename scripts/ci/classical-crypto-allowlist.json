@@ -306,6 +306,21 @@
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
+  "cmux-next-ios/backend/scripts/fault-proof/cancelled.mjs": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "fault-proof harness: signs throwaway ES256 test JWTs with a local test key for a fake Stack Auth project; no production key, hybrid ML-DSA-87 once the verifiers support it"
+  },
+  "cmux-next-ios/backend/scripts/fault-proof/remote.ts": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "fault-proof harness: signs throwaway ES256 test JWTs with a local test key for a fake Stack Auth project; no production key, hybrid ML-DSA-87 once the verifiers support it"
+  },
+  "cmux-next-ios/backend/scripts/fault-proof/run.ts": {
+   "count": 3,
+   "deadline": "2027-12-31",
+   "reason": "fault-proof harness: generates and signs with a throwaway ES256 test key for a fake Stack Auth project; no production key, hybrid ML-DSA-87 once the verifiers support it"
+  },
   "cmux-next-ios/backend/scripts/pair-matrix-worker.mjs": {
    "count": 3,
    "deadline": "2027-12-31",
@@ -800,21 +815,6 @@
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "GitHub Actions secret encryption uses RSA-OAEP API; migrate when GitHub supports PQ wrapping"
-  },
-  "scripts/cmux-next/auto-journal-nightly-recovery.ts": {
-   "count": 1,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
-  },
-  "scripts/cmux-next/auto-journey.ts": {
-   "count": 2,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
-  },
-  "scripts/cmux-next/autocloud-sync-probe.ts": {
-   "count": 1,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
   "scripts/cmux-next/cloud-dev-stack/gateway/index.js": {
    "count": 2,

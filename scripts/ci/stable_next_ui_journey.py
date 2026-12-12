@@ -62,6 +62,9 @@ import zlib
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("fresh_home_launch_smoke", HERE / "fresh_home_launch_smoke.py")
@@ -141,7 +144,7 @@ class Journey:
     def cmux(self, *argv: str, timeout: float = 60.0) -> tuple[int, str]:
         """The app's own CLI, in the app's environment, so it reaches this build's session."""
         try:
-            done = subprocess.run([str(self.cli), *argv], env={**self.env, "CMUX_NEXT_SOCKET_PATH": str(self.socket_path)},
+            done = run_bounded([str(self.cli), *argv], env={**self.env, "CMUX_NEXT_SOCKET_PATH": str(self.socket_path)},
                                   cwd=self.env["HOME"], capture_output=True, text=True, timeout=timeout)
             return done.returncode, (done.stdout + done.stderr).strip()
         except (OSError, subprocess.SubprocessError) as error:
@@ -192,7 +195,7 @@ class Journey:
             return
         path = self.out / f"shot-{len(self.steps):02d}-{name}.png"
         try:
-            subprocess.run(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            run_bounded(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         except (OSError, subprocess.SubprocessError):
             pass
 
@@ -201,7 +204,7 @@ class Journey:
             return
         try:
             self.recorder = subprocess.Popen(["screencapture", "-x", "-v", "-V", str(RECORD_SECONDS), str(self.out / "session.mov")],
-                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             self.recorder = None
 
@@ -212,7 +215,7 @@ class Journey:
         try:
             self.recorder.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            self.recorder.kill()
+            terminate_tree(self.recorder)
 
     def step(self, name: str, ok: bool, detail=None) -> bool:
         self.steps.append({"step": name, "ok": bool(ok), "detail": detail})
@@ -234,7 +237,7 @@ class Journey:
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         return server, f"http://127.0.0.1:{server.server_address[1]}/"
 
     def page_loaded(self, url: str):

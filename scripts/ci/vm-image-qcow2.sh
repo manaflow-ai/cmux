@@ -4,11 +4,14 @@
 # plain QEMU/KVM). Usage:
 #
 #   vm-image-qcow2.sh --rootfs-tar ROOTFS.tar[.zst] --out NAME.qcow2 [--size-mib N] [--label L]
+#   curl ... | vm-image-qcow2.sh --rootfs-tar - --decompress zst --out NAME.qcow2
 #   vm-image-qcow2.sh --raw DISK.raw --out NAME.qcow2
 #
 # --rootfs-tar: a tarball of the guest's root filesystem (qcow2-export.ts writes one with numeric owners, xattrs
-# and ACLs). It is unpacked and written into a new ext4 filesystem (mkfs.ext4 -d) inside one fakeroot session,
-# so owners and modes survive on a runner that is not root. The filesystem is sized from the tree (used bytes
+# and ACLs). It is unpacked and written into a new ext4 filesystem (mkfs.ext4 -d) as root (sudo -n), or inside
+# one fakeroot session where there is no root, so owners and modes survive. fakeroot routes every file's syscalls
+# through one daemon: a 2.6 GB rootfs ran past 70 minutes that way (run 48813537043). --rootfs-tar - reads the
+# tarball from stdin (--decompress zst|gz|none), so a caller streams it from R2 with no staged copy on disk. The filesystem is sized from the tree (used bytes
 # plus a quarter plus 1 GiB, at least 2 GiB) unless --size-mib says otherwise; the host grows it at create
 # (qemu-img resize, then resize2fs in the guest). It is a bare filesystem with no partition table or boot loader:
 # a host boots it with direct kernel boot (the guest's own /boot/vmlinuz and initrd, root=/dev/vda).
@@ -22,7 +25,7 @@ set -euo pipefail
 
 die() { echo "vm-image-qcow2: $*" >&2; exit 2; }
 
-rootfs_tar="" raw="" out="" size_mib="" label="cmux-rootfs"
+rootfs_tar="" raw="" out="" size_mib="" label="cmux-rootfs" decompress=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rootfs-tar) rootfs_tar="${2:?}"; shift 2 ;;
@@ -30,6 +33,7 @@ while [ $# -gt 0 ]; do
     --out) out="${2:?}"; shift 2 ;;
     --size-mib) size_mib="${2:?}"; shift 2 ;;
     --label) label="${2:?}"; shift 2 ;;
+    --decompress) decompress="${2:?}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -42,23 +46,35 @@ command -v qemu-img >/dev/null || die "qemu-img not found (apt-get install qemu-
 out_dir="$(cd "$(dirname "$out")" && pwd)"
 out="$out_dir/$(basename "$out")"
 work="$(mktemp -d "${TMPDIR:-/tmp}/vm-image-qcow2.XXXXXX")"
-trap 'chmod -R u+rwX "$work" 2>/dev/null || true; rm -rf "$work"' EXIT
+# Root for the unpack and mkfs when there is one: real owners, no fakeroot daemon in every syscall.
+if [ "$(id -u)" = 0 ]; then as_root=""; elif sudo -n true 2>/dev/null; then as_root="sudo -n"; else as_root="fakeroot --"; fi
+trap '$as_root rm -rf "$work" 2>/dev/null || { chmod -R u+rwX "$work" 2>/dev/null; rm -rf "$work"; }' EXIT
+phase_start=$SECONDS
+phase() { echo "vm-image-qcow2: $1 took $((SECONDS - phase_start))s ($(df -h --output=avail "$work" | tail -1 | tr -d " ") free)"; phase_start=$SECONDS; }
 
 if [ -n "$rootfs_tar" ]; then
-  [ -f "$rootfs_tar" ] || die "no such tarball: $rootfs_tar"
+  [ "$rootfs_tar" = - ] || [ -f "$rootfs_tar" ] || die "no such tarball: $rootfs_tar"
   command -v mkfs.ext4 >/dev/null || die "mkfs.ext4 not found (apt-get install e2fsprogs)"
-  command -v fakeroot >/dev/null || die "fakeroot not found (apt-get install fakeroot)"
-  decompress="cat"
-  case "$rootfs_tar" in
-    *.zst) command -v zstd >/dev/null || die "zstd not found"; decompress="zstd -dc" ;;
-    *.gz) decompress="gzip -dc" ;;
+  [ "$as_root" != "fakeroot --" ] || command -v fakeroot >/dev/null || die "fakeroot not found (apt-get install fakeroot)"
+  if [ -z "$decompress" ]; then
+    case "$rootfs_tar" in *.zst) decompress=zst ;; *.gz) decompress=gz ;; *) decompress=none ;; esac
+  fi
+  case "$decompress" in
+    zst) command -v zstd >/dev/null || die "zstd not found"; decompress="zstd -dc -T0" ;;
+    gz) decompress="gzip -dc" ;;
+    none) decompress="cat" ;;
+    *) die "--decompress must be zst, gz or none" ;;
   esac
+  [ "$rootfs_tar" != - ] || rootfs_tar=/dev/stdin
   raw="$work/rootfs.raw"
-  # One fakeroot session for the unpack and the mkfs: the owners tar records exist only in fakeroot's database.
-  WORK="$work" TARBALL="$rootfs_tar" DECOMPRESS="$decompress" SIZE_MIB="$size_mib" LABEL="$label" \
-    fakeroot -- bash -euo pipefail -c '
+  # One session for the unpack and the mkfs: under fakeroot the owners tar records exist only in its database.
+  # No --acls: a fakeroot unpack sets none ("Operation not supported" for every file) and the guest uses none
+  # (#68034 unpacks a host rootfs the same way).
+  $as_root env WORK="$work" TARBALL="$rootfs_tar" DECOMPRESS="$decompress" SIZE_MIB="$size_mib" LABEL="$label" \
+    bash -euo pipefail -c '
       mkdir "$WORK/root"
-      $DECOMPRESS "$TARBALL" | tar -x --numeric-owner --xattrs --acls -p -f - -C "$WORK/root"
+      $DECOMPRESS < "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$WORK/root"
+      echo "vm-image-qcow2: unpacked $(du -s -h --apparent-size "$WORK/root" | cut -f1)"
       if [ -z "$SIZE_MIB" ]; then
         used_kib="$(du -s -k --apparent-size "$WORK/root" | cut -f1)"
         SIZE_MIB=$(( used_kib / 1024 * 5 / 4 + 1024 ))
@@ -66,16 +82,20 @@ if [ -n "$rootfs_tar" ]; then
       fi
       truncate -s "${SIZE_MIB}M" "$WORK/rootfs.raw"
       mkfs.ext4 -q -F -L "$LABEL" -E root_owner=0:0 -d "$WORK/root" "$WORK/rootfs.raw"
+      rm -rf "$WORK/root"
+      chmod a+r "$WORK/rootfs.raw"
     '
-  rm -rf "$work/root" 2>/dev/null || { chmod -R u+rwX "$work/root"; rm -rf "$work/root"; }
+  phase "unpack and mkfs.ext4"
 fi
 [ -f "$raw" ] || die "no such raw image: $raw"
 
 tmp_out="$work/$(basename "$out")"
 qemu-img convert -q -c -f raw -O qcow2 -o compression_type=zlib "$raw" "$tmp_out"
 qemu-img check -q "$tmp_out"
+phase "qemu-img convert"
 qemu-img compare -q -f raw -F qcow2 "$raw" "$tmp_out"
 mv -f "$tmp_out" "$out"
+phase "qemu-img check and compare"
 
 digest="$(sha256sum "$out" | cut -d' ' -f1)"
 printf '%s  %s\n' "$digest" "$(basename "$out")" > "$out.sha256"

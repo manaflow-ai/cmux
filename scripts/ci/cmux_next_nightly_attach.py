@@ -188,7 +188,7 @@ def main() -> int:
         if ready.returncode == 0:
             mac_rec = subprocess.Popen([sys.executable, str(ROOT / "scripts/measure/launch_reveal_record.py"), "record",
                                         str(shots / "mac-video"), "900"], stdout=open(shots / "mac-rec.log", "w"),
-                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
             lkr.wait_for(lambda: "READY" in (shots / "mac-rec.log").read_text(), 70, step=0.2)
         else:
             say(f"Mac recorder: none ({(ready.stdout or ready.stderr).strip()[-200:]}); the phone video still runs")
@@ -223,7 +223,7 @@ def main() -> int:
         phone_rec = subprocess.Popen(simctl + ["io", a.udid, "recordVideo", "--codec", "h264", "--force",
                                                str(out / "nightly-attach.mp4")],
                                      stdout=open(shots / "phone-rec.log", "w"), stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL)
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
         lkr.wait_for(lambda: "Recording started" in (shots / "phone-rec.log").read_text(), 10, step=0.1)
         phone_log = e2e.Stream(simctl + ["spawn", a.udid, "log", "stream", "--level", "info", "--style", "compact",
                                          "--predicate", 'subsystem == "dev.cmux.mobile"'], str(shots / "phone.log"))

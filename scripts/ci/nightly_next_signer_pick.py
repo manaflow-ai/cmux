@@ -178,6 +178,13 @@ WAITING = ("queued", "pending", "waiting", "requested")
 # the tie went to the host name, so signer A won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while signer B
 # was free within minutes. Such a host now ranks with the building ones, by the tail's start.
 LONG_TAIL_JOBS = ("sign-live-code-variant",)
+# BUSY_PIN_REFUSED (2026-12-11): step 2 ranked a host whose signer runner was busy as "busy only with a signer tail
+# job" whatever that job was. Run 48818665228's pick (16:28Z) pinned nightly-next-one to signer A,
+# busy since 16:16Z with a job that was no tail: the build sat queued 48 min while 6 other signer carriers were idle
+# (the pin names one runner, so no other carrier can take it). A signer runner whose in_progress job has run longer
+# than BUSY_PIN_MAX_S is no short tail: its host is not ranked, so with no other host the pick is the signer label
+# alone (FALLBACK_PIN: any signer carrier, never a wider set).
+BUSY_PIN_MAX_S = 30 * 60
 # LONG_DRAIN_REFUSED (2026-12-09): a free signer that must drain waits in glaeda's runner hook, which refuses
 # nightly-next-one after NEXT_ONE_DRAIN_WAIT_S (600 s) if an earlier job still runs on the Mac (a guard, kept as is).
 # Run 48365329391's pick took signer A at 17:52Z ("the build first drains" its trusted-main runner), whose
@@ -193,6 +200,10 @@ READ_TIMEOUT = 10.0
 MAX_RUNS = 6
 # The newest finished loop runs read for each host's last nightly-next-one outcome (one jobs listing each).
 RECENT_DONE = 2
+# Corrupt-workspace quarantine (CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 min) can be pushed off a 2-run
+# finished window within minutes when sibling runs yield or finish on other hosts: scan up to CORRUPT_DONE
+# recent finished runs (bounded to those completed within the quarantine window after the first RECENT_DONE).
+CORRUPT_DONE = 6
 # Successful Release is an advisory proxy for host-local package and compiler state. After two hours, use the
 # configured host order when there is no newer receipt.
 RELEASE_BUILD_STEP = "Build nightly app (Release)"
@@ -322,20 +333,24 @@ CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 * 60
 
 def corrupt_workspace_hosts(jobs: Sequence[Mapping[str, Any]], names: Sequence[str],
                             now: dt.datetime) -> dict[str, str]:
-    """{host: runner} for the hosts whose newest finished nightly-next-one (jobs newest first) failed at
-    CORRUPT_WORKSPACE_STEP within CORRUPT_WORKSPACE_QUARANTINE_SECONDS."""
+    """{host: runner} for the hosts whose newest finished job on that host (jobs newest first) failed at
+    CORRUPT_WORKSPACE_STEP within CORRUPT_WORKSPACE_QUARANTINE_SECONDS. Matches any job carrying that step
+    (nightly-next-one, nightly-next-hedge, etc.) so a corrupt workspace on any lane quarantines the host."""
     seen: set[str] = set()
     out: dict[str, str] = {}
     for job in jobs:
-        if job.get("name") != ONE_JOB or job.get("status") != "completed" or not job.get("runner_name"):
+        if job.get("status") != "completed" or not job.get("runner_name"):
+            continue
+        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+        corrupt_failed = any(isinstance(s, Mapping) and s.get("name") == CORRUPT_WORKSPACE_STEP
+                             and s.get("conclusion") == "failure" for s in steps)
+        if not corrupt_failed and job.get("name") != ONE_JOB:
             continue
         host = holder_host(job, names)
         if not host or host in seen:
             continue
         seen.add(host)
-        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
-        if not any(isinstance(s, Mapping) and s.get("name") == CORRUPT_WORKSPACE_STEP
-                   and s.get("conclusion") == "failure" for s in steps):
+        if not corrupt_failed:
             continue
         try:
             done = dt.datetime.fromisoformat(str(job.get("completed_at")).replace("Z", "+00:00"))
@@ -440,21 +455,39 @@ def dead_pin(job: Mapping[str, Any], runners: Sequence[Mapping[str, Any]]) -> bo
     return not any(label in live for label in pinned)
 
 
+def long_held(online: Sequence[Mapping[str, Any]], jobs: Sequence[Mapping[str, Any]], now: dt.datetime) -> bool:
+    """BUSY_PIN_REFUSED: some in_progress job on one of these signer runners started more than BUSY_PIN_MAX_S ago."""
+    names = {str(r.get("name")) for r in online}
+    for job in jobs:
+        if job.get("status") != "in_progress" or str(job.get("runner_name") or "") not in names:
+            continue
+        if job.get("name") in LONG_TAIL_JOBS:
+            continue  # ranked with the builds by LONG_TAIL_IS_A_BUILD
+        try:
+            started = dt.datetime.fromisoformat(str(job.get("started_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if (now - started).total_seconds() > BUSY_PIN_MAX_S:
+            return True
+    return False
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0, *,
          warm: set[str] | frozenset[str] = frozenset(),
-         long_drains: Mapping[str, str] | None = None) -> tuple[str, str, str]:
+         long_drains: Mapping[str, str] | None = None,
+         now: dt.datetime | None = None) -> tuple[str, str, str]:
     """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs.
     Prefer recent Release receipts among free signers with equal health and drain priority. Earlier pending picks
     each take the host the same pick gives them first, as a waiting claim on it."""
     claimed = []
     for _ in range(pending):
-        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
+        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains, now=now)
         if pin == FALLBACK_PIN:
             break
         claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
     if claimed:
-        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
+        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains, now=now)
         return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
     by_host = signers(runners)
     order = sorted(by_host, key=lambda host: host in sick)
@@ -501,12 +534,15 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             if host in warm:
                 note += ", with a recent successful Release build on this host"
             return host, pin_for(runner), f"`{runner}` on {host}: an idle signer with no nightly-next-one for it{note}"
+    now = now or dt.datetime.now(dt.timezone.utc)
     ranked = []
     for host in order:
         if not online[host] or any(job.get("status") in WAITING for job in claims[host]) or len(claims[host]) > 1:
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
+            if not idle[host] and long_held(online[host], holders, now):
+                continue  # BUSY_PIN_REFUSED: its signer runners are held by a job past a tail's length
             if blocked[host]:
                 ranked.append(((host in sick, 3, "~"), host, runner,
                                f"it must first drain the long build {', '.join(blocked[host])}, past the hook's bound"))
@@ -675,9 +711,24 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             except Exception as error:  # noqa: BLE001
                 print(f"::warning title=nightly-next signer pick::own pick start read failed ({type(error).__name__})")
         done = []
+        corrupt_extra = []
+        now_dt = now or dt.datetime.now(dt.timezone.utc)
         try:  # the health read is advisory: a failure here keeps the pick, without it
-            for run in [run for run in listing["workflow_runs"] if loop_run(run, finished=True)][:RECENT_DONE]:
-                done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
+            finished_runs = [run for run in listing["workflow_runs"] if loop_run(run, finished=True)]
+            for idx, run in enumerate(finished_runs[:CORRUPT_DONE]):
+                if idx >= RECENT_DONE:
+                    stamp = str(run.get("updated_at") or run.get("created_at") or "")
+                    try:
+                        age = (now_dt - dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+                    except ValueError:
+                        age = CORRUPT_WORKSPACE_QUARANTINE_SECONDS + 1
+                    if not (0 <= age <= CORRUPT_WORKSPACE_QUARANTINE_SECONDS):
+                        continue
+                run_jobs = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+                if idx < RECENT_DONE:
+                    done.extend(run_jobs)
+                else:
+                    corrupt_extra.extend(run_jobs)
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
         # A host that just failed in a loop run that is still open counts too (OPEN_RUN_FAILURES): the loop's retry
@@ -685,6 +736,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         # retry re-picked the very host that had refused it.
         recent = sorted([*(job for job in holders if job.get("status") == "completed"), *done],
                         key=lambda job: str(job.get("completed_at") or ""), reverse=True)
+        corrupt_recent = sorted([*recent, *corrupt_extra],
+                                key=lambda job: str(job.get("completed_at") or ""), reverse=True)
         sick = failed_last(recent, [str(r.get("name") or "") for r in runners])
         overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if overloaded:
@@ -692,9 +745,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         low_disk = low_disk_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
-        warm = recent_release_hosts(done, now or dt.datetime.now(dt.timezone.utc))
-        corrupt = corrupt_workspace_hosts(recent, [str(r.get("name") or "") for r in runners],
-                                          now or dt.datetime.now(dt.timezone.utc))
+        warm = recent_release_hosts(done, now_dt)
+        corrupt = corrupt_workspace_hosts(corrupt_recent, [str(r.get("name") or "") for r in runners], now_dt)
         if corrupt:
             kept = [r for r in runners if member(str(r.get("name") or "")) not in corrupt]
             if any(signers(kept).get(host) for host in signer_hosts(kept)):

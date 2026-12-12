@@ -78,8 +78,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -94,6 +94,7 @@ import docs_only_paths  # noqa: E402
 import fast_track  # noqa: E402
 import head_tier  # noqa: E402
 import pr_author  # noqa: E402
+from pr_merge_diff import changed_files  # noqa: E402
 import workflow_paths_cover_inputs as filters  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -187,21 +188,6 @@ def load_manifest(path: Path = MANIFEST) -> dict:
     return json.loads(path.read_text())["callees"]
 
 
-def changed_files(cwd: str | None = None) -> list[str] | None:
-    """Every path the merge commit changes against its first parent (the base tip), both sides of a rename;
-    None when there is no merge commit or git fails."""
-    try:
-        parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=cwd, check=True,
-                                 capture_output=True, text=True).stdout.split()
-        if len(parents) != 3:
-            return None
-        out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], cwd=cwd,
-                             check=True, capture_output=True, text=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return [p for p in out.split("\0") if p]
-
-
 def matches_filter(config: dict, files: list[str]) -> bool:
     if config.get("skip_docs_only") and docs_only_paths.docs_only(files):
         return False
@@ -239,26 +225,35 @@ def affects(config: dict, files: list[str]) -> bool:
 
 
 AREA_MAP = ROOT / "docs/benches/relevance-map.toml"
-_AREA_INDEX: dict[str, object] = {}
+class RoutingAreas:
+    """Lazy area-map snapshot shared by selection, output and diagnostics for one route."""
 
+    def __init__(self, path: Path | None = None):
+        self.path = path or AREA_MAP
 
-def area_index(path: Path | None = None):
-    """The CI area map's index (scripts/bench/benchlib/relevance.py), or None when it does not load."""
-    path = path or AREA_MAP
-    key = str(path)
-    if key not in _AREA_INDEX:
+    @cached_property
+    def index(self):
         try:
             bench = str(ROOT / "scripts" / "bench")
             if bench not in sys.path:
                 sys.path.insert(0, bench)
-            from benchlib import relevance  # noqa: PLC0415 - only a callee with `areas` needs it
-            _AREA_INDEX[key] = relevance.load(path, steps=None)
+            from benchlib import relevance  # noqa: PLC0415 - only area routing needs it
+            index = relevance.load(self.path, steps=None)
+            # This index belongs exclusively to the immutable routing snapshot. The report
+            # reads the same Hit objects as selection; neither consumer mutates them.
+            index.match = lru_cache(maxsize=8192)(index.match)
+            return index
         except Exception:  # noqa: BLE001 - any unreadable map fails open
-            _AREA_INDEX[key] = None
-    return _AREA_INDEX[key]
+            return None
 
 
-def change_areas(files: list[str] | None, path: Path | None = None) -> list[str] | None:
+def area_index(path: Path | RoutingAreas | None = None):
+    """The CI area map's index, or None when it does not load."""
+    snapshot = path if isinstance(path, RoutingAreas) else RoutingAreas(path)
+    return snapshot.index
+
+
+def change_areas(files: list[str] | None, path: Path | RoutingAreas | None = None) -> list[str] | None:
     """The areas a change's paths fall in (an unmapped path takes `default:<top dir>`), or None (all) when
     the changed files or the map are unknown."""
     if files is None:
@@ -273,14 +268,14 @@ def change_areas(files: list[str] | None, path: Path | None = None) -> list[str]
     return sorted(names)
 
 
-def area_names(path: Path | None = None) -> set[str] | None:
+def area_names(path: Path | RoutingAreas | None = None) -> set[str] | None:
     index = area_index(path)
     if index is None:
         return None
     return {r.name for r in index.rules if r.kind == "area"}
 
 
-def reaches(config: dict, files: list[str], path: Path | None = None) -> bool:
+def reaches(config: dict, files: list[str], path: Path | RoutingAreas | None = None) -> bool:
     """A change reaches a callee through its `affects` globs or its `areas`; an unset key does not narrow,
     and with both set either one is enough. An unreadable area map reaches it (fail open)."""
     wanted = config.get("areas")
@@ -292,15 +287,53 @@ def reaches(config: dict, files: list[str], path: Path | None = None) -> bool:
     return got is None or bool(set(got) & set(wanted))
 
 
-def table_steps(config: dict, files: list[str], table: Path | None = None, full: bool = True,
+class RoutingTable:
+    """One lazy step-table snapshot and path/tier selection per route invocation.
+
+    The router runs against an immutable checkout. Do not retain this across invocations:
+    tests, a new commit, or a different checkout may change the policy or its generated inputs.
+    A broken table is remembered for this invocation only and retains the existing fail-open
+    routing (the affected jobs run and report the error themselves).
+    """
+
+    def __init__(self, path: Path | None = None):
+        self.path = path
+        self._table = None
+        self._error: Exception | None = None
+        self._routes: dict[tuple[tuple[str, ...], str], dict[str, list[str]]] = {}
+
+    def load(self):
+        if self._error is not None:
+            raise self._error
+        if self._table is None:
+            try:
+                self._table = ci_steps.load(self.path or ci_steps.TABLE)
+            except Exception as err:
+                self._error = err
+                raise
+        return self._table
+
+    def route(self, files: list[str], tier: str) -> dict[str, list[str]]:
+        key = (tuple(files), tier)
+        if key not in self._routes:
+            self._routes[key] = ci_steps.route(self.load(), files, tier=tier)
+        return self._routes[key]
+
+
+def routing_table(table: Path | RoutingTable | None = None) -> RoutingTable:
+    return table if isinstance(table, RoutingTable) else RoutingTable(table)
+
+
+def table_steps(config: dict, files: list[str], table: Path | RoutingTable | None = None, full: bool = True,
                 full_ci: bool = True, tier: str = "full") -> list[str] | None:
     """The steps of the callee's `table_jobs` this change routes; None when the table cannot be read. FULL: the head
     is in the full tier (else FULL_TIER_JOBS route nothing). FULL_CI: the PR carries `full-ci` (else
     full_ci_only_jobs() route nothing). TIER: the step table's tier ("pr" leaves its `tier = "push"` steps to the push run)."""
     # Any failure to read the table (a missing file, bad TOML, a wrong shape, a runner that does not import)
     # starts the pipeline, whose own run reports it: the router routes more, never less, and never fails on it.
+    snapshot = routing_table(table)
     try:
-        routed = ci_steps.route(ci_steps.load(table or ci_steps.TABLE), files, tier=tier)
+        routed = snapshot.route(files, tier)
     except Exception:  # noqa: BLE001
         return None
     held = () if full_ci else full_ci_only_jobs()
@@ -310,12 +343,12 @@ def table_steps(config: dict, files: list[str], table: Path | None = None, full:
     # filter let through (scripts/ci/docs_only_paths.py): a docs-only change alone does not start the pipeline for it.
     # `**` next to named inputs (tooling-tests-5's, which route it under --pr-scope) is still that whole-tree route.
     if files and docs_only_paths.docs_only(files):
-        table = ci_steps.load(table or ci_steps.TABLE).steps
-        steps = [step for step in steps if "**" not in table[step].inputs]
+        entries = snapshot.load().steps
+        steps = [step for step in steps if "**" not in entries[step].inputs]
     return steps
 
 
-def table_jobs_routed(callees: dict, files: list[str] | None, table: Path | None = None,
+def table_jobs_routed(callees: dict, files: list[str] | None, table: Path | RoutingTable | None = None,
                       full: bool = True, full_ci: bool = True, tier: str = "full") -> list[str]:
     """Which of the step table's jobs the change routes, for pr-pipeline.yml's job `if:`s: every `table_jobs` job
     when the change or the table is unknown (the router routes more, never less). FULL: the head is in the full
@@ -326,7 +359,7 @@ def table_jobs_routed(callees: dict, files: list[str] | None, table: Path | None
     if files is None:
         return jobs
     try:
-        routed = ci_steps.route(ci_steps.load(table or ci_steps.TABLE), files, tier=tier)
+        routed = routing_table(table).route(files, tier)
     except Exception:  # noqa: BLE001
         return jobs
     return [job for job in jobs if routed.get(job)]
@@ -340,7 +373,8 @@ def pipeline_tier(labels: set[str]) -> str:
 
 def route_candidates(event: dict, callees: dict, files: list[str] | None,
                      draft_switch: str = "1", decided: tuple[str, str] | None = None,
-                     land_update: bool = False, carried: set[str] | None = None
+                     land_update: bool = False, carried: set[str] | None = None,
+                     snapshot: RoutingTable | None = None, areas: RoutingAreas | None = None
                      ) -> tuple[list[str], dict[str, str], set[str]]:
     """(callee files to start, a reason per callee, candidates for same-head reuse). DECIDED: head_tier's
     (tier, reason) when the caller read the head's facts (route mode); else the draft rule alone. LAND_UPDATE:
@@ -377,6 +411,8 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
     head = pr.get("head") or {}
     train_tip = (head.get("ref") == TRAIN_TIP
                  and (head.get("repo") or {}).get("full_name") == ((pr.get("base") or {}).get("repo") or {}).get("full_name"))
+    snapshot = snapshot or RoutingTable()
+    areas = areas or RoutingAreas()
     start, why = [], {}
     required = set()
     for name, config in sorted(callees.items()):
@@ -394,7 +430,7 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if config.get("land_handoff_only") and train_tip and action in ("opened", "reopened", "synchronize"):
             # The merge train's combined tip is the tree its last member squashes to: the one head whose build a
             # merge can take when every member's own head is behind the base (cmux_machine_channel_pr_head.py).
-            if files is None or (matches_filter(config, files) and reaches(config, files)):
+            if files is None or (matches_filter(config, files) and reaches(config, files, areas)):
                 start.append(name)
                 required.add(name)
                 why[name] = f"the merge train's tip ({TRAIN_TIP})"
@@ -427,7 +463,7 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
             why[name] = (f"{head_tier.RERUN_REASON}: this base merge's previous head ran it green; only what was "
                          f"red there runs again ({FULL_CI} or the land runs it)")
             continue
-        gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
+        gates, gate_reason = landing_gates(config, files, snapshot) if landing_affected else ([], "")
         if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
                                              or head_tier.land_ask_held((tier, tier_reason))) and ios_verdict_on()
                 and ios_touched(files) and not ios_fast_at_land(event)):
@@ -472,12 +508,12 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if not matches_filter(config, files):
             why[name] = "its path filter admits no changed file"
             continue
-        if not reaches(config, files):
+        if not reaches(config, files, areas):
             why[name] = "no changed file is one of its inputs"
             continue
         if "table_jobs" in config:
             full_ci = head_tier.full_ci_applies(event) and full_ci_kept(event)
-            steps = table_steps(config, files, full=tier == "full" or full_ci, full_ci=full_ci,
+            steps = table_steps(config, files, snapshot, full=tier == "full" or full_ci, full_ci=full_ci,
                                 tier=pipeline_tier(head_tier.labels_of(event)))
             if steps == []:
                 why[name] = "the change routes no step of " + ", ".join(config["table_jobs"])
@@ -584,6 +620,30 @@ def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, sa
     return (False, why) if PREFLIGHT_CALLEE in kept else web
 
 
+def same_head_routes(event: dict, decided: tuple[str, str], callees: dict,
+                     candidates: set[str], web: tuple[bool, str], carry=None
+                     ) -> tuple[set[str], tuple[bool, str]]:
+    """Share the receipt search with the independently routed web preflight."""
+    carry = carry or same_head_carry
+    ordinary = candidates if decided[0] != "none" else set()
+    asked = ordinary | ({PREFLIGHT_CALLEE} if web[0] and PREFLIGHT_CALLEE in callees else set())
+    if not asked:
+        return set(), web
+    tier = decided if decided[0] != "none" else ("pr", "the compile preflight runs at every tier")
+    try:
+        kept = carry(event, tier, callees, candidates=asked)
+    except Exception:
+        # A failed optional preflight lookup must not fail ordinary routing. Preserve
+        # the original ordinary search and leave the preflight on if no proof exists.
+        if asked == ordinary:
+            raise
+        asked = ordinary
+        kept = carry(event, decided, callees, candidates=ordinary) if ordinary else set()
+        if PREFLIGHT_CALLEE not in asked:
+            return kept & ordinary, web
+    return kept & ordinary, preflight_same_head(event, decided, callees, kept, asked, web)
+
+
 # The callee whose ios fast verdict (pr-pipeline.yml ios-fast-runner, ios-fast) a landing head on the affected tier
 # (head_tier.land_affected) still starts when it touches iOS: its table jobs are full-tier-only, so the hourly full
 # tier rule started nothing there and `cmux/ios-fast` posted a carried success with no iOS build behind it. 11-23 to
@@ -648,39 +708,40 @@ def nightly_gate_on() -> bool:
 # lacked a step's `inputs_from` file (ci/test-reads.txt), ci_steps.load raised, and every affected-tier landing ran
 # only phone-speed-icount, so #67655 and #67751 merged red past next-base-red-classifier. A table that does not load
 # now runs the gate jobs' whole route (fail closed); test_every_sparse_table_checkout_loads_the_table is the detector.
-def table_error(table: Path | None = None) -> str:
+def table_error(table: Path | RoutingTable | None = None) -> str:
     """Why the step table does not load, or "" when it does."""
     try:
-        ci_steps.load(table or ci_steps.TABLE)
+        routing_table(table).load()
     except Exception as err:  # noqa: BLE001
         return str(err) or type(err).__name__
     return ""
 
 
-def nightly_gates(config: dict, files: list[str] | None, table: Path | None = None) -> list[str]:
+def nightly_gates(config: dict, files: list[str] | None, table: Path | RoutingTable | None = None) -> list[str]:
     """The nightly-mirroring steps of CONFIG's table jobs FILES route. Unknown files route every such step; an
     unreadable table routes none here, and nightly_gate_table then runs those jobs' whole route (fail closed)."""
     jobs = [job for job in config.get("table_jobs", []) if job in NIGHTLY_GATE_JOBS]
     if not jobs:
         return []
     try:
-        return ci_steps.nightly_gate_steps(ci_steps.load(table or ci_steps.TABLE), files, jobs)
+        return ci_steps.nightly_gate_steps(routing_table(table).load(), files, jobs)
     except Exception:  # noqa: BLE001
         return []
 
 
-def landing_gates(config: dict, files: list[str] | None, table: Path | None = None) -> tuple[list[str], str]:
+def landing_gates(config: dict, files: list[str] | None, table: Path | RoutingTable | None = None) -> tuple[list[str], str]:
     """The narrow detectors run before affected-tier landings, with their step-table inputs unchanged.
 
     Phone instruction budgets are an explicit PR gate (Leo: "Run them cheap and gate the PR where they're fast"),
     independent of the optional nightly mirror. Do not start the rest of the full-tier Linux suite for them.
     """
+    table = routing_table(table)
     gates = nightly_gates(config, files, table) if nightly_gate_on() else []
     reasons = [f"nightly gate: runs only {', '.join(gates)}"] if gates else []
     if "linux" in config.get("table_jobs", []):
         name = "phone-speed-icount"
         try:
-            step = ci_steps.load(table or ci_steps.TABLE).steps.get(name)
+            step = table.load().steps.get(name)
             phone = step is not None and step.job == "linux" and ci_steps.routed(step, files)
         except Exception:  # noqa: BLE001
             # Let the runner report a broken table, rather than silently losing this required detector.
@@ -742,14 +803,18 @@ def ios_fast_skip(files: list[str] | None, event: dict | None = None) -> tuple[b
     return True, "no changed path reaches an iOS target: the ios fast verdict runner skips"
 
 
-def land_update_head(event: dict, callees: dict) -> bool:
+def land_update_head(event: dict, callees: dict, facts: dict | None = None) -> bool:
     """Whether EVENT is a synchronize of a ready-to-land PR to a head GitHub made by merging the base
-    (land's update-branch), read only when some callee is `land_handoff_only`. Unreadable is no."""
+    (land's update-branch). Reuse the exact event's ancestry facts from the tier decision when known;
+    otherwise read them only when some callee is `land_handoff_only`. Unreadable is no."""
     labels = head_tier.labels_of(event)
     if (event.get("action") != "synchronize" or head_tier.LAND_LABEL not in labels
             or not any(c.get("land_handoff_only") for c in callees.values())):
         return False
-    facts = head_tier.head_facts(event) or {}
+    # decide_with_facts already walked this exact head when its tier needed ancestry. A partial
+    # result (e.g. only same_patch_green) is not an ancestry proof; retain the existing read then.
+    if facts is None or not {"base_merge_only", "by_github"} <= facts.keys():
+        facts = head_tier.head_facts(event) or {}
     return bool(facts.get("base_merge_only") and facts.get("by_github") is True)
 
 
@@ -833,6 +898,8 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
     import urllib.request
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     out: list = []
+    total: int | None = None
+    seen: set[int] = set()
     try:
         import deadline_http
         for page in (1, 2, 3):
@@ -850,8 +917,26 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
             data = json.loads(body)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 return None
-            out += data["jobs"]
-            if len(out) >= int(data.get("total_count") or 0):
+            count = data.get("total_count")
+            # A missing, shifting or over-budget count cannot prove a whole receipt.
+            # In particular a run over 300 jobs cannot fit in our bounded reader:
+            # stop after its first response instead of spending two more requests.
+            if type(count) is not int or not 0 <= count <= 300:
+                return None
+            if total is None:
+                total = count
+            elif total != count:
+                return None
+            jobs = data["jobs"]
+            if len(jobs) != min(100, total - len(out)):
+                return None
+            for job in jobs:
+                ident = job.get("id") if isinstance(job, dict) else None
+                if type(ident) is not int or ident <= 0 or ident in seen:
+                    return None
+                seen.add(ident)
+            out.extend(jobs)
+            if len(out) == total:
                 return out
     except Exception:  # fail open: an unread answer keeps everything on
         return None
@@ -1188,22 +1273,26 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
     keep: set[str] = set()
     for callee, run in proved_at.items():
         since = str(run.get("created_at") or run.get("run_started_at") or "")
-        if all(moved_once(f".github/workflows/{path}", since) is False for path in (callee, ENTRY.name)):
+        # The router is a shared prerequisite for every callee proved by this run.
+        # Check it first: one changed or unreadable router invalidates all those receipts,
+        # so none of their individual workflow-history reads is then necessary.
+        if all(moved_once(f".github/workflows/{path}", since) is False for path in (ENTRY.name, callee)):
             keep.add(callee)
     return keep
 
 
 def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
-                       table: list[str]) -> tuple[list[str], list[str]]:
+                       table: list[str], snapshot: RoutingTable | None = None) -> tuple[list[str], list[str]]:
     """(the table jobs pr-pipeline.yml starts, the steps its jobs run only): on a landing head of the affected tier
     whose change routes a nightly mirror or phone speed detector, that step's job joins TABLE and runs only those
     steps. Any other head: (TABLE, []), its jobs run their whole route."""
     if not head_tier.land_affected(decided):
         return table, []
+    snapshot = snapshot or RoutingTable()
     only = [step for name, config in sorted(callees.items()) if name in start
-            for step in landing_gates(config, files)[0]]
+            for step in landing_gates(config, files, snapshot)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
-    if jobs and table_error():
+    if jobs and table_error(snapshot):
         # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route.
         return table + jobs, []
     return (table + jobs, only) if jobs else (table, [])
@@ -1213,7 +1302,7 @@ AREA_REPORT_ROWS = 60
 AREA_REPORT_WARNINGS = 20
 
 
-def area_report(files: list[str] | None, path: Path | None = None) -> tuple[list[str], list[str]]:
+def area_report(files: list[str] | None, path: Path | RoutingAreas | None = None) -> tuple[list[str], list[str]]:
     """Every head's path -> area -> checks log, and one fail-open warning per changed file the area map misses.
 
     shadow-leo for Leo, 2026-11-28 (ask c-b8f3358600): "on every PR, log which area the paths mapped to and which
@@ -1249,7 +1338,7 @@ def area_report(files: list[str] | None, path: Path | None = None) -> tuple[list
     for row in doc["paths"][:AREA_REPORT_ROWS]:
         lines.append(f"| `{row['path']}` | {row['area'] or '**none**'} | {row['unit'] or '-'} | {checks(row)} |")
     if len(doc["paths"]) > AREA_REPORT_ROWS:
-        lines.append(f"| ... {len(doc['rows']) - AREA_REPORT_ROWS} more | | | |")
+        lines.append(f"| ... {len(doc['paths']) - AREA_REPORT_ROWS} more | | | |")
     budgets = [a for a in doc["areas"] if a.get("budget")]
     if budgets:
         lines += ["", "Budgets: " + "; ".join(f"{a['name']}: {a['budget']}" for a in budgets)]
@@ -1263,9 +1352,9 @@ def area_report(files: list[str] | None, path: Path | None = None) -> tuple[list
     return lines, notes
 
 
-def areas_output(files: list[str] | None) -> str:
+def areas_output(files: list[str] | None, areas: RoutingAreas | None = None) -> str:
     """The route job's `areas` output: the change's CI areas as a JSON list, or `all` when it cannot tell."""
-    got = change_areas(files)
+    got = change_areas(files, areas)
     return "all" if got is None else json.dumps(got, separators=(',', ':'))
 
 
@@ -1273,10 +1362,11 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
                   table: list[str] | None = None, status: str = "", ios: tuple[str, str] = ("", ""),
                   ui: tuple[str, str] = ("", ""), only: list[str] | None = None,
                   preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, ""),
-                  land_desc: str = "") -> None:
+                  land_desc: str = "", areas: RoutingAreas | None = None) -> None:
+    areas = areas or RoutingAreas()
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"start={json.dumps(start, separators=(',', ':'))}\n")
-        out.write(f"areas={areas_output(files)}\n")
+        out.write(f"areas={areas_output(files, areas)}\n")
         out.write(f"table={json.dumps(table or [], separators=(',', ':'))}\n")
         out.write(f"only={' '.join(only or [])}\n")
         out.write(f"land_status={status}\n")
@@ -1295,7 +1385,7 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
              "| workflow | starts | why |", "|---|---|---|"]
     lines += [f"| `{name}` | {'yes' if name in start else 'no'} | {reason} |" for name, reason in sorted(why.items())]
     try:
-        report, notes = area_report(files)
+        report, notes = area_report(files, areas)
     except Exception as err:  # noqa: BLE001 - the area report never fails a route
         report, notes = [], [f"::warning title=CI area map::area report failed ({type(err).__name__}: {err}); fail open"]
     lines += [""] + report
@@ -1318,17 +1408,20 @@ def main(argv: list[str]) -> int:
         carried, rows = plan_for(decided, facts, callees)
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
-        land_update = land_update_head(event, callees)
+        land_update = land_update_head(event, callees, facts)
+        snapshot = RoutingTable()
+        areas = RoutingAreas()
         start, why, candidates = route_candidates(event, callees, files, decided=decided,
-                                                   land_update=land_update, carried=carried)
-        same_head = same_head_carry(event, decided, callees, candidates=candidates)
+                                                   land_update=land_update, carried=carried, snapshot=snapshot, areas=areas)
+        same_head, web = same_head_routes(event, decided, callees, candidates,
+                                          preflight_web(event, callees, files, start))
         start = apply_same_head(start, why, same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
-        table = [job for job in table_jobs_routed(callees, files, full=full,
+        table = [job for job in table_jobs_routed(callees, files, snapshot, full=full,
                                                   full_ci=full_ci_kept(event),
                                                   tier=pipeline_tier(labels)) if job not in rows]
-        table, only = nightly_gate_table(callees, files, decided, start, table)
+        table, only = nightly_gate_table(callees, files, decided, start, table, snapshot)
         if rows:
             why["pr-pipeline.yml"] = why.get("pr-pipeline.yml", "") + (
                 f" (table jobs that ran green at the previous head stay off: {', '.join(sorted(rows))})")
@@ -1339,10 +1432,8 @@ def main(argv: list[str]) -> int:
         status = "pending" if status and held and pr_author.agent_pr(event) else status
         status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
-                      ui_status(event, files), only,
-                      preflight_same_head(event, decided, callees, same_head, candidates,
-                                          preflight_web(event, callees, files, start)),
-                      ios_fast_skip(files, event), land_desc)
+                      ui_status(event, files), only, web,
+                      ios_fast_skip(files, event), land_desc, areas)
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

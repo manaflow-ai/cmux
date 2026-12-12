@@ -66,6 +66,8 @@ import sys
 import time
 import urllib.error
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("upload_r2_object", Path(__file__).with_name("upload-r2-object.py"))
 r2 = importlib.util.module_from_spec(_spec)
@@ -79,6 +81,12 @@ LOCK_READ_TIMEOUT = 15
 # A lease record without its own "ttl" (#32275's format: no heartbeat) was written
 # with the longest TTL any writer then passed (publish-nightly's 180-minute timeout).
 LEGACY_TTL = 10800
+# Every read retries a dropped connection, a timeout or a 5xx this many times in all,
+# sleeping READ_BACKOFF[i] seconds before attempt i+2; a 4xx is never retried. Job
+# 149735258873 (tip-deltas) failed on one "[Errno 60] Operation timed out", tried once.
+READ_ATTEMPTS = 4
+READ_BACKOFF = (2, 5, 10)
+_sleep = time.sleep
 
 
 def _target(key: str, cache_control: str = "no-cache", content_type: str = "application/octet-stream") -> argparse.Namespace:
@@ -92,19 +100,41 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def read(key: str, *, timeout: int = 120) -> tuple[str | None, bytes, float]:
-    """The object's ETag, bytes and age in seconds on R2's clock; (None, b"", 0) when absent."""
-    request = r2._build_signed_request(_target(key), b"", _now(), method="GET")
-    try:
-        with r2._open_signed_request(request, timeout=timeout) as response:
-            body = response.read()
-            now = email.utils.parsedate_to_datetime(response.headers["Date"])
-            modified = email.utils.parsedate_to_datetime(response.headers["Last-Modified"])
-            return response.headers.get("ETag"), body, (now - modified).total_seconds()
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None, b"", 0.0
-        raise
+def read_retryable(error: BaseException) -> bool:
+    """A read error worth another attempt: a 5xx, a timeout or a broken connection. Never a 4xx."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    return isinstance(error, (urllib.error.URLError, OSError, http.client.HTTPException))
+
+
+def read(key: str, *, timeout: int = 120, attempts: int | None = None) -> tuple[str | None, bytes, float]:
+    """The object's ETag, bytes and age in seconds on R2's clock; (None, b"", 0) when absent.
+    A transient error (read_retryable) is retried up to `attempts` in all (READ_ATTEMPTS), each a
+    freshly signed request after a READ_BACKOFF sleep; callers that loop on their own pass 1."""
+    attempts = READ_ATTEMPTS if attempts is None else max(1, attempts)
+    for attempt in range(attempts):
+        request = r2._build_signed_request(_target(key), b"", _now(), method="GET")
+        try:
+            with r2._open_signed_request(request, timeout=timeout) as response:
+                body = response.read()
+                now = email.utils.parsedate_to_datetime(response.headers["Date"])
+                modified = email.utils.parsedate_to_datetime(response.headers["Last-Modified"])
+                return response.headers.get("ETag"), body, (now - modified).total_seconds()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None, b"", 0.0
+            if not read_retryable(error) or attempt + 1 >= attempts:
+                raise
+            failure = error
+        except Exception as error:  # noqa: BLE001 - only transient errors are retried
+            if not read_retryable(error) or attempt + 1 >= attempts:
+                raise
+            failure = error
+        delay = READ_BACKOFF[min(attempt, len(READ_BACKOFF) - 1)]
+        print(f"r2_cas read {key}: transient R2 error, retry {attempt + 2}/{attempts} in {delay}s: {failure}",
+              file=sys.stderr)
+        _sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def get(key: str) -> tuple[str | None, bytes]:
@@ -184,7 +214,7 @@ def lock(key: str, owner: str, ttl: int, wait: int, clock=time.monotonic, sleep=
     deadline = clock() + wait
     while True:
         try:
-            etag, body, age = read(key, timeout=LOCK_READ_TIMEOUT)
+            etag, body, age = read(key, timeout=LOCK_READ_TIMEOUT, attempts=1)  # lock polls on its own
             lease = _lease(body)
             if etag is not None and _mine(lease, owner, token):
                 # An earlier PUT of this attempt landed and its response was lost. It may be
@@ -213,8 +243,8 @@ def holds(key: str, owner: str) -> bool:
 
 def renew(key: str, owner: str, token: str | None) -> bool:
     """Rewrites the lease (a new nonce, so a new Last-Modified and ETag) while this
-    attempt holds it; False once it does not."""
-    etag, body, _ = read(key)
+    attempt holds it; False once it does not. One read attempt: the heartbeat retries on its next beat."""
+    etag, body, _ = read(key, attempts=1)
     lease = _lease(body)
     if etag is None or not _mine(lease, owner, token):
         return False
@@ -241,7 +271,7 @@ def runner_worker_pid(pid: int | None = None) -> int | None:
     pid = pid or os.getpid()
     for _ in range(64):
         try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
+            out = run_bounded(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
                                  capture_output=True, text=True, timeout=10, check=False).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None

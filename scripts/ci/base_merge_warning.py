@@ -22,6 +22,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ZERO_SHA = "0" * 40
 BASE_BRANCHES = ("feat-cmux-next", "main")
@@ -37,7 +40,7 @@ ADVICE = ("Merge the base once, right before landing, or when GitHub says the PR
 
 def git(repo: Path, *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=TIMEOUT)
+        done = run_bounded(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -45,7 +48,7 @@ def git(repo: Path, *args: str) -> str:
 
 def is_ancestor(repo: Path, commit: str, ref: str) -> bool:
     try:
-        return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", commit, ref],
+        return run_bounded(["git", "-C", str(repo), "merge-base", "--is-ancestor", commit, ref],
                               capture_output=True, timeout=TIMEOUT).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -53,7 +56,7 @@ def is_ancestor(repo: Path, commit: str, ref: str) -> bool:
 
 def gh(*args: str) -> str | None:
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=TIMEOUT)
+        done = run_bounded(["gh", *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None

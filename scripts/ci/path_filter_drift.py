@@ -43,6 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_paths_cover_inputs as cover  # noqa: E402
 import gh_expressions  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 MANIFESTS = re.compile(r"(^|/)(Cargo\.toml|Package\.swift|package\.json|go\.mod|project\.yml|bun\.lockb?|"
                        r"[^/]+\.xcodeproj|[^/]+\.xcworkspace)$")
@@ -285,7 +286,7 @@ def replay_areas(root: Path, commits: list[tuple[str, list[str]]], kind: str, pa
         if not any(cover.admits(kind, patterns, f) for f in files):
             continue
         admitted += 1
-        result = subprocess.run([sys.executable, "scripts/ci/detect_ci_change_areas.py", "--event-name",
+        result = run_bounded([sys.executable, "scripts/ci/detect_ci_change_areas.py", "--event-name",
                                  "pull_request", "--base-sha", f"{sha}^1", "--head-sha", sha], cwd=root,
                                 capture_output=True, text=True, timeout=300)
         areas = re.search(r"Resolved areas: (.*)", result.stdout + result.stderr)

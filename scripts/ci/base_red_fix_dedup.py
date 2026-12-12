@@ -27,6 +27,8 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 BASE = "feat-cmux-next"
 TIMEOUT = 15  # seconds for one gh or git call
@@ -42,7 +44,7 @@ CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 
 def run(*args: str, cwd: str | None = None) -> str | None:
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT, cwd=cwd)
+        done = run_bounded(list(args), capture_output=True, text=True, timeout=TIMEOUT, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None

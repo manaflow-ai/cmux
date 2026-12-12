@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
@@ -60,7 +61,7 @@ def app_jwt(app_id: int, pem: str, now: int) -> str:
         f.write(pem)
         key = f.name
     try:
-        sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=f"{head}.{body}".encode(),
+        sig = run_bounded(["openssl", "dgst", "-sha256", "-sign", key], input=f"{head}.{body}".encode(),
                              capture_output=True, timeout=20, check=True).stdout
     finally:
         os.unlink(key)
@@ -151,6 +152,20 @@ def write_env(tokens: list[tuple[str, str]]) -> None:
             f.write(f"CI_POOL_GH_TOKEN_SPARES={' '.join(t for _, t in tokens[1:])}\n")
 
 
+def announce(minted: int, given: list[tuple[str, str]], said: list[str]) -> None:
+    """A workflow annotation, not only a log line, when a pool token is dead or the job is left on github.token alone.
+    RC cmux-tui run 48672197751 on rc/v2.0.0 (2026-12-11): all 5 CI_POOL_TOKENs answered 401 (the key home's refresh had
+    failed for an hour), the job fell back to github.token, whose hour was spent, and nothing on the run said so."""
+    dead = [s for s in said if "HTTP 401" in s]
+    if dead:
+        print(f"::warning title=CI pool tokens expired::{', '.join(dead)}: the key home's Actions-secrets refresh "
+              "(gh-app-token-secrets) did not renew them; NOW shows secret-refresh-failing or secret-expiring")
+    if not minted and not given:
+        print("::warning title=CI on github.token::no CI pool token is live"
+              + (f" ({', '.join(said)})" if said else "")
+              + "; this job's gh calls run on github.token, the repository's one shared hour")
+
+
 def main() -> int:
     given, given_said = given_tokens()
     try:
@@ -162,6 +177,7 @@ def main() -> int:
         why = ("no pool App here (CMUX_CI_POOL_APPS or CMUX_CI_POOL_KEYS unset)" if not apps or not pems
                or not isinstance(apps, list) else f"{len(apps)} Apps but {len(pems)} keys")
         write_env(given)
+        announce(0, given, given_said)
         print(f"ci pool: {why}; {len(given)} pool tokens live ({', '.join(n for n, _ in given) or 'none'})"
               + (f"; left out: {', '.join(given_said)}" if given_said else "")
               + ("; github.token is the last fallback" if given else "; the job keeps github.token"))
@@ -188,6 +204,7 @@ def main() -> int:
         print(f"::add-mask::{token}")
         tokens.append((name, token))
     write_env(tokens + given)
+    announce(len(tokens), given, given_said + said)
     print(f"ci pool: {len(tokens)} of {len(apps)} pools minted ({', '.join(n for n, _ in tokens) or 'none'})"
           + (f"; not minted: {', '.join(said)}" if said else "")
           + f"; {len(given)} pool tokens live" + (f" (left out: {', '.join(given_said)})" if given_said else "")

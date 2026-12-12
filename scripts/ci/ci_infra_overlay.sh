@@ -20,14 +20,16 @@ bounded() {  # bounded CAP WHAT CMD...: CMD for at most CAP seconds, never past 
   left=$((deadline - ${reserve:-0} - SECONDS))
   [ "$left" -lt "$cap" ] && cap=$left
   if [ "$cap" -le 0 ]; then echo "cmux-infra overlay: no time left for $what" >&2; return 124; fi
-  if command -v perl >/dev/null 2>&1; then perl -e '$t = shift; alarm $t; exec @ARGV or exit 127' "$cap" "$@" || rc=$?
+  if command -v perl >/dev/null 2>&1; then perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$cap" "$@" || rc=$?
   else "$@" || rc=$?; fi
   if [ "$rc" = 142 ]; then echo "cmux-infra overlay: $what stalled past its $cap s bound, cut" >&2
   else echo "cmux-infra overlay: $what took $((SECONDS - t0)) s (exit $rc)" >&2; fi
   return "$rc"
 }
 work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-trap 'rm -rf "$work"' EXIT
+# A process still writing in the scratch tree (git's auto-maintenance) must not fail the job: under set -e a failed
+# EXIT trap turns a finished overlay red (nightly run 48865806823, "rm: cannot remove .../tree: Directory not empty").
+trap 'rm -rf "$work" 2>/dev/null || rm -rf "$work" 2>/dev/null || echo "::warning::cmux-infra overlay: could not remove $work (a process still writes in it); left for the runner hook"' EXIT
 # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
 find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
   > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
@@ -51,7 +53,7 @@ eager() {  # eager REF PATH...: REF's trees, PATH's blobs in one batch, then a c
     # A timed-out shallow fetch can leave shallow.lock. Retry in a fresh repository under this step's private temp dir.
     t="$work/tree-$i"
     git init -q "$t" || fail "no room for the cmux-infra tree"
-    gx=(git -C "$t" -c http.https://github.com/.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20)
+    gx=(git -C "$t" -c gc.auto=0 -c maintenance.auto=false -c http.https://github.com/.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20)
     bounded "$cap" "fetch try $i" "${gx[@]}" fetch -q --no-tags --depth=1 --filter=blob:none "$u" "$r" && break
     [ "$i" = 3 ] && return 1; sleep 3
   done

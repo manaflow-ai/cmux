@@ -20,6 +20,8 @@ import os
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 STALL_SECONDS = 15 * 60
 POLL_SECONDS = 60
@@ -58,7 +60,7 @@ def verdict(jobs: list[dict], now: float, stall_seconds: float = STALL_SECONDS) 
 
 def read_jobs(repo: str, run_id: str, attempt: str) -> list[dict] | None:
     try:
-        done = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"
+        done = run_bounded(["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"
                                "/jobs?per_page=100", "--jq", ".jobs[]"], capture_output=True, text=True,
                               timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):

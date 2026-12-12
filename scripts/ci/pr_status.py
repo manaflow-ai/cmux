@@ -69,6 +69,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Mapping
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 MARKER = "<!-- cmux-pr-status -->"
 BOT = "github-actions[bot]"
@@ -403,7 +405,7 @@ def app_token(app_id: str, key_path: str, repo: str, api: str = "https://api.git
     now = int(time.time())
     head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
     body = b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": str(app_id)}).encode())
-    signed = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path], input=f"{head}.{body}".encode(),
+    signed = run_bounded(["openssl", "dgst", "-sha256", "-sign", key_path], input=f"{head}.{body}".encode(),
                             capture_output=True, timeout=10, check=True).stdout
     jwt = f"{head}.{body}.{b64url(signed)}"
 

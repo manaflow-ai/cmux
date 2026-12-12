@@ -34,6 +34,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PATH_KEYS = {"file_path", "filePath", "path", "filename", "target_file", "targetFile"}
 # apply_patch-style tools carry their paths only in the patch text.
@@ -290,7 +292,7 @@ def main(argv=None) -> int:
     found: list[str] = []
     try:
         budget = Budget(DEADLINE_SECONDS)
-        root = Path(args.root) if args.root else Path(subprocess.run(
+        root = Path(args.root) if args.root else Path(run_bounded(
             ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5).stdout.strip())
         if args.paths is not None:
             paths, cwd = set(args.paths), None

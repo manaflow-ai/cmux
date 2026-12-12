@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -28,13 +30,7 @@ class ChangeAreas:
 
     @classmethod
     def all(cls) -> ChangeAreas:
-        return cls(
-            macos=True,
-            web=True,
-            agent_session_web=True,
-            swift_packages=True,
-            release_build=True,
-        )
+        return cls(macos=True, web=True, agent_session_web=True, swift_packages=True, release_build=True)
 
     def __or__(self, other: ChangeAreas) -> ChangeAreas:
         return ChangeAreas(
@@ -73,17 +69,10 @@ MACOS_WORKFLOW_PATH = ".github/workflows/ci-macos.yml"
 MACOS_XCODE_PROJECT_PATH = "cmux.xcodeproj/project.pbxproj"
 MACOS_PRODUCT_TARGET = "cmux-next"
 
-_LOCAL_PATH_DEPENDENCY_RE = re.compile(
-    r'\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"'
-)
+_LOCAL_PATH_DEPENDENCY_RE = re.compile(r'\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
 _LOCAL_PATH_DECLARATION_RE = re.compile(r"\.package\([^)]*\bpath\s*:", re.DOTALL)
-_PACKAGE_PRODUCT_RE = re.compile(
-    r'\.(?:library|executable|plugin)\s*\(\s*name:\s*"([^"]+)"',
-    re.DOTALL,
-)
-_PBX_OBJECT_RE = re.compile(
-    r"(?m)^[ \t]*([A-Za-z0-9]+)\s+/\*[^*]*\*/\s*=\s*\{([\s\S]*?)\};[ \t]*$"
-)
+_PACKAGE_PRODUCT_RE = re.compile(r'\.(?:library|executable|plugin)\s*\(\s*name:\s*"([^"]+)"', re.DOTALL)
+_PBX_OBJECT_RE = re.compile(r"(?m)^[ \t]*([A-Za-z0-9]+)\s+/\*[^*]*\*/\s*=\s*\{([\s\S]*?)\};[ \t]*$")
 
 
 def is_other_workflow_config(path: str) -> bool:
@@ -160,6 +149,7 @@ CI_MACOS_TEST_PRODUCT_INPUTS = frozenset({
     "scripts/ci/app_host_test_products.py",
     "scripts/ci/parallel_artifact_download.py",
     "scripts/ci/apfs_clone.py",
+    "scripts/ci/sync_tree.py",
     "scripts/ci/canonical-build-root.sh",
     "scripts/ci/compile-app-host-test-product.sh",
     "scripts/ci/product_input_identity.py",
@@ -380,7 +370,7 @@ def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedPr
         command += ["-e", token]
     timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
+        result = run_bounded(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
     except subprocess.TimeoutExpired:
         return None
     return result if result.returncode in (0, 1) else None
@@ -735,9 +725,7 @@ def referrer_role(path: str) -> Optional[str]:
         return "action"
     if path.startswith("tests/"):
         return "test"
-    if path.startswith("scripts/") or (
-        path.startswith(".github/") and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)
-    ):
+    if path.startswith("scripts/") or (path.startswith(".github/") and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)):
         # A script under .github/ (an action's own script, .github/scripts/)
         # runs wherever the files that name it run, like one under scripts/.
         return "script"
@@ -816,9 +804,7 @@ def job_is_plainly_linux(block: str) -> bool:
     return bool(runs_on) and is_plainly_linux_runner(runs_on.group(1))
 
 
-def _changed_workflow_jobs(
-    base: str, head: str,
-) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
+def _changed_workflow_jobs(base: str, head: str) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
     """Each side's job blocks and the jobs that differ, or None.
 
     None when either side is unreadable, the text before `jobs:` differs (it
@@ -831,18 +817,11 @@ def _changed_workflow_jobs(
     (base_preamble, base_jobs), (head_preamble, head_jobs) = base_parts, head_parts
     if base_preamble != head_preamble:
         return None
-    changed = frozenset(
-        name
-        for name in base_jobs.keys() | head_jobs.keys()
-        if base_jobs.get(name) != head_jobs.get(name)
-    )
+    changed = frozenset(name for name in base_jobs.keys() | head_jobs.keys() if base_jobs.get(name) != head_jobs.get(name))
     return (base_jobs, head_jobs, changed) if changed else None
 
 
-NO_AREAS = ChangeAreas(
-    macos=False, web=False, agent_session_web=False,
-    swift_packages=False, release_build=False,
-)
+NO_AREAS = ChangeAreas(macos=False, web=False, agent_session_web=False, swift_packages=False, release_build=False)
 
 # What a ci.yml job that calls one of these reusable workflows selects. Its
 # `with:` inputs, `if:` and `needs:` all sit in the calling job's own block.
@@ -856,9 +835,7 @@ _CALLED_WORKFLOW_AREAS = {
         swift_packages=False, release_build=False,
     ),
 }
-_JOB_CALL_RE = re.compile(
-    r"""(?m)^    uses:[ \t]*["']?\./(\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)["']?[ \t]*$"""
-)
+_JOB_CALL_RE = re.compile(r"""(?m)^    uses:[ \t]*["']?\./(\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)["']?[ \t]*$""")
 
 
 def ci_workflow_change_areas(base: str, head: str) -> Optional[ChangeAreas]:
@@ -956,9 +933,7 @@ def _workflow_call_inputs(preamble: str) -> Optional[tuple[str, dict[str, str]]]
     return preamble[: match.start(1)] + preamble[match.end(1) :], inputs
 
 
-def _macos_workflow_changed_jobs(
-    base: str, head: str,
-) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
+def _macos_workflow_changed_jobs(base: str, head: str) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
     """Like _changed_workflow_jobs(), for ci-macos.yml.
 
     Full-line comments change no job, though the macOS area still runs the
@@ -1051,9 +1026,7 @@ _ROUTING_TABLES = frozenset({
 # "installs every App Store shelf listing at the head (app-store-shelf-check.sh)", and the walk from
 # every script that check runs (scripts/ci/cmux-tui-test-target.sh, the testbox mtimes helper) went on
 # through base_red_excuse's 82 namers and failed open.
-_RUNS_NO_SCRIPT_IT_NAMES = frozenset({
-    "scripts/ci/base_red_excuse.py",
-})
+_RUNS_NO_SCRIPT_IT_NAMES = frozenset({"scripts/ci/base_red_excuse.py"})
 # Files that list test paths without running them: the routing tables,
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
@@ -1541,9 +1514,7 @@ def macos_job_test_references(
 HEAD_TEST_REFERENCE_ROOT_ENV = "CMUX_CI_HEAD_TEST_REFERENCE_ROOT"
 
 
-def load_macos_job_test_references(
-    root: Path = Path("."),
-) -> Optional[tuple[frozenset[str], frozenset[str]]]:
+def load_macos_job_test_references(root: Path = Path(".")) -> Optional[tuple[frozenset[str], frozenset[str]]]:
     """Test references from the workflows under `root`, merged with the PR
     head's when HEAD_TEST_REFERENCE_ROOT_ENV is set. A path either side names
     in a macOS job stays macOS-relevant; a head read failure keeps the base."""
@@ -1554,10 +1525,7 @@ def load_macos_job_test_references(
     head_references = _load_macos_job_test_references(Path(head_root))
     if head_references is None:
         return references
-    return (
-        references[0] | head_references[0],
-        references[1] | head_references[1],
-    )
+    return (references[0] | head_references[0], references[1] | head_references[1])
 
 
 def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str], frozenset[str]]]:
@@ -1565,9 +1533,7 @@ def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str]
     everywhere: set[str] = set()
     try:
         guard_entrypoint = (root / _CI_GUARD_ENTRYPOINT).read_text(encoding="utf-8")
-        indirect_guard_references = frozenset(
-            _TEST_REFERENCE_RE.findall(guard_entrypoint)
-        )
+        indirect_guard_references = frozenset(_TEST_REFERENCE_RE.findall(guard_entrypoint))
         if not indirect_guard_references:
             return None
         for workflow_path in (CI_WORKFLOW_PATH, GUARD_WORKFLOW_PATH, WEB_WORKFLOW_PATH, MACOS_WORKFLOW_PATH):
@@ -1666,11 +1632,8 @@ RELAY_PARAMS_RULE = frozenset({
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
 })
 
-SHARED_WEB_WORKFLOW_PREFIXES = (
-    "Native/DiffSidecar/",
-    # The diff sidecar links this crate by path.
-    "cmux-tui/crates/cmux-git/",
-)
+# The diff sidecar links this crate by path.
+SHARED_WEB_WORKFLOW_PREFIXES = ("Native/DiffSidecar/", "cmux-tui/crates/cmux-git/")
 
 
 # ---------------------------------------------------------------------------
@@ -1702,9 +1665,7 @@ SWIFT_PACKAGE_ROOT_PREFIX = "Packages/"
 # (on a runner or as a fleet step). Reading it here keeps one list rather than
 # a copy that can drift.
 SWIFT_PACKAGE_LANE_SCRIPT_PATH = "scripts/ci/package-test-lane.sh"
-_SWIFT_PACKAGE_JOB_LIST_RE = re.compile(
-    r"(?m)^[ \t]*PACKAGES=\(\n(?P<body>(?:[ \t]*[A-Za-z0-9_]+\n)+)[ \t]*\)\n"
-)
+_SWIFT_PACKAGE_JOB_LIST_RE = re.compile(r"(?m)^[ \t]*PACKAGES=\(\n(?P<body>(?:[ \t]*[A-Za-z0-9_]+\n)+)[ \t]*\)\n")
 
 
 @lru_cache(maxsize=1)
@@ -1819,15 +1780,7 @@ def is_web_change(path: str) -> bool:
     # do not need to wake the reusable web workflow.
     if path in SHARED_WEB_WORKFLOW_EXACT or path.startswith(SHARED_WEB_WORKFLOW_PREFIXES):
         return True
-    if path.startswith(
-        (
-            "web/",
-            "webviews/",
-            "Resources/markdown-viewer/",
-            "config/",
-            "workers/",
-        )
-    ):
+    if path.startswith(("web/", "webviews/", "Resources/markdown-viewer/", "config/", "workers/")):
         return True
     if path == "CHANGELOG.md":
         return True
@@ -1893,12 +1846,7 @@ def is_agent_session_web_change(path: str) -> bool:
         )
     ):
         return True
-    return path in {
-        "package.json",
-        "bun.lock",
-        "webviews/package.json",
-        "webviews/bun.lock",
-    }
+    return path in {"package.json", "bun.lock", "webviews/package.json", "webviews/bun.lock"}
 
 
 def _pbx_section(project: str, name: str) -> str:
@@ -1924,11 +1872,7 @@ def _pbx_objects(section: str) -> dict[str, str]:
 
 
 def _pbx_field(body: str, field: str, *, required: bool = True) -> Optional[str]:
-    matches = re.findall(
-        rf"(?:^|;)\s*{re.escape(field)}\s*=\s*([^;]+);",
-        body,
-        flags=re.MULTILINE,
-    )
+    matches = re.findall(rf"(?:^|;)\s*{re.escape(field)}\s*=\s*([^;]+);", body, flags=re.MULTILINE)
     if len(matches) > 1:
         raise ValueError(f"duplicate pbx field {field}")
     if not matches:
@@ -1949,21 +1893,13 @@ def _pbx_reference_id(value: str) -> str:
 
 
 def _pbx_list_ids(body: str, field: str, *, required: bool = False) -> list[str]:
-    matches = re.findall(
-        rf"(?:^|;)\s*{re.escape(field)}\s*=\s*\(([\s\S]*?)\);",
-        body,
-        flags=re.MULTILINE,
-    )
+    matches = re.findall(rf"(?:^|;)\s*{re.escape(field)}\s*=\s*\(([\s\S]*?)\);", body, flags=re.MULTILINE)
     if len(matches) > 1:
         raise ValueError(f"duplicate pbx list {field}")
     if not matches:
         if required:
             raise ValueError(f"missing pbx list {field}")
-        if re.search(
-            rf"(?:^|;)\s*{re.escape(field)}\s*=",
-            body,
-            flags=re.MULTILINE,
-        ):
+        if re.search(rf"(?:^|;)\s*{re.escape(field)}\s*=", body, flags=re.MULTILINE):
             raise ValueError(f"unreadable pbx list {field}")
         return []
     identifiers: list[str] = []
@@ -2028,20 +1964,14 @@ def _local_path_dependencies(root: Path, directory: str, manifest: str) -> set[s
         try:
             dependency = resolved.relative_to(repository).as_posix()
         except ValueError as error:
-            raise ValueError(
-                f"local dependency escapes repository: {directory} -> {relative}"
-            ) from error
+            raise ValueError(f"local dependency escapes repository: {directory} -> {relative}") from error
         dependencies.add(dependency)
     return dependencies
 
 
 def _native_target(project: str, target_name: str) -> tuple[dict[str, str], str]:
     native_targets = _pbx_objects(_pbx_section(project, "PBXNativeTarget"))
-    roots = [
-        identifier
-        for identifier, body in native_targets.items()
-        if _pbx_field(body, "name") == target_name
-    ]
+    roots = [identifier for identifier, body in native_targets.items() if _pbx_field(body, "name") == target_name]
     if len(roots) != 1:
         raise ValueError(f"expected one {target_name} native target")
     return native_targets, roots[0]
@@ -2052,11 +1982,7 @@ def _reachable_target_products(project: str, target_name: str = MACOS_PRODUCT_TA
     roots = [root]
 
     target_dependencies: dict[str, str] = {}
-    dependency_ids = {
-        dependency
-        for body in native_targets.values()
-        for dependency in _pbx_list_ids(body, "dependencies")
-    }
+    dependency_ids = {dependency for body in native_targets.values() for dependency in _pbx_list_ids(body, "dependencies")}
     if dependency_ids:
         dependency_objects = _pbx_objects(_pbx_section(project, "PBXTargetDependency"))
         for identifier in dependency_ids:
@@ -2204,27 +2130,17 @@ LINUX_GUARD_ONLY_SCRIPTS = frozenset({
 })
 
 
-def is_macos_neutral(
-    path: str,
-    macos_ios_packages: Optional[frozenset[str]],
-) -> bool:
+def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path in CI_CONTROL_PLANE_ONLY or path in CI_PUBLISHING_ONLY:
         return True
     # Review configuration is not a build input. Keep this exact: unknown
     # policy files retain native coverage, and Linux guards still validate PRs.
-    if path in {
-        ".coderabbit.yaml",
-        ".greptile/rules.md",
-        ".github/review-bot-rules/user-facing-errors.md",
-    }:
+    if path in {".coderabbit.yaml", ".greptile/rules.md", ".github/review-bot-rules/user-facing-errors.md"}:
         return True
     # Backend/deploy inputs are covered by required web CI and never enter the
     # desktop Xcode product. Keep the root config carveout narrow because
     # config/IrohRelayPolicyProduction.xcconfig is a real macOS build input.
-    if path.startswith(("workers/", "config/iroh/")) or path in {
-        ".vercelignore",
-        "vercel.json",
-    }:
+    if path.startswith(("workers/", "config/iroh/")) or path in {".vercelignore", "vercel.json"}:
         return True
     # Package tests run in the dedicated Swift-package lane and are never
     # inputs to the macOS app target. Keep them macOS-neutral even when the
@@ -2244,11 +2160,7 @@ def is_macos_neutral(
     # THIRD_PARTY_LICENSES.md is also root Markdown, but it ships in
     # Resources/ and is read by AboutLicenseContent.swift, so it stays
     # macOS-relevant.
-    if path in {
-        "STYLE.md",
-        "CONTRIBUTING.md",
-        ".github/pull_request_template.md",
-    }:
+    if path in {"STYLE.md", "CONTRIBUTING.md", ".github/pull_request_template.md"}:
         return True
     if path in LINUX_GUARD_ONLY_SCRIPTS:
         return True
@@ -2290,10 +2202,7 @@ def is_macos_neutral(
     return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/")
 
 
-def is_macos_change(
-    path: str,
-    macos_ios_packages: Optional[frozenset[str]],
-) -> bool:
+def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path.startswith("webviews/src/agent-session/"):
         return True
     if path in {"package.json", "bun.lock", "biome.json"}:
@@ -2310,16 +2219,13 @@ def is_test_only_source(path: str) -> bool:
     return bool(_PACKAGE_TESTS_RE.match(path))
 
 
-RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({
-    # Runtime script contents are copied into the app bundle; changing them does
-    # not exercise Swift/Release compilation, and the Release lane validates only
-    # compiled binaries' slices. Their focused regression suites and app-host
-    # tests are the useful signal, so avoid paying for a universal app build.
-    # Text scripts only: test_resources_bin_release_neutral_inputs_are_text_scripts
-    # fails if one of these becomes a binary.
-    "Resources/bin/start-cmux-profiling",
-    "Resources/bin/submit-cmux-profile",
-})
+# Runtime script contents are copied into the app bundle; changing them does
+# not exercise Swift/Release compilation, and the Release lane validates only
+# compiled binaries' slices. Their focused regression suites and app-host
+# tests are the useful signal, so avoid paying for a universal app build.
+# Text scripts only: test_resources_bin_release_neutral_inputs_are_text_scripts
+# fails if one of these becomes a binary.
+RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({"Resources/bin/start-cmux-profiling", "Resources/bin/submit-cmux-profile"})
 
 
 def is_release_build_neutral(path: str) -> bool:
@@ -2598,8 +2504,7 @@ def plan_line(reason: str, fallbacks: list[tuple[str, str]]) -> str:
 def emit_plan(line: str) -> None:
     print(line)
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        # An annotation, so the roll-up reads it from the check run
-        # without downloading the job log.
+        # An annotation, so the roll-up reads it from the check run without downloading the job log.
         print(f"::notice title=ci-plan::{line}")
 
 

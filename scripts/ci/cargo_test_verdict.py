@@ -37,14 +37,13 @@ import sys
 import tomllib
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
-test_reds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(test_reds)
 # By name, never by path: one module object (and one Unreadable class) for a caller that also imports it, such as
-# tests/test_base_red_excuse.py, which hands crate_inputs a GitTree of its own.
+# tests/test_base_red_excuse.py, which hands crate_inputs a GitTree of its own, and the tests that load test_reds.py
+# (cmux tests/test_script_module_loads.py: a path load here made a second test_reds object).
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_tree  # noqa: E402
+import test_reds  # noqa: E402
 
 # Inputs of every crate in the cmux-tui workspace, and this job's own files.
 WORKSPACE = "cmux-tui"

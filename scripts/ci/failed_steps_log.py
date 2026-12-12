@@ -99,25 +99,65 @@ RUNNER_HOOK_NOTICE = re.compile(r"^A job (?:started|completed) hook has been con
 # line of a run of `Stop and remove container:` lines opens a section (a job with services stops several).
 CONTAINER_STEPS = {"Initialize containers": "Checking docker version", "Stop containers": "Stop and remove container: "}
 CONTAINER_HEADER = re.compile(r"^(?:##\[group\]Checking docker version|Stop and remove container: \S.*)$")
+# A job run through a custom container implementation (ACTIONS_RUNNER_CONTAINER_HOOKS: the ctl pool's runner-hook.sh)
+# prints the hook's own `Run '/path/hook.sh'` header once per container call: "Initialize containers" (prepare_job)
+# and "Stop containers" (cleanup_job) open with it alone, and every other step prints its own header and then the
+# hook's (run_script_step, the step's commands run in the job's container). Read as a STEP_START line each, such a log
+# had about twice as many headers as printing steps, so every reading placed nothing. hq#53134 at 0c09e4e0 (run
+# 48787926062, job 149993014533, 2026-12-11): polling-guard failed one step, "Every remote action pinned to a commit
+# SHA" (the base's unpinned `actions/checkout@v4`), whose section ends with the hook's "Executing the custom container
+# implementation failed" after the step's exit line; base_red_excuse.py refused it own_red with "its log does not map
+# one to one onto its steps". The hook is the job's: the header that opens "Initialize containers", within its times
+# (container_hook). In step_starts one hook header right after a step's own header is that step's call (no section of
+# its own); any other is a container step's header, and only "Initialize containers" or "Stop containers" fits it
+# (container_step_fits), so a silent step's call still places nothing. Detector:
+# cmux/scripts/ci/test_step_owners_container_hook.py.
 
 
-def step_starts(texts: list[str]) -> list[int]:
+def container_hook(steps: list[dict], lines: list[str], texts: list[str], windows: list) -> str | None:
+    """The job's container hook header: the header that opens "Initialize containers" (the log's first, or its second
+    when the job's "Set up runner" hook opens the first) when it is a `Run '/...'` header stamped within that step's
+    times; None for a job with no such step, a docker one (its `Checking docker version` header), or another header."""
+    names = [str(step.get("name") or "") for step in steps]
+    k = next((k for k, name in enumerate(names) if name == "Initialize containers"), None)
+    if k is None or windows[k] is None or any(CONTAINER_HEADER.match(text) for text in texts):
+        return None
+    heads = [n for n, text in enumerate(texts) if STEP_START.match(text)][:2]
+    if "Set up runner" in names[:k]:
+        heads = heads[1:]
+    n = heads[0] if heads else None
+    if n is None or not HOOK_HEADER.match(texts[n]):
+        return None
+    at = _line_time(lines[n])
+    return texts[n] if at is not None and windows[k][0] <= at < windows[k][1] else None
+
+
+def step_starts(texts: list[str], hook: str | None = None) -> list[int]:
     """The index of each line of TEXTS (lines_of) that opens a step's section: a STEP_START line, or a container
-    step's header (CONTAINER_HEADER), the first of a run of `Stop and remove container:` lines alone."""
+    step's header (CONTAINER_HEADER), the first of a run of `Stop and remove container:` lines alone. A container
+    HOOK header (container_hook) right after another step's header, its first since, is that step's call: no start."""
     found: list[int] = []
+    called = False
     for n, text in enumerate(texts):
-        if STEP_START.match(text):
+        if hook is not None and text == hook and found and texts[found[-1]] != hook and not called:
+            called = True
+        elif STEP_START.match(text):
             found.append(n)
+            called = False
         elif CONTAINER_HEADER.match(text):
             if not (found and text.startswith("Stop and remove container: ")
                     and texts[found[-1]].startswith("Stop and remove container: ")):
                 found.append(n)
+                called = False
     return found
 
 
-def container_step_fits(name: str, text: str) -> bool | None:
+def container_step_fits(name: str, text: str, hook: str | None = None) -> bool | None:
     """None when neither step NAME is a container step nor the header TEXT a container header; else whether they are
-    each other's: a container step opens with its own header and no other step does."""
+    each other's: a container step opens with its own header and no other step does. The job's container HOOK header
+    (container_hook) is "Initialize containers"' and "Stop containers"' header and no other step's."""
+    if hook is not None and text == hook:
+        return name in CONTAINER_STEPS
     want = CONTAINER_STEPS.get(name)
     if want is None and not CONTAINER_HEADER.match(text):
         return None
@@ -269,7 +309,8 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
     """step_owners' first reading (its docstring): the STEP_START line of each of STEPS[1:-1] when there is exactly
     one per step, each in its own step's times alone and fitting its name; else None."""
     proven = {} if step_names is STEP_NAMES_UNKNOWN else step_names
-    starts = step_starts(texts)
+    hook = container_hook(steps, lines, texts, windows)
+    starts = step_starts(texts, hook)
     if not starts or len(starts) != len(steps) - 2:  # no printing step (2 steps, 0 headers) proves nothing: not []
         return None
     # The runner's job hooks ("Set up runner", "Complete runner") open with `Run '/path/hook.sh'` and share a second
@@ -281,7 +322,7 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
     def is_hook(k: int) -> bool:
         name = str(steps[k].get("name") or "")
         return ((name in HOOK_STEPS and bool(HOOK_HEADER.match(texts[starts[k - 1]])))
-                or container_step_fits(name, texts[starts[k - 1]]) is True)
+                or container_step_fits(name, texts[starts[k - 1]], hook) is True)
     counted = [k for k in range(1, len(steps) - 1) if not is_hook(k)]
     opened, closed = sorted(windows[k][0] for k in counted), sorted(windows[k][1] for k in counted)
     for k, n in enumerate(starts, 1):
@@ -289,7 +330,7 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
         header = texts[n].removeprefix("##[group]")
         # Whether the workflow gives this step a `name:`, as workflow_step_names proved it (absent: not proven).
         named = proven.get(steps[k].get("number"))
-        container = container_step_fits(name, texts[n])
+        container = container_step_fits(name, texts[n], hook)
         if container is not None:
             if not container:
                 return None
@@ -352,7 +393,8 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
     if not isinstance(headers, dict):
         return None
     printing = steps[1:-1]
-    starts = step_starts(texts)
+    hook = container_hook(steps, lines, texts, windows)
+    starts = step_starts(texts, hook)
     if not printing or not starts or len(starts) < len(printing) or len(starts) > ALIGN_MAX_STARTS:
         return None
     expected = []
@@ -364,7 +406,8 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
             want = ("Run '/", False, False)
         elif want is None and str(step.get("name") or "") in CONTAINER_STEPS:
             # A container job's runner steps: no workflow step either, their fixed header (CONTAINER_STEPS).
-            want = (CONTAINER_STEPS[str(step.get("name"))], False, False)
+            want = ((hook.removeprefix("##[group]"), True, False) if hook is not None
+                    else (CONTAINER_STEPS[str(step.get("name"))], False, False))
         if not (isinstance(want, tuple) and len(want) == 3 and isinstance(want[0], str) and want[0]):
             return None
         expected.append(want)
@@ -495,7 +538,8 @@ def _ordered_starts(steps: list[dict], lines: list[str], texts: list[str], windo
       standing in for a silent step's would hand the composite's failure to the wrong step and fail this."""
     proven = {} if step_names is STEP_NAMES_UNKNOWN else step_names
     printing = steps[1:-1]
-    starts = step_starts(texts)
+    hook = container_hook(steps, lines, texts, windows)
+    starts = step_starts(texts, hook)
     if not printing or len(starts) != len(printing):
         return None
     last = None
@@ -503,7 +547,7 @@ def _ordered_starts(steps: list[dict], lines: list[str], texts: list[str], windo
         name = str(steps[k].get("name") or "")  # step-name: validate
         header = texts[n].removeprefix("##[group]")
         named = proven.get(steps[k].get("number"))
-        container = container_step_fits(name, texts[n])
+        container = container_step_fits(name, texts[n], hook)
         if container is not None:
             if not container:
                 return None

@@ -47,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tooling_only  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 REGISTRY = "scripts/cmux-next/fast-tier.json"
 # Files of a cargo workspace root that reach every crate in it, and what the core links outside cmux-tui/.
@@ -122,7 +123,7 @@ def _repo_paths(root: Path) -> set[str]:
     """Every file and folder of HEAD, from git's trees: the router's sparse checkout lacks most of the files the
     crates name (webviews/, Resources/), and a blob:none clone still has every tree. Empty without git."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-t", "--name-only", "HEAD"], check=True,
+        out = run_bounded(["git", "-C", str(root), "ls-tree", "-r", "-t", "--name-only", "HEAD"], check=True,
                              capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return set()

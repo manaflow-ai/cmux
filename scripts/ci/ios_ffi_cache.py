@@ -103,6 +103,7 @@ COMPONENT = "ios-ffi"  # the fleet store's name for this entry (hq build-fleet c
 FLEET_NAMESPACE = "dev"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 DEFAULT_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 EXPORT_DIR = "component-outputs"  # under $CI_JOB_DIR: the worker publishes what a step leaves here
 XCF_TAR = "CmuxMobileLinkFFI.xcframework.tar"
@@ -649,7 +650,7 @@ def seed_key(root):
         python = next((p for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3") if os.access(p, os.X_OK)),
                       python)
     try:
-        p = subprocess.run([python, "-I", str(script), "--list"], cwd=root, capture_output=True, text=True,
+        p = run_bounded([python, "-I", str(script), "--list"], cwd=root, capture_output=True, text=True,
                            timeout=SEED_KEY_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, str(e)
@@ -671,7 +672,7 @@ def zstd_to_tar(src, target):
     exe = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
                                         if os.access(p, os.X_OK)), None)
     if exe:
-        subprocess.run([exe, "-q", "-d", "-f", str(src), "-o", str(target)], check=True, capture_output=True,
+        run_bounded([exe, "-q", "-d", "-f", str(src), "-o", str(target)], check=True, capture_output=True,
                        timeout=FLEET_DOWNLOAD_SECONDS)
         return
     try:

@@ -72,6 +72,8 @@ from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_pro
 from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
 from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 from cmux_next_pair_move import move_leg  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -181,7 +183,7 @@ def mac_workspace(app, sock, home, session=None, rpc=None):
     # The app starts its terminal daemon with TMPDIR set to the user's Darwin temp folder
     # (DaemonLauncher.userTemporaryDirectory); without the same TMPDIR the CLI looked under /tmp (run 45551555308).
     try:
-        temp = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+        temp = run_bounded(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         temp = ""
@@ -190,7 +192,7 @@ def mac_workspace(app, sock, home, session=None, rpc=None):
     try:
         # The app names its home daemon session itself (snapshot.get topology.sessions, `session_name`).
         named = ["--session", session] if session else []
-        done = subprocess.run([cli, "--json", "--app-socket", sock, *named, "workspace", "create", "--name", "pair-e2e"],
+        done = run_bounded([cli, "--json", "--app-socket", sock, *named, "workspace", "create", "--name", "pair-e2e"],
                               env=env, cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         lines = [line for line in done.stdout.splitlines() if line.strip()]
         made = json.loads(lines[-1]) if lines else {}
@@ -243,7 +245,7 @@ def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_s
 def _ui_nodes(udid):
     """The phone's accessibility tree, flat (AXe describe-ui), or [] when it could not be read."""
     try:
-        tree = json.loads(subprocess.run(["axe", "describe-ui", "--udid", udid], capture_output=True, text=True,
+        tree = json.loads(run_bounded(["axe", "describe-ui", "--udid", udid], capture_output=True, text=True,
                                          timeout=60).stdout or "[]")
     except (ValueError, subprocess.TimeoutExpired):
         return []
@@ -264,7 +266,7 @@ def _ui_tap(udid, ident, timeout=20):
         f = (node or {}).get("frame") or {}
         if node and f.get("width"):
             x, y = f.get("x", 0) + f.get("width", 0) / 2, f.get("y", 0) + f.get("height", 0) / 2
-            subprocess.run(["axe", "tap", "--udid", udid, "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--tap-style", "simulator"],
+            run_bounded(["axe", "tap", "--udid", udid, "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--tap-style", "simulator"],
                            capture_output=True, timeout=25)
             return True
         time.sleep(1)
@@ -331,7 +333,7 @@ def terminal_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out,
             if not _ui_tap(udid, "terminal.composer.field", 10):
                 raise RuntimeError("no terminal.composer.field on the phone")
         time.sleep(0.5)
-        typed = subprocess.run(["axe", "type", text, "--udid", udid], capture_output=True, text=True, timeout=60)
+        typed = run_bounded(["axe", "type", text, "--udid", udid], capture_output=True, text=True, timeout=60)
         if typed.returncode != 0:
             raise RuntimeError(f"axe type: {(typed.stderr or typed.stdout).strip()[:200]}")
         time.sleep(0.5)
@@ -478,7 +480,7 @@ def attachment_image_receipt(directory, path, original, transferred):
     size, digest = sha256(path)
     if not 0 < size == transferred < original:
         raise ValueError("received byte count must match the upload and be smaller than the original")
-    result = subprocess.run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
+    result = run_bounded(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
                             capture_output=True, text=True, check=True, timeout=15)
     dimensions = [int(value) for value in re.findall(r"pixel(?:Width|Height):\s*(\d+)", result.stdout)]
     if len(dimensions) != 2 or not all(0 < value <= 2048 for value in dimensions):
@@ -591,7 +593,7 @@ def mac_token_store(app, bundle, exe, env, project, home):
     folder is under the tag's `cmux-next/<bundle>` or `cmux/<bundle>`, which forget_tag removes."""
     cli = os.path.join(app, "Contents/Resources/bin/cmux")
     try:
-        got = subprocess.run([cli, "--json", "cloud", "env", "get", "--cache-first", "--launch-args", json.dumps([exe])],
+        got = run_bounded([cli, "--json", "cloud", "env", "get", "--cache-first", "--launch-args", json.dumps([exe])],
                              env=dict(env, CMUX_BUNDLE_ID=bundle), capture_output=True, text=True,
                              stdin=subprocess.DEVNULL, timeout=60)
         selection = json.loads(got.stdout) if got.returncode == 0 else None
@@ -643,7 +645,7 @@ class Stream:
         self.lines, self.times, self.cond = [], [], threading.Condition()
         self.file = open(path, "w")
         self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     text=True, errors="replace", env=env)
+                                     text=True, errors="replace", env=env, start_new_session=True)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -675,11 +677,11 @@ class Stream:
 
     def stop(self):
         if self.proc.poll() is None:
-            self.proc.terminate()
+            terminate_tree(self.proc)
             try:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
+                terminate_tree(self.proc)
 
 
 def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
@@ -1359,7 +1361,7 @@ TIMING = re.compile(r"timing (\w+) (\w+) \+(\d+)ms(?: \(\d+ms\))? ?(.*)$")
 def commit_trailer(key):
     """A trailer of the commit under test ('' when it has none)."""
     try:
-        return subprocess.run(["git", "-C", ROOT, "log", "-1", f"--format=%(trailers:key={key},valueonly)"],
+        return run_bounded(["git", "-C", ROOT, "log", "-1", f"--format=%(trailers:key={key},valueonly)"],
                               capture_output=True, text=True, timeout=30).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -1793,7 +1795,7 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
             if video and run == 1:
                 clip = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.mp4")
                 rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 time.sleep(2)  # recordVideo's first frame
             since = time.monotonic()
             try:
@@ -1808,7 +1810,7 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                     try:
                         rec.wait(30)
                     except subprocess.TimeoutExpired:
-                        rec.kill()
+                        terminate_tree(rec)
             took = time.monotonic() - since
             outcome = (hit[1].group(1) + hit[1].group(2)).strip() if hit else f"no end line in {TERMBENCH_BOUND} s"
             shot = phone_shot(f"termbench-{profile.replace('/', '-')}-{run}")
@@ -2017,7 +2019,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
 
     video = os.path.join(out, "open-live.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
     long_prompt = "Count from 1 to 3000, one number per line, with no other text."
@@ -2033,10 +2035,10 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                     live = wait_for(lambda: streaming(chat(pane_key)), 60, every=0.5)
                     note(f"- open-live duress launch {i + 1}: long reply {'streaming' if live else 'NOT streaming in 60 s'} "
                          f"({redact(json.dumps(sent))[:120]})")
-                subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+                run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
                 time.sleep(2)
                 since = time.monotonic()
-                launched = subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True,
+                launched = run_bounded(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True,
                                           text=True, timeout=60)
                 pid_match = re.search(r":\s*(\d+)\s*$", launched.stdout or "")
                 pid = pid_match[1] if launched.returncode == 0 and pid_match else None
@@ -2076,7 +2078,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
         try:
             rec.wait(30)
         except subprocess.TimeoutExpired:
-            rec.kill()
+            terminate_tree(rec)
     with open(os.path.join(out, "open-live.json"), "w") as f:
         json.dump({"runs": runs, "rows": rows, "mark": "chat_latest_output_frame",
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
@@ -2299,10 +2301,10 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         note(f"- read-on-phone: the second reply did not finish in 120 s ({redact(why)[:400]}) -> FAIL")
         return False
     # The phone opens the chat (as a tapped link does) and reads it at its newest row.
-    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
     since = time.monotonic()
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
-    subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+    run_bounded(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
     shown = phone_log.wait_at(LATEST_OUTPUT, 60, since=since)
     # This chat's own seen line (the phone's restored chats may send theirs too).
     seen = phone_log.wait_at(re.compile(rf"seen {re.escape(session)} through (\d+)") if session else PHONE_SEEN,
@@ -2310,7 +2312,7 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     phone = phone_shot("read-on-phone-1-phone-reads")
     note(f"- read-on-phone: phone opened the chat ({'latest line on screen' if shown else 'NO latest-line mark'}); "
          f"seen sent: {seen[1].group(0) if seen else 'none in 20 s'}; {phone}")
-    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
     # The Mac comes back to the chat.
     rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
                        "args": {}}, timeout=60)
@@ -2396,22 +2398,22 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
     # (2026-12-04) read 53x37 here while the phone held 53x40 ("resize 53x40" in its log), and every path
     # then waited for a grid narrower than the phone's own 53 columns, so the leg never timed a leave.
     held = grid()
-    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
     time.sleep(SIZE_YIELD_BOUND)  # a closed phone gives the grid back within the lease
     mac = grid()
     note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} with no phone on it "
          f"({held[0]}x{held[1]} with the earlier legs' phone still open)")
     video = os.path.join(out, "size-yield.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     rows, ok = [], True
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
     try:
         for path in SIZE_YIELD_PATHS:
-            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+            run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
             back = wait_for(lambda: grid()[0] == mac[0] or None, 20, every=0.5)
-            subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+            run_bounded(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
             claimed = wait_for(lambda: (lambda g: g if g[0] and g[0] < mac[0] else None)(grid()), 60, every=0.5)
             if not claimed:
                 note(f"- size-yield {path}: the phone never narrowed the Mac's grid in 60 s "
@@ -2434,15 +2436,15 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
                 bound = SIZE_YIELD_RECLAIM
             elif path == "back-out":
                 target = f"cmux://workspace/{other.get('id')}" if other else None
-                done = subprocess.run(simctl + ["openurl", udid, target], capture_output=True, timeout=60) \
+                done = run_bounded(simctl + ["openurl", udid, target], capture_output=True, timeout=60) \
                     if target else None
                 how = f"openurl another workspace (exit {done.returncode if done else 'none'})"
             elif path == "background":
-                done = subprocess.run(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True,
+                done = run_bounded(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True,
                                       timeout=60)
                 how = f"Settings app in front (exit {done.returncode})"
             else:
-                done = subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+                done = run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
                 how = f"app terminated (exit {done.returncode})"
             left = time.monotonic()
             restored = wait_for(lambda: grid()[0] == mac[0] or None, 30, every=0.25)
@@ -2463,7 +2465,7 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
         try:
             rec.wait(30)
         except subprocess.TimeoutExpired:
-            rec.kill()
+            terminate_tree(rec)
     with open(os.path.join(out, "size-yield.json"), "w") as f:
         json.dump({"bound_s": SIZE_YIELD_BOUND, "rows": rows}, f, indent=1)
     note("- size-yield: video size-yield.mp4, numbers size-yield.json")
@@ -2805,7 +2807,7 @@ def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone
     reached a fresh mark (CONNECT_FRESH). simctl records the phone's screen for the whole leg."""
     video = os.path.join(out, "reconnect-after-drop.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(2)  # recordVideo's first frame
     ok_all = True
     try:
@@ -2849,7 +2851,7 @@ def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone
         try:
             rec.wait(30)
         except subprocess.TimeoutExpired:
-            rec.kill()
+            terminate_tree(rec)
     note(f"- reconnect recording: {os.path.basename(video) if os.path.exists(video) else 'none (recordVideo failed)'}")
     return ok_all
 
@@ -2908,8 +2910,8 @@ def handshake_count(events, start, end):
 def pf(*args, stdin=None):
     """`sudo -n pfctl ARGS`: (exit code, stdout + stderr). Never prompts: no sudo is a NOT RUN, not a hang."""
     try:
-        done = subprocess.run(["/usr/bin/sudo", "-n", "/sbin/pfctl", *args], input=stdin, capture_output=True,
-                              text=True, timeout=30, **({} if stdin is not None else {"stdin": subprocess.DEVNULL}))
+        done = run_bounded(["/usr/bin/sudo", "-n", "/sbin/pfctl", *args], input=stdin, capture_output=True,
+                           text=True, timeout=30, **({} if stdin is not None else {"stdin": subprocess.DEVNULL}))
         return done.returncode, (done.stdout + done.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as error:
         return 1, f"{type(error).__name__}: {error}"
@@ -2917,7 +2919,7 @@ def pf(*args, stdin=None):
 
 def phone_pid(simctl, udid, bundle_id):
     """The simulator app's host pid (simulator processes are host processes), from the sim's launchctl."""
-    rows = subprocess.run(simctl + ["spawn", udid, "launchctl", "list"], capture_output=True, text=True,
+    rows = run_bounded(simctl + ["spawn", udid, "launchctl", "list"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
     for row in rows:
         parts = row.split()
@@ -2930,7 +2932,7 @@ def sockets(pids):
     """lsof's internet sockets of PIDS: [(proto, local "ip:port", remote "ip:port" or "", state)]."""
     if not pids:
         return []
-    rows = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", ",".join(map(str, pids)), "-i"],
+    rows = run_bounded(["/usr/sbin/lsof", "-nP", "-a", "-p", ",".join(map(str, pids)), "-i"],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
     found = []
     for row in rows[1:]:
@@ -3033,7 +3035,7 @@ def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_s
     rec = None
     if not duration:  # 30 min of video would outgrow the evidence zip
         rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(2)
     note(f"| flip | mode | dwell s | Mac saw phone drop | phone redials (transport) | escaped to | reattach s | "
          f"handshake answers lost/sent | result |")
@@ -3128,7 +3130,7 @@ def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_s
             try:
                 rec.wait(30)
             except subprocess.TimeoutExpired:
-                rec.kill()
+                terminate_tree(rec)
         _, left = pf("-a", FLAP_ANCHOR, "-s", "rules")
         report["teardown"] = {"anchor_rules_left": left, "token_released": bool(token)}
         save()
@@ -3311,7 +3313,7 @@ def _forget_tag_files(app, bundle, tag, ls_env):
                   os.path.join(home, "Library/Preferences", f"{bundle}.plist")]
     # Through cfprefsd first, so a cached domain is not written back after the file goes.
     try:
-        subprocess.run(["/usr/bin/defaults", "delete", bundle], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        run_bounded(["/usr/bin/defaults", "delete", bundle], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         pass  # the plist file goes below either way
     for path in dirs:
@@ -3334,7 +3336,7 @@ def forget_keychain(bundle, keychain):
     for service in (f"{bundle}.auth", f"{bundle}.iphone-host.identity", f"{bundle}.device-hub"):
         for _ in range(32):  # bounded: delete-generic-password removes one item per call
             try:
-                if subprocess.run(["/usr/bin/security", "delete-generic-password", "-s", service, keychain],
+                if run_bounded(["/usr/bin/security", "delete-generic-password", "-s", service, keychain],
                                   capture_output=True, stdin=subprocess.DEVNULL, timeout=30).returncode != 0:
                     break
             except (OSError, subprocess.TimeoutExpired):
@@ -3376,7 +3378,7 @@ class RigKeychain:
     def _security(*argv):
         """(exit code, stdout, stderr); -1 when it did not run or timed out."""
         try:
-            r = subprocess.run(["/usr/bin/security", *argv], capture_output=True, text=True, errors="replace",
+            r = run_bounded(["/usr/bin/security", *argv], capture_output=True, text=True, errors="replace",
                                stdin=subprocess.DEVNULL, timeout=30)
             return r.returncode, r.stdout, r.stderr
         except (OSError, subprocess.TimeoutExpired) as error:
@@ -3521,12 +3523,12 @@ class RigKeychain:
         return True
 
 
-def run_bounded(argv, timeout):
+def evidence_read(argv, timeout):
     """An evidence read: its output and errors, or why it gave none; never raises, never waits past `timeout`.
     A tool that writes a report file of its own (`sample` writes one to /tmp) is pointed at /dev/stdout,
     so everything it reports reaches disk only through redact()."""
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+        r = run_bounded(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
                            stdin=subprocess.DEVNULL)
         return r.stdout + r.stderr
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -3556,7 +3558,7 @@ def preparing_evidence(app, out, deadline):
         if left < 1:
             skipped.append(what)
             return None
-        return run_bounded(argv, min(timeout, left))
+        return evidence_read(argv, min(timeout, left))
 
     rows = (run(["/bin/ps", "-A", "-o", "pid=,ppid=,comm="], 10, "ps") or "").splitlines()
     kids, agents = [], []
@@ -3603,7 +3605,7 @@ def no_answer_evidence(app, ls_env, tag, sock, out):
     NSXPCSharedListener 'ClientCallsAuxiliary' line on stderr): the session it runs in, where its main
     thread waits (`sample`), its own unified log and the tail of its debug log, before the teardown
     ends it. Each read is bounded and best effort; tokens are redacted. Returns the summary's words."""
-    run = run_bounded
+    run = evidence_read
 
     def save(name, text, lines=400):
         return save_redacted(out, name, text, lines)
@@ -3635,7 +3637,7 @@ def scanner(udid, shot):
     if not shutil.which("axe"):
         return "not captured (axe is not installed on this host: scripts/install-axe-ci.sh)"
     try:
-        tree = json.loads(subprocess.run(["axe", "describe-ui", "--udid", udid], capture_output=True, text=True,
+        tree = json.loads(run_bounded(["axe", "describe-ui", "--udid", udid], capture_output=True, text=True,
                                          timeout=60).stdout or "[]")
     except (ValueError, subprocess.TimeoutExpired) as error:
         return f"not captured (axe describe-ui: {error})"
@@ -3645,7 +3647,7 @@ def scanner(udid, shot):
         if node.get("AXUniqueId") == "settings.scanMacCode":
             f = node.get("frame") or {}
             x, y = f.get("x", 0) + f.get("width", 0) / 2, f.get("y", 0) + f.get("height", 0) / 2
-            subprocess.run(["axe", "tap", "--udid", udid, "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--tap-style", "simulator"],
+            run_bounded(["axe", "tap", "--udid", udid, "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--tap-style", "simulator"],
                            capture_output=True, timeout=25)
             time.sleep(2)  # bounded: the sheet's presentation
             return f"camera off, {shot('phone-scanner-camera-off')}"
@@ -3780,7 +3782,7 @@ def acpmux_wait_reply(mac_app, where, session, text, timeout=120):
     for args in (["--match", text], ["--until", "ready"]):
         left = max(5, int(timeout - (time.monotonic() - started)))
         try:
-            r = subprocess.run([binary, "wait", session, "--timeout", str(left), *args], env=env,
+            r = run_bounded([binary, "wait", session, "--timeout", str(left), *args], env=env,
                                capture_output=True, text=True, timeout=left + 15)
         except subprocess.TimeoutExpired:
             return False, f"acpmux wait {' '.join(args)}: no answer in {left + 15} s"
@@ -3840,7 +3842,7 @@ def collect_acpmux(out, tag, since, note, root=None, keep=600, bundle=None):
         predicate = (f'subsystem == "com.cmuxterm.app.next" AND category BEGINSWITH "agent-pane" '
                      f'AND processImagePath CONTAINS "{tag}"')
         try:
-            r = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--start", start,
+            r = run_bounded(["/usr/bin/log", "show", "--style", "compact", "--info", "--start", start,
                                 "--predicate", predicate], capture_output=True, text=True, timeout=180)
             lines = [redact(l) + "\n" for l in r.stdout.splitlines()[-4000:]]
             with open(os.path.join(out, "mac-acpmux-oslog.log"), "w") as f:

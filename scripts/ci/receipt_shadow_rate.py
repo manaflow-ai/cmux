@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 FEED = fleet_config.controller() + "/v1/github/timing/records"  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 WORKFLOW = "cmux-next React Doctor"
 JOB = "React Doctor (changed React projects)"
@@ -48,7 +49,7 @@ def jobs(repo: str, since: int) -> list[dict]:
 
 
 def verdict(repo: str, job_id: int) -> str | None:
-    out = subprocess.run(["gh", "api", f"repos/{repo}/check-runs/{job_id}/annotations"], capture_output=True,
+    out = run_bounded(["gh", "api", f"repos/{repo}/check-runs/{job_id}/annotations"], capture_output=True,
                          text=True, timeout=60)
     if out.returncode != 0:
         return None

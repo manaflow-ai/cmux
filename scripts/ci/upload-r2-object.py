@@ -75,6 +75,7 @@ def _build_signed_request(
     *,
     method: str = "PUT",
     extra_headers: dict[str, str] | None = None,
+    body_digest: str | None = None,
 ) -> urllib.request.Request:
     access_key = os.environ.get("AWS_ACCESS_KEY_ID", "")
     secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
@@ -89,7 +90,9 @@ def _build_signed_request(
     date_stamp = amz_date[:8]
     canonical_uri = _canonical_path(args.bucket, args.key)
     url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, canonical_uri, "", ""))
-    payload_hash = hashlib.sha256(body).hexdigest()
+    # The CLI holds one immutable bytes object throughout its retries.
+    # Reuse its digest instead of rehashing the same large DMG for every PUT.
+    payload_hash = body_digest if body_digest is not None else hashlib.sha256(body).hexdigest()
 
     headers = {
         "host": parsed.netloc,
@@ -153,6 +156,26 @@ class ReplaceConflict(RuntimeError):
     """--replace-sha256: the object no longer has the bytes the caller planned from."""
 
 
+def _response_digest(response, *, budget: tuple[float, float] | None = None) -> str:
+    """Hash bounded chunks; count actual progress when a read deadline is active."""
+    digest = hashlib.sha256()
+    size = 0
+    expected = response.headers.get("Content-Length")
+    if budget is not None:
+        _size_deadline(*budget, expected)
+    # HTTPResponse.read1 reports received bytes without waiting for an entire
+    # chunk to fill, so the deadline sees progress even on a slower link.
+    read = response.read1 if budget is not None else response.read
+    while chunk := read(_UPLOAD_CHUNK):
+        digest.update(chunk)
+        size += len(chunk)
+        if budget is not None:
+            _PROGRESS["size"] = size
+    if expected is not None and (not expected.isdigit() or size != int(expected)):
+        raise ConnectionError(f"read {size} of {expected} bytes")
+    return digest.hexdigest()
+
+
 def _etag_of_planned_object(
     args: argparse.Namespace,
     *,
@@ -162,10 +185,9 @@ def _etag_of_planned_object(
     planned from (--replace-sha256), for an If-Match write."""
 
     get = _build_signed_request(args, b"", amz_date, method="GET")
-    with _read_back_deadline(), _open_signed_request(get, timeout=120) as response:
-        existing = response.read()
+    with _read_back_deadline() as budget, _open_signed_request(get, timeout=120) as response:
+        actual_digest = _response_digest(response, budget=budget)
         etag = response.headers.get("ETag")
-    actual_digest = hashlib.sha256(existing).hexdigest()
     if actual_digest != args.replace_sha256.lower():
         raise ReplaceConflict(
             f"{args.key} changed since it was read: expected SHA-256 {args.replace_sha256.lower()}, "
@@ -192,7 +214,7 @@ def _read_existing_object(
 ) -> bool:
     """Return true when an existing immutable object has the same bytes."""
 
-    with _read_back_deadline():
+    with _read_back_deadline() as budget:
         head = _build_signed_request(args, b"", amz_date, method="HEAD")
         try:
             with _open_signed_request(head, timeout=30) as response:
@@ -204,14 +226,42 @@ def _read_existing_object(
 
         get = _build_signed_request(args, b"", amz_date, method="GET")
         with _open_signed_request(get, timeout=120) as response:
-            existing = response.read()
-    actual_digest = hashlib.sha256(existing).hexdigest()
+            actual_digest = _response_digest(response, budget=budget)
     if actual_digest != expected_digest:
         raise ImmutableConflict(
             f"immutable R2 object already exists with a different SHA-256: "
             f"{args.key} expected={expected_digest} actual={actual_digest}"
         )
     return True
+
+
+def _preflight_only(args: argparse.Namespace, amz_date: str) -> int:
+    """Read-only verification uses the same bounded retry policy as uploads."""
+    attempts = max(1, int(os.environ.get("CMUX_R2_UPLOAD_ATTEMPTS", "4")))
+    retry_delay = float(os.environ.get("CMUX_R2_UPLOAD_RETRY_DELAY", "5"))
+    for attempt in range(1, attempts + 1):
+        if attempt > 1 and not os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE"):
+            amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        try:
+            present = _read_existing_object(args, amz_date=amz_date,
+                                            expected_digest=args.expected_sha256)
+        except ImmutableConflict as error:
+            _report_immutable_conflict(error)
+            return 1
+        except (urllib.error.HTTPError, OSError, http.client.HTTPException, DownloadDeadline) as error:
+            if attempt == attempts or not _transient(error):
+                sys.stderr.write(f"R2 preflight of s3://{args.bucket}/{args.key} failed: {error}\n")
+                return 1
+            sys.stderr.write(
+                f"R2 preflight of s3://{args.bucket}/{args.key} attempt {attempt} of {attempts} failed "
+                f"({error}); retrying in {retry_delay * attempt:g}s\n"
+            )
+            time.sleep(retry_delay * attempt)
+        else:
+            print(json.dumps({"key": args.key, "expected_sha256": args.expected_sha256,
+                              "present": present, "preflight_only": True}, sort_keys=True))
+            return 0
+    return 1
 
 
 def main() -> int:
@@ -265,46 +315,37 @@ def main() -> int:
     args = parser.parse_args()
     if args.download_to:
         return _download(args)
-    if not args.file or not args.cache_control:
-        parser.error("--file and --cache-control are required for an upload")
     if args.replace_sha256 and args.write_once:
         parser.error("--replace-sha256 and --write-once are exclusive")
     if args.preflight_only and (not args.expected_sha256 or not re.fullmatch(r"[0-9a-f]{64}", args.expected_sha256)):
         parser.error("--preflight-only requires a 64-character lowercase --expected-sha256")
     if args.preflight_only and args.replace_sha256:
         parser.error("--preflight-only and --replace-sha256 are exclusive")
-    if not args.content_type:
-        content_type, encoding = mimetypes.guess_type(args.file)
-        # A compressed file is not the unencoded type returned by guess_type.
-        # Keep its bytes opaque unless the caller supplies the archive type.
-        args.content_type = content_type if content_type and not encoding else "application/octet-stream"
-
-    with open(args.file, "rb") as file:
-        body = file.read()
-
     amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE")
     if not amz_date:
         amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
-    body_digest = hashlib.sha256(body).hexdigest()
+    # Read-only verification needs only the independently supplied digest.
+    # It can run on a separate machine without the original artifact.
     if args.preflight_only:
-        amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE")
-        if not amz_date:
-            amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        try:
-            present = _read_existing_object(args, amz_date=amz_date, expected_digest=args.expected_sha256)
-        except ImmutableConflict as error:
-            _report_immutable_conflict(error)
-            return 1
-        print(json.dumps({"key": args.key, "expected_sha256": args.expected_sha256,
-                          "present": present, "preflight_only": True}, sort_keys=True))
-        return 0
+        return _preflight_only(args, amz_date)
+    if not args.file or not args.cache_control:
+        parser.error("--file and --cache-control are required for an upload")
+    if not args.content_type:
+        content_type, encoding = mimetypes.guess_type(args.file)
+        # Keep compressed bytes opaque unless the caller supplies the archive type.
+        args.content_type = content_type if content_type and not encoding else "application/octet-stream"
+    with open(args.file, "rb") as file:
+        body = file.read()
+    body_digest = hashlib.sha256(body).hexdigest()
+
     if args.dry_run_json:
         request = _build_signed_request(
             args,
             body,
             amz_date,
             extra_headers={"if-none-match": "*"} if args.write_once else None,
+            body_digest=body_digest,
         )
         print(
             json.dumps(
@@ -325,7 +366,8 @@ def main() -> int:
         try:
             etag = _etag_of_planned_object(args, amz_date=amz_date)
             request = _stream_body(
-                _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag}), body
+                _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag},
+                                      body_digest=body_digest), body
             )
             with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
                 response.read()
@@ -386,13 +428,16 @@ def _read_back_deadline():
     transient: the attempt is retried, then fails."""
     seconds = float(os.environ.get("CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS", "300"))
 
+    started = time.monotonic()
+    _size_deadline(started, seconds, None)
+
     def expire(_signum, _frame):
-        raise DownloadDeadline(f"the read-back did not finish within {seconds:g}s, too slow")
+        _extend_read_deadline(seconds, "read-back")
 
     previous = signal.signal(signal.SIGALRM, expire)
     signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
-        yield
+        yield started, seconds
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
@@ -411,13 +456,7 @@ def _download(args: argparse.Namespace) -> int:
     def expire(_signum, _frame):
         # Past the flat deadline a large object goes on only while it keeps the
         # floor rate; a trickle is cut here, not after size/floor seconds.
-        elapsed = time.monotonic() - _PROGRESS["started"]
-        floor_rate = _PROGRESS["floor_rate"]
-        if (elapsed < _PROGRESS["needed"] and floor_rate > 0
-                and _PROGRESS["size"] >= floor_rate * elapsed):
-            signal.setitimer(signal.ITIMER_REAL, max(0.05, min(deadline, _PROGRESS["needed"] - elapsed)))
-            return
-        raise DownloadDeadline(f"the download did not finish within {deadline:g}s, too slow")
+        _extend_read_deadline(deadline, "download")
 
     previous = signal.signal(signal.SIGALRM, expire)
     try:
@@ -429,6 +468,16 @@ def _download(args: argparse.Namespace) -> int:
 
 # What the SIGALRM handler reads to tell a large, steady read from a trickle.
 _PROGRESS = {"started": 0.0, "size": 0, "needed": 0.0, "floor_rate": 0.0}
+
+
+def _extend_read_deadline(deadline: float, operation: str) -> None:
+    elapsed = time.monotonic() - _PROGRESS["started"]
+    floor_rate = _PROGRESS["floor_rate"]
+    if (elapsed < _PROGRESS["needed"] and floor_rate > 0
+            and _PROGRESS["size"] >= floor_rate * elapsed):
+        signal.setitimer(signal.ITIMER_REAL, max(0.05, min(deadline, _PROGRESS["needed"] - elapsed)))
+        return
+    raise DownloadDeadline(f"the {operation} did not finish within {deadline:g}s, too slow")
 
 
 def _size_deadline(started: float, deadline: float, expected: str | None) -> None:
@@ -514,6 +563,7 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
             body,
             amz_date,
             extra_headers={"if-none-match": "*"} if args.write_once else None,
+            body_digest=body_digest,
         ),
         body,
     )
