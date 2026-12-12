@@ -3104,7 +3104,8 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
-        named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk"}
+        named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk",
+                      "swift-isolation-typecheck"}
         own_files = {"head-compile-verdicts-macos"}
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
