@@ -192,6 +192,10 @@ path = "tests/test_ios_release_stubs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_review_mac_build_space.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
