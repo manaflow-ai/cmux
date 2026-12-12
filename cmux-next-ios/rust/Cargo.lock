@@ -567,6 +567,7 @@ name = "cmux-egress"
 version = "2.0.0"
 dependencies = [
  "bytes",
+ "cmux-proxy",
  "cmux-scope",
  "http-body-util",
  "hyper",
@@ -736,6 +737,24 @@ dependencies = [
 [[package]]
 name = "cmux-motion"
 version = "0.1.0"
+
+[[package]]
+name = "cmux-proxy"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "core-foundation",
+ "core-foundation-sys",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
+ "webpki-roots 1.0.10",
+]
 
 [[package]]
 name = "cmux-rd-core"

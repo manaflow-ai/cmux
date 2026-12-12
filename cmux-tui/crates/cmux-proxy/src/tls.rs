@@ -164,7 +164,23 @@ impl ServerCertVerifier for Inspecting {
             ocsp_response,
             now,
         );
-        mark(&server_name.to_str(), public.is_err());
+        let host = server_name.to_str();
+        let is_inspected = public.is_err();
+        let map_err = |err: crate::ct::CtPolicyError| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::Other(rustls::OtherError(
+                Arc::new(err),
+            )))
+        };
+        // Emergency SPKI revocation always runs (compromised key hashes cannot
+        // false-positive on a benign enterprise proxy CA).
+        crate::ct::verify_spki_not_revoked(end_entity, intermediates).map_err(map_err)?;
+        // On public Web PKI chains (not an enterprise TLS-inspecting proxy),
+        // enforce embedded RFC 6962 CT SCTs on cmux-owned domains.
+        if !is_inspected {
+            crate::ct::verify_embedded_scts(&host, end_entity, Some(now.as_secs()))
+                .map_err(map_err)?;
+        }
+        mark(&host, is_inspected);
         Ok(verified)
     }
 
@@ -191,6 +207,60 @@ impl ServerCertVerifier for Inspecting {
     }
 }
 
+#[derive(Debug)]
+struct BundledPublicPolicy {
+    inner: Arc<dyn ServerCertVerifier>,
+}
+
+impl ServerCertVerifier for BundledPublicPolicy {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let verified = self.inner.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        )?;
+        let host = server_name.to_str();
+        crate::ct::verify_public_pki_policy(&host, end_entity, intermediates, Some(now.as_secs()))
+            .map_err(|err| {
+                rustls::Error::InvalidCertificate(rustls::CertificateError::Other(
+                    rustls::OtherError(Arc::new(err)),
+                ))
+            })?;
+        Ok(verified)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
 fn inspecting(system: Arc<dyn ServerCertVerifier>) -> Result<Arc<dyn ServerCertVerifier>, String> {
     Ok(Arc::new(Inspecting { system, public: webpki_verifier(bundled_roots())? }))
 }
@@ -213,7 +283,9 @@ fn build(trust: &TlsTrust) -> Result<ClientConfig, String> {
             .map_err(|error| error.to_string())?
             .with_root_certificates(Arc::clone(roots))
             .with_no_client_auth()),
-        TlsTrust::Bundled => with_verifier(webpki_verifier(bundled_roots())?),
+        TlsTrust::Bundled => with_verifier(Arc::new(BundledPublicPolicy {
+            inner: webpki_verifier(bundled_roots())?,
+        })),
     }
 }
 
@@ -266,5 +338,70 @@ mod tests {
         assert!(chain_inspected("relay.cmux.dev", &[self_signed("relay.cmux.dev")]));
         assert!(!chain_inspected("relay.cmux.dev", &[]));
         assert!(!chain_inspected("not a name", &[self_signed("x")]));
+    }
+
+    #[test]
+    fn bundled_and_inspecting_verifiers_enforce_ct_on_cmux_domains() {
+        #[derive(Debug)]
+        struct AlwaysOk;
+        impl ServerCertVerifier for AlwaysOk {
+            fn verify_server_cert(
+                &self,
+                _: &CertificateDer<'_>,
+                _: &[CertificateDer<'_>],
+                _: &ServerName<'_>,
+                _: &[u8],
+                _: UnixTime,
+            ) -> Result<ServerCertVerified, rustls::Error> {
+                Ok(ServerCertVerified::assertion())
+            }
+            fn verify_tls12_signature(
+                &self,
+                _: &[u8],
+                _: &CertificateDer<'_>,
+                _: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, rustls::Error> {
+                Ok(HandshakeSignatureValid::assertion())
+            }
+            fn verify_tls13_signature(
+                &self,
+                _: &[u8],
+                _: &CertificateDer<'_>,
+                _: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, rustls::Error> {
+                Ok(HandshakeSignatureValid::assertion())
+            }
+            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                Vec::new()
+            }
+        }
+
+        let cert = self_signed("files.cmux.com");
+        let name = ServerName::try_from("files.cmux.com").unwrap();
+        let assert_insufficient_scts = |err: rustls::Error| match err {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) => {
+                let ct = other
+                    .0
+                    .downcast_ref::<crate::ct::CtPolicyError>()
+                    .expect("expected CtPolicyError inside OtherError");
+                assert!(
+                    matches!(ct, crate::ct::CtPolicyError::InsufficientScts { .. }),
+                    "unexpected CtPolicyError: {ct}"
+                );
+            }
+            other => panic!("expected InvalidCertificate(Other(CtPolicyError)), got {other:?}"),
+        };
+
+        let bundled = BundledPublicPolicy { inner: Arc::new(AlwaysOk) };
+        let err = bundled
+            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
+            .expect_err("BundledPublicPolicy must reject cmux cert lacking SCTs");
+        assert_insufficient_scts(err);
+
+        let insp = Inspecting { system: Arc::new(AlwaysOk), public: Arc::new(AlwaysOk) };
+        let err2 = insp
+            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
+            .expect_err("Inspecting must reject public-PKI cmux cert lacking SCTs");
+        assert_insufficient_scts(err2);
     }
 }

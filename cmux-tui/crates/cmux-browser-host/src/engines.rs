@@ -248,9 +248,11 @@ impl HostEngines {
 #[cfg(unix)]
 fn headless_options(binary: PathBuf) -> crate::cdp::pipe::HeadlessOptions {
     let off = |name: &str| std::env::var(name).is_ok_and(|value| value == "0");
+    let on = |name: &str| std::env::var(name).is_ok_and(|value| value == "1");
     let mut options = crate::cdp::pipe::HeadlessOptions::new(binary);
     options.headless = !off("CMUX_BROWSER_HOST_HEADLESS");
     options.full_rate_background = !off("CMUX_BROWSER_HOST_BACKGROUND_FULL_RATE");
+    options.disable_component_update = on("CMUX_BROWSER_HOST_DISABLE_COMPONENT_UPDATE");
     options
 }
 
