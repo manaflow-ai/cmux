@@ -74,9 +74,10 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        # A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too"; cmux#80361); the
-        # route below is attempt 1's.
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
+        # A same-repo pull request takes the one-job cmux-need-secret label on attempt 1 and a re-run spills to
+        # Namespace (2026-12-10, Leo: "overflow on namespace too"; cmux#80361, cmux#80171); other events keep the
+        # persistent cmux-linux pool. The route below is attempt 1's.
+        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
         runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
