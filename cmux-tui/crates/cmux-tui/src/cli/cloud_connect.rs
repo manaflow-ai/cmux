@@ -36,15 +36,18 @@ pub(super) const KEY_PROVIDERS: &[&str] =
 /// How long `chatgpt` waits for the browser sign-in by default.
 const CHATGPT_TIMEOUT: Duration = Duration::from_secs(600);
 
-const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
+const USAGE: &str = "usage: cmux openrouter login | cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai|openrouter [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
 
 const HELP: &str = "\
+cmux openrouter login
+    Opens OpenRouter in your browser on this Mac and saves the approved key in Keychain
+    for local chats. Ctrl-C cancels sign-in.
 cmux cloud connect claude [--label L]
     Runs `claude setup-token` here: open the link it shows, sign in, paste the code back. The
     sk-ant-oat token it prints is captured straight into the Keychain (cmux-model-key /
     claude-token-XXXXXXXX), never shown, and added as a Claude subscription connection.
     --token-stdin reads an sk-ant-oat token from stdin instead (an unattended run: CI, a script).
-cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L]
+cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai|openrouter [--label L]
     Reads the key from a hidden prompt (or stdin), stores it in the Keychain (cmux-model-key /
     PROVIDER-XXXXXXXX) and adds it as an API key connection.
 cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS]
@@ -68,7 +71,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     let output = global.output;
     let parsed = if openrouter {
-        if rest.is_empty() {
+        if matches!(rest, [flag] if matches!(flag.as_str(), "--help" | "-h" | "help")) {
+            Ok(Command::Help)
+        } else if rest.is_empty() {
             Ok(Command::OpenRouter)
         } else {
             Err(UsageError::new("usage: cmux openrouter login"))
@@ -582,7 +587,15 @@ fn openrouter_login(daemon: &dyn Daemon, notice: &mut dyn FnMut(&Value)) -> Resu
             Some("pending") => continue,
             Some("done") => return Ok(reply),
             Some("cancelled") => return Err("OpenRouter sign-in cancelled".into()),
-            _ => return Err("OpenRouter sign-in failed. Try again or use an API key.".into()),
+            _ => {
+                let message = match reply["error"].as_str() {
+                    Some("expired_token") => "The OpenRouter approval link expired.",
+                    Some("keychain") => "Could not save the OpenRouter key in Keychain.",
+                    Some("route") => "Could not add the OpenRouter account to cmux.",
+                    _ => "OpenRouter sign-in failed. You can also add an API key.",
+                };
+                return Err(message.into());
+            }
         }
     }
 }
