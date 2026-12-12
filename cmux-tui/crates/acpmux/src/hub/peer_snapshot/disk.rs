@@ -124,42 +124,53 @@ pub(super) fn head_fits(len: u64) -> bool {
     len < super::HEAD_BYTES
 }
 
-/// Each record's line (with its newline) as a copy's last write encoded it, by seq. A record
-/// that did not serialize has an empty line: left out, as before, and not tried again.
-pub(super) type Lines = BTreeMap<u64, Box<[u8]>>;
+/// A record as a copy holds it: its compact JSON text, never a tree. A tree is a map per object
+/// (640 bytes a leaf) and a string per key: about 8 times the text on the owner's Mac, where the
+/// 64 MiB of records [`super::MEMORY_BYTES`] counts (their text) held about 500 MB as trees, the
+/// largest holder of the daemon's heap (2026-12-02). The text is also the file's line, so a write
+/// serializes nothing and keeps no second copy of it. A reader that needs the record's fields
+/// parses it then ([`Rec::value`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Rec(Box<str>);
 
-/// A copy as written: its head line, then its records.
-#[cfg(test)]
-pub(super) fn encode(head: &Head, records: &BTreeMap<u64, Value>) -> Vec<u8> {
-    encode_with(head, records, &mut Lines::new())
+impl Rec {
+    /// `v`, as compact text: what a file's line holds, and what [`record_bytes`] counts.
+    pub(super) fn new(v: &Value) -> Self {
+        Self(serde_json::to_string(v).unwrap_or_default().into_boxed_str())
+    }
+
+    /// The record's text.
+    pub(super) fn text(&self) -> &str {
+        &self.0
+    }
+
+    /// Bytes it takes in a file: its text and its newline (`record_bytes` of its value).
+    pub(super) fn bytes(&self) -> u64 {
+        (self.0.len() as u64).saturating_add(1)
+    }
+
+    /// The record as a tree, parsed now.
+    pub(super) fn value(&self) -> Value {
+        serde_json::from_str(&self.0).unwrap_or(Value::Null)
+    }
+
+    /// Whether it opens a turn ([`super::starts_turn`]); only a record whose text names a user
+    /// message is parsed.
+    pub(super) fn starts_turn(&self) -> bool {
+        self.0.contains("\"user_message\"") && super::starts_turn(&self.value())
+    }
 }
 
-/// [`encode`], serializing only the records `lines` does not hold yet. A copy is written whole
-/// every [`super::FLUSH_AFTER`] while its session runs, and up to [`super::SESSION_EVENTS`]
-/// records long: serializing every record again on each write was 16% of the hub's CPU with
-/// 2,000 sessions (cmux-ci job af351a0fd73574da6179a98b). `lines` comes back holding exactly
-/// the seqs of `records`; the caller drops a seq's line whenever its record changes.
-pub(super) fn encode_with(
-    head: &Head,
-    records: &BTreeMap<u64, Value>,
-    lines: &mut Lines,
-) -> Vec<u8> {
+/// A copy as written: its head line, then its records.
+pub(super) fn encode(head: &Head, records: &BTreeMap<u64, Rec>) -> Vec<u8> {
     let mut out = serde_json::to_vec(head).unwrap_or_default();
     out.push(b'\n');
-    let mut old = std::mem::take(lines);
-    for (seq, r) in records {
-        let line = old.remove(seq).unwrap_or_else(|| {
-            let mut line = Vec::new();
-            // One that does not serialize is left out, as it was before.
-            if serde_json::to_writer(&mut line, r).is_ok() {
-                line.push(b'\n');
-            } else {
-                line.clear();
-            }
-            line.into_boxed_slice()
-        });
-        out.extend_from_slice(&line);
-        lines.insert(*seq, line);
+    for r in records.values() {
+        // An empty one did not serialize: left out.
+        if !r.text().is_empty() {
+            out.extend_from_slice(r.text().as_bytes());
+            out.push(b'\n');
+        }
     }
     out
 }
@@ -217,7 +228,7 @@ pub(super) fn read_head(path: &Path, key: &Key) -> Result<Option<Head>> {
 }
 
 /// Session `key`'s whole copy; an error when any line does not read (never half a copy).
-pub(super) fn read(path: &Path, key: &Key) -> Result<Option<(Head, BTreeMap<u64, Value>)>> {
+pub(super) fn read(path: &Path, key: &Key) -> Result<Option<(Head, BTreeMap<u64, Rec>)>> {
     let Some(file) = open(path)? else { return Ok(None) };
     let mut text = String::new();
     file.take(super::FILE_BYTES + 1).read_to_string(&mut text)?;
@@ -232,7 +243,7 @@ pub(super) fn read(path: &Path, key: &Key) -> Result<Option<(Head, BTreeMap<u64,
         let v: Value = serde_json::from_str(line).context("a record line does not parse")?;
         let seq = seq_of(&v).context("a record without a seq")?;
         anyhow::ensure!(super::of_session(&v, key), "another session's record");
-        records.insert(seq, v);
+        records.insert(seq, Rec::new(&v));
     }
     Ok(Some((head, records)))
 }

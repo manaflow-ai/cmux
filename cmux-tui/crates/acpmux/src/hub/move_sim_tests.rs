@@ -1058,8 +1058,10 @@ impl World {
             return None;
         }
         let c = &self.store.copies[&key()];
-        (c.head.generation == Some(self.machine.generation))
-            .then(|| (c.head.since, c.records.clone().unwrap_or_default()))
+        (c.head.generation == Some(self.machine.generation)).then(|| {
+            let records = c.records.iter().flatten();
+            (c.head.since, records.map(|(seq, r)| (*seq, r.value())).collect())
+        })
     }
 
     /// The owner reads a page of the machine's journal on the current link and writes it.
