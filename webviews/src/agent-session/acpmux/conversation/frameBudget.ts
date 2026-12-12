@@ -2,32 +2,41 @@
 // really high loads if it knows it can't performantly perform the animation... it just goes into
 // minimal ish mode? and just does things as fast as it can/some sort of fallback ish thing").
 //
-// While the chat is busy (a row commit, reader input, a send: `poke`), each display frame's gap is read.
-// If the last second's frames missed MISSED_ENTER_MS of budget (each gap's time past two frames, spread
-// over SUSTAINED_MS), or a Chromium `longtask` held the main thread that long, the chat's `.acpmux-shell`
-// (never the whole page) gets `data-chat-motion="minimal"`. Every chat motion token under it goes to 0
-// (composerStates.css MINIMAL-MOTION), and the web motion gate given a node in it
-// (`motionMode(doc, node)`, ui/motion/motionMode.ts) moves nothing: rows land in place, nothing slides
-// or settles, no glide follows. The rest of the page keeps its motion.
-// Once frames hold budget for HEALTHY_FOR the mark goes; the hysteresis stops flapping.
+// While the chat is busy (a commit of its rows, the reader's input, a send: `poke`), each display
+// frame's gap is read. When the frames of the last second missed MISSED_ENTER_MS of their budget in
+// all (each gap's time past two frames, spread over SUSTAINED_MS of it), or a long task the engine reports (Chromium's `longtask`)
+// held the main thread that long, the chat (its `.acpmux-shell`, never the whole page) is marked
+// `data-chat-motion="minimal"`: every chat motion token under it goes to 0 (composerStates.css
+// MINIMAL-MOTION), and the web motion gate given a node in it (`motionMode(doc, node)`,
+// ui/motion/motionMode.ts) moves nothing: rows land in place in the frame they come, nothing slides
+// or settles, and no glide moves the view after the frame that moved it. The rest of the page (a view
+// swap, the sidebar, depth) keeps its motion.
+// Once the frames have held their budget for HEALTHY_FOR the mark goes, and the chat moves again: the
+// hysteresis keeps a frame's motion from turning the mode back on and off.
 //
-// Cost: one frame callback while busy, none while idle, O(frames in a second) per frame. The loop stops
-// after QUIET_FRAMES in-budget frames with no poke (about 200 ms), or IDLE_FRAMES after the last poke
-// when frames keep missing. A chat idle in minimal motion reads no frames: one timer after HEALTHY_FOR
-// removes the mark, but only when the loop stopped on QUIET_FRAMES. If it ran out of IDLE_FRAMES with
-// frames still missing (a loaded machine), it stays minimal: removing the mark there brought the next
-// record in on its 80 ms fade, held at its first keyframe (entranceClock.ts), so at 4 fps it was
-// invisible for 250 ms to 1 s (Leo's NIGHTLY, 2026-11-16: "it shuold be instant even under load").
-// Its next poke reads frames again. `dispose` ends the loop, timer and observer and removes the mark; a
-// hidden page counts no gap.
+// Cost: one frame callback while the chat is busy, none while it is idle, and O(frames in a second) per
+// frame at most. The loop stops, minimal or not, once QUIET_FRAMES frames in a row come in budget with no
+// poke between them (a commit the chat drew in time: about 200 ms of frames, not 1.5 s of a chat at rest),
+// or IDLE_FRAMES after the last poke when its frames keep missing. A chat in its minimal motion whose
+// loop stopped on QUIET_FRAMES in budget drew its work in time: the mark goes as the loop stops, with
+// no frames read and no timer run to prove it healthy (a 2 s timer woke the chat at rest after a
+// switch, bench/chat-switch.bench.ts idle_wakeups). A chat whose loop ran out of IDLE_FRAMES with its frames
+// still missing (a loaded machine, whose next record comes in a few seconds) stays
+// minimal: before, two idle seconds took the mark away whatever the load, and the next record
+// came back in on its 80 ms fade, held at its first keyframe through the first frame
+// (entranceClock.ts), so at 4 fps it was invisible for 250 ms to 1 s after it drew (Leo's NIGHTLY,
+// 2026-11-16: "it shuold be instant even under load"). Its next poke reads frames again; once
+// QUIET_FRAMES of them come in budget, the mark goes. Stop condition:
+// `dispose` ends the loop and the observer and takes the mark away; a hidden page counts
+// no gap (it draws none).
 
-import { slackTimersFor } from "../../../pages/shared/slackTimers";
 import { frameTally } from "./frameTally";
 
-/// The mark on the chat, or on any element over it (gallery variants, test pages).
+/// The mark on the chat (or on any element over it, as the gallery's variants and a test page set it).
 export const CHAT_MOTION_ATTR = "data-chat-motion";
 export const MINIMAL_MOTION = "minimal";
-/// A page pinning its motion (a test page measuring motion on a runner) sets this; the budget never marks it.
+/// A page that pins its motion (a test page measuring the motion itself, on a runner whose load is
+/// not the chat's) sets this; the budget then never marks the page.
 export const FULL_MOTION = "full";
 
 /// A display frame at 60 Hz, the slowest display the chat draws on (ms).
@@ -36,26 +45,29 @@ const FRAME = 1000 / 60;
 /// chat goes minimal: about seven dropped frames in a second.
 // motion-allow: a dropped-frame budget, not a motion
 export const MISSED_ENTER_MS = 120;
-/// The misses must span this much of the window (ms): sustained load, not one burst. A single long task
-/// (first draw of a long chat, a page of history) misses once and leaves motion on.
+/// The misses must spread over at least this much of the window (ms, first to last): load the chat
+/// keeps meeting, not one burst. A single long task (a long chat's first draw, a page of history)
+/// misses its frames once and the chat after it draws in budget; it leaves the motion on.
 export const SUSTAINED_MS = 250;
 /// The span the frames are read over (ms).
 export const WINDOW = 1000;
-/// How long frames hold budget (no gap past two frames) before the chat moves again (ms).
+/// How long the frames hold their budget (no gap past two frames) before the chat moves again (ms).
 export const HEALTHY_FOR = 2000;
-/// With no poke for this many frames (1.5 s at 60 Hz) the loop stops even while frames miss. Counted in
-/// frames, not time, so a page whose clock stands still (a test's) ends too.
+/// With no poke for this many frames (1.5 s at 60 Hz) the loop stops, even while its frames miss: an idle
+/// chat runs no frame callback. Counted in frames, not time, so a page whose clock stands still (a test's)
+/// ends it too.
 export const IDLE_FRAMES = 90;
-/// In-budget frames in a row with no poke: the chat is at rest and the loop stops (200 ms at 60 Hz).
-/// Misses so far stay in the window (FrameBudgetState), so load that keeps poking still adds up. Before,
-/// every commit read IDLE_FRAMES: 51 to 63 frames of the 5 s at rest after a chat switch
+/// This many frames in a row in budget (no gap past two frames) with no poke between them: the chat drew
+/// its work in time and is at rest, and the loop stops (200 ms at 60 Hz). Its misses so far stay in the
+/// window (FrameBudgetState), so load that keeps poking between quiet spells still adds up to minimal.
+/// Before, every commit read IDLE_FRAMES frames: 51 to 63 of the 5 s at rest after a chat switch
 /// (bench/chat-switch.bench.ts, chat_switch.*.idle_wakeups).
 export const QUIET_FRAMES = 12;
-/// A gap past this is the page returning from hidden or sleep, not a busy frame (ms).
+/// A gap past this is the page coming back from hidden or a machine asleep, not a busy frame (ms).
 const AWAY_GAP = 5000;
 
 export type FrameBudget = {
-  /// The chat is doing work: read frames for IDLE_FRAMES more.
+  /// The chat is doing work: read its frames for IDLE_FRAMES more.
   poke(): void;
   /// Whether the chat is in its minimal motion now.
   readonly minimal: boolean;
@@ -67,19 +79,16 @@ type Clock = {
   now(): number;
   frame(callback: (time: number) => void): number;
   cancel(handle: number): void;
-  /// One callback `ms` from now (the idle chat's way back from minimal); the page's timer by default.
-  later?(callback: () => void, ms: number): number;
-  cancelLater?(handle: number): void;
 };
 
-/// The gaps' budget over the window: the decision, separate from the clock for testing.
+/// The gaps' budget over the window: the decision, separate from the clock so it can be tested.
 export class FrameBudgetState {
   minimal = false;
   /// Each missed span (end time, ms missed), oldest first.
   private missed: { at: number; ms: number }[] = [];
   private healthySince: number | undefined;
 
-  /// A frame `gap` ms after the last, at `now`. Returns whether the mode changed.
+  /// A frame `gap` ms after the last one, at `now`. Returns whether the mode changed.
   frame(gap: number, now: number): boolean {
     if (!(gap > 0) || gap >= AWAY_GAP) return false;
     const over = gap - 2 * FRAME;
@@ -88,13 +97,13 @@ export class FrameBudgetState {
     return this.decide(now);
   }
 
-  /// The main thread was held `ms` past the engine's long-task bound at `now`.
+  /// The main thread was held `ms` past the engine's long-task bound at `now` (a long task).
   busy(ms: number, now: number): boolean {
     if (ms > 0) this.miss(ms, now);
     return this.decide(now);
   }
 
-  /// The chat did no work for HEALTHY_FOR, so nothing missed a frame. Returns whether the mode changed.
+  /// The chat's loop stopped on QUIET_FRAMES in budget: it drew its work in time. Returns whether the mode changed.
   rested(): boolean {
     if (!this.minimal) return false;
     this.minimal = false;
@@ -126,9 +135,11 @@ export class FrameBudgetState {
   }
 }
 
-/// Whether a rows commit is work: a row came, went or moved on (id or version). The pane hands fresh row
-/// objects for commits changing none (a switch's second events page, a reconcile); poking for those read
-/// IDLE_FRAMES frames at rest (bench/chat-switch.bench.ts: 58 to 91 frames in 5 s). O(rows) per commit.
+/// Whether a commit of the transcript's rows is the chat doing work: a row came, went or moved on
+/// (its id or version). The pane hands the transcript fresh row objects for a commit that changes
+/// none of them (a switch's second events page, a reconcile); that one is no work, and poking the
+/// budget for it read IDLE_FRAMES frames of a chat at rest (bench/chat-switch.bench.ts: 58 to 91
+/// frames in its 5 s at rest). O(rows) per commit, and a commit at rest is rare.
 export function rowsMoved(
   before: readonly { id: string; version: number }[],
   after: readonly { id: string; version: number }[],
@@ -145,8 +156,8 @@ export function rowsMoved(
 
 const shared = new WeakMap<Element, { budget: FrameBudget; users: number }>();
 
-/// The frame budget of `chat` (the element the mark goes on), one per chat however many transcripts it
-/// draws; each caller disposes its own use, the last ends it.
+/// The frame budget of the chat `chat` (the element the mark goes on), one per chat however many
+/// transcripts it draws; each caller disposes its own use, and the last one ends it.
 export function shareFrameBudget(chat: Element): FrameBudget {
   const known = shared.get(chat);
   if (known) {
@@ -187,33 +198,21 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
       if (handle >= 0 && typeof view?.cancelAnimationFrame === "function") view.cancelAnimationFrame(handle);
     },
   };
-  // The rest is a deadline that may run up to a heartbeat late: on the page's shared timer it rides a beat
-  // instead of waking a resting chat, and runs on the beat that rests the page (slackTimers.ts). Armed on
-  // an already resting page, it waits for the wake that ends the rest: no motion to restore, and its own
-  // timer woke the chat 2.8 to 4 s into the rest (bench/chat-switch.bench.ts idle_wakeups). The wake runs
-  // it before the waking input is handled.
-  const timers = view ? slackTimersFor(view) : undefined;
-  const later =
-    clock?.later ??
-    ((callback: () => void, ms: number) =>
-      timers?.later(callback, ms, undefined, { atRest: true, whenAwake: true }) ?? -1);
-  const cancelLater = clock?.cancelLater ?? ((handle: number) => timers?.cancel(handle));
   const state = new FrameBudgetState();
   let handle: number | undefined;
-  let rest: number | undefined;
   let last: number | undefined;
   let left = 0;
-  // In-budget frames in a row with no poke (QUIET_FRAMES), and whether a poke came since the last frame.
+  // Frames in a row in budget with no poke since the one before (QUIET_FRAMES), and a poke since the last frame.
   let quiet = 0;
   let poked = false;
   let disposed = false;
-  // An automated browser (`navigator.webdriver`: motion tests on a runner) keeps its motion unless it
-  // asks for the budget (`cmuxFrameBudget: "on"`).
+  // A page an automated browser drives (`navigator.webdriver`: the motion tests, on a runner whose
+  // load is not the chat's) keeps its motion unless it asks for the budget (`cmuxFrameBudget: "on"`).
   const automated =
     Boolean(view?.navigator?.webdriver) &&
     (view as unknown as { cmuxFrameBudget?: string } | null)?.cmuxFrameBudget !== "on";
   const apply = () => {
-    // A page pinning FULL_MOTION on or over the chat is never marked.
+    // A page that pins its motion (FULL_MOTION on the chat or over it) is never marked.
     if (automated || chat.closest(`[${CHAT_MOTION_ATTR}="${FULL_MOTION}"]`)) return;
     if (state.minimal) chat.setAttribute(CHAT_MOTION_ATTR, MINIMAL_MOTION);
     else if (chat.getAttribute(CHAT_MOTION_ATTR) === MINIMAL_MOTION) chat.removeAttribute(CHAT_MOTION_ATTR);
@@ -231,25 +230,20 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
     last = doc.visibilityState === "hidden" ? undefined : at;
     quiet = !poked && gap !== undefined && gap <= 2 * FRAME ? quiet + 1 : 0;
     poked = false;
-    // Idle: stop reading. Still minimal: healthy after HEALTHY_FOR with no work. Only a loop that stopped on
-    // QUIET_FRAMES saw the chat draw in time; one that ran out of IDLE_FRAMES still missing is loaded and
-    // stays minimal for its next record.
+    // Idle: stop reading. A loop that stopped on QUIET_FRAMES in budget saw the chat draw its work in time: a
+    // minimal chat is healthy again, and the mark goes as the loop stops, with no timer to wake the chat at rest
+    // (one woke it HEALTHY_FOR later, bench/chat-switch.bench.ts idle_wakeups). One that ran out of IDLE_FRAMES
+    // with its frames still missing is a loaded chat, which stays minimal for its next record.
     const settled = quiet >= QUIET_FRAMES;
     left = settled ? 0 : left - 1;
     if (left > 0) handle = time.frame(tick);
     else {
       last = undefined;
       quiet = 0;
-      if (state.minimal && rest === undefined && settled) {
-        const next = later(() => {
-          rest = undefined;
-          if (!disposed && left <= 0 && state.rested()) apply();
-        }, HEALTHY_FOR);
-        if (next >= 0) rest = next;
-      }
+      if (settled && state.rested()) apply();
     }
   };
-  // Long tasks where the engine reports them (Chromium); WebKit has none, frames cover it.
+  // Long tasks where the engine reports them (Chromium); WebKit has none, and the frames tell.
   let observer: PerformanceObserver | undefined;
   try {
     const Observer = (view as (Window & typeof globalThis) | null)?.PerformanceObserver;
@@ -274,8 +268,6 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
       left = IDLE_FRAMES;
       quiet = 0;
       poked = true;
-      if (rest !== undefined) cancelLater(rest);
-      rest = undefined;
       if (handle === undefined) {
         const next = time.frame(tick);
         if (next >= 0) handle = next;
@@ -285,8 +277,6 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
       disposed = true;
       if (handle !== undefined) time.cancel(handle);
       handle = undefined;
-      if (rest !== undefined) cancelLater(rest);
-      rest = undefined;
       observer?.disconnect();
       state.minimal = false;
       apply();
@@ -294,7 +284,7 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
   };
 }
 
-/// Whether `node`'s chat is in minimal motion (the mark on it or over it).
+/// Whether `node`'s chat is in its minimal motion (the page's mark or one over it).
 export function minimalMotion(node: Element | null | undefined): boolean {
   return Boolean(node?.closest(`[${CHAT_MOTION_ATTR}="${MINIMAL_MOTION}"]`));
 }
