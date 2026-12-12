@@ -119,12 +119,45 @@ nonisolated enum AcpmuxVersionHandoff {
         return build(fromVersion: outcome.text)
     }
 
-    /// Hands the daemon described by `status` off when it runs another build or
-    /// a replaced bundle's executable, and keeps its agents across a restart.
-    /// Returns true when it stopped that daemon, so the caller starts the
-    /// bundled one.
+    /// What ``handOff(_:environment:daemons:sessions:takeOver:)`` did with a daemon.
+    enum HandOff: Equatable, Sendable {
+        /// Not handed off: it serves on (same build, or a handoff that did not reach it).
+        case kept
+        /// It exited (stopped, or swapped to the installed build itself): the caller starts the bundled one.
+        case stopped
+        /// The bundled build took the home over while the old one served (`daemon run --take-over`)
+        /// and serves it now: the caller uses this launch and starts nothing.
+        case tookOver(AcpmuxDaemonLauncher.Launched)
+    }
+
+    /// How a handoff starts the bundled build beside the running daemon: `daemon run --take-over`
+    /// (``takeOverEnvironment(_:)``), which asks the running one to hand the home over with its
+    /// listeners, connections and open turns (acpmux path 3) and is ready once it serves. Nil when
+    /// that start failed: the old daemon serves on and the handoff stops it as before.
+    typealias TakeOver = @Sendable (AcpmuxEnvironment) async -> AcpmuxDaemonLauncher.Launched?
+
+    /// `environment` for a start that takes the home over from the daemon running there.
+    static func takeOverEnvironment(_ environment: AcpmuxEnvironment) -> AcpmuxEnvironment {
+        var next = environment
+        if !next.daemonArguments.contains("--take-over") { next.daemonArguments.append("--take-over") }
+        return next
+    }
+
+    /// ``handOff(_:environment:daemons:sessions:takeOver:)`` by stop only: true when it stopped
+    /// that daemon, so the caller starts the bundled one.
     static func handOffIfStale(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, daemons: AcpmuxLocalDaemons,
                                sessions: LoginSessions = .live) async -> Bool {
+        await handOff(status, environment: environment, daemons: daemons, sessions: sessions, takeOver: nil) != .kept
+    }
+
+    /// Hands the daemon described by `status` off when it runs another build or a replaced
+    /// bundle's executable, and keeps its agents across a restart: make-before-break (RFD 0082
+    /// path 1). A replaced bundle's daemon swaps to the installed build itself; any other is taken
+    /// over by the bundled build started beside it (`takeOver`), so no moment passes with no
+    /// daemon serving the home. Only when that start fails is the old daemon stopped and the
+    /// bundled one started after it (`.stopped`), as for a daemon from before take-overs.
+    static func handOff(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, daemons: AcpmuxLocalDaemons,
+                        sessions: LoginSessions = .live, takeOver: TakeOver?) async -> HandOff {
         let bundled = await bundledBuild(environment)
         AgentPaneLaunchTimings.shared.mark("acpmux.bundled_build_read")
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: true)
@@ -132,7 +165,7 @@ nonisolated enum AcpmuxVersionHandoff {
         let outlived = sessions.outlived(status)
         guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
               let pid = status.pid else {
-            return false
+            return .kept
         }
         if policy {
             logger.info("acpmux \(pid) runs agent launch \(status.agentLaunch ?? "?", privacy: .public); this app's is \(AcpmuxEnvironment.agentLaunchDisabled(environment.childEnvironment) ? "deny" : "allow", privacy: .public)")
@@ -152,7 +185,7 @@ nonisolated enum AcpmuxVersionHandoff {
         }
         guard inserted else {
             logger.error("acpmux \(pid) at \(environment.socketPath, privacy: .public) still runs build \(status.build ?? "?", privacy: .public) after this app handed that socket off to \(bundled ?? "?", privacy: .public) once")
-            return false
+            return .kept
         }
         guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "runs build \(status.build ?? "?")") else {
             // Not handed off: the socket's one handoff stays for a lookup once the window has room.
@@ -160,7 +193,7 @@ nonisolated enum AcpmuxVersionHandoff {
                 keys.remove(key)
                 daemons.mark(home: environment.home, restarting: false)
             }
-            return false
+            return .kept
         }
         logger.info("acpmux \(pid) runs build \(status.build ?? "?", privacy: .public)\(isReplaced ? " from a replaced bundle" : "", privacy: .public)\(status.agentHosts ? "" : " without agent hosts; its chats resume from disk", privacy: .public); handing off to \(bundled ?? "?", privacy: .public)")
         let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs"
@@ -169,7 +202,19 @@ nonisolated enum AcpmuxVersionHandoff {
         // A replaced bundle's daemon swaps to the installed build itself, make-before-break. Not one
         // from an ended login: the build it starts would inherit that session too, so this app
         // stops it and starts the bundled build in its own.
-        if isReplaced, !outlived, await swapReplaced(environment, pid: pid, reason: reason) { return true }
+        if isReplaced, !outlived, await swapReplaced(environment, pid: pid, reason: reason) { return .stopped }
+        // Any other: the bundled build starts beside it and takes the home over (its listeners,
+        // connections and open turns) while it serves, so a client never finds no daemon. A
+        // daemon from before take-overs refuses, and is stopped below as before.
+        if let takeOver {
+            let started = ContinuousClock.now
+            if let launched = await takeOver(environment) {
+                AgentPaneLaunchTimings.shared.mark("acpmux.handoff_took_over")
+                logger.info("acpmux \(pid) handed off to \(bundled ?? "?", privacy: .public) by take-over in \(String(describing: ContinuousClock.now - started), privacy: .public)")
+                return .tookOver(launched)
+            }
+            logger.error("acpmux take-over of \(pid) failed; stopping it and starting \(bundled ?? "?", privacy: .public) after it")
+        }
         do {
             try await handOffShutdown(environment, pid: pid, reason: reason)
             AgentPaneLaunchTimings.shared.mark("acpmux.handoff_shutdown_sent")
@@ -182,12 +227,12 @@ nonisolated enum AcpmuxVersionHandoff {
                 keys.remove(key)
                 daemons.mark(home: environment.home, restarting: false)
             }
-            return false
+            return .kept
         }
         // The old daemon holds its lock until it exits; the new one needs it.
         let exited = await AgentPaneProcessExit(pid: pid).event(within: .seconds(15))
         if !exited { daemons.mark(home: environment.home, restarting: false) }
-        return exited
+        return exited ? .stopped : .kept
     }
 
     /// How long a replaced daemon's own swap may take: the new build's `--version` (10 s), its

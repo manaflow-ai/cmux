@@ -488,6 +488,23 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
 // app launches beside the old one and the daemon is handed over, never stopped first) compares
 // against it. The new daemon starts the moment the old one exits: no app relaunch time is in these
 // numbers, so they are the floor of what a phone or a chat pane sees today. It asserts nothing.
+//
+// The app now hands off make-before-break: it starts the bundled build beside the old daemon with
+// `daemon run --take-over`, which takes the listeners, connections and open turns over while the
+// old one serves (path 3), and stops the old one only when that start fails (a daemon from before
+// take-overs). Both run from this one harness: `handoff_gap_path1_across_version_handoffs_under_load`
+// measures the app's handoff (take-over; `handoff-gap-path1.json`), and
+// `handoff_gap_path1_stop_then_start_under_load` the stop-then-start it replaced and still falls
+// back to (`handoff-gap-path1-stop.json`).
+
+/// How the app hands the home to the bundled build.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Path1 {
+    /// The bundled build starts beside the old daemon and takes the home over (the app's handoff).
+    TakeOver,
+    /// The old daemon is stopped and the bundled build started after it exits (the fallback).
+    StopThenStart,
+}
 
 /// How many version handoffs a run makes ([`TAKE_OVERS`] unless `ACPMUX_HANDOFF_GAP_PATH1_N`).
 fn path1_handoffs() -> usize {
@@ -499,6 +516,19 @@ fn path1_handoffs() -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn handoff_gap_path1_across_version_handoffs_under_load() {
+    path1_under_load(Path1::TakeOver).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_gap_path1_stop_then_start_under_load() {
+    path1_under_load(Path1::StopThenStart).await;
+}
+
+async fn path1_under_load(mode: Path1) {
+    let (label, file) = match mode {
+        Path1::TakeOver => ("take-over", "handoff-gap-path1.json"),
+        Path1::StopThenStart => ("stop-then-start", "handoff-gap-path1-stop.json"),
+    };
     let mut daemon = Daemon::new("hgap1", "approve-all");
     let (running, idle) = start_load(&daemon).await;
     let watched = new_session(&daemon).await;
@@ -519,21 +549,27 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
 
     let handoffs = path1_handoffs();
     let mut unreached = 0;
-    // From the stop's ask to the new daemon's ready line: the time no daemon serves the home.
+    // From the handoff's start to the new daemon's ready line. Stop-then-start: the time no
+    // daemon serves the home. Take-over: the old one serves throughout, until it hands over.
     let mut dark_ms = Vec::new();
     for n in 0..handoffs {
         let asked = Instant::now();
-        let mut rpc = daemon.rpc().await;
-        rpc.call(
-            "_acpmux/shutdown",
-            json!({"reason": "version handoff: another build (handoff-gap-path1)"}),
-        )
-        .await;
-        drop(rpc);
-        tokio::task::block_in_place(|| {
-            daemon.wait_exit();
-            daemon.start();
-        });
+        match mode {
+            Path1::TakeOver => tokio::task::block_in_place(|| daemon.take_over()),
+            Path1::StopThenStart => {
+                let mut rpc = daemon.rpc().await;
+                rpc.call(
+                    "_acpmux/shutdown",
+                    json!({"reason": "version handoff: another build (handoff-gap-path1)"}),
+                )
+                .await;
+                drop(rpc);
+                tokio::task::block_in_place(|| {
+                    daemon.wait_exit();
+                    daemon.start();
+                });
+            }
+        }
         dark_ms.push(asked.elapsed().as_millis());
         let pid = daemon.child.as_ref().unwrap().id() as u64;
         pids.push(pid);
@@ -588,7 +624,7 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
     let prompt_cut = prompter.is_finished();
 
     println!(
-        "handoff-gap-path1: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} redials={} \
+        "handoff-gap-path1 mode={label}: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} redials={} \
          lost_events={lost} dup_events={duplicated} unknown_turns={unknown_turns} \
          dark_p95_ms={dark_p95} unreached={unreached} n={}",
         seen.failed,
@@ -597,6 +633,7 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
     );
     let result = json!({
         "schema": "acpmux.handoff-gap-path1.v1", "path": "app-update-version-handoff",
+        "mode": label,
         "n": gaps.len(), "handoffs": handoffs, "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "redials": seen.redials, "lost_events": lost,
         "duplicate_events": duplicated, "unknown_turns": unknown_turns, "unreached": unreached,
@@ -607,11 +644,7 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("handoff-gap-path1.json"),
-            serde_json::to_vec_pretty(&result).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(dir.join(file), serde_json::to_vec_pretty(&result).unwrap()).unwrap();
     }
 
     daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
