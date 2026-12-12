@@ -53,6 +53,15 @@ With FAKE_STEER_NO_TURN_AT_END=1 a steer is never read: the turn ends first, and
 steer is answered "steer: no turn is running" after the turn's own answer, as
 Claude Code's translator answers a message it held for a tool step that never came.
 
+FAKE_STEER_STYLE=antigravity|opencode|gemini: steering as those agents do it, none of which
+advertises it (pair with FAKE_AGENT_NAME = its agentInfo.name, hub/steer_handover.rs). A prompt
+while a turn runs is a steer ("steer: <text>"). Antigravity (`agy acp` 1.5) answers the running
+prompt end_turn at once and runs the turn on under the steer; Gemini CLI does the same but
+answers it cancelled and aborts its tool call in flight (status "failed"); OpenCode folds it in
+and answers every prompt of the turn when the turn ends. "tool:<ms>" runs one tool call that
+long first. A turn runs until session/cancel (its prompts answer cancelled), or until a prompt
+"finish" arrives, which ends it end_turn a moment later.
+
 FAKE_REVIEW_CMUX=<cmux-tui binary> with FAKE_REVIEW_SOCKET=<daemon socket>: a prompt that
 starts "Code review of " (a threaded diff.comments.send) is answered in each of its threads,
 as a real agent follows the prompt: for every "## Thread <id>:" section that does not say it
@@ -599,6 +608,71 @@ def codex_prompt(rid, params):
         ids = codex_turns.pop(sid)
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"answered {len(ids)}"}})
     send({"jsonrpc": "2.0", "id": ids[-1], "result": {"stopReason": "end_turn"}})
+
+
+# FAKE_STEER_STYLE: per session, the request ids of its running turn's prompts, oldest first,
+# and the sessions whose turn a "finish" prompt ends.
+style_turns = {}
+style_finish = set()
+
+
+def style_prompt(rid, params):
+    """Antigravity, OpenCode or Gemini CLI (FAKE_STEER_STYLE): a prompt during a turn steers it."""
+    style = os.environ.get("FAKE_STEER_STYLE")
+    folds = style == "opencode"
+    sid = params["sessionId"]
+    text = prompt_text(params)
+    with lock:
+        ids = style_turns.get(sid)
+        first = ids is None
+        if first:
+            ids = style_turns[sid] = []
+            cancelled.discard(sid)
+        held = ids[-1] if ids and not folds else None
+        ids.append(rid)
+        if text == "finish":
+            style_finish.add(sid)
+    if held is not None:
+        reason = "cancelled" if style == "gemini" else "end_turn"
+        send({"jsonrpc": "2.0", "id": held, "result": {"stopReason": reason}})
+    word = "turn: " if first else "steer: "
+    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": word + text}})
+    if folds and not first:
+        return
+    if text.startswith("tool:"):
+        tool = f"tool-{rid}"
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": tool, "title": "sleep", "kind": "execute", "status": "in_progress"})
+        time.sleep(int(text.split(":")[1]) / 1000)
+        with lock:
+            aborted = style == "gemini" and style_turns.get(sid, [rid])[-1] != rid
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tool, "status": "failed" if aborted else "completed"})
+    for _ in range(3000):
+        with lock:
+            ids = style_turns.get(sid) or []
+            if not folds and ids[-1:] != [rid]:
+                return
+            if sid in style_finish:
+                break
+            stop = sid in cancelled
+            if stop:
+                style_turns.pop(sid, None)
+                cancelled.discard(sid)
+        if stop:
+            # Answered outside `lock`: `send` takes it, and it is not reentrant.
+            for i in ids if folds else [rid]:
+                send({"jsonrpc": "2.0", "id": i, "result": {"stopReason": "cancelled"}})
+            return
+        time.sleep(0.01)
+    time.sleep(0.1)
+    with lock:
+        ids = style_turns.get(sid) or []
+        if not folds and ids[-1:] != [rid]:
+            return
+        style_turns.pop(sid, None)
+        style_finish.discard(sid)
+    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answered " + text}})
+    for i in ids if folds else [rid]:
+        send({"jsonrpc": "2.0", "id": i, "result": {"stopReason": "end_turn"}})
 
 
 # FAKE_CLAUDE_STEER: sessions with a running turn.
@@ -3229,6 +3303,8 @@ def main():
             target = codex_prompt if os.environ.get("FAKE_CODEX_STEER") == "1" else handle_prompt
             if os.environ.get("FAKE_CLAUDE_STEER") == "1":
                 target = claude_prompt
+            if os.environ.get("FAKE_STEER_STYLE"):
+                target = style_prompt
             if CODEX_STORE:
                 target = codex_store_prompt
             if CLAUDE_STORE and params.get("sessionId") in claude_files:

@@ -16,7 +16,7 @@
 // the chat can open one) and Turn off queueing (queueing.ts) are in the row's right-click menu. Steer
 // is the user's override: it steers the
 // prompt into the running turn and stops only its current step, so the agent reads it at once and
-// the turn runs on. An agent that cannot steer (Antigravity, Gemini) cannot read it mid-turn, so
+// the turn runs on. An agent that cannot steer cannot read it mid-turn, so
 // Steer stops the running turn and runs the prompt next (`_acpmux/queue_edit` `steer`): a deliberate Steer
 // reaches the model now, never only after the turn (Lucas, 2026-11-28). Only a
 // click steers, never a key: a held or repeated key once sent row after row (claude-sr2,
@@ -291,7 +291,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   /// so it labels itself "Send now" with no stop-turn tooltip.
   running?: boolean;
   /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
-  /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
+  /// while a turn runs, clicking the row action cancels the running turn and
   /// sends next, so the button labels itself "Stop & send" instead of "Steer".
   canSteer?: boolean;
   /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the

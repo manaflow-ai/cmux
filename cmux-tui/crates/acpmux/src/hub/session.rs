@@ -26,6 +26,8 @@ pub(super) struct SteerNow {
     /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
     /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
     pub(super) successors: std::collections::VecDeque<(String, String)>,
+    /// Antigravity's outstanding handovers, owned by this session rather than a global map.
+    pub(super) handover: Option<Arc<super::steer_end::handover::Style>>,
 }
 
 pub struct Session {
