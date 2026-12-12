@@ -35,6 +35,8 @@ extension CEFSparePageSuites {
             #expect(runtime.tabsByBrowser[page] === link)
             #expect(SpareSpy.moved.map(\.browser) == [page], "the spare page moves into the pane's window")
             #expect(SpareSpy.moved.map(\.anchor) == [10])
+            #expect((SpareSpy.backgroundSequences.min() ?? Int.max) < (SpareSpy.moveSequences.min() ?? Int.min),
+                    "the spare page receives its pane background before the move can expose a frame")
             #expect(SpareSpy.activated == [page], "made Chromium's active tab once")
             #expect(host.lastActivated == page, "its activation echo is this host's own")
             #expect(host.hostView.layerHosting.browser == page, "layer hosting follows the shown page")

@@ -178,9 +178,20 @@ final class CEFOrphanTabs {
         let hosts = runtime.hosts
         guard let shim = runtime.shim, runtime.forkAPIVersion >= 3,
               let host = preferred.flatMap({ $0.isLive ? $0 : nil }) ?? runtime.lastShownHost ?? hosts.values.first(where: { $0.isLive }),
-              let anchor = host.anchorBrowser,
-              shim.tabMoveToWindow(browser, anchor, -1) == 1 else {
+              let anchor = host.anchorBrowser else {
             runtime.logger.error("CEF browser \(browser) in a window cmux does not host; closing it")
+            runtime.shim?.close(browser)
+            return
+        }
+        // This browser has no CEFTab yet. Seed the destination ground before
+        // moving its already-running WebContents, so Chromium cannot expose its
+        // default white backing between the move and adoptChromiumTab.
+        _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: host.hostView))
+        if runtime.forkAPIVersion >= CEFTab.seeThroughForkAPI {
+            _ = shim.tabSetTransparentBackground(browser, 1)
+        }
+        guard shim.tabMoveToWindow(browser, anchor, -1) == 1 else {
+            runtime.logger.error("CEF browser \(browser) could not move into its cmux pane")
             runtime.shim?.close(browser)
             return
         }

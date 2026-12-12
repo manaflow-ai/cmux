@@ -42,6 +42,15 @@ import Testing
         #expect(!CEFFirstPaintBridge.isFirstContentfulPaint(event, mainFrame: "MAIN"))
     }
 
+    @Test func aSettledDarkCanvasUsesChromiumsDarkCanvasInsteadOfWhite() {
+        #expect(PageBackground.chromiumARGB(
+            pastFirstRealPage: true,
+            documentSettled: true,
+            document: PageBackground.chromiumDarkCanvasARGB,
+            newTab: Self.newTab,
+            loading: Self.theme) == PageBackground.chromiumDarkCanvasARGB)
+    }
+
     /// Every other lifecycle event leaves the base alone: `init` and
     /// `firstPaint` come before any content is on screen, and `load` and
     /// `networkIdle` come long after.

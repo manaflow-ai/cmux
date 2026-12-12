@@ -48,8 +48,9 @@ extension CEFPaneHost {
     func returnHome(_ tab: CEFTab) {
         guard let home = tab.homeHost else { return }
         if !tab.awaitsWindowMove, let browser = tab.browserID {
-            guard home.isLive, let anchor = home.anchorBrowser, let shim = runtime.shim,
-                  shim.tabMoveToWindow(browser, anchor, -1) == 1 else { return }
+            guard home.isLive, let anchor = home.anchorBrowser, let shim = runtime.shim else { return }
+            tab.applyPageBackground(to: browser)
+            guard shim.tabMoveToWindow(browser, anchor, -1) == 1 else { return }
         }
         lifecycleTrace.record(tab.id, "agent-host return")
         if hostView.superview === tab.container { hostView.removeFromSuperview() }

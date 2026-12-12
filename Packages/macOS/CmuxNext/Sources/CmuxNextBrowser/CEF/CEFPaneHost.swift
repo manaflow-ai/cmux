@@ -487,9 +487,8 @@ final class CEFPaneHost {
         tab.isCreationPending = true
         add(tab)
         runtime.register(tab, browser: browser)
-        // Opened by a page: past a new tab's first paint (PageBackground), and
-        // Chromium, not us, drives its document, so its page area is its own.
-        tab.reachedFirstRealPage(settled: true)
+        tab.reachedFirstRealPage()
+        tab.settleAdoptedPageBackground()
         tab.replayEarlyEvents()
         // A background window.open's tab has no address yet (its opener's renderer starts the load later): it shows
         // where it goes, loading, from now, so its tab is never made as a blank page ("New Tab", Lawrence 2026-12-02).

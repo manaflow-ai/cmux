@@ -34,7 +34,7 @@ extension CEFTab {
         PageBackground.chromiumARGB(
             pastFirstRealPage: pastFirstRealPage,
             documentSettled: documentSettled,
-            document: pageBackdropARGB,
+            document: pageBackdropARGB ?? (pageCanvasDark ? PageBackground.chromiumDarkCanvasARGB : nil),
             newTab: PageBackground.themeARGB(in: container, surface: .newTabPage),
             loading: PageBackground.themeARGB(in: container))
     }
@@ -148,6 +148,14 @@ extension CEFTab {
         if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
     }
 
+    /// A browser Chromium created for a page-opened tab may already have a document, while its
+    /// adoption has not delivered any load events to cmux. Keep its first frame on the pane ground
+    /// until the document background read answers, just as a normal navigation does.
+    func settleAdoptedPageBackground() {
+        guard pastFirstRealPage, !documentSettled else { return }
+        documentDidPaint()
+    }
+
     /// The tab's view moved or its theme scope changed: a page still on
     /// the theme color takes the new scope's color, and a page that follows
     /// the app hears the new appearance.
@@ -162,14 +170,14 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
-    func applyPageBackground() {
+    func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
-        guard let browser = browserID, let shim = runtime.shim else { return }
+        guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }
         let clear = showsPaneGround
         // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
         // already see-through gets no color on a theme or window background change. (The old color that
         // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
-        if !clear || !seeThroughSent {
+        if targetBrowser != nil || !clear || !seeThroughSent {
             if let pageThemeSurface {
                 _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
             } else {

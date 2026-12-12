@@ -168,8 +168,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// Navigation state to restore once the browser exists (created with
     /// an empty URL so its history starts empty).
     @ObservationIgnored var pendingRestore: String?
-    /// The tab showed a real page (or a page opened it): its page
-    /// background is Chromium's white from now on (`PageBackground`).
+    /// The tab showed a real page (or a page opened it). A page-created tab
+    /// stays on the pane ground until its document background is sampled.
     /// Settable inside the module, not only this file: `reachedFirstRealPage`
     /// is in `CEFTab+LoadingBackground` with the rest of the page background.
     @ObservationIgnored var pastFirstRealPage = false

@@ -65,7 +65,10 @@ extension CEFPaneHost {
             tab.handle(.address(browser: browser, url: entry.url))
             if !entry.title.isEmpty { tab.handle(.title(browser: browser, title: entry.title)) }
         }
-        tab.reachedFirstRealPage(settled: true)
+        // The popup may already have a document, but its load events were sent
+        // before adoption. Read its background before exposing an opaque base.
+        tab.reachedFirstRealPage()
+        tab.settleAdoptedPageBackground()
         tab.inheritDelegates(from: opener)
         host.closeUnattachedPopupWindow(tab)
         opener.emit(.openPopup(tab, BrowserPopupRequest(features: bounds)))
