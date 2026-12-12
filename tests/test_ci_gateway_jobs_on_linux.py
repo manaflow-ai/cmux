@@ -175,10 +175,22 @@ def reusable(document: dict) -> bool:
     return isinstance(triggers, dict) and "workflow_call" in triggers
 
 
+# Each test walks every workflow; parsing them all once per walk made the file take about 90 s.
+# Keyed by the file's text, so a fixture tree with other contents is parsed on its own.
+_PARSED: dict[str, object] = {}
+
+
+def load_workflow(path: Path):
+    text = path.read_text(encoding="utf-8")
+    if text not in _PARSED:
+        _PARSED[text] = yaml.safe_load(text) or {}
+    return _PARSED[text]
+
+
 def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
     refused = []
     for path in sorted(root.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
@@ -190,7 +202,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
 
 def jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         for name, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict):
                 yield f"{path.name}#{name}", job

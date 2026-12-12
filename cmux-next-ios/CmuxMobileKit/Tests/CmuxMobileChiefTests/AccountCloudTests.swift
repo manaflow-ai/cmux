@@ -152,7 +152,11 @@ import Testing
         let row = CloudAutomation(id: "auto_a", name: "A", schedule: "manual", task: "", enabled: true, version: 1, nextRun: nil)
         await model.setEnabled(row, false)
         await model.delete(row)
-        #expect(Service.ops.isEmpty)
+        // Nothing but a read: the test before this one leaves a cancelled reload behind, and its
+        // `automation.list` can reach the scripted service after this test's reset (seen once on
+        // the fleet, 2026-12-12). What this page must not send is a change.
+        let reads: Set = ["automation.list", "automation.runs.list"]
+        #expect(Service.ops.allSatisfy(reads.contains), "sent \(Service.ops)")
         #expect(!model.canAct)
     }
 

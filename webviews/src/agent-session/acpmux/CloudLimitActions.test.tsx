@@ -9,11 +9,11 @@ import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
 import {
   CloudLimitActions,
-  resetCloudLimitSheetsForTest,
   type NativeLimit,
   type NativeLimitAnswer,
   type NativeLimitAsk,
 } from "./CloudLimitActions";
+import { resetCloudLimitSheetsForTest } from "./cloudLimitSeen";
 import { cloudLimit } from "./cloudLimit";
 import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
