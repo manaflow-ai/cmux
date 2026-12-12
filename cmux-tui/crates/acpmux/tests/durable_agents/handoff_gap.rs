@@ -586,6 +586,14 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
         })
         .sum::<usize>();
     let prompt_cut = prompter.is_finished();
+    // The chat's own lines for the handoffs: a pause line (`restart_pause`, drawn as "Updated cmux
+    // · 3 s") only for a pause long enough to see, and never a cancelled turn ("You stopped").
+    let watched_events = daemon.events(&watched);
+    let pause_lines = watched_events.iter().filter(|e| e["kind"] == "restart_pause").count();
+    let cancelled_turns = watched_events
+        .iter()
+        .filter(|e| e["kind"] == "turn_result" && e["msg"]["stopReason"] == "cancelled")
+        .count();
 
     println!(
         "handoff-gap-path1: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} redials={} \
@@ -601,7 +609,8 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
         "failed_requests": seen.failed, "redials": seen.redials, "lost_events": lost,
         "duplicate_events": duplicated, "unknown_turns": unknown_turns, "unreached": unreached,
         "events_seen": seen.seqs.len(), "prompt_cut": prompt_cut, "dark_p95_ms": dark_p95,
-        "dark_ms": dark_ms, "gaps_ms": gaps,
+        "dark_ms": dark_ms, "gaps_ms": gaps, "pause_lines": pause_lines,
+        "cancelled_turns": cancelled_turns,
     });
     println!("HANDOFF_GAP_PATH1 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
@@ -616,4 +625,52 @@ async fn handoff_gap_path1_across_version_handoffs_under_load() {
 
     daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
     release_load(&daemon, &running);
+}
+
+/// A turn running across an app update's version handoff whose pause is long enough to see (the
+/// new daemon starts 1.5 s after the old one stops, as when the relaunch is slow) goes on in the
+/// next daemon, and its chat gets one pause line where it paused (`update_turns.rs`
+/// `pause_line`, drawn by the transcript's move divider as "Updated cmux · 2 s"), never a
+/// cancelled turn. Leo, 2026-12-09: "can we make it as if a session in progress just had an extra
+/// long tool call response or something? worst case is just a graceful pause and resume."
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_handed_over_after_a_visible_pause_gets_one_pause_line() {
+    let mut daemon = Daemon::new("hgap1p", "approve-all");
+    let watched = new_session(&daemon).await;
+    let _prompter = tokio::spawn(hold_prompt(daemon.socket.clone(), watched.clone()));
+    daemon.wait_event(&watched, "tick3", |e| chunk(e, "tick3 "));
+
+    let mut rpc = daemon.rpc().await;
+    rpc.call("_acpmux/shutdown", json!({"reason": "version handoff: another build (pause line)"}))
+        .await;
+    drop(rpc);
+    tokio::task::block_in_place(|| {
+        daemon.wait_exit();
+        std::thread::sleep(Duration::from_millis(1_500));
+        daemon.start();
+    });
+
+    let pause = daemon.wait_event(&watched, "the pause line", |e| e["kind"] == "restart_pause");
+    let gap = pause["msg"]["gapMs"].as_u64().expect("the pause's gap");
+    assert!(gap >= 1_500, "the pause line's gap {gap} ms is shorter than the dark time");
+    // Same build both sides: the daemon says restarted; an app update (another build) says updated.
+    assert_eq!(pause["msg"]["cause"], "restart", "{pause}");
+    let text = pause["msg"]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with("Restarted cmux · ") && text.ends_with(" s"), "{text}");
+    let at = pause["seq"].as_u64().expect("the pause's seq");
+    // The turn goes on below the line, in the next daemon.
+    daemon.wait_event(&watched, "a tick after the pause", |e| {
+        e["seq"].as_u64().is_some_and(|s| s > at)
+            && e["msg"]["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("tick"))
+    });
+    let events = daemon.events(&watched);
+    assert_eq!(events.iter().filter(|e| e["kind"] == "restart_pause").count(), 1);
+    assert!(
+        !events.iter().any(|e| e["kind"] == "turn_result"),
+        "the handoff ended the turn: {:?}",
+        events.iter().filter(|e| e["kind"] == "turn_result").collect::<Vec<_>>()
+    );
+    daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
 }
