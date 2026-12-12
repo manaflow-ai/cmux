@@ -365,7 +365,7 @@ fn opaque_bounds_crop_and_unpremultiply() {
     assert_eq!((width, height), (2, 2));
     assert_eq!(rgba, [10, 20, 30, 255].repeat(4));
     assert_eq!(crop(&frame, &Rect { x: 5.0, y: 0.0, width: 2.0, height: 1.0 }), None);
-    assert_eq!(frame_opaque_bounds(&RawFrame { rgba: vec![0; 96], ..frame.clone() }), None);
+    assert_eq!(frame_opaque_bounds(&RawFrame { rgba: vec![0; 96], ..frame }), None);
     let mut half = vec![50, 100, 0, 128, 7, 7, 7, 0];
     unpremultiply(&mut half);
     assert_eq!(half, vec![100, 199, 0, 128, 7, 7, 7, 0]);

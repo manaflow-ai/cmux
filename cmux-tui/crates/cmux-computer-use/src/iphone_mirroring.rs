@@ -600,7 +600,7 @@ fn perform(backend: &dyn Backend, steps: &[Step]) -> Result<Value, Failure> {
         match step {
             Step::Pause(ms) => backend.sleep(Duration::from_millis(*ms)),
             Step::Menu { key, flags } => {
-                backend.press_menu(state.pid, key, ax_modifiers(*flags))?
+                backend.press_menu(state.pid, key, ax_modifiers(*flags))?;
             }
             _ => {
                 for event in events(step, origin) {
