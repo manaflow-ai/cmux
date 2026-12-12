@@ -169,7 +169,7 @@ pub(crate) async fn receive(
     let folder = upload_folder(config, peer, cwd, machine).await?;
     let kept = kept_folder(config, &peer.device_id)?;
     let _writer = Writer::take(format!("{}/{id}", kept.display()))
-        .ok_or_else(|| Refusal::new("busy", "this upload is still being written; try again"))?;
+        .ok_or_else(|| Refusal::new("busy", "this upload is still being written by an earlier link"))?;
     // The size and hash are part of the name: the same id with other bytes starts a new part.
     let stem = format!("{id}.{size}.{}", hash.get(..16).unwrap_or_default());
     let (part, done) = (kept.join(format!("{stem}.part")), kept.join(format!("{stem}.done")));
