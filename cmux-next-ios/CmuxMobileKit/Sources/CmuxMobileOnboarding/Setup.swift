@@ -281,6 +281,8 @@ public struct SetupFlow: View {
         }
         .font(theme.type.meta)
         .foregroundStyle(theme.colors.label2)
+        // A long address truncates inside the margins, not at the screen's edges.
+        .padding(.horizontal, theme.metrics.sideMargin)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .background(theme.colors.bg.color.ignoresSafeArea())

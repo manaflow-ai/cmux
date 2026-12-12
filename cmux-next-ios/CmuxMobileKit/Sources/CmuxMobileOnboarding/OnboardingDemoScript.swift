@@ -38,14 +38,14 @@ enum OnboardingDemoScript {
         await step(.onboardingOpenEmail, then: 1.6)
         await step(.onboardingTypeEmail("aziz@cmux.dev"), then: 1.6)
         await step(.onboardingSendCode, then: 1.8)
-        await step(.onboardingTypeCode("424242"), then: 3.0)
+        await step(.onboardingTypeCode("424242"), then: 4.6)
         if restarts {
             await step(.setupSignOut, then: 1.8)
             await step(.setupConfirmSignOut, then: 5.5)
             await step(.onboardingOpenEmail, then: 1.6)
             await step(.onboardingTypeEmail("other@cmux.dev"), then: 1.6)
             await step(.onboardingSendCode, then: 1.8)
-            await step(.onboardingTypeCode("424242"), then: 3.0)
+            await step(.onboardingTypeCode("424242"), then: 4.6)
         }
         await step(.setupContinue, then: 2.4)
         await step(.setupPickTeam(index: 0), then: 2.2)
