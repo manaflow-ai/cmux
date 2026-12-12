@@ -217,7 +217,8 @@ if "resumeOutsideLoop" not in decide or "if (resumeOutsideLoop) shouldBuild = fa
 if "LOOP_RETRY" not in decide:
     failures.append("decide must validate nightly_next_loop_retry")
 
-if failures:
-    print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next single loop")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next single loop")
