@@ -18412,6 +18412,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # Swift coverage map (CMUX-1164): on PRs only its shadow job runs; it logs what a coverage selection
+            # would pick and gates nothing, so a red reads the map script or the packages' own tests.
+            "swift-coverage-map-nightly.yml",
             # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
             "cloud-vm-image-canary.yml",
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
