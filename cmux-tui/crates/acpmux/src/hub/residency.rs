@@ -142,6 +142,37 @@ pub(super) fn adaptive_period(
     }
 }
 
+/// How long a resident chat that does no work stays in admission's count (`parked`).
+pub(super) const PARKED_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// Whether a resident chat is parked: no work runs in it and none has for [`PARKED_AFTER`], so
+/// admission counts it no more than a hibernated one, whether or not its harness has exited yet.
+/// Running: never. Waiting on the person's answer (`Waiting`, `input_since`): once it has waited
+/// that long. Ready or Idle: no turn open, nothing queued, no work below it (`holds_work_below_read`),
+/// and its last turn ended (or, with none, it was made) that long ago. `quiet_since_ms` 0 or
+/// unknown: not parked. Before, admission counted every resident harness: 41 on one Mac against
+/// a cap of 16, 30 of them done for 7 to 20 hours and one waiting on a permission for 77 hours, so
+/// every new session was refused while the machine had room (2026-12-12).
+pub(super) fn parked(
+    status: SessionStatus,
+    turn_open: bool,
+    queued: u64,
+    works_below: bool,
+    quiet_since_ms: Option<u64>,
+    now_ms: u64,
+) -> bool {
+    let quiet_long = quiet_since_ms
+        .filter(|ms| *ms != 0)
+        .is_some_and(|ms| now_ms.saturating_sub(ms) >= PARKED_AFTER.as_millis() as u64);
+    match status {
+        SessionStatus::Waiting => quiet_long,
+        SessionStatus::Ready | SessionStatus::Idle => {
+            !turn_open && queued == 0 && !works_below && quiet_long
+        }
+        _ => false,
+    }
+}
+
 /// A harness runs for the chat: its status says one is up, it holds one, or its agent host runs.
 /// Never a closed chat's.
 pub(super) fn costs_for_cap(session: &Session, status: SessionStatus, hosted: bool) -> bool {
@@ -157,6 +188,30 @@ pub(super) fn costs_for_cap(session: &Session, status: SessionStatus, hosted: bo
 impl Hub {
     pub fn set_idle_policy(&self, policy: IdlePolicyKind) {
         self.idle_policy.store(policy as u8, Ordering::Relaxed);
+    }
+
+    /// [`parked`] for `session`: since it began waiting on the person, or since its last turn
+    /// ended (its creation before any).
+    pub(super) fn parked(&self, session: &Session, status: SessionStatus, now_ms: u64) -> bool {
+        let since = match status {
+            SessionStatus::Waiting => session.input_since.load(Ordering::SeqCst),
+            _ => session.read_meta(|m| {
+                m.last_turn
+                    .as_ref()
+                    .and_then(|t| t.get("endedAt"))
+                    .and_then(Value::as_u64)
+                    .filter(|ms| *ms != 0)
+                    .unwrap_or(m.created_at)
+            }),
+        };
+        parked(
+            status,
+            session.turn().is_some(),
+            session.queued(),
+            self.holds_work_below_read(session),
+            Some(since),
+            now_ms,
+        )
     }
 
     pub(super) fn idle_policy(&self) -> IdlePolicyKind {
@@ -244,7 +299,8 @@ impl Hub {
     /// `daemon status`'s `residency`: the policy and how many chats are resident, busy, counted
     /// by a cap, and hibernated.
     pub(super) fn residency_status(&self, sessions: &[Arc<Session>]) -> Value {
-        let (mut resident, mut busy, mut counted, mut hibernated) = (0, 0, 0, 0);
+        let (mut resident, mut busy, mut counted, mut hibernated, mut parked) = (0, 0, 0, 0, 0);
+        let now_ms = crate::store::now_ms();
         let hosts = self.residency_hosts();
         for s in sessions {
             let status = s.status();
@@ -256,6 +312,7 @@ impl Hub {
             busy += usize::from(r.resident && r.busy);
             counted += usize::from(r.counts_for_cap());
             hibernated += usize::from(r.hibernated_at.is_some());
+            parked += usize::from(r.resident && self.parked(s, status, now_ms));
         }
         let idle = *self.idle_child.lock().unwrap_or_else(|e| e.into_inner());
         json!({
@@ -265,6 +322,8 @@ impl Hub {
             "busy": busy,
             "countsForCap": counted,
             "hibernated": hibernated,
+            // Resident but parked (`parked`): admission does not count these.
+            "parked": parked,
         })
     }
 }
@@ -272,3 +331,25 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "residency_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_chat_quiet_past_the_bound_with_nothing_below_it_is_parked() {
+        let now = 10 * 60 * 60 * 1000;
+        let hours_ago = Some(now - 3 * 60 * 60 * 1000);
+        let just_now = Some(now - PARKED_AFTER.as_millis() as u64 + 1);
+        // Nothing that works is parked: a turn open, a queued prompt, work below it, or never quiet.
+        assert!(!parked(SessionStatus::Running, true, 0, false, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 1, false, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, true, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, false, None, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, false, just_now, now));
+        // Ready, Idle or Waiting with nothing below it for hours is parked.
+        assert!(parked(SessionStatus::Ready, false, 0, false, hours_ago, now));
+        assert!(parked(SessionStatus::Idle, false, 0, false, hours_ago, now));
+        assert!(parked(SessionStatus::Waiting, false, 0, false, hours_ago, now));
+    }
+}

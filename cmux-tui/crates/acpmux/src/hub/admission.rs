@@ -561,9 +561,12 @@ impl Hub {
         // not records, so a hibernated chat (its record kept, its harness gone) takes no lane.
         // Nor does an idle dead lane (`idle_dead_lane`): only a session whose last turn failed
         // can have a failed lane, so only those build their summary.
+        // Nor a parked one (`residency::parked`): resident, but no work has run in it for a while.
+        let now_ms = crate::store::now_ms();
         let live: Vec<&Arc<Session>> = sessions
             .iter()
             .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
+            .filter(|s| !self.parked(s, s.status(), now_ms))
             .filter(|s| {
                 !idle_dead_lane(s.status(), || {
                     s.read_meta(|m| {
