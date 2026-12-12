@@ -1030,7 +1030,7 @@ fn fallback_default_in_config(
             }
             routes::RouteKind::ClaudeToken => {
                 route.file.secret.is_some()
-                    && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp)
+                    && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp)
             }
             routes::RouteKind::ChatgptPlan => {
                 crate::chatgpt::store::metadata(&state, &route.id).is_some_and(|r| r.signed_in())

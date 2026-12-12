@@ -180,6 +180,7 @@ import {
   usesCommand,
 } from "../slashCommands";
 import { useNewTabCommand, type NewTabCommandActions } from "./useNewTabCommand";
+import { useNewTabBarWrap } from "./barWrap";
 import { useHarnessesListed } from "../catalog";
 import { agentName } from "../agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
@@ -1714,6 +1715,8 @@ export function NewTabScreen(props: Props) {
   const iconColumn = newTabIconColumnArm();
   // Footer look and template can change while mounted.
   useRowFit(foot, `${split}:${plainFooter}`);
+  // Narrower still, the quiet row takes a line of its own under the bar, never past the card's edge (barWrap.ts).
+  useNewTabBarWrap(foot, `${split}:${plainFooter}`);
   // An outside press only closes an open chip menu (menuPressGuard.ts).
   useMenuPressGuard();
   // Until the daemon lists chats, device chats wait (at most RESERVE_MS), so a cold page fills its list once.

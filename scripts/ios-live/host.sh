@@ -296,13 +296,34 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
+  submodule_at_gitlink ghostty-next >&2 || return 0  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
   client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
     nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
+# submodule_at_gitlink SUB: in a superproject (cwd), SUB checked out at the gitlink the index records, or a loud failure.
+# `git submodule update` can exit 0 and leave a submodule where it was: a pair (2026-12-12) kept ghostty-next at
+# eec9bac4 for three days while the tip's gitlink was 75b1fa09 (#78587); its FETCH_HEAD was from 12-04, the update
+# printed nothing, cmux-tui failed on GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM and reload.sh refused the dirty
+# "M ghostty-next" at every tip. So HEAD is compared with the gitlink, and a mismatch fetches the sha by name.
+submodule_at_gitlink() {
+  local sub="${1:?submodule_at_gitlink SUB}" want have
+  want="$(git ls-files -s -- "$sub" | awk '$1 == "160000" { print $2; exit }')"
+  [[ -n "$want" ]] || { echo "ios-live: $(pwd) records no gitlink for $sub" >&2; return 1; }
+  git submodule update --init --depth 1 "$sub" || echo "ios-live: git submodule update $sub failed; fetching ${want:0:12} by name" >&2
+  [[ -e "$sub/.git" ]] || { echo "ios-live: $sub is not checked out (no $sub/.git)" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] && return 0
+  echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
+  git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null \
+    || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
+    || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
+  git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] || { echo "ios-live: $sub is at ${have:0:12}, not its gitlink ${want:0:12}" >&2; return 1; }
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
@@ -2699,7 +2720,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
       # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        git submodule update --init --depth 1 "$sub" || exit 1
+        submodule_at_gitlink "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1

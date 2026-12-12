@@ -606,7 +606,13 @@ status=0
 # no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
   t="${p#*:}"
-  wait "${p%%:*}" && continue
+  if wait "${p%%:*}"; then
+    # Successful guard output is normally quiet; retain actionable size warnings.
+    if [[ "$t" == workflow_file_size ]]; then
+      grep "^::warning::" "$CI_TOOLS/shape-$t.log" || true
+    fi
+    continue
+  fi
   if [[ "$t" == fallbacks ]]; then
     status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
   fi
@@ -669,6 +675,10 @@ python3 -I scripts/ci/workflow_twins.py --other-dir "$repo"
 # once green on feat-cmux-next (#64401); test_ci_fork_runner_routing.py (115 s) stays out of this 120 s step.
 [step.workflow-runner-guards]
 job = "linux"
+# land_gate: a landing head runs it. cmux#80765 changed 21 workflows' runs-on and tests/test_ci_runner_set.py, landed
+# with that test red (this step never started on its landing head; python-tests-reading-changes dropped the file past
+# its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
+land_gate = true
 # 22 s on the pool (11-28), the main tip fetched at depth 1.
 timeout = 120
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
@@ -682,6 +692,10 @@ inputs = [
   "tests/test_ci_paid_queue_pin.py",
   "tests/workflow_jobs.py",
   "tests/git_fixture_env.py",
+  # What test_ci_runner_set.py imports and reads besides the workflows.
+  "scripts/ci/owned_linux_spill.py",
+  "tests/fork_pool.py",
+  ".github/runners.json",
 ]
 run = '''
 status=0
@@ -4030,6 +4044,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_names/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
+  "cmux-tui/crates/cmux-tui/src/cli/agents/chat/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
@@ -5549,6 +5564,25 @@ inputs = ["workers/fleet-artifacts/**", ".github/workflows/fleet-artifact-cdn.ym
 run = '''
 cd workers/fleet-artifacts
 npm test
+'''
+
+# The pre-land Swift typecheck: builds (Debug, Swift 6 mode) only the SwiftPM targets the change touches, on a warm
+# incremental .build, so an actor-isolation error or a missing `await` fails in minutes at the landing head instead of
+# after the 25-35 min app compile. Land-judge requires its verdict on a Swift-touching feat-cmux-next PR (missing or
+# pending refuses after a bound, not only a fail). cmux#79975 landed main-actor stat helpers called from detached
+# tasks and a missing await (WorkingURL.swift) with its compile queued; the base stayed red 37 min until #80006.
+# Leo, 2026-12-11: "these need to be guarded and caught super fast".
+[step.swift-isolation-typecheck]
+job = "mac"
+class = "named"
+land_gate = true
+timeout = 900
+title = "Swift typecheck (changed targets)"
+about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+run = '''
+[ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
+bash scripts/cmux-next/swift-isolation-typecheck.sh
 '''
 
 [step.mac-fast-tier]

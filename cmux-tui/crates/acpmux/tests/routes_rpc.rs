@@ -519,4 +519,29 @@ async fn a_fork_uses_the_account_selected_after_a_429() {
         "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b",
         "a fork keeps the account selected after the parent's 429",
     );
+
+    // A child's subsequent account switch must be independent of its parent.
+    local.ok("_acpmux/chat/route.set", json!({"sessionId": child, "routeId": "proxy-a"})).await;
+    let grandchild = local
+        .ok("session/fork", json!({"sessionId": child, "cwd": std::env::temp_dir()}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sibling = local
+        .ok("session/fork", json!({"sessionId": parent, "cwd": std::env::temp_dir()}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved = acpmux::routes::bindings(&root.join("home"));
+    for (session, route, endpoint) in [
+        (&parent, "proxy-b", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"),
+        (&child, "proxy-a", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"),
+        (&grandchild, "proxy-a", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"),
+        (&sibling, "proxy-b", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"),
+    ] {
+        assert_eq!(saved.chats.get(session).map(String::as_str), Some(route), "{session}");
+        assert_eq!(local.env_of(session, "ANTHROPIC_BASE_URL").await, endpoint, "{session}");
+    }
 }

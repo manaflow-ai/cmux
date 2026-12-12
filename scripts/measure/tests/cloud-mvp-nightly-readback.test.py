@@ -13,11 +13,12 @@ Run: python3 -I scripts/measure/tests/cloud-mvp-nightly-readback.test.py
 import importlib.util
 import json
 import plistlib
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -45,6 +46,38 @@ class FakeCua:
 
 
 class CloudFirstSendTest(unittest.TestCase):
+    def test_prepare_stages_credentials_under_the_copy_state_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            app = folder / "copy.app"
+            config = folder / "config"
+            (app / "Contents").mkdir(parents=True)
+            bundle = "com.cmuxterm.app.nightly.side-chatmove-fixture"
+            state = str(folder / "state")
+            shell_home = str(folder / "fleet-home")
+            store = str(folder / "state/Library/Application Support/cmux-next/credentials.json")
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": bundle,
+                "CFBundleExecutable": "cmux",
+                "LSEnvironment": {"CMUX_NEXT_STATE_ROOT": state},
+            }))
+            e2e = SimpleNamespace(
+                signin_session=lambda: {"email": "test@example.invalid", "project": "sample", "refresh_token": "fixture"},
+                mac_token_store=Mock(return_value=store),
+                write_mac_session=Mock(),
+            )
+            with patch.dict(sys.modules, {"cmux_next_pair_e2e": e2e}), \
+                    patch.dict(rb.os.environ, {"HOME": shell_home, "CMUX_NEXT_STATE_ROOT": str(folder / "other")}), \
+                    patch.object(rb, "rig_keychain") as keychain:
+                self.assertEqual(rb.prepare(app, config, folder), 0)
+            args = e2e.mac_token_store.call_args.args
+            self.assertEqual(args[3]["CMUX_NEXT_STATE_ROOT"], state)
+            self.assertEqual(args[3]["HOME"], shell_home)
+            self.assertEqual(args[5], state)
+            keychain.return_value.start.assert_called_once()
+            e2e.write_mac_session.assert_called_once_with(store, "fixture")
+            self.assertEqual((folder / "token-store-path").read_text().strip(), store)
+
     def test_the_published_build_and_its_source_both_have_to_match(self):
         source = "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c"
         build = "4848082832201"
@@ -428,6 +461,12 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
+
+    def test_the_copy_and_cli_share_an_isolated_state_root(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
+        self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
+        self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
 
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()

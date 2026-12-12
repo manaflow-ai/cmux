@@ -70,8 +70,18 @@ const LS_MAX_LIMIT: usize = 500;
 /// The fields of a session `ls` answers with in `structuredContent`; `info` has the rest, and
 /// `detail: true` adds [`LS_DETAIL_FIELDS`]. The folder and time were a third of each row and
 /// the rows come newest first already.
-const LS_FIELDS: &[&str] =
-    &["name", "status", "title", "peer", "sessionId", "harness", "asOfMs", "via"];
+const LS_FIELDS: &[&str] = &[
+    "name",
+    "status",
+    "title",
+    "peer",
+    "sessionId",
+    "harness",
+    "asOfMs",
+    "via",
+    "agent_link",
+    "tab_link",
+];
 const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
@@ -120,6 +130,8 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_workspace_roster.rs"]
+mod workspace_roster;
 #[path = "acpmux_mcp_worktree.rs"]
 mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
@@ -139,6 +151,7 @@ pub(crate) fn tools() -> Value {
         list.push(wrap_up::tool());
         list.push(settings_ask::tool());
         list.push(who_else::tool());
+        list.push(workspace_roster::tool());
         list.push(look::tool());
         list.extend(goal::tools());
         list.push(history::tool());
@@ -479,6 +492,9 @@ fn served_with(
                 }
                 if name == send_status::NAME {
                     return send_status::call(&daemon, &session, &args).await;
+                }
+                if name == workspace_roster::NAME {
+                    return workspace_roster::call(&daemon, &session, &args).await;
                 }
                 if name == who_else::NAME {
                     return who_else::call(&daemon, &session, &args).await;
@@ -1127,7 +1143,7 @@ fn ls_result(all: &Value, args: &Value) -> Value {
     let slim: Vec<Value> = rows
         .iter()
         .map(|s| {
-            let row: serde_json::Map<String, Value> = LS_FIELDS
+            let mut row: serde_json::Map<String, Value> = LS_FIELDS
                 .iter()
                 .chain(extra)
                 .filter_map(|k| {
@@ -1136,6 +1152,11 @@ fn ls_result(all: &Value, args: &Value) -> Value {
                         .map(|v| ((*k).to_owned(), v.clone()))
                 })
                 .collect();
+            if !row.contains_key("agent_link")
+                && let Some(link) = crate::workspace_roster::summary_agent_link(s)
+            {
+                row.insert("agent_link".into(), Value::String(link));
+            }
             Value::Object(row)
         })
         .collect();

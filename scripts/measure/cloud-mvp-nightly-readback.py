@@ -114,8 +114,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         exe = info["CFBundleExecutable"]
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
+        # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
+            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+        )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
-                                    pwd.getpwuid(os.getuid()).pw_dir)
+                                    home)
         e2e.write_mac_session(store, session["refresh_token"])
     except SystemExit as stop:
         print(f"CMR FAIL rig: sign-in: {stop.code}")

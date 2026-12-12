@@ -68,12 +68,18 @@ import Testing
 
     @Test func anAgentNeverReadsOrWritesThePersonsHomeTab() async throws {
         let (router, executor) = BrowserPageRightTests().install(Self.snapshot())
-        // A read with no browser of its own opens its own rather than reading Home's shown tab.
-        let read = try await right(router, ["agent": "PR", "verb": "browser.page.snapshot"]).get()
-        #expect(read["tab"] != "tab_user")
-        #expect(read["workspace"] == "ws_pr")
-        #expect(read["shared"] == false)
+        // A read with no browser of its own never reads Home's shown tab, and opens no blank tab either
+        // (Leo 2026-12-10: "randomly, a white new tab in our built in browwser sometimes opens"): `no_tab`.
+        let read = await right(router, ["agent": "PR", "verb": "browser.page.snapshot"])
+        #expect(read.failure?.code == "no_tab")
+        #expect(executor.count == 0)
+        // Its navigation opens its own tab, right of its own chat, which the read then uses.
+        let opened = try await right(router, ["agent": "PR", "url": "https://cmux.com/"]).get()
         #expect(executor.last?.target?.id == "tab_pr_chat")
+        let again = try await right(router, ["agent": "PR", "verb": "browser.page.snapshot"]).get()
+        #expect(again["tab"] == opened["tab"])
+        #expect(again["tab"] != "tab_user")
+        #expect(again["workspace"] == "ws_pr")
     }
 
     @Test func anAgentUsesTheBrowserInTheColumnRightOfItsOwnChat() async throws {
