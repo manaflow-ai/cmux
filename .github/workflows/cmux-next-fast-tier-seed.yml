@@ -217,7 +217,7 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             scripts/ci/zig-tarball-r2.sh
-            scripts/ci/llvm-r2.sh
+            /scripts/ci/llvm-r2.sh
             scripts/ci/llvm-toolchain.pin
             scripts/ci/zig-tarballs.sha256
             scripts/ci/zig-packages-r2.sh
