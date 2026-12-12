@@ -123,6 +123,12 @@ fn configure_ready_ask_answer_and_exit_on_stdin_close() {
     let ready = h.configure(json!({"mode": "askEveryTime"}));
     assert_eq!(ready["type"], "ready", "{ready}");
     assert_eq!(ready["pid"], std::process::id());
+    // The daemon refuses at once a request line this worker would drop: the list must name both
+    // iPhone Use lines (an older helper's `ready` has none, so its daemon never waits 20 s on one).
+    let controls = ready["controls"].as_array().expect("ready lists its controls");
+    for kind in ["iphone-bluetooth", "iphone-mirroring", "session", "approvals"] {
+        assert!(controls.iter().any(|c| c == kind), "{kind} missing from {ready}");
+    }
     let (mut w, mut r) = agent(&h.socket());
     writeln!(
         w,

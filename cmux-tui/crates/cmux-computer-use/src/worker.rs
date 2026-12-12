@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! -> {"type":"configure","config":<PolicyConfig>,"socket":PATH,"secret":HEX,"state_dir":PATH,"machine":NAME}
-//! <- {"type":"ready","pid":N,"socket":PATH}       or {"type":"unavailable","reason":R}
+//! <- {"type":"ready","pid":N,"socket":PATH,"controls":[...]}   or {"type":"unavailable","reason":R}
 //! -> {"type":"config","config":<PolicyConfig>}
 //! -> {"type":"approvals","action":"forget|always|never","app_id":ID}
 //! -> {"type":"approvals","action":"revoke_sessions"}
@@ -37,6 +37,12 @@
 //! [`ASK_TIMEOUT`] is `unavailable` (the call is refused, nothing is saved).
 //! Grants and saved approvals live in `state_dir`, so a restarted worker
 //! keeps them.
+//!
+//! `ready` lists the request lines this worker answers ([`CONTROLS`]). The
+//! daemon may run a helper from another build (a DEV build without its own
+//! helper runs the installed cmux NIGHTLY's), and a line the worker does not
+//! know is dropped: the daemon reads the list and refuses such a request at
+//! once instead of waiting for an answer that never comes.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -387,7 +393,10 @@ pub fn run_watching(
         server.stop();
         return EXIT_UNAVAILABLE;
     }
-    emit(&out, &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket}));
+    emit(
+        &out,
+        &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket, "controls": CONTROLS}),
+    );
     let replaced = loop {
         match inbox.recv() {
             Ok(Event::Line(line)) => {
@@ -511,6 +520,17 @@ fn mirroring_reply(
     };
     emit(out, &line);
 }
+
+/// The request lines (`type`) this worker answers, sent on its `ready` line so the daemon
+/// never waits on a line an older worker would drop (an older worker's `ready` has no list).
+pub const CONTROLS: [&str; 6] = [
+    "approvals",
+    "session",
+    "cursor/spotlight",
+    "window/raise",
+    crate::iphone_mirroring::CONTROL_TYPE,
+    crate::iphone_bluetooth::CONTROL_TYPE,
+];
 
 /// How long Show Cursor keeps the cursor up where the agent's was.
 pub const SPOTLIGHT: Duration = Duration::from_secs(4);

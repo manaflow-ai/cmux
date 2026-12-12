@@ -152,6 +152,9 @@ pub static ACTIONS: &[Action] = &[
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         cli_name: "phone list",
+        // The run waits for `simctl` and `devicectl` and asks each real phone's driver how ready it is (seconds),
+        // not the 2 s control-plane deadline, which every list with a wired phone missed.
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {

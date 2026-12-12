@@ -712,6 +712,61 @@ fn iphone_bluetooth_requests_reach_the_workers_hid_device() {
     );
 }
 
+/// A worker from before iPhone Use (the installed cmux NIGHTLY's helper a DEV build without its own
+/// runs): its `ready` line lists no controls and it drops every request line it reads.
+struct OlderWorker;
+
+impl Launcher for OlderWorker {
+    fn launch(&self, _log: &Path) -> Result<WorkerProcess, String> {
+        let (in_r, in_w) = std::io::pipe().map_err(|e| e.to_string())?;
+        let (out_r, mut out_w) = std::io::pipe().map_err(|e| e.to_string())?;
+        let worker = std::thread::spawn(move || {
+            let mut lines = BufReader::new(in_r).lines();
+            let _configure = lines.next();
+            let _ = writeln!(out_w, "{}", json!({"type": "ready", "pid": 1, "socket": "/nowhere"}));
+            for _dropped in lines.map_while(Result::ok) {}
+        });
+        Ok(WorkerProcess {
+            input: Box::new(in_w),
+            output: Box::new(out_r),
+            reap: Box::new(move || {
+                let _ = worker.join();
+            }),
+        })
+    }
+}
+
+/// hq (iphone-use-preview2): every phone list and status waited 20 s per phone for an older
+/// helper's worker that never answered `iphone-bluetooth`. The request is refused at once, with
+/// the code the app's Bluetooth driver turns into "update cmux".
+#[test]
+fn iphone_requests_to_a_worker_that_does_not_serve_them_are_refused_at_once() {
+    let dir = PathBuf::from(format!("/tmp/cuhold{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let paths = Paths {
+        endpoint: dir.join("cu.sock").display().to_string(),
+        state: dir.join("state"),
+        log: dir.join("worker.log"),
+    };
+    let host = ComputerUseHost::default();
+    let config = PolicyConfig { mode: Mode::FullAccess, ..PolicyConfig::default() };
+    host.configure(paths, Arc::new(OlderWorker), "box".into(), config, config::Source::Settings);
+    for request in [
+        json!({"op": "start", "record": "0a0b"}),
+        json!({"op": "connect", "address": "AA:BB:CC:DD:EE:FF"}),
+    ] {
+        let asked = Instant::now();
+        let refused = host.iphone_bluetooth(request, IPHONE_BLUETOOTH_WAIT).unwrap_err();
+        assert_eq!(refused.0, iphone::OUTDATED, "{refused:?}");
+        assert!(asked.elapsed() < Duration::from_secs(5), "waited {:?}", asked.elapsed());
+    }
+    let refused =
+        host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused.0, iphone::OUTDATED, "{refused:?}");
+    Inner::stop(&host.inner);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A worker with no Bluetooth HID device (Linux, Windows) refuses as Bluetooth unavailable rather
 /// than leaving the app waiting; Computer Use off starts no worker for it.
 #[test]

@@ -36,8 +36,14 @@ import Testing
         let noRadio = BluetoothHostError.parse("remote host refused: bluetooth_unavailable: this Mac's Bluetooth cannot act as a keyboard")
         #expect(noRadio.code == "bluetooth_unavailable")
         #expect(await Self.driver(FakeBluetoothHost(refusal: noRadio)).readiness("UDID") == .unavailable(BluetoothStrings.unavailable))
+        // A helper from an older cmux (a DEV build running the installed NIGHTLY's): the daemon refuses at once with
+        // this text (computer_use_host/iphone.rs, inside its remote_host_unavailable refusal), and the step says to update.
+        let outdated = BluetoothHostError.parse("remote_host_unavailable: helper_outdated: the Computer Use helper this cmux runs is "
+                                                + "from an older cmux and does not serve iphone-bluetooth; update cmux")
+        #expect(outdated.code == BluetoothHostError.outdated)
+        #expect(await Self.driver(FakeBluetoothHost(refusal: outdated)).readiness("UDID") == .unavailable(BluetoothStrings.helperOutdated))
         for step in [BluetoothStrings.pair, BluetoothStrings.connectCable, BluetoothStrings.permission, BluetoothStrings.helperOff,
-                     BluetoothStrings.unavailable] {
+                     BluetoothStrings.unavailable, BluetoothStrings.helperOutdated] {
             #expect(!step.contains("\n") && step.count <= 120, "\(step)")
         }
     }

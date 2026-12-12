@@ -47,8 +47,15 @@ public struct XcodePhoneBackend: PhoneBackend {
         if let real = try? await runner.run(["devicectl", "list", "devices", "--json-output", "-", "--quiet"], deadline: .seconds(20)),
            real.status == 0, let devices = try? DevicectlDeviceList().parse(real.stdout) {
             phones.append(contentsOf: devices)
-            // Which real phones a driver can drive now, for the synchronous capability check.
-            for device in devices where device.mode == .device { await drivers.refreshReadiness(device.id.raw) }
+            // Which real phones a driver can drive now, for the synchronous capability check: every phone at once,
+            // so a list waits for the slowest phone's answer, not the sum (two wired phones waited 20 s each on a
+            // helper that never answered; the helper's connect alone may take 4 s).
+            let drivers = drivers
+            await withTaskGroup(of: Void.self) { group in
+                for device in devices where device.mode == .device {
+                    group.addTask { await drivers.refreshReadiness(device.id.raw) }
+                }
+            }
         }
         return phones
     }

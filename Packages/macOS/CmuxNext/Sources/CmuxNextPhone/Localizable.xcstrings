@@ -7749,6 +7749,137 @@
         }
       }
     },
+    "phone.bluetooth.helperOutdated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux to use iPhone Use: its Computer Use helper is too old."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّث cmux لاستخدام iPhone Use: مساعد Computer Use فيه قديم جدًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ažurirajte cmux da biste koristili iPhone Use: njegov Computer Use pomoćnik je prestar."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdater cmux for at bruge iPhone Use: dens Computer Use-hjælper er for gammel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere cmux, um iPhone Use zu nutzen: Sein Computer Use-Helfer ist zu alt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza cmux para usar iPhone Use: su asistente de Computer Use es demasiado antiguo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mettez à jour cmux pour utiliser iPhone Use : son assistant Computer Use est trop ancien."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna cmux per usare iPhone Use: il suo helper di Computer Use è troppo vecchio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone Use を使うには cmux をアップデートしてください。Computer Use ヘルパーが古すぎます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីប្រើ iPhone Use៖ កម្មវិធីជំនួយ Computer Use របស់វាចាស់ពេក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone Use를 사용하려면 cmux를 업데이트하세요. Computer Use 도우미가 너무 오래되었습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater cmux for å bruke iPhone Use: Computer Use-hjelperen er for gammel."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaktualizuj cmux, aby używać iPhone Use: jego pomocnik Computer Use jest zbyt stary."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualize o cmux para usar o iPhone Use: o assistente do Computer Use é antigo demais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите cmux, чтобы использовать iPhone Use: его помощник Computer Use слишком старый."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดต cmux เพื่อใช้ iPhone Use: ตัวช่วย Computer Use ของมันเก่าเกินไป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone Use'u kullanmak için cmux'u güncelleyin: Computer Use yardımcısı çok eski."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновіть cmux, щоб користуватися iPhone Use: його помічник Computer Use застарий."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy cập nhật cmux để dùng iPhone Use: trình trợ giúp Computer Use của nó quá cũ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新 cmux 以使用 iPhone Use：它的 Computer Use 助手版本过旧。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請更新 cmux 以使用 iPhone Use：它的 Computer Use 輔助程式版本過舊。"
+          }
+        }
+      }
+    },
     "phone.setup.dismiss": {
       "extractionState": "manual",
       "localizations": {

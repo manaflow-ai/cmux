@@ -155,6 +155,9 @@ struct Link {
     exit: Condvar,
     /// The worker said its executable was replaced: start the new one at once.
     replaced: AtomicBool,
+    /// The request lines its `ready` line said it answers (`controls`); empty for a worker from
+    /// before the list (an older helper, which drops a line it does not know); None until ready.
+    controls: Mutex<Option<Vec<String>>>,
 }
 
 impl Link {
@@ -634,6 +637,7 @@ impl Inner {
             exited: Mutex::new(false),
             exit: Condvar::new(),
             replaced: AtomicBool::new(false),
+            controls: Mutex::new(None),
         });
         let configure = json!({
             "type": "configure", "config": config, "socket": paths.endpoint, "secret": secret,
@@ -679,6 +683,14 @@ impl Inner {
                     was_ready = true;
                     let socket = message.get("socket").and_then(Value::as_str).unwrap_or_default();
                     *lock(&link.pid) = message.get("pid").and_then(Value::as_u64);
+                    // Before the phase, whose change wakes a request waiting for the list.
+                    let controls = message
+                        .get("controls")
+                        .and_then(Value::as_array)
+                        .map_or_else(Vec::new, |list| {
+                            list.iter().filter_map(Value::as_str).map(str::to_string).collect()
+                        });
+                    *lock(&link.controls) = Some(controls);
                     inner.set_phase(Phase::Ready {
                         socket: socket.to_string(),
                         secret: link.secret.clone(),

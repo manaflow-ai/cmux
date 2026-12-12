@@ -35,11 +35,14 @@ public struct BluetoothHostError: Error, Sendable, Hashable, CustomStringConvert
     public var description: String { "\(code): \(message)" }
     /// The helper is not running (Computer Use off, no cmux Remote).
     public static let unavailable = "remote_host_unavailable"
+    /// The helper that runs is from an older cmux and has no Bluetooth driver (the daemon refuses at once,
+    /// computer_use_host/iphone.rs): a DEV build without its own helper runs the installed cmux NIGHTLY's.
+    public static let outdated = "helper_outdated"
 
     /// A refusal as the daemon passes it on ("<code>: <message>", sometimes inside a longer text); a text with no
     /// code reads as ``unavailable``.
     public static func parse(_ text: String) -> BluetoothHostError {
-        let codes = ["bluetooth_unavailable", "bluetooth_not_connected", "capture_no_frame", "permission", "bad_request",
+        let codes = [outdated, "bluetooth_unavailable", "bluetooth_not_connected", "capture_no_frame", "permission", "bad_request",
                      "failed", "worker_unavailable", "unknown_method", "origin.forbidden"]
         for code in codes {
             if let range = text.range(of: code + ": ") {
