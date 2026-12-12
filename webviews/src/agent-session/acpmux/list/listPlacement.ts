@@ -150,6 +150,17 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
   last: Math.min(geometry.count, geometry.upperBoundTop(to)),
 });
 
+/// The extra rows to keep mounted around a natively scrolling view. A viewport of trail prevents a
+/// direction reversal from exposing the bare background; the lead grows with the last genuine scroll
+/// delta so a fling has rows ready before React commits the next visible range.
+export function scrollWarmWindow(geometry: LayoutGeometry, top: number, height: number, delta = 0): RowWindow {
+  if (geometry.count === 0 || height <= 0) return { first: 0, last: 0 };
+  const lead = Math.min(4 * height, Math.abs(delta) * 8);
+  const above = height + (delta < 0 ? lead : 0);
+  const below = height + (delta > 0 ? lead : 0);
+  return rowsAcross(geometry, top - above, top + height + below);
+}
+
 /**
  * The rows to mount for a view at `top` (the geometry's offsets) of `height`, from the rows `mounted`
  * now. The window grows toward the view and a margin each side (further ahead of a view moving
