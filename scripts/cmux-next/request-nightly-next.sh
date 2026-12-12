@@ -353,6 +353,38 @@ if refs="$(origin_refs)"; then
 else
   promoted_unknown=1
 fi
+
+# The movable nightly-next tag is only a fast completion hint. The release body
+# records the exact source that reached the feed after publication, and remains
+# correct when a tail step failed before moving the tag. Never use the tag for
+# an app-identity skip when that immutable marker cannot be read.
+published_marker_cache=""
+published_marker_known=0
+published_marker() {
+  local file="" body marker
+  if [[ -n "${GH_TICK_CACHE:-}" ]]; then
+    file="$GH_TICK_CACHE/published-marker"
+    [[ -s "$file" ]] && { cat "$file"; return 0; }
+  fi
+  body="$(gh api "repos/$repo/releases/tags/nightly-next" --jq .body 2>/dev/null)" || return 1
+  marker="$(printf '%s\n' "$body" | python3 "$repo_root/scripts/ci/nightly-publication-marker.py" 2>/dev/null)" || return 1
+  [[ "$marker" =~ ^[0-9a-f]{40}$ ]] || return 1
+  if [[ -n "$file" ]] && mkdir -p "$GH_TICK_CACHE" 2>/dev/null; then
+    printf '%s\n' "$marker" > "$file.$$" && mv "$file.$$" "$file"
+  fi
+  printf '%s\n' "$marker"
+}
+resolve_published_marker() {
+  (( published_marker_known == 0 )) || return 0
+  published_marker_known=1
+  if published_marker_cache="$(published_marker)"; then
+    published="$published_marker_cache"
+  else
+    # An unreadable or malformed publication record must not turn a stale tag
+    # into proof that the app is unchanged. A later tick retries the read.
+    published=""
+  fi
+}
 already_promoted() { # <sha>
   # Equality needs no history: cmux-next.yml checks out one commit.
   [[ -n "$promoted" ]] || return 1
@@ -393,6 +425,7 @@ same_app() { # <base> <sha>
 }
 app_unchanged() { # <sha>
   app_unchanged_reason=""
+  resolve_published_marker
   [[ -n "$published" && "$published" != "$1" ]] || return 1
   same_app "$published" "$1" || return 1
   # A promotion still building (nightly-next past the published commit) publishes its own app

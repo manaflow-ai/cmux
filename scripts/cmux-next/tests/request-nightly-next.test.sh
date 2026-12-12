@@ -29,7 +29,7 @@ mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/tree-commit-marker.sh" "$src/scripts/cmux-next/"
 [[ -f "$ROOT/scripts/cmux-next/request-nightly-next.sh" ]] \
   && cp "$ROOT/scripts/cmux-next/request-nightly-next.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/nightly-publication-marker.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/check_app_ffi_ops.py" "$src/scripts/cmux-next/"
 cp "$ROOT/scripts/ci/app_ffi_pin.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/nightly_quarantine.py" "$src/scripts/cmux-next/"
@@ -209,6 +209,11 @@ fi
 if [[ "\$1" == api && "\$2" == repos/*/commits/*/statuses\?* ]]; then
   sha="\${2#repos/*/commits/}"; sha="\${sha%%/*}"
   if [[ -f "$TMP/gh-statuses-\$sha" && "\$2" == *"&page=1" ]]; then cat "$TMP/gh-statuses-\$sha"; else echo '[]'; fi
+  exit 0
+fi
+if [[ "\$1" == api && "\$2" == repos/*/releases/tags/nightly-next ]]; then
+  [[ -f "$TMP/gh-release-body" ]] || exit 1
+  cat "$TMP/gh-release-body"
   exit 0
 fi
 [[ "\$1" == api ]] || exit 0
@@ -1274,7 +1279,10 @@ git_q -C "$src" checkout -q --detach "$head"
 # (scripts/ci/nightly_build_inputs.py) is stubbed: only App.swift reaches the app, so a
 # cmux-tui change is caught by its tree key alone.
 git_q -C "$src" checkout -q -b app-identical "$head"
-git_q -C "$src" tag -f nightly-next "$head"
+# Regression: the tag can lag the feed when the publication tail failed after
+# uploading. The immutable release marker is the commit the app actually uses.
+git_q -C "$src" tag -f nightly-next "$(git -C "$src" rev-parse "$head^")"
+printf '<!-- cmux-published-sha: %s -->\n' "$head" > "$TMP/gh-release-body"
 cat > "$src/scripts/ci/nightly_build_inputs.py" <<'PY'
 import json, sys
 paths = [line.strip() for line in sys.stdin if line.strip()]
@@ -1288,6 +1296,12 @@ request --sha "$same" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$same" || fail "an app-identical commit must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "nothing that reaches the app changed since the published ${head:0:12} (no changed path reaches" < <(printf '%s\n' "$out") \
   && grep -q "already on nightly-next" < <(printf '%s\n' "$out") || fail "the skip must name the published commit and stop the tick's walk:" "$out"
+# A malformed publication marker fails closed: the stale tag cannot suppress
+# a promotion when the exact published commit is unknown.
+printf 'not a publication marker\n' > "$TMP/gh-release-body"
+request --sha "$same" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$same" || fail "an unreadable publication marker must not skip the candidate:" "$out" "$(cat "$TMP/gh.log")"
+printf '<!-- cmux-published-sha: %s -->\n' "$head" > "$TMP/gh-release-body"
 # The next app change is promoted at once: a skip never holds a real update back.
 echo app2 > "$src/App.swift"; git_q -C "$src" add -A; git_q -C "$src" commit -m "app change"
 changed=$(git -C "$src" rev-parse HEAD)
@@ -1336,6 +1350,7 @@ request --sha "$same" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$same" || fail "an unreadable classifier must not hold back a promotion:" "$out" "$(cat "$TMP/gh.log")"
 git -C "$src" checkout -q -- scripts/ci/nightly_build_inputs.py
 git_q -C "$src" tag -d nightly-next
+rm -f "$TMP/gh-release-body"
 request --sha "$same" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$same" || fail "with no published commit the promotion is requested:" "$out" "$(cat "$TMP/gh.log")"
 git_q -C "$src" checkout -q --detach "$head"
