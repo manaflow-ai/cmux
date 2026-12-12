@@ -13,6 +13,8 @@ public struct LayoutAppliedTree {
     /// not count: the daemon's echo of an optimistic split renumbers the new pane, not the tree.
     public mutating func update(_ result: LayoutMapping.Result, edgeDocks: Bool, rows: Bool) -> Bool {
         defer { (self.result, self.edgeDocks, self.rows) = (result, edgeDocks, rows) }
-        return self.result?.screens != result.screens || self.edgeDocks != edgeDocks || self.rows != rows
+        // A screen whose layout record caught up (`lagging`) lays out again even when its tree maps the same: the
+        // sizes a shown close kept over the lagging tree end with it.
+        return self.result?.screens != result.screens || self.result?.lagging != result.lagging || self.edgeDocks != edgeDocks || self.rows != rows
     }
 }

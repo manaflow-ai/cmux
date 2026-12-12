@@ -305,7 +305,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         isApplying = true
         defer { isApplying = wasApplying }
         LayoutSizingCoordinator.syncCapabilities(on: layoutModel, daemon: daemon, edgeDocks: appliedTree.edgeDocks, rows: appliedTree.rows)
-        layoutModel.apply(screens: result.screens)
+        layoutModel.apply(screens: result.screens, lagging: result.lagging)
         #if DEBUG
         DebugLayoutCounters.notePanes(layoutModel.screens.reduce(0) { $0 + $1.panes.count }, of: self)
         #endif
