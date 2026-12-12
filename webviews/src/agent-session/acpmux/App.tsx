@@ -228,7 +228,7 @@ import { startFromContext } from "./newtab/startHint";
 import { sameValue, useSameValue } from "./session-info/sameValue";
 import { setStreamingRowBlocked } from "./streamingRow";
 import { liveToolOutput } from "./liveToolOutput";
-import { liveThought } from "./liveThought";
+import { liveThought, paneShowsThoughts } from "./liveThought";
 import { remoteComposer } from "./remoteEditing";
 import { type ComposerHandle, type ComposerRelay, type ComposerWake } from "./Composer";
 import { noteStartRefused, takeExternalInto } from "./composer/externalAttach";
@@ -3067,6 +3067,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     shownSessionId,
     turnEndLetGo,
   ]);
+  // The pane's thought fast path reads whether these rows hold thoughts (liveThought.ts `thoughtOnly`).
+  useLayoutEffect(() => paneShowsThoughts(chatThoughts), [chatThoughts]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
