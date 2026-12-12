@@ -277,7 +277,10 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         match seed.as_ref().filter(|_| depth > 0 || seed != meta.agent_session_id) {
             None => (full.clone(), seed_floor),
             Some(id) => match full.iter().position(|o| &o.id == id) {
-                Some(at) => (full[at + 1..].to_vec(), full[at].floor),
+                Some(at) => (
+                    full.get(at.saturating_add(1)..).map(<[_]>::to_vec).unwrap_or_default(),
+                    full.get(at).map_or(0, |o| o.floor),
+                ),
                 None => (Vec::new(), 0),
             },
         };
