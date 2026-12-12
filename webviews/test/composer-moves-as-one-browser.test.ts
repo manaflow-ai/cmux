@@ -442,6 +442,23 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       await probe(page);
       await page.evaluate(() => ((window as unknown as { __lateHeader?: boolean }).__lateHeader = true));
       await pasteImage(page);
+      // The tile's own renders while the field moves (its header answering, its picture arriving) each
+      // tell the field its shape again (fieldGrowthEvent.ts TILE_SHAPE_EVENT) with the same end: here on
+      // every frame of the move, so a call that costs the move a frame shows on every run, not one in two.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            let frames = 0;
+            const tell = () => {
+              const tile = document.querySelector(".acpmux-composer-box [data-inline-attachment]");
+              if (tile && !tile.querySelector("[data-sizing]"))
+                tile.dispatchEvent(new CustomEvent("acpmux-tile-shape", { bubbles: true }));
+              if ((frames += 1) < 20) requestAnimationFrame(tell);
+              else resolve();
+            };
+            requestAnimationFrame(tell);
+          }),
+      );
       await page.waitForFunction(
         () => {
           const image = document.querySelector<HTMLImageElement>(".acpmux-composer-box [data-inline-attachment] img");
