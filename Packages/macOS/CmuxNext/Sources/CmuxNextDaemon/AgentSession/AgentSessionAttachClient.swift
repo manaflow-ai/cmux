@@ -489,15 +489,6 @@ public actor AgentSessionAttachClient {
         public let claudeTokenRecovery: String?
     }
 
-    public func credentialStatus(sessionID: String, ownerLink: OwnerLink?) async throws -> CredentialStatus? {
-        guard mode == .attach, ownerLink != nil else { throw Self.notOwner }
-        let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { _ in }
-        guard callerOwnsVM else { throw Self.notOwner }
-        guard served.boundCredentials else { return nil }
-        let data = try await call("agent-session-credentials", ["vm_kind": "owner", "session": sessionID], on: transport)
-        return try JSONDecoder().decode(CredentialStatus.self, from: data)
-    }
-
     /// How many times ``ownedConnection(_:check:)`` reads the owner answer around a connection.
     static let ownerAnswerReads = 3
 

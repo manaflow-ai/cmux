@@ -116,6 +116,64 @@ fn stuck_passes_back_off_to_an_hour_and_progress_starts_over() {
     assert!(clock.due(at + WAKE_GAP));
 }
 
+/// The backoff outlives a daemon start: a restart in the middle of a stuck run waits out the
+/// rest of the stuck gap, it does not measure at once and start over at CHECK_EVERY.
+#[test]
+fn the_pass_clock_survives_a_restart() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock, WAKE_GAP};
+    let at = std::time::Instant::now();
+    let at_ms = 1_800_000_000_000u64;
+    let mut clock = PressureClock::default();
+    for _ in 0..4 {
+        clock.measured(at, true, false);
+    }
+    // Four stuck passes: the next waits CHECK_EVERY * 8.
+    assert!(!clock.due(at + CHECK_EVERY * 7));
+    assert!(clock.due(at + CHECK_EVERY * 8));
+    let saved = clock.saved(at, at_ms);
+    // A new daemon ten minutes later, with its own Instant base.
+    let ten = std::time::Duration::from_secs(600);
+    let later = std::time::Instant::now() + ten;
+    let later_ms = at_ms + 600_000;
+    let back = PressureClock::restored(&saved, later, later_ms);
+    assert!(!back.due(later), "a restart does not measure at once");
+    assert!(!back.due(later + CHECK_EVERY * 8 - ten - WAKE_GAP));
+    assert!(back.due(later + CHECK_EVERY * 8 - ten));
+    // Progress after the restart starts over as before.
+    let mut back = back;
+    back.measured(later, true, true);
+    assert!(back.due(later + CHECK_EVERY));
+    // Nothing saved, or garbage: a fresh clock, which measures at once.
+    assert!(PressureClock::restored(&Value::Null, later, later_ms).due(later));
+    assert!(PressureClock::restored(&json!({"lastMs": "x"}), later, later_ms).due(later));
+    // A saved time in the future (the clock set back) counts as now.
+    let ahead = PressureClock::restored(
+        &json!({"lastMs": later_ms + 3_600_000, "stillOver": true, "stuck": 1}),
+        later,
+        later_ms,
+    );
+    assert!(!ahead.due(later) && ahead.due(later + CHECK_EVERY));
+}
+
+#[test]
+fn the_pass_clock_round_trips_through_its_file() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock};
+    let dir = std::env::temp_dir().join(format!("acpmux-pressure-clock-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(super::store_pressure::CLOCK_FILE);
+    assert!(PressureClock::load(&path).due(std::time::Instant::now()), "no file: fresh");
+    let mut clock = PressureClock::default();
+    let at = std::time::Instant::now();
+    clock.measured(at, true, false);
+    clock.measured(at, true, false);
+    clock.save(&path);
+    let back = PressureClock::load(&path);
+    let now = std::time::Instant::now();
+    assert!(!back.due(now + CHECK_EVERY), "two stuck passes: CHECK_EVERY * 2");
+    assert!(back.due(now + CHECK_EVERY * 2 + std::time::Duration::from_secs(5)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_pass_freed_when_it_archived_or_the_store_shrank() {
     use super::store_pressure::pass_freed;
