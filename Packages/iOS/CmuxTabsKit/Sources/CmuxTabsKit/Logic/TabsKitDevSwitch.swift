@@ -28,12 +28,6 @@ enum TabsKitDevSwitch {
     static let stillsNow = "now"
     static let stillsSettled = "settled"
 
-    /// `on`: a live page beside the one on screen stops following its stream change by change
-    /// (`TabsKitContentContext.isOffScreen`), and a tab's dock still keeps its wait when the tab's
-    /// title changes (`QuickSlidePreviewStore.sync`). `off` (the default, and always in a release
-    /// build): both are as they were before the switch.
-    static let hiddenPauseKey = "devswitch.tabs.hiddenPause"
-
     /// `settled` (read once a launch; `follow`, today's, by default): the tabs screen is given the
     /// insets it will rest at from its first build. The window's own top inset is read from the
     /// window when the screen is made (today it arrives a main-queue turn after the screen is in
