@@ -34,7 +34,10 @@ final class CEFVerificationBridge {
         ("Page.addScriptToEvaluateOnNewDocument", ["source": readySource, "worldName": VerificationPageScripts.world, "runImmediately": true])
     }
 
-    private static let readySource = "typeof window.\(VerificationPageScripts.readyHook) === 'function' && window.\(VerificationPageScripts.readyHook)()"
+    /// The detector's hook and the code field watcher's (``OneTimeCodeFieldScript/readyHook``: a field
+    /// focused before the binding existed reports now).
+    private static let readySource = [VerificationPageScripts.readyHook, OneTimeCodeFieldScript.readyHook]
+        .map { "typeof window.\($0) === 'function' && window.\($0)();" }.joined(separator: " ")
 
     /// The tab's browser exists (`CEFAgentRelay.browserAttached`).
     func attach(_ browser: Int32) {
@@ -113,8 +116,14 @@ final class CEFVerificationBridge {
         return true
     }
 
-    /// The detector's report (a binding payload or a page channel post), untrusted.
+    /// The detector's or the code field watcher's report (a binding payload or a page channel
+    /// post), untrusted. A watcher report shows or hides macOS's code list under the field.
     func report(_ payload: String) {
+        if let report = OneTimeCodeFieldReport(body: payload) {
+            // The app's one list (`BrowserSharedStores.oneTimeCodes`); the page draws in the tab's view.
+            if let tab { tab.runtime.stores.oneTimeCodes.update(report, in: tab, page: tab.contentView) }
+            return
+        }
         let waiting = VerificationPageScripts.isWaitingReport(payload)
         Self.log.debug("detector report (waiting: \(waiting, privacy: .public))")
         if waiting { tab?.emit(.verificationPageWaiting) }
