@@ -119,4 +119,22 @@ struct SSHLinkReconnectingTests {
         #expect(await fixture.link.status == .connected)
         await fixture.remove()
     }
+
+    /// A Connect while the live client redials: the socket ask must not read connected (the client said
+    /// reconnecting); the client's own `connected` snapshot then does.
+    @Test func aConnectWhileTheClientRedialsReadsConnectedOnlyWhenTheClientIsBack() async throws {
+        let fixture = try Fixture()
+        await fixture.link.handle(.connect)
+        let socket = try await fixture.link.socketPath()
+        fixture.mark("drop")
+        _ = await fixture.waitFor { $0 != .connected }
+        await fixture.link.handle(.connect)
+        #expect(try await fixture.link.socketPath() == socket)
+        #expect(await fixture.link.status == .connecting, "a redialing client read as connected at the socket ask")
+        fixture.mark("back")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await fixture.link.status != .connected, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(await fixture.link.status == .connected)
+        await fixture.remove()
+    }
 }

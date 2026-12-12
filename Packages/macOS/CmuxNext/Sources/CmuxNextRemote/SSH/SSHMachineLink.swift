@@ -132,6 +132,9 @@ public actor SSHMachineLink {
     /// The stderr tail of the last link that exited.
     private var exitedOutput: String?
     private var socket: String?
+    /// Whether the running client's last report said it is connected (its ready line, then its snapshots): a
+    /// status of `connecting` over that client (an install's end, a Connect on a live link) is then the link up.
+    private var clientUp = false
     /// The running link's admin socket (``SSHLinkAdmin``).
     private var admin: SSHLinkAdmin?
     /// A person's open or Reconnect the link has not answered yet: its deadline, recorded before
@@ -206,7 +209,7 @@ public actor SSHMachineLink {
     }
 
     public func socketPath() async throws -> String {
-        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting { handle(.linkUp) }; return socket } // a live client read as connecting (an install's end, a Connect on a live link): it is up, and no new client will say so (rs-int-19 run 3, R10)
+        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting, clientUp { handle(.linkUp) }; return socket } // a live, connected client read as connecting (an install's end, a Connect on a live link): it is up, and no new client will say so (rs-int-19 run 3, R10)
         if let starting { return try await Self.value(of: starting) }
         startGeneration += 1
         let generation = startGeneration
@@ -456,6 +459,7 @@ public actor SSHMachineLink {
         }
         self.socket = socket
         personWait = nil
+        clientUp = true
         handle(.linkUp)
         watchExit(child)
         watchSnapshots(child)
@@ -573,8 +577,9 @@ public actor SSHMachineLink {
 
     private func linkReported(_ reporting: ChildProcess, connected: Bool) {
         guard child === reporting else { return }
+        clientUp = connected
         if connected {
-            if machine.status == .reconnecting { handle(.linkUp) }
+            if machine.status == .reconnecting || machine.status == .connecting { handle(.linkUp) } // connecting: an install's end or a Connect over this live client
         } else {
             handle(.linkInterrupted)
         }
