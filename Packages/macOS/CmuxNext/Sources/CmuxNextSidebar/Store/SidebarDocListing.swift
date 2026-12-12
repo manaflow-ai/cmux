@@ -109,8 +109,9 @@ extension SidebarDocProjection {
     /// pinned in its group marked (`isPinnedInGroup`): it draws its pin mark (#56146).
     @MainActor private static func markingDocMarks(_ sections: [SidebarSection], _ projection: SidebarDocProjection,
                                                    drag: SidebarDocDrag) -> [SidebarSection] {
-        // Every row, also with none archived: a list arranged before (a fold) may carry an old mark. One `marks` call
-        // per pass over every row in list order: loose workspaces, list items, groups, their workspaces and items.
+        // Every row, also with none archived: a list arranged before (a fold) may carry an old mark. The marks of every
+        // row in list order: loose workspaces, list items, groups, their workspaces and items; at most one `marks`
+        // call per pass, about the rows not answered for yet (`RustSidebarDocMarks`).
         typealias Op = RustSidebarDocListing
         var rows: [Op.MarksRequest.Row] = []
         for section in sections {
@@ -125,39 +126,58 @@ extension SidebarDocProjection {
                 }
             }
         }
-        let request = Op.MarksRequest(rows: rows, archived: projection.archived.sorted(), pinned: projection.pinnedInGroup.sorted())
-        let reply = RustSidebarClient.call(Op.op, request, as: Op.MarksReply.self)?.marks
-        // When the op does not answer, no row draws archived or pinned in its group.
-        var marks = (reply?.count == rows.count ? reply ?? [] : []).makeIterator()
+        // When the op does not answer for a row, it draws neither archived nor pinned in its group.
+        var marks = RustSidebarDocMarks.marks(of: rows, archived: projection.archived, pinned: projection.pinnedInGroup,
+                                              kept: drag.document?.mirror.marks).makeIterator()
         func next() -> Op.MarksReply.Mark { marks.next() ?? .init(archived: false, pinned_in_group: false) }
-        func mark(_ workspace: SidebarWorkspace) -> SidebarWorkspace {
-            var workspace = workspace
+        // A row whose marks stand is passed on as it is (nil here): a written workspace row gets storage of its own,
+        // and the set that follows then knows no row as a copy of the one it shows (`SidebarWorkspace.isSameCopy`)
+        // and compares every row field by field.
+        let writesAll = !RustSidebarDocMarks.isOn
+        func mark(_ workspace: SidebarWorkspace) -> SidebarWorkspace? {
             let mark = next()
+            guard writesAll || workspace.isArchived != mark.archived || workspace.isPinnedInGroup != mark.pinned_in_group else { return nil }
+            var workspace = workspace
             workspace.isArchived = mark.archived
             // Only a member: a stale mark on a loose row is not a pin (`SidebarDocRecords.isPinned(item:)`).
             workspace.isPinnedInGroup = mark.pinned_in_group
             return workspace
         }
-        func mark(_ item: SidebarListItem) -> SidebarListItem {
+        func mark(_ item: SidebarListItem) -> SidebarListItem? {
+            let archived = next().archived
+            guard writesAll || item.isArchived != archived else { return nil }
             var item = item
-            item.isArchived = next().archived
+            item.isArchived = archived
             return item
         }
-        return sections.map { section in
-            var section = section
-            section.nodes = section.nodes.map { node in
+        // Written in place: a section no mark changes in keeps its nodes' storage, and so does a group.
+        var marked = sections
+        for (s, section) in sections.enumerated() {
+            for (n, node) in section.nodes.enumerated() {
                 switch node {
-                case .workspace(let workspace): return .workspace(mark(workspace))
-                case .item(let item): return .item(mark(item))
+                case .workspace(let workspace):
+                    if let workspace = mark(workspace) { marked[s].nodes[n] = .workspace(workspace) }
+                case .item(let item):
+                    if let item = mark(item) { marked[s].nodes[n] = .item(item) }
                 case .group(var group):
-                    group.isArchived = next().archived
-                    group.workspaces = group.workspaces.map(mark)
-                    group.items = group.items.map { SidebarGroupItem(item: mark($0.item), after: $0.after) }
-                    return .group(group)
+                    let archived = next().archived
+                    var changed = writesAll || group.isArchived != archived
+                    group.isArchived = archived
+                    for (w, workspace) in group.workspaces.enumerated() {
+                        guard let workspace = mark(workspace) else { continue }
+                        group.workspaces[w] = workspace
+                        changed = true
+                    }
+                    for (i, member) in group.items.enumerated() {
+                        guard let item = mark(member.item) else { continue }
+                        group.items[i] = SidebarGroupItem(item: item, after: member.after)
+                        changed = true
+                    }
+                    if changed { marked[s].nodes[n] = .group(group) }
                 }
             }
-            return section
         }
+        return marked
     }
 
     /// `sections` with each group's url, tab and app members (`SidebarGroup.items`): a member follows the

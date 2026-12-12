@@ -60,6 +60,8 @@ import Foundation
 /// - `layout_rows_read`: rows read back from the layout handle (the rows a splice made: 1 for an insert, 0 for a close).
 /// - `row_contents_made`: workspace row contents made from the row's value (`SidebarLayoutOptions.makeBaseRowContent`),
 ///   cached or not: one for a spliced insert, none for a close.
+/// - `doc_mark_rows`: rows a document arrange asked the `marks` op about (`SidebarDocProjection.arrange`): the rows it
+///   has no answer for yet, so one added row asks about one row, at 15 rows as at 1,500.
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
@@ -112,6 +114,8 @@ nonisolated enum SidebarPerfCounters {
         case layoutRowsRead = "layout_rows_read"
         /// Workspace row contents made from the row's value, cached or not.
         case rowContentsMade = "row_contents_made"
+        /// Rows a document arrange asked the `marks` op about (archived, pinned in its group).
+        case docMarkRows = "doc_mark_rows"
         /// ``SidebarRowBatch`` runs: one synchronous Rust call each (`SidebarRowFeed.Make.rows`).
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).
