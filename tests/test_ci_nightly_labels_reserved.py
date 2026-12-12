@@ -449,7 +449,9 @@ def test_the_rule_covers_the_workflows_it_should() -> None:
     for ruled in ("cmux-next.yml", "ci.yml", "cmux-tui-build-package.yml"):
         assert in_rule(_document(ruled)), ruled
     assert reusable(_document("cmux-tui-build-package.yml"))
-    assert "merge_group" in pr_triggers(_document("ci.yml"))
+    # RFD 0217 cut row R27: there is no merge queue, so ci.yml has no merge_group trigger; pull_request keeps it ruled.
+    assert "pull_request" in pr_triggers(_document("ci.yml"))
+    assert "merge_group" not in pr_triggers(_document("ci.yml"))
     # The labels really are in use off the rule, so the rule is not vacuous about them.
     assert any(names_reserved((WORKFLOWS / free).read_text(encoding="utf-8")) for free in
                ("app-ffi-release.yml", "cmux-tui-artifacts.yml", "cmux-tui-tree-request.yml", "app-ffi-repin.yml"))
