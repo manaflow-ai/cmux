@@ -297,14 +297,37 @@ impl VideoOut {
         let (state_tx, state_rx) = watch::channel(initial_state(&self.inner.config));
         let kind = carrier.kind();
         let id = self.inner.table().add(kind, frames_tx, state_rx, health.clone());
+        // What this route's sender asks of the source (the phone's PLI or
+        // FIR on its carrier, a change of its path) reaches the source only
+        // while video rides this route ([`routes::Table::hears`]).
+        let (asks, mut asked) = tokio::sync::broadcast::channel(8);
         tokio::spawn(sender::run(
             carrier,
             self.inner.config,
             frames_rx,
             state_tx,
-            self.inner.keyframes.clone(),
+            asks,
             self.inner.closed.clone(),
         ));
+        let lane = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match asked.recv().await {
+                    Ok(()) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                }
+                let Some(lane) = lane.upgrade() else { return };
+                if lane.table().hears(id) {
+                    let _ = lane.keyframes.send(());
+                } else {
+                    tracing::debug!(
+                        carrier = kind.name(),
+                        "media lane: a keyframe asked on a route video does not ride"
+                    );
+                }
+            }
+        });
         // Health changes re-run the choice.
         let version = Arc::clone(&self.inner.version);
         tokio::spawn(async move {
@@ -683,6 +706,18 @@ impl InInner {
             self.request_keyframe();
         }
         verdict == Admit::Pass
+    }
+
+    /// Whether source `id` is on standby: another source that still runs is
+    /// the one whose frames pass. The Mac sends on one route at a time, so
+    /// such a source's carrier is silent and no keyframe will come on it; it
+    /// does not keep asking for one ([`ReceiverCore::set_standby`]). With the
+    /// current source ended, every other one may be next: none is on standby.
+    pub(crate) fn standby(&self, id: u64) -> bool {
+        let current = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current;
+        current.is_some_and(|current| {
+            current != id && self.sources().iter().any(|s| s.id == current && s.running)
+        })
     }
 
     /// The carrier of the source whose frames pass now.

@@ -77,6 +77,11 @@ struct Slot {
 
 /// Most packets held (about 2 MB).
 const MAX_PACKETS: usize = 2048;
+/// A standby source (another source's frames pass) repeats its PLI only
+/// while packets arrived on its carrier within this long: the Mac sends on
+/// one route at a time, so a silent carrier's keyframe is not coming, and
+/// every repeat would cost the page one more keyframe on the other route.
+const STANDBY_HEARD_US: u64 = 1_000_000;
 /// The largest forward jump in sequence numbers a NACK may still fill; a
 /// larger one restarts at a keyframe.
 const MAX_GAP: u64 = 512;
@@ -100,6 +105,12 @@ pub struct ReceiverCore {
     pli_wanted: bool,
     /// Send one PLI on the next poll without dropping what is buffered.
     pli_now: bool,
+    /// Another source's frames pass now ([`Self::set_standby`]).
+    standby: bool,
+    /// A keyframe was asked for and no PLI has gone out for it yet: a
+    /// standby source sends that one, then repeats only while it hears
+    /// packets.
+    ask_unsent: bool,
     rtt_us: Option<u64>,
     stats: ReceiverStats,
 }
@@ -118,6 +129,8 @@ impl ReceiverCore {
             last_pli_us: None,
             pli_wanted: true,
             pli_now: false,
+            standby: false,
+            ask_unsent: true,
             rtt_us: None,
             stats: ReceiverStats::default(),
         }
@@ -148,6 +161,39 @@ impl ReceiverCore {
         self.tail_since = None;
         self.pli_wanted = true;
         self.last_pli_us = None;
+        self.ask_unsent = true;
+    }
+
+    /// Whether another source's frames pass now (the lane's gate). A standby
+    /// source still sends one PLI for each keyframe asked of it, and repeats
+    /// it only while its carrier delivers packets.
+    pub fn set_standby(&mut self, standby: bool) {
+        self.standby = standby;
+    }
+
+    /// Until when the keyframe being waited for is still arriving: the
+    /// newest packet belongs to the newest keyframe held, so a PLI now would
+    /// only order a second keyframe behind the one on its way (on a slow
+    /// path a keyframe takes several PLI intervals to arrive).
+    fn keyframe_arriving_until(&self) -> Option<u64> {
+        let start = *self.keyframe_starts().last()?;
+        let newest = self.packets.get(&self.highest?)?;
+        (self.packets.get(&start)?.timestamp == newest.timestamp)
+            .then(|| self.last_arrival_us + self.config.pli_interval_us)
+    }
+
+    /// When the next PLI of a wait for a keyframe is due (at or before
+    /// `now_us`: now), or `None` when none is.
+    fn pli_due_us(&self, now_us: u64) -> Option<u64> {
+        if self.next_seq.is_some() || !self.pli_wanted || self.media_ssrc == 0 {
+            return None;
+        }
+        let heard = now_us.saturating_sub(self.last_arrival_us) < STANDBY_HEARD_US;
+        if self.standby && !self.ask_unsent && !heard {
+            return None;
+        }
+        let repeat = self.last_pli_us.map_or(0, |t| t + self.config.pli_interval_us);
+        Some(repeat.max(self.keyframe_arriving_until().unwrap_or(0)))
     }
 
     /// The path changed under the lane (a WireGuard roam): ask the Mac for a
@@ -358,10 +404,9 @@ impl ReceiverCore {
                     self.packets.pop_first();
                 }
             }
-            let due =
-                self.last_pli_us.is_none_or(|t| now_us.saturating_sub(t) >= self.config.pli_interval_us);
-            if self.pli_wanted && due && self.media_ssrc != 0 {
+            if self.pli_due_us(now_us).is_some_and(|at| at <= now_us) {
                 self.last_pli_us = Some(now_us);
+                self.ask_unsent = false;
                 self.stats.plis_sent += 1;
                 rtcp.push(Box::new(PictureLossIndication {
                     sender_ssrc: self.config.ssrc,
@@ -387,8 +432,10 @@ impl ReceiverCore {
         for since in [self.blocked_since, self.tail_since].into_iter().flatten() {
             next = next.min(since + self.deadline_us());
         }
-        if self.next_seq.is_none() && self.pli_wanted {
-            next = next.min(self.last_pli_us.map_or(now_us, |t| t + self.config.pli_interval_us));
+        // Nothing to ask (no packet ever came, so no SSRC to name; a standby
+        // source on a silent carrier) wakes at the next packet, not at once.
+        if let Some(at) = self.pli_due_us(now_us) {
+            next = next.min(at);
         }
         next.max(now_us)
     }
@@ -415,6 +462,7 @@ pub(crate) async fn run(
             core.set_rtt(u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX));
         }
         let now = super::micros_since(epoch);
+        core.set_standby(inner.standby(source));
         let wake = core.next_deadline_us(now);
         let sleep = tokio::time::sleep(std::time::Duration::from_micros(wake.saturating_sub(now)));
         tokio::select! {
@@ -443,6 +491,7 @@ pub(crate) async fn run(
                 }
             }
         }
+        core.set_standby(inner.standby(source));
         let (frames, rtcp) = core.poll(super::micros_since(epoch));
         if !frames.is_empty() {
             let mut subscribers = inner.subscribers.lock().await;
@@ -701,6 +750,82 @@ mod tests {
         receiver.path_changed();
         assert!(has_pli(&receiver.poll(900_000).1));
         assert_eq!(receiver.stats().frames_dropped, 0);
+    }
+
+    /// 2026-12-11, a still page after video moved from the tunnel to the
+    /// media session: the tunnel's receiver was asked for a keyframe with
+    /// every other source, none could come on its silent carrier, and it
+    /// sent a PLI every 300 ms for 12 minutes; the Mac answered each with a
+    /// keyframe on the other route (3.3 a second, 350 KB/s). A standby
+    /// source sends the one PLI of the request and repeats it only while
+    /// its carrier delivers packets.
+    #[test]
+    fn a_standby_source_on_a_silent_carrier_asks_once_per_request() {
+        let mut sender = SenderCore::new(SenderConfig::default(), 1);
+        let mut receiver = ReceiverCore::new(ReceiverConfig::default());
+        for p in &frames(&mut sender, 1, 0)[0] {
+            receiver.push(p.clone(), 0);
+        }
+        assert_eq!(receiver.poll(0).0.len(), 1);
+        // Video moved to another source; the decoder asks every source.
+        receiver.set_standby(true);
+        let plis = |receiver: &mut ReceiverCore, from: u64, to: u64| {
+            (from..to).step_by(10_000).filter(|now| has_pli(&receiver.poll(*now).1)).count()
+        };
+        receiver.request_keyframe();
+        // The carrier has been silent for 2 s: the request's one PLI, no more.
+        assert_eq!(plis(&mut receiver, 2_000_000, 12_000_000), 1);
+        assert_eq!(receiver.next_deadline_us(12_000_000), 13_000_000, "no PLI timer while silent");
+        receiver.request_keyframe();
+        assert_eq!(plis(&mut receiver, 12_000_000, 22_000_000), 1);
+        // The same wait on the source whose frames pass keeps asking.
+        receiver.set_standby(false);
+        receiver.request_keyframe();
+        assert_eq!(plis(&mut receiver, 22_000_000, 23_500_000), 5);
+    }
+
+    /// On a slow path a keyframe takes longer to arrive than the PLI
+    /// interval (110 KB at 1 Mbit/s: 0.9 s). While its packets still come,
+    /// a second PLI would only order another keyframe behind it.
+    #[test]
+    fn no_pli_repeats_while_the_keyframe_it_asked_for_is_arriving() {
+        let mut sender = SenderCore::new(SenderConfig::default(), 1);
+        let mut receiver = ReceiverCore::new(ReceiverConfig::default());
+        let first =
+            sender.frame(&OutgoingFrame { access_unit: access_unit(false, 2_000, 9), capture_us: 0 }, 0);
+        for p in first {
+            receiver.push(p, 0);
+        }
+        assert!(has_pli(&receiver.poll(0).1), "joined at a P frame: asks");
+        let keyframe = sender
+            .frame(&OutgoingFrame { access_unit: access_unit(true, 110_000, 7), capture_us: 16_667 }, 16_667);
+        assert!(keyframe.len() > 90);
+        // One packet each 10 ms (about 1 Mbit/s): 0.9 s, three PLI intervals.
+        let mut now = 100_000;
+        let mut asked = 0;
+        let mut out = Vec::new();
+        for p in keyframe {
+            receiver.push(p, now);
+            let (frames, rtcp) = receiver.poll(now);
+            asked += usize::from(has_pli(&rtcp));
+            out.extend(frames);
+            now += 10_000;
+        }
+        assert_eq!(asked, 0, "PLIs sent while the keyframe was arriving");
+        assert!(out.len() == 1 && out[0].keyframe);
+
+        // A keyframe whose tail never comes is still asked for again, one
+        // interval after its last packet.
+        let mut receiver = ReceiverCore::new(ReceiverConfig::default());
+        let mut sender = SenderCore::new(SenderConfig::default(), 1);
+        let keyframe = frames(&mut sender, 1, 0).remove(0);
+        for p in &keyframe[..keyframe.len() - 1] {
+            receiver.push(p.clone(), 0);
+        }
+        assert!(!has_pli(&receiver.poll(0).1), "its keyframe is arriving");
+        assert!(!has_pli(&receiver.poll(299_000).1));
+        assert_eq!(receiver.next_deadline_us(100_000), 300_000);
+        assert!(has_pli(&receiver.poll(300_000).1));
     }
 
     #[test]
