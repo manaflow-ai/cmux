@@ -679,8 +679,9 @@ job = "linux"
 # with that test red (this step never started on its landing head; python-tests-reading-changes dropped the file past
 # its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
 land_gate = true
-# 22 s on the pool (11-28), the main tip fetched at depth 1.
-timeout = 120
+# 22 s on the pool (11-28), the main tip fetched at depth 1. A red file runs again on the base (new_red_only.sh), so the
+# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12).
+timeout = 300
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
@@ -696,12 +697,16 @@ inputs = [
   "scripts/ci/owned_linux_spill.py",
   "tests/fork_pool.py",
   ".github/runners.json",
+  "scripts/ci/new_red_only.sh",
 ]
+# Each file through new_red_only.sh: it fails only on a red the base lacks. Run bare, a red the base already had (main
+# twins drifted from main, runner-set cases behind a moved job) failed the land gates of every pull request that
+# touched a workflow (cmux#81354, cmux#81601, 12-12), none of which added it.
 run = '''
 status=0
-python3 tests/test_ci_owned_pool_sources.py || status=1
-python3 tests/test_ci_runner_set.py || status=1
-python3 tests/test_ci_paid_queue_pin.py || status=1
+for t in owned_pool_sources runner_set paid_queue_pin; do
+  scripts/ci/new_red_only.sh "workflow runner guard $t" -- python3 "tests/test_ci_$t.py" || status=1
+done
 exit "$status"
 '''
 
