@@ -7,14 +7,19 @@ usage: private_names_local.py CHECKER.py GIT_DIR HEAD_SHA OWNER/REPO N
 private-names.yml fetches the head commit over git (not the REST API, so it costs no REST quota) into GIT_DIR.
 The checker's `get(path, token, raw)` hook is wrapped here: a `contents/PATH?ref=HEAD_SHA` raw read is answered
 from `git cat-file`, everything else (the pull request's file list, its patches) goes to the checker's own
-retrying `_get`. A blob git does not have falls back to the REST read, so the check never gets weaker. Reads
+retrying `_get`. The file list (GET pulls/N/files) comes from git too, the diff from the merge base of BASE_SHA (env)
+and the head (files_from_git). A blob or list git does not have falls back to the REST read, so the check never gets
+weaker. Reads
 that went to REST are counted and printed (`private-names: REST reads: N, from git: M`), so the cost shows in the log.
 """
 from __future__ import annotations
 
 import importlib.util
+import os
+import re
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -62,6 +67,84 @@ def prefetch(git_dir: str, sha: str, paths: list[str]) -> None:
                    input="\n".join(oids) + "\n", text=True, capture_output=True, timeout=300, check=False)
 
 
+# The pull request's file list (GET pulls/N/files) was the one REST read left, and the one that failed: every token's
+# hourly budget spent, the read waited its 300 s bound, the reset came after it, and the job ended red for a rerun to turn
+# green (run 46630106464, 2026-12-01 10:47Z: "403 with token 1 of 3 (retry in 290 s)" on all three). The list now comes
+# from git: the merge base of BASE_SHA and the head (deepened until found), its diff, the same fields GitHub gives
+# (filename, status, previous_filename, patch). Any git failure returns None and the REST read happens as before.
+FILES_GIT_BOUND_S = 150
+DEEPEN_STEPS = (50, 400, 2000)
+STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "changed"}
+
+
+def _git(git_dir: str, *args: str, timeout: float = 120, input: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", git_dir, "-c", "core.quotePath=false", *args], capture_output=True, text=True,
+                          timeout=max(1.0, timeout), check=False, input=input)
+
+
+def merge_base(git_dir: str, base: str, head: str, deadline: float) -> str | None:
+    """The merge base, deepening the shallow fetch of both commits (commits and trees, no blobs) until it shows."""
+    for step in (0, *DEEPEN_STEPS):
+        if time.monotonic() >= deadline:
+            return None
+        if step:
+            _git(git_dir, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+                 f"--deepen={step}", "--filter=blob:none", promisor_remote(git_dir), head, base,
+                 timeout=deadline - time.monotonic())
+        found = _git(git_dir, "merge-base", base, head, timeout=deadline - time.monotonic())
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    return None
+
+
+def files_from_git(git_dir: str, base: str, head: str, bound_s: float = FILES_GIT_BOUND_S) -> list[dict] | None:
+    """GET pulls/N/files from git, or None when git cannot answer it."""
+    if not base or not head:
+        return None
+    deadline = time.monotonic() + bound_s
+    try:
+        mb = merge_base(git_dir, base, head, deadline)
+        if not mb:
+            return None
+        names = _git(git_dir, "diff", "-M", "-z", "--name-status", "--no-ext-diff", mb, head,
+                     timeout=deadline - time.monotonic())
+        if names.returncode != 0:
+            return None
+        parts = names.stdout.split("\0")
+        files, i = [], 0
+        while i < len(parts) and parts[i]:
+            code = parts[i][0]
+            if code in "RC":
+                old, new = parts[i + 1], parts[i + 2]
+                i += 3
+            else:
+                old = new = parts[i + 1]
+                i += 2
+            if code not in STATUS:
+                return None
+            row = {"filename": new, "status": STATUS[code]}
+            if code in "RC":
+                row["previous_filename"] = old
+            files.append((row, old))
+        prefetch(git_dir, mb, sorted({old for row, old in files if row["status"] != "added"}))
+        prefetch(git_dir, head, [row["filename"] for row, _ in files if row["status"] != "removed"])
+        out = []
+        for row, old in files:
+            paths = [old, row["filename"]] if old != row["filename"] else [old]
+            diff = _git(git_dir, "diff", "-M", "-U3", "--no-color", "--no-ext-diff", mb, head, "--", *paths,
+                        timeout=deadline - time.monotonic())
+            if diff.returncode != 0:
+                return None
+            at = diff.stdout.find("\n@@")
+            if at >= 0:
+                row["patch"] = diff.stdout[at + 1:].rstrip("\n")
+            # no hunk (binary, a pure rename, a mode change): no patch, as GitHub gives; the checker reads the file
+            out.append(row)
+        return out
+    except (subprocess.SubprocessError, OSError, IndexError):
+        return None
+
+
 def local_blob(git_dir: str, sha: str, path: str) -> bytes | None:
     try:
         done = subprocess.run(["git", "-C", git_dir, "cat-file", "blob", f"{sha}:{path}"], capture_output=True,
@@ -79,6 +162,7 @@ def main(argv: list[str]) -> int:
     checker, git_dir, sha, repo, number = argv
     pn = load(checker)
     real_get = pn._get
+    listed: list[list[dict] | None] = []  # files_from_git's answer, read once
 
     def get(path: str, token: str, raw: bool = False, **kwargs):
         global REST_READS, GIT_READS
@@ -89,6 +173,16 @@ def main(argv: list[str]) -> int:
             if blob is not None:
                 GIT_READS += 1
                 return blob
+        if parsed.path.endswith(f"/pulls/{number}/files") and not raw:
+            if not listed:
+                listed.append(files_from_git(git_dir, os.environ.get("BASE_SHA", ""), sha))
+            if listed[0] is not None:
+                page = re.search(r"(?:^|&)page=(\d+)", parsed.query)
+                n = int(page.group(1)) if page else 1
+                per = re.search(r"(?:^|&)per_page=(\d+)", parsed.query)
+                size = int(per.group(1)) if per else 30
+                GIT_READS += 1
+                return listed[0][(n - 1) * size:n * size]
         REST_READS += 1
         result = real_get(path, token, raw, **kwargs)
         if parsed.path.endswith(f"/pulls/{number}/files") and isinstance(result, list):

@@ -2,10 +2,12 @@
 """private_names_local.py answers the checker's per-file contents reads from git: REST reads per run drop from
 1 + N (files page, one contents read per changed file) to 1 (the files page)."""
 import importlib.util
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env",
@@ -77,6 +79,49 @@ class PrivateNamesLocal(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "remote", "add", "pr-head", "https://example.invalid/r.git"], check=True)
             subprocess.run(["git", "-C", str(repo), "config", "remote.pr-head.promisor", "true"], check=True)
             self.assertEqual(local.promisor_remote(str(repo)), "pr-head")
+
+    def test_file_list_comes_from_git_not_rest(self):
+        # run 46630106464 (2026-12-01): GET pulls/N/files was 403 on all three tokens past the read bound; a rerun
+        # turned it green. With BASE_SHA set the list is the merge-base diff, and no REST read is made at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "r"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+            (repo / "keep.txt").write_text("one\n")
+            (repo / "old name.txt").write_text("same body\n" * 20)
+            (repo / "gone.txt").write_text("bye\n")
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+            base = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            (repo / "keep.txt").write_text("one\nadded line\n")
+            (repo / "new.txt").write_text("fresh\n")
+            (repo / "gone.txt").unlink()
+            (repo / "old name.txt").rename(repo / "new name.txt")
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "head"], check=True)
+            head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            got = {f["filename"]: f for f in local.files_from_git(str(repo / ".git"), base, head)}
+            self.assertEqual({k: v["status"] for k, v in got.items()},
+                             {"keep.txt": "modified", "new.txt": "added", "gone.txt": "removed", "new name.txt": "renamed"})
+            self.assertIn("+added line", got["keep.txt"]["patch"])
+            self.assertIn("+fresh", got["new.txt"]["patch"])
+            self.assertEqual(got["new name.txt"]["previous_filename"], "old name.txt")
+            self.assertNotIn("patch", got["new name.txt"])  # a pure rename has no hunk
+            self.assertIsNone(local.files_from_git(str(repo / ".git"), "", head))
+            checker = Path(tmp) / "checker.py"
+            checker.write_text(
+                "def _get(path, token, raw=False, **kw):\n"
+                "    raise AssertionError('REST read: ' + path)\n"
+                "def main(argv):\n"
+                "    files = _get('/repos/o/r/pulls/5/files?per_page=100&page=1', 't')\n"
+                "    return 0 if len(files) == 4 else 1\n")
+            with mock.patch.dict(os.environ, {"BASE_SHA": base}):
+                before = local.REST_READS, local.GIT_READS
+                local.REST_READS = local.GIT_READS = 0
+                code = local.main([str(checker), str(repo / ".git"), head, "o/r", "5"])
+                rest = local.REST_READS
+                local.REST_READS, local.GIT_READS = before
+            self.assertEqual((code, rest), (0, 0))
 
     def test_workflow_remote_is_not_origin(self):
         workflow = (SCRIPT.parent.parent.parent / ".github/workflows/private-names.yml").read_text()
