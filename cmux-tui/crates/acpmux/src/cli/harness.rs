@@ -31,10 +31,9 @@ use crate::stderr::clean_stderr_lines;
 use cmux_json::JsonSet as _;
 
 mod claude_turn;
-mod examples;
 mod program;
 pub(crate) mod wire;
-pub use examples::{EXAMPLES, example};
+pub use crate::harness_examples::{EXAMPLES, example};
 use wire::{TempFolder, Wire};
 
 /// The guide an agent follows to integrate a harness (`cmux harness guide`).
@@ -1263,12 +1262,26 @@ async fn acp_steps(
         &format!("pid {} in {}", pid.unwrap_or(0), folder.display()),
         None,
     );
-    let mut wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
+    // A `codex app-server` profile runs under the hub's bridge, as a real start does
+    // (`agent.rs`): the doctor speaks ACP to the bridge, never to the app-server.
+    let codex_bridge = matches!(spawn.kind, HarnessKind::Acp)
+        && crate::codex_app_server::is_profile_launch(&profile.argv);
+    let bridge = codex_bridge.then(|| crate::codex_app_server::translator_for_person(false));
+    let mut wire = match Wire::new(stdin, stdout, bridge).await {
+        Ok(wire) => wire,
+        Err(e) => {
+            r.push("initialize", StepStatus::Fail, &e, None);
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                unsafe {
+                    libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
+            // timeout: reap after SIGKILL to the group; a killed child exits at once, 5 s only bounds a stuck reap.
+            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            drain.abort();
+            return;
+        }
     };
     let endpoint = crate::byo_endpoint::Kind::of_env(&profile.env);
     // An endpoint's first turn may install its provider package first.

@@ -61,13 +61,6 @@ env:
   NIGHTLY_NEXT_LEGACY_R2_PREFIX: nightly-next/
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: nightly-next-verdict
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   write:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next'
     environment: release-next
@@ -79,7 +72,6 @@ jobs:
     # Long enough to wait out a spent GitHub API budget (gh_budget_wait.sh, below): the canary only
     # dispatches this run and never waits on it.
     timeout-minutes: 70
-    needs: ci-infra-overlay
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -131,16 +123,6 @@ jobs:
             scripts/ci/gh_budget_wait.sh
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # Every workflow shares the installation's REST budget; when another one has spent it, verdict-check's
-      # first read used to fail the run and drop a passed canary's verdict (run 46236422581, 2026-11-29 07:07Z:
-      # "gh: API rate limit exceeded for installation" reading run 46233794934). The same reads, after the reset.
       - name: Wait out the API limit on every gh call
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
@@ -156,6 +138,8 @@ jobs:
           python3 scripts/ci/nightly_next_train.py verdict-check \
             --repo "$GITHUB_REPOSITORY" --build "$BUILD" --verdict "$VERDICT" \
             --canary-run "$CANARY_RUN" --out "verdict.json"
+          # A build no run or publication names ends the run green with a warning and no document.
+          if [ ! -s verdict.json ]; then echo "write=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "attempt=$(jq -r '.canaryAttempt // empty' verdict.json)" >> "$GITHUB_OUTPUT"
           echo "key=${NIGHTLY_NEXT_R2_PREFIX}verdicts/${BUILD}.json" >> "$GITHUB_OUTPUT"
 
@@ -171,13 +155,14 @@ jobs:
           path: ${{ runner.temp }}/felt-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Include the felt-latency verdict
-        if: inputs.verdict == 'pass'
+        if: inputs.verdict == 'pass' && steps.doc.outputs.write != 'false'
         continue-on-error: true
         env:
           FELT: ${{ runner.temp }}/felt-${{ github.run_id }}-${{ github.run_attempt }}/canary-latency.json
         run: python3 -I scripts/ci/nightly_next_canary_latency.py attach --verdict verdict.json --report "$FELT"
 
       - name: Upload the verdict
+        if: steps.doc.outputs.write != 'false'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}

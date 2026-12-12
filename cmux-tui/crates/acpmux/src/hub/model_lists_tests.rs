@@ -168,3 +168,43 @@ fn an_updated_binary_s_resumed_report_replaces_the_kept_levels() {
     );
     assert_eq!(lists.acp_fingerprint("antigravity"), Some((Some(key(2)), None)));
 }
+
+#[test]
+fn a_same_binary_full_report_preserves_learned_option_efforts_for_still_listed_models() {
+    let lists = ModelLists::default();
+    let bin = CacheKey { program: "/bin/agy".into(), len: 100, ..Default::default() };
+    lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: pairs(&["gemini-4-neon", "gemini-3.8-flash"]),
+            efforts: levels(&[
+                ("gemini-4-neon", &["low", "medium", "high", "xhigh"]),
+                ("gemini-3.8-flash", &["low", "medium", "high"]),
+            ]),
+            from_model_option: true,
+            ..Default::default()
+        },
+        Some((Some(bin.clone()), None)),
+        2,
+        true,
+        lists.stamp(),
+    );
+    // A probe or session opening on gemini-3.8-flash reports availableModels without level
+    // suffixes for gemini-4-neon: keep gemini-4-neon's previously learned levels on the same binary.
+    lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: pairs(&["gemini-4-neon", "gemini-3.8-flash"]),
+            efforts: levels(&[("gemini-3.8-flash", &["low", "medium", "high"])]),
+            from_model_option: true,
+            ..Default::default()
+        },
+        Some((Some(bin), None)),
+        2,
+        true,
+        lists.stamp(),
+    );
+    let kept = lists.acp_list("antigravity").unwrap();
+    assert_eq!(kept.efforts["gemini-4-neon"], ["low", "medium", "high", "xhigh"]);
+    assert_eq!(kept.efforts["gemini-3.8-flash"], ["low", "medium", "high"]);
+}
