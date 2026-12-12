@@ -5,7 +5,7 @@
 // so Keep and Undo stay connected to the tool call that produced them.
 import { hunkKey, type DiffHunk, type PathRef, type TurnFile } from "../diff";
 import { currentLanguage, translatorFor, type Translate } from "../i18n";
-import { pathKey } from "../model";
+import { pathKey } from "../toolPaths";
 import { changeSetFiles, readChangeSet, type ChangeSet } from "./model";
 
 /// The host's answer for one turn: a checkpoint pair's diff in `git.diff`'s shape, or null when

@@ -43,7 +43,6 @@ import {
   TRANSCRIPT_FOOTER_CONTROL,
   TRANSCRIPT_INNER_GAP,
   TRANSCRIPT_LINE_ROW,
-  transcriptLineRow,
   liveStepHeight,
   transcriptGap,
 } from "./transcriptGrid";
