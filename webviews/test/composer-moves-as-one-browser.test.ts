@@ -145,6 +145,14 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       w.__log = [];
       (w as unknown as { __dom: string[] }).__dom = [];
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      // Mutations under the list and the dock each frame: a frame that renders the transcript shows here.
+      let mutations = 0;
+      new MutationObserver((records) => (mutations += records.length)).observe(scroller.parentElement ?? scroller, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
       w.__stop = window.cmuxAfterPaint((time) => {
         const frame: Record<string, number> = { "dbg.t": time };
         const thread = document.querySelector<HTMLElement>(".acpmux-thread");
@@ -193,6 +201,9 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         }
         const dock = document.querySelector<HTMLElement>(".acpmux-composer-dock, .acpmux-dock");
         if (dock) frame["dbg.dockHeight"] = dock.getBoundingClientRect().height;
+        frame["dbg.mutations"] = mutations;
+        mutations = 0;
+        frame["dbg.viewStyle"] = scroller.style.cssText.length;
         frame["dbg.listScroll"] = scroller.scrollTop;
         frame["dbg.listScrollHeight"] = scroller.scrollHeight;
         const view = scroller.getBoundingClientRect();
