@@ -1055,7 +1055,17 @@ export function aptClosureProblems(expected: Readonly<Record<string, string>>, a
   return problems;
 }
 
-export type BaseObservation = { kernelRelease: string; dpkgListSha256: string; dpkgPackageCount: number };
+export type BaseObservation = {
+  kernelRelease: string;
+  dpkgListSha256: string;
+  dpkgPackageCount: number;
+  /** The lock's base package names and the versions found on the measured image. */
+  readonly basePackages?: Readonly<Record<string, string>>;
+  /** Runtime command output, keyed like `base.runtimes`. */
+  readonly runtimes?: Readonly<Record<string, string>>;
+  /** Global npm packages found before the bake strips anything. */
+  readonly npmGlobals?: Readonly<Record<string, string>>;
+};
 
 export function fingerprintProblems(lock: InputsLock, observed: BaseObservation): string[] {
   const fp = lock.base.fingerprint;
@@ -1064,6 +1074,20 @@ export function fingerprintProblems(lock: InputsLock, observed: BaseObservation)
   if (observed.dpkgListSha256 !== fp.dpkgListSha256) {
     problems.push(`dpkg list sha256 ${observed.dpkgListSha256} (${observed.dpkgPackageCount} packages), lock ${fp.dpkgListSha256} (${fp.dpkgPackageCount})`);
   }
+  return problems;
+}
+
+/** Every base value that checkBase validates, including the fingerprint. */
+export function baseObservationProblems(lock: InputsLock, observed: BaseObservation): string[] {
+  const problems = fingerprintProblems(lock, observed);
+  if (observed.basePackages !== undefined) problems.push(...basePackageProblems(lock, new Map(Object.entries(observed.basePackages))));
+  if (observed.runtimes !== undefined) {
+    for (const [key, expected] of Object.entries(lock.base.runtimes)) {
+      const actual = observed.runtimes[key];
+      if (!(actual ?? "").startsWith(expected)) problems.push(`base runtime ${key}: lock ${expected}, base ${actual ?? "absent"}`);
+    }
+  }
+  if (observed.npmGlobals !== undefined) problems.push(...npmGlobalProblems(lock, new Map(Object.entries(observed.npmGlobals))));
   return problems;
 }
 
@@ -1090,16 +1114,55 @@ export function npmGlobalProblems(lock: InputsLock, observed: Map<string, string
 export function withFingerprint(lockText: string, observed: BaseObservation, recordedAt: string): string {
   const raw = JSON.parse(lockText) as { base: { fingerprint: Record<string, unknown> } };
   raw.base.fingerprint = { kernelRelease: observed.kernelRelease, dpkgListSha256: observed.dpkgListSha256, dpkgPackageCount: observed.dpkgPackageCount, recordedAt };
-  // Only the fingerprint block changes, so the lock keeps its hand formatting and a relock's diff is those four
-  // lines. Re-serializing the whole file (#77702's compact arrays) made a 145 KB diff, past Linux's 128 KiB
-  // argument limit when relock-pr.sh passed it to gh as --body. A block this cannot place exactly falls back.
-  const want = JSON.stringify(raw);
-  for (const m of lockText.matchAll(/"fingerprint"(\s*):(\s*)\{[^{}]*\}/g)) {
-    const indent = /([ \t]*)[^\n]*$/.exec(lockText.slice(0, m.index))![1];
-    const block = JSON.stringify(raw.base.fingerprint, null, 2).replace(/\n/g, `\n${indent}`);
-    const text = `${lockText.slice(0, m.index)}"fingerprint"${m[1]}:${m[2]}${block}${lockText.slice(m.index + m[0].length)}`;
-    if (JSON.stringify(JSON.parse(text)) === want) return text.endsWith("\n") ? text : `${text}\n`;
+  if (observed.basePackages !== undefined) raw.base.basePackages = { ...raw.base.basePackages, ...observed.basePackages };
+  if (observed.runtimes !== undefined) raw.base.runtimes = { ...raw.base.runtimes, ...observed.runtimes };
+  if (observed.npmGlobals !== undefined) {
+    const keep = { ...raw.base.npmGlobals.keep };
+    for (const name of Object.keys(keep)) if (observed.npmGlobals[name] !== undefined) keep[name] = observed.npmGlobals[name];
+    raw.base.npmGlobals = { ...raw.base.npmGlobals, keep };
   }
+  // Keep the lock's hand formatting and make a relock diff contain only the changed base blocks. Re-serializing the
+  // whole file (#77702's compact arrays) made a 145 KB diff, past Linux's 128 KiB argument limit when relock-pr.sh
+  // passed it to gh as --body. A block this cannot place exactly falls back.
+  const want = JSON.stringify(raw);
+  let text = lockText;
+  for (const [field, value] of [
+    ["fingerprint", raw.base.fingerprint],
+    ["basePackages", raw.base.basePackages],
+    ["runtimes", raw.base.runtimes],
+    ["npmGlobals", raw.base.npmGlobals],
+  ] as const) {
+    if (field === "fingerprint" || observed[field === "basePackages" ? "basePackages" : field === "runtimes" ? "runtimes" : "npmGlobals"] !== undefined) {
+      const start = text.indexOf(`"${field}"`);
+      const open = start < 0 ? -1 : text.indexOf("{", start);
+      if (open >= 0) {
+        let depth = 0;
+        let quoted = false;
+        let escaped = false;
+        let close = -1;
+        for (let i = open; i < text.length; i++) {
+          const ch = text[i];
+          if (quoted) {
+            if (escaped) escaped = false;
+            else if (ch === "\\") escaped = true;
+            else if (ch === '"') quoted = false;
+          } else if (ch === '"') quoted = true;
+          else if (ch === "{") depth++;
+          else if (ch === "}" && --depth === 0) {
+            close = i + 1;
+            break;
+          }
+        }
+        if (close >= 0) {
+          const lineStart = text.lastIndexOf("\n", open) + 1;
+          const indent = text.slice(lineStart, open).match(/^[ \t]*/)?.[0] ?? "";
+          const block = JSON.stringify(value, null, 2).replace(/\n/g, `\n${indent}`);
+          text = `${text.slice(0, open)}${block}${text.slice(close)}`;
+        }
+      }
+    }
+  }
+  if (JSON.stringify(JSON.parse(text)) === want) return text.endsWith("\n") ? text : `${text}\n`;
   return `${JSON.stringify(raw, null, 2)}\n`;
 }
 
