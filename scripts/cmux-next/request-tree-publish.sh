@@ -69,9 +69,25 @@ active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || re
 if published; then echo "request-tree: tree $key is published; nothing to request"; exit 0; fi
 if active; then echo "request-tree: a cmux-tui artifacts run is publishing tree $key; not dispatching"; exit 0; fi
 
-echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
-dispatch cmux-tui-tree-request.yml -f commit="$commit" \
-  || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
+# cmux-tui-tree-request.yml refuses a commit that is not on feat-cmux-next (that run holds the R2 publish
+# credentials) and its refusal is a red run on the branch: run 47108407086 (2026-12-03) was a proof-build
+# nightly's merge commit 83ea16b58b3a ("proof build: #73718 with #73687"), and the base-red board carried
+# "cmux-tui tree request" for it. Such a commit skips the request and goes straight to the branch dispatch.
+# An unanswered compare (rate limit, network) keeps the request: the workflow still decides.
+on_branch() {
+  local st
+  st="$(gh api "repos/$repo/compare/$branch...$commit" --jq .status 2>/dev/null)" || return 0
+  [[ "$st" == identical || "$st" == behind || -z "$st" ]]
+}
+
+if on_branch; then
+  echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
+  dispatch cmux-tui-tree-request.yml -f commit="$commit" \
+    || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
+else
+  echo "request-tree: ${commit:0:12} is not on $branch; cmux-tui-tree-request.yml would refuse it, so not requesting it" >&2
+  grace=0
+fi
 
 deadline=$(( $(date +%s) + grace ))
 while (( $(date +%s) < deadline )); do
