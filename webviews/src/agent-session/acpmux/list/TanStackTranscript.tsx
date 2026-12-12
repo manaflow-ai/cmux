@@ -1492,7 +1492,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     if (prev.sessionId !== sessionId) return;
     const deltaOlder = olderRoomPx - prev.room;
-    if (Math.abs(deltaOlder) <= 0.5) return;
+    // An older page landed above the loaded rows. TanStack Virtual's `anchorTo: "end"` holds the
+    // first drawn row by key, but that row can be one the page replaces: the date line above the
+    // oldest loaded prompt (`date-<row>`) moves to the new oldest prompt, so its key is gone and the
+    // offset stayed put while a page of rows went in above it. The view then showed the page, not
+    // the row a rail jump landed on (thread-minimap-jump-history.test.ts). Hold the anchored row
+    // here too; when the virtualizer already held it the write below is a no-op.
+    const prepended =
+      prevEdge.sessionId === sessionId && rows.length > prevEdge.length && prevEdge.firstId !== rows[0]?.id;
+    if (Math.abs(deltaOlder) <= 0.5 && !prepended) return;
     const pendingClamp = pendingClampRetryRef.current;
     if (pendingClamp && pendingClamp.sessionId === sessionId) {
       const clampAnchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;

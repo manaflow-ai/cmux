@@ -70,14 +70,34 @@ export class HoverWave {
     this.aimFocus(Math.floor(index) + 0.5);
   }
 
-  /// The list scrolled under a still pointer: lock the bump to the row now beneath it and paint
-  /// that state immediately so the active row and its magnification share one frame.
-  followRow(index: number): void {
+  /// The pointer is over tick `index` at `clientY`: the bump eases toward the pointer's own y, held
+  /// inside that tick's row so a stale origin can never aim it at another row. A bump aimed only at
+  /// row centers jumped a whole row's worth (7 px on a tick) at each row boundary instead of
+  /// following the pointer (thread-minimap-feel.test.ts, "a 1 px move changes no tick by more than
+  /// 1.5 px").
+  aimPointer(index: number, clientY: number): void {
+    this.aimFocus(this.pointerFocus(index, clientY));
+  }
+
+  /// The fractional row of `clientY`, kept within row `index`; its center without a pointer y. The
+  /// origin is cached between list moves (listOrigin.ts), so this reads no layout per move.
+  private pointerFocus(index: number, clientY: number | undefined): number {
+    const row = Math.floor(index);
+    const list = this.list();
+    if (clientY === undefined || !list) return row + 0.5;
+    const at = (clientY - listOrigin(list)) / this.pitch;
+    return Math.max(row, Math.min(row + 1, at));
+  }
+
+  /// The list scrolled under a still pointer: lock the bump to the row now beneath it (at the
+  /// pointer's y within it) and paint that state immediately so the active row and its
+  /// magnification share one frame.
+  followRow(index: number, clientY?: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     if (!this.active && reducedMotion()) return;
-    const focus = Math.max(0, Math.min(this.rows(), Math.floor(index) + 0.5));
+    const focus = Math.max(0, Math.min(this.rows(), this.pointerFocus(index, clientY)));
     this.target = focus;
     this.focus = focus;
     const now = performance.now();
@@ -256,8 +276,13 @@ export class ZipperWave {
     this.paint(rail, now);
   }
 
+  /// The pointer is over tick `index`: the zipper's lengths go by whole rows, so only the row counts.
+  aimPointer(index: number, _clientY: number): void {
+    this.aimRow(index);
+  }
+
   /// The list scrolled under a still pointer: clear detached motions and paint the new row now.
-  followRow(index: number): void {
+  followRow(index: number, _clientY?: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
     if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();

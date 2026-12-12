@@ -1993,12 +1993,12 @@ function ThreadMinimapView({
                 followed = followPointer(node);
               });
               // Ticks moved under a still pointer: the wave follows to the row now under it.
-              if (followed !== undefined) wave?.followRow(followed);
+              if (followed !== undefined) wave?.followRow(followed, pointerY.current);
             }}
             onPointerOver={(event) => {
               pointerY.current = event.clientY;
               const hit = tickIndexFromTarget(event.target, event.clientY);
-              if (!reduce && hit !== undefined && !readerQuiet.quiet) wave?.aimRow(hit);
+              if (!reduce && hit !== undefined && !readerQuiet.quiet) wave?.aimPointer(hit, event.clientY);
             }}
             onPointerDown={(event) => {
               pressed.current = undefined;
@@ -2056,6 +2056,10 @@ function ThreadMinimapView({
                   return;
                 }
                 if (!state && hit !== undefined && hit !== hovered) actions.enter(hit);
+                // The wave follows the pointer's y on every move, not only when it crosses into another
+                // row; Reduce Motion keeps the stepped fisheye, switching at once.
+                if (reduce) wave?.leave();
+                else if (hit !== undefined && !readerQuiet.quiet) wave?.aimPointer(hit, event.clientY);
               }
               if (!state) return;
               if (!state.moved) {
@@ -2069,6 +2073,8 @@ function ThreadMinimapView({
               }
               const deltaPx = event.clientY - state.y + (event.currentTarget.scrollTop - state.startScrollTop);
               const index = Math.max(0, Math.min(turns.length - 1, state.startRow + Math.round(deltaPx / rowPitch)));
+              // A scrub's wave follows its pointer too, held to the row the scrub shows.
+              if (!reduce) wave?.aimPointer(index, event.clientY);
               if (index === state.at) return;
               state.at = index;
               setHovered(index);
