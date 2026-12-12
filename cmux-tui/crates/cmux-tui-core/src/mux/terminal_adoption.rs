@@ -1201,10 +1201,7 @@ impl Mux {
     /// or after its turn in the start's adoption gate. Holds no other lock
     /// while it waits.
     pub(crate) fn wait_for_terminal_adoption(&self, terminal_id: &str, bound: Duration) {
-        self.terminal_adoptions_now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(terminal_id.to_owned());
+        let _wanted = WantedNow::mark(self, terminal_id);
         // An adoption waiting for its turn re-checks and gives its place up.
         self.startup_adoption_gate.wake_all();
         let deadline = Instant::now() + bound;
@@ -1220,11 +1217,8 @@ impl Mux {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+        // The adoptions lock goes before the mark's lock is taken.
         drop(adoptions);
-        self.terminal_adoptions_now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(terminal_id);
     }
 
     /// Whether a request waits on the adoption of `terminal_id`
@@ -1233,7 +1227,7 @@ impl Mux {
         self.terminal_adoptions_now
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(terminal_id)
+            .contains_key(terminal_id)
     }
 
     /// The running terminal `terminal_id` names, for a reopen that gives it a
@@ -1333,6 +1327,40 @@ fn derive_template_workspace_key(session_id: &str, builder_key: &str) -> String 
         let _ = write!(key, "{byte:02x}");
     }
     key
+}
+
+/// One request that waits on a terminal now (`terminal_adoption_wanted_now`): its adoption or
+/// respawn goes before the others in line. Requests on one terminal count up, so the first to
+/// end leaves the others' mark. Dropped, its count goes.
+pub(super) struct WantedNow<'a> {
+    mux: &'a Mux,
+    terminal_id: String,
+}
+
+impl<'a> WantedNow<'a> {
+    pub(super) fn mark(mux: &'a Mux, terminal_id: &str) -> Self {
+        *mux.terminal_adoptions_now
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(terminal_id.to_owned())
+            .or_insert(0) += 1;
+        Self { mux, terminal_id: terminal_id.to_owned() }
+    }
+}
+
+impl Drop for WantedNow<'_> {
+    fn drop(&mut self) {
+        let mut wanted =
+            self.mux.terminal_adoptions_now.lock().unwrap_or_else(PoisonError::into_inner);
+        if let std::collections::hash_map::Entry::Occupied(mut count) =
+            wanted.entry(std::mem::take(&mut self.terminal_id))
+        {
+            *count.get_mut() -= 1;
+            if *count.get() == 0 {
+                count.remove();
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -882,9 +882,11 @@ pub struct Mux {
     respawn_gate: Arc<startup_adoption_gate::StartupAdoptionGate>,
     /// Notified when an id leaves `terminal_adoptions` (its adoption ended).
     terminal_adoption_ended: Condvar,
-    /// Terminals a request waits on (`wait_for_terminal_adoption`): their
-    /// adoption starts without waiting for the owner to say ready.
-    terminal_adoptions_now: Mutex<HashSet<String>>,
+    /// Terminals a request waits on (`wait_for_terminal_adoption`, a lazy
+    /// respawn's wake), each with the number of requests that wait on it: its
+    /// adoption or respawn starts without waiting for its turn. A
+    /// `terminal_adoption::WantedNow` holds one count.
+    terminal_adoptions_now: Mutex<HashMap<String, usize>>,
     /// Restored tab names, by tab slot, for terminals that adopt after the
     /// start: the surface takes its tab's name when it arrives. A leaf lock.
     restored_tab_names: Mutex<HashMap<SurfaceId, String>>,

@@ -11,7 +11,7 @@
 //! a new one at once.
 //!
 //! Sound by construction: the daemon sends it only while it ends every session it holds
-//! ([`crate::daemon::RemoteDaemon::end_sessions`]), so no resume of that session can succeed
+//! ([`crate::daemon::StoppingDaemon::end_sessions`]), so no resume of that session can succeed
 //! afterwards. A daemon that crashes sends nothing, and its clients resume (and are refused)
 //! as before. Nothing in flight is lost that a refused resume would have kept: a refused
 //! resume keeps nothing either, and the terminals and their screens live in the terminal

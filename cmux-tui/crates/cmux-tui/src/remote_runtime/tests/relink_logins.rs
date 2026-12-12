@@ -618,7 +618,7 @@ async fn a_stopping_daemon_costs_no_resume_attempt() {
 
     // The first daemon stops: it ends its sessions as a stopping runtime does, then goes, and
     // the next daemon serves on the same state folder.
-    first_daemon.end_sessions(Duration::from_secs(1)).await;
+    first_daemon.stop_taking_links().end_sessions(Duration::from_secs(1)).await;
     drop(first_clients);
     first.shutdown().await.unwrap();
     drop(first_daemon);

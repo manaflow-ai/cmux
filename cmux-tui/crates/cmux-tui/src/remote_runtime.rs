@@ -133,6 +133,8 @@ enum DaemonCleanupPausePhase {
     BeforeLifecycleFence,
     BeforeListenerStartup,
     BeforeReadySend,
+    /// The owner stopped a ready daemon: it takes no new link and has not ended its sessions.
+    BeforeSessionsEnd,
     BeforeAuthRelease,
     AfterAuthShutdown,
 }

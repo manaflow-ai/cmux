@@ -29,6 +29,8 @@
 //! starts at once as before. The wake on first need is always on: it only
 //! acts on tabs that are already parked to start on show.
 
+#[cfg(unix)]
+use super::super::terminal_adoption::WantedNow;
 use super::manual::TabRestartError;
 use super::*;
 use crate::state::kept_tab_store::kept_title;
@@ -219,7 +221,12 @@ impl Mux {
         let events = self.subscribe_terminal_lifecycle();
         // A request waits on it: its respawn goes before the hidden ones in line, as a shown
         // terminal's does (`spawn_respawn_worker`), instead of waiting out their turns.
-        let _wanted = (!parked).then(|| WantedNow::mark(self, &terminal_id));
+        let _wanted = (!parked).then(|| {
+            let wanted = WantedNow::mark(self, &terminal_id);
+            // A respawn waiting for its turn re-checks and goes first.
+            self.respawn_gate.wake_all();
+            wanted
+        });
         if parked {
             let Some(mux) = self.exit_settles.owner() else { return false };
             match mux.restart_dead_tab(surface) {
@@ -852,36 +859,3 @@ impl Mux {
 #[cfg(test)]
 #[path = "lazy_tests.rs"]
 mod setting_tests;
-
-/// A request waits on a terminal's respawn ([`Mux::wake_lazy_tab`]): while it is held, the
-/// respawn's worker takes its turn first (`terminal_adoptions_now`, as a reopen does for an
-/// adoption). Dropped, the mark goes.
-#[cfg(unix)]
-struct WantedNow<'a> {
-    mux: &'a Mux,
-    terminal_id: String,
-}
-
-#[cfg(unix)]
-impl<'a> WantedNow<'a> {
-    fn mark(mux: &'a Mux, terminal_id: &str) -> Self {
-        mux.terminal_adoptions_now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(terminal_id.to_owned());
-        // A respawn waiting for its turn re-checks and goes first.
-        mux.respawn_gate.wake_all();
-        Self { mux, terminal_id: terminal_id.to_owned() }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for WantedNow<'_> {
-    fn drop(&mut self) {
-        self.mux
-            .terminal_adoptions_now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.terminal_id);
-    }
-}

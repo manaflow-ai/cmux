@@ -338,8 +338,8 @@ pub struct PersonalSnapshot {
     /// Browser profile records (`browser-profiles-v1`), `default` included.
     pub browser_profiles: Vec<super::personal_browser_profiles::PersonalBrowserProfile>,
     /// The Cloud machine of each workspace that has one (`personal-workspace-machine-v1`),
-    /// by workspace key.
-    pub workspace_machines: Vec<PersonalWorkspaceMachine>,
+    /// by workspace key. Crate-wide, as its record type is.
+    pub(crate) workspace_machines: Vec<PersonalWorkspaceMachine>,
 }
 
 // MARK: Validation

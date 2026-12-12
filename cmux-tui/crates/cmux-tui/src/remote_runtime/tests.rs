@@ -17,6 +17,8 @@ mod ssh_auth_budget;
 #[cfg(unix)]
 mod ssh_forced_command;
 #[cfg(unix)]
+mod stopping_daemon;
+#[cfg(unix)]
 mod warm_standby;
 
 /// Binds a stream socket at `path` that never listens, as a crashed

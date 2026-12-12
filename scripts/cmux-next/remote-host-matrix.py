@@ -286,6 +286,8 @@ class Terminal:
         pattern = marker if isinstance(marker, re.Pattern) else re.compile(re.escape(marker))
         a = handshake(self.sock)
         c = handshake(self.sock)
+        # Wall-clock moments of this run, for `recovery_steps`: the attach, and the first output.
+        self.attached_at, self.first_output_at = time.time(), None
         try:
             a.req({"cmd": "attach-surface", "surface": self.surface, "mode": "bytes", "cols": 120, "rows": 40})
             c.req({"cmd": "send", "surface": self.surface, "text": text + "\r"})
@@ -296,6 +298,8 @@ class Terminal:
                 except (socket.timeout, TimeoutError):
                     break
                 if m.get("event") == "output" and m.get("surface") == self.surface:
+                    if self.first_output_at is None:
+                        self.first_output_at = time.time()
                     out += base64.b64decode(m.get("data") or "")
                     text_out = out.decode(errors="replace")
                     if pattern.search(text_out.replace(text, "")):
@@ -609,12 +613,15 @@ def max_logins_in_flight_since(link: "Link", tag: str) -> int:
     return most
 
 
-def recovery_steps(link: "Link", tag: str, restored: float, usable: float) -> str:
-    """Where a recovery's time went, from the wall-clock moment the network came back (`restored`) to the
-    moment the terminal echoed (`usable`): until the first login started (the client noticing the path,
-    its probe or its backoff), the login itself (the watcher's start and end), the login's end to the
-    link being ready (the session's remote exec and the handshake), and the link being ready to the echo
-    (the terminal's own round trip). A recovery with no login says so."""
+def recovery_steps(link: "Link", tag: str, restored: float, usable: float, term: "Terminal | None" = None) -> str:
+    """Where a recovery's time went, from the wall-clock moment the network came back or the carrier
+    dropped (`restored`) to the moment the terminal echoed (`usable`): until the first login started (the
+    client noticing the path, its probe or its backoff), the ssh login itself (the watcher's start and
+    end), the channel open (the login's end to the link's first byte path, `link-open`: the remote exec
+    of the session's link command), the session open (`link-open` to `link-ready`: the handshake and the
+    resume), the first byte (the link being ready to the terminal's first output byte of the echo run,
+    which includes the wait for the link's connected state and the attach), and the echo (the first byte
+    to the marker). A recovery with no login says so."""
     try:
         runs = (link.workdir / "ssh-runs.log").read_text().splitlines()
         log = (link.workdir / "connect.log").read_text(errors="replace").splitlines()
@@ -626,28 +633,50 @@ def recovery_steps(link: "Link", tag: str, restored: float, usable: float) -> st
         parts = line.split()
         if len(parts) == 3 and parts[0] in ("start", "end"):
             (starts if parts[0] == "start" else ends).setdefault(parts[1], float(parts[2]))
-    ready = None
+    opened = ready = None
     for line in log:
         head, _, rest = line.partition(" ")
         try:
             at = float(head)
         except ValueError:
             continue
-        if at >= restored and rest.startswith("cmux-remote-timing link-ready"):
+        if at < restored:
+            continue
+        if opened is None and rest.startswith("cmux-remote-timing link-open"):
+            opened = at
+        if rest.startswith("cmux-remote-timing link-ready"):
             ready = at
             break
     words = []
     first = min(starts.items(), key=lambda item: item[1], default=None)
+    login_end = None
     if first is not None:
         pid, began = first
         words.append(f"to login start {max(0.0, began - restored):.2f}s")
         if pid in ends:
-            words.append(f"login {ends[pid] - began:.2f}s")
-            if ready is not None:
-                words.append(f"login end to link ready {max(0.0, ready - ends[pid]):.2f}s")
+            login_end = ends[pid]
+            words.append(f"ssh login {login_end - began:.2f}s")
+    if opened is not None and ready is not None and opened <= ready:
+        if login_end is not None:
+            words.append(f"channel open {max(0.0, opened - login_end):.2f}s")
+        else:
+            words.append(f"no login; to channel open {max(0.0, opened - restored):.2f}s")
+        words.append(f"session open {ready - opened:.2f}s")
     elif ready is not None:
-        words.append(f"no login; to link ready {max(0.0, ready - restored):.2f}s")
-    if ready is not None:
+        if login_end is not None:
+            words.append(f"login end to link ready {max(0.0, ready - login_end):.2f}s")
+        else:
+            words.append(f"no login; to link ready {max(0.0, ready - restored):.2f}s")
+    first_output = getattr(term, "first_output_at", None) if term is not None else None
+    attached = getattr(term, "attached_at", None) if term is not None else None
+    if ready is not None and first_output is not None and first_output >= ready:
+        if attached is not None and attached >= ready:
+            words.append(f"link ready to attach {attached - ready:.2f}s")
+            words.append(f"attach to first byte {max(0.0, first_output - attached):.2f}s")
+        else:
+            words.append(f"first byte {first_output - ready:.2f}s")
+        words.append(f"first byte to echo {max(0.0, usable - first_output):.2f}s")
+    elif ready is not None:
         words.append(f"link ready to echo {max(0.0, usable - ready):.2f}s")
     return "steps: " + ", ".join(words) if words else "steps unknown"
 
@@ -1285,14 +1314,16 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
     # 5. Carrier drop: the ssh transport dies; the link redials by itself.
     try:
         runs_mark(link, "drop")
+        dropped = time.time()
         killed = link.drop()
         dt = time_to_usable(link, t1, "RSM-DROP")
+        steps = recovery_steps(link, "drop", dropped, time.time(), t1)
         logins = logins_since(link, "drop")
         in_flight = max_logins_in_flight_since(link, "drop")
         st, ev = survivors("drop")
         res.add(st, "carrier-drop", f"killed ssh {killed}; usable again in {dt:.2f}s; {ev}", carrier_drop_to_usable_s=round(dt, 2),
                 carrier_drop_logins=logins, carrier_drop_logins_in_flight=in_flight)
-        res.add(budget(dt, logins, in_flight), "usable<1s-after-drop", budget_words(dt, logins, in_flight))
+        res.add(budget(dt, logins, in_flight), "usable<1s-after-drop", f"{budget_words(dt, logins, in_flight)}; {steps}")
     except Exception as e:
         res.add("FAIL", "carrier-drop", str(e)[:300])
 
@@ -1352,7 +1383,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             else:
                 ev0 = ""
             dt = time_to_usable(link, t1, f"RSM-CUT{seconds}")
-            steps = recovery_steps(link, f"cut{seconds}", restored, time.time())
+            steps = recovery_steps(link, f"cut{seconds}", restored, time.time(), t1)
             logins = logins_since(link, f"cut{seconds}")
             in_flight = max_logins_in_flight_since(link, f"cut{seconds}")
             st, ev = survivors("cut")
@@ -1385,7 +1416,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                         f"{args.offline_seconds}s outage at start: {link.log_tail()[-240:]}")
                 link.start(install=False)
             dt = time_to_usable(link, t1, "RSM-OFFLINE")
-            steps = recovery_steps(link, "offline", restored, time.time())
+            steps = recovery_steps(link, "offline", restored, time.time(), t1)
             logins = logins_since(link, "offline")
             in_flight = max_logins_in_flight_since(link, "offline-start")
             if alive:
