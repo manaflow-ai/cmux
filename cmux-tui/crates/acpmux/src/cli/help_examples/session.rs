@@ -487,4 +487,15 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Move it back where it was", "acpmux session place-set coord --undo"),
         ],
     ),
+    (
+        "session place-set",
+        &[
+            ("Run coord in the cloud", "acpmux session place-set coord --mode cloud"),
+            (
+                "Move it to a machine you added",
+                "acpmux session place-set coord --mode machine --machine mini --yes",
+            ),
+            ("Move it back", "acpmux session place-set coord --undo"),
+        ],
+    ),
 ];
