@@ -104,6 +104,17 @@ def write_fakes(bin_dir: Path) -> None:
 
 # Fast gaps for the fake: the step's probe, re-read and bad-answer bounds are 30 s, 30 s and 300 s.
 GAPS = {"PROBE_GAP": "0", "READ_GAP": "0", "POST_GAP": "0", "LIMIT_GAP": "0"}
+# Fake results never block on HTTP. Opt in only for polling-deadline cases:
+# keep SECONDS as an ordinary shell variable, advancing it by each requested
+# sleep. Real HTTP and status-post retry tests retain their wall clock.
+VIRTUAL_WAIT = r'''unset SECONDS
+SECONDS=0
+sleep() {
+    [[ $# == 1 && "$1" =~ ^[0-9]+$ ]] || { echo "invalid simulated sleep" >&2; exit 97; }
+    printf '%s\n' "$1" >> "$WAIT_LOG"
+    SECONDS=$((SECONDS + $1))
+}
+'''
 # autoland's and base_red_excuse.py's no-verdict line (NO_VERDICT): a red that names no compile failure.
 NO_VERDICT_LINE = re.compile(r"cmux-next/compile is not a pass for \S+ \((?!fail\))")
 
@@ -155,10 +166,12 @@ def without_no_state(text):
 
 
 class StatusMapping(unittest.TestCase):
-    def run_step(self, reply: dict | None, **env: str) -> tuple[int, list[dict], list[str]]:
+    def run_step(self, reply: dict | None, *, virtual_time: bool = False, **env: str) -> tuple[int, list[dict], list[str]]:
         if reply is None or reply.get("state") == "running":
             env = {"WAIT_SECONDS": "5", "READ_GAP": "1", **env}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, "FALLBACK": "false", **env}
+        if virtual_time and int(env["READ_GAP"]) <= 0:
+            raise ValueError("virtual polling requires a positive read gap")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
@@ -166,12 +179,14 @@ class StatusMapping(unittest.TestCase):
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             done = subprocess.run(
-                ["bash", "-e", "-c", step_script()], capture_output=True, text=True, timeout=60,
+                ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step_script()],
+                capture_output=True, text=True, timeout=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
                      "REPO": REPO, "API": f"https://api.github.com/repos/{REPO}", "RUN_URL": "https://github.com/run/1",
                      "RESULTS": "https://results/v1", "REPLY": str(Path(tmp, "reply.json")),
                      "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")),
-                     "GITHUB_OUTPUT": str(Path(tmp, "output")), **env})
+                     "GITHUB_OUTPUT": str(Path(tmp, "output")), "WAIT_LOG": str(Path(tmp, "waits")), **env})
+            self.waits = Path(tmp, "waits").read_text().splitlines() if Path(tmp, "waits").exists() else []
             self.stdout, self.output = done.stdout, without_no_state(Path(tmp, "output").read_text()
                                                                      if Path(tmp, "output").exists() else "")
             self.tries = [json.loads(line)["state"] for line in Path(tmp, "posts.tries").read_text().splitlines()] \
@@ -200,7 +215,8 @@ class StatusMapping(unittest.TestCase):
             (None, "failure", False),
         ):
             with self.subTest(reply=reply):
-                code, posts, _ = self.run_step(reply)
+                # Keep the missing-reply case on the real clock as a canary.
+                code, posts, _ = self.run_step(reply, virtual_time=reply is not None and reply["state"] == "running")
                 self.assertEqual(code == 0, ok)
                 self.assertEqual([(post["state"], post["context"]) for post in posts],
                                  [("pending", "cmux-next/compile"), (state, "cmux-next/compile")])
@@ -254,7 +270,8 @@ class StatusMapping(unittest.TestCase):
         for env, git_reads in (({"HEAD_SHA": SHA}, 1), ({}, 1), ({"HEAD_SHA": "b" * 40, "PR": "28059"}, 0),
                                ({"HEAD_SHA": "b" * 40, "SUPERSEDED_GATE": "0"}, 0)):
             with self.subTest(env=env):
-                code, posts, reads = self.run_step(self.reply("superseded"), WAIT_SECONDS="5", READ_GAP="1", **env)
+                code, posts, reads = self.run_step(self.reply("superseded"), virtual_time=True,
+                                                    WAIT_SECONDS="5", READ_GAP="1", **env)
                 self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
                 self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
                 self.assertGreaterEqual(len(reads), 2)
@@ -287,11 +304,12 @@ class StatusMapping(unittest.TestCase):
                 code, posts, _ = self.run_step(self.reply("running", status_poster="controller", **bad), PR="28059")
                 self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
         # A push head has no pull request for the controller to post on: the mark is ignored and the job waits.
-        code, posts, reads = self.run_step(self.reply("running", status_poster="controller"))
+        code, posts, reads = self.run_step(self.reply("running", status_poster="controller"), virtual_time=True)
         self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
         self.assertTrue(reads and not reads[0].endswith("&wait=1"), reads)
         # An unmarked pull request receipt drops back to the long blocking read after the first look.
-        _, _, reads = self.run_step(self.reply("running"), PR="28059", WAIT_SECONDS="8", READ_GAP="1")
+        _, _, reads = self.run_step(self.reply("running"), virtual_time=True, PR="28059",
+                                    WAIT_SECONDS="8", READ_GAP="1")
         self.assertTrue(len(reads) >= 3 and reads[0].endswith("&phase=tip") and reads[1].endswith("&wait=1")
                         and not reads[2].endswith("&wait=1"), reads)
 
@@ -316,8 +334,9 @@ class StatusMapping(unittest.TestCase):
         _, _, reads = self.run_step(self.reply("pass"), BAD_BOUND="3000")
         self.assertEqual(reads, [f"https://results/v1/{SHA}?repo=manaflow-ai%2Fcmux&wait=1800"])
         # Every read asks for no more than what is left of the overall deadline, and gets --max-time of it.
-        _, posts, reads = self.run_step(self.reply("running"), WAIT_SECONDS="12")
-        self.assertTrue(reads and all(int(read.rsplit("=", 1)[1]) <= 6 for read in reads), reads)
+        _, posts, reads = self.run_step(self.reply("running"), virtual_time=True, WAIT_SECONDS="12")
+        self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1])
+        self.assertEqual(self.waits, ["1"] * 11)
         self.assertEqual(posts[-1]["state"], "failure")
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
 
@@ -524,8 +543,8 @@ class StatusMapping(unittest.TestCase):
                 self.assertRegex(said, base_red_excuse().COMPILE_STATUS_NO_VERDICT)
                 self.assertNotRegex(self.stdout, NO_VERDICT_LINE)
         # Down after the bad-answer bound, too.
-        code, posts, _ = self.run_step(None, CODES="503", BAD_BOUND="2", READ_GAP="1", WAIT_SECONDS="2400",
-                                       HEAD_SHA=newer)
+        code, posts, _ = self.run_step(None, virtual_time=True, CODES="503", BAD_BOUND="2", READ_GAP="1",
+                                       WAIT_SECONDS="2400", HEAD_SHA=newer)
         self.assertEqual(code, 0)
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] [superseded] Results service down (HTTP 503 for "))
         # The head not moved, unreadable, or the gate off: no verdict and a red, as before.
@@ -545,14 +564,16 @@ class StatusMapping(unittest.TestCase):
         for bad in ("503", "530", "000", "403"):
             with self.subTest(code=bad):
                 started = time.monotonic()
-                code, posts, reads = self.run_step(None, CODES=bad, BAD_BOUND="3", READ_GAP="1", FALLBACK="true",
-                                                   WAIT_SECONDS="2400")
+                code, posts, reads = self.run_step(None, virtual_time=True, CODES=bad, BAD_BOUND="3", READ_GAP="1",
+                                                   FALLBACK="true", WAIT_SECONDS="2400")
                 self.assertLess(time.monotonic() - started, 20)
                 self.assertEqual(code, 0)
-                self.assertTrue(self.output.startswith(f"handoff=HTTP {bad} for "), self.output)
-                self.assertGreaterEqual(len(reads), 1)
+                self.assertEqual(self.output.strip(), f"handoff=HTTP {bad} for 2 s")
+                self.assertEqual(self.waits, ["1", "1"])
+                self.assertEqual(len(reads), 2)
         # A deadline shorter than the bound still hands a bad last answer off, never "no compile result".
-        code, posts, _ = self.run_step(None, CODES="530", WAIT_SECONDS="3", READ_GAP="1", FALLBACK="true")
+        code, posts, _ = self.run_step(None, virtual_time=True, CODES="530", WAIT_SECONDS="3",
+                                       READ_GAP="1", FALLBACK="true")
         self.assertEqual((code, [p["state"] for p in posts]), (0, ["pending", "pending"]))
         self.assertTrue(self.output.startswith("handoff=HTTP 530 for "), self.output)
         # A 404 (no result yet) is the service up: read again, and the pass that follows is the verdict.
