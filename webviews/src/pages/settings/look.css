@@ -2200,6 +2200,7 @@
 :root[data-settings-look="refined"] .bg-shelf-name {
   /* Center short titles as boxes so long titles still truncate from the end. */
   align-self: center;
+  box-sizing: border-box;
   inline-size: max-content;
   padding: 0 var(--look-px-1);
 }
