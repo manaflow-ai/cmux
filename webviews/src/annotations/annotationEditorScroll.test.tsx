@@ -189,3 +189,29 @@ test("annotation editor pins bottom edge when growing upward and keeps scroll th
   markScrolling(textarea);
   expect(thumbShown(textarea)).toBe(true);
 });
+
+test("annotation editor sets data-pinned=bottom and preserves edit-mode 80px 1-line height", () => {
+  const win = dom!.window;
+  const doc = win.document;
+  const surface = makeSurface(doc, win);
+  const store: AnnotationOverlayStore<Sample, OverlayCandidate> = {
+    draft: { annotations: [{ id: "a1", annotation: "existing", number: 1 }], editing: { id: "a1", mode: "edit" } },
+    add: () => undefined,
+    setComment: () => undefined,
+    remove: () => undefined,
+    open: () => undefined,
+    focus: () => undefined,
+  };
+
+  const mount = doc.getElementById("mount")!;
+  root = createRoot(mount);
+  act(() => {
+    root!.render(<AnnotationOverlay enabled doc={doc} surface={surface} store={store} labels={LABELS} />);
+  });
+
+  const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
+  expect(editor.getAttribute("data-pinned")).toBe("bottom");
+  expect(editor.style.height).toBe("80px");
+  expect(editor.style.bottom).toBeTruthy();
+  expect(editor.style.top).toBe("");
+});

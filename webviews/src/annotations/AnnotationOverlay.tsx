@@ -782,6 +782,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       }
     };
     clearTimers();
+    if (!card.hasAttribute("data-entered")) card.setAttribute("data-entered", "");
     node.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
     unmarkScrolling(node);
     const onEnd = (event: TransitionEvent) => {
@@ -849,6 +850,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       ref={frame}
       className="cv-annotation-editor"
       data-mode={mode}
+      data-pinned={pinBottom ? "bottom" : undefined}
       style={{ ...editorPosStyle, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
       // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {

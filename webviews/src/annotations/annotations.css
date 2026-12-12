@@ -167,6 +167,9 @@
     transform: none;
   }
 }
+.cv-annotation-layer .cv-annotation-editor[data-pinned="bottom"] {
+  transform-origin: 0 100%;
+}
 .cv-annotation-layer .cv-annotation-editor[data-entered] {
   animation: none;
   transition: height var(--cmux-motion-standard) var(--cv-annotation-ease);
@@ -227,7 +230,10 @@
   right: 16px;
   bottom: 0;
 }
-.cv-annotation-editor__field[data-overflowing] {
+.cv-annotation-layer .cv-annotation-editor__field:not([data-overflowing]) {
+  overflow-y: hidden;
+}
+.cv-annotation-layer .cv-annotation-editor__field[data-overflowing] {
   overflow-y: auto;
 }
 .cv-annotation-editor__field::placeholder {
@@ -263,7 +269,7 @@
 .cv-annotation-editor__footer {
   display: flex;
   flex: none;
-  height: 36px;
+  height: 44px;
   margin-top: -8px;
   align-items: flex-start;
   gap: 8px;
