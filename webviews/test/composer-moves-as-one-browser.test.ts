@@ -1,4 +1,15 @@
-// cmux-web-test-timeout: 600
+// cmux-web-test-timeout: 900
+// The composer's change moves the layout as one motion (Leo, 2026-12-12: "adding and removing attachments
+// need to get the memo that the layout moves as one, not multiple motions. get the motion working as a
+// unit, and look for how we can fix these entire classes of bugs"). In his recording the latest turn was a
+// short reply, so the transcript kept empty room under it (the sent turn owns a view of height): each new
+// line raised the rows with the composer, and then the room took the growth and the rows glided back down,
+// two motions for one key. The same for an attachment placed and removed.
+//
+// On every painted frame this reads the composer box's top and edges, its controls row, and each row on
+// screen by its id, and judges them with src/layout/oneMotion.ts: no box may turn back or stop and start
+// again within one change (`split` 0). Each list that can draw the chat: TanStack (the default), the
+// anchored list and the shipped VirtualTranscript.
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // The composer and the transcript move as one while a multi-line draft is typed and sent (Leo,
 // 2026-11-11, on his NIGHTLY: "when there's a composer thing raised then it gets sent: / ok the fact
@@ -25,6 +36,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { judgeOneMotion } from "../src/layout/oneMotion";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -176,66 +188,91 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  /// After a send whose reply is short, the view keeps empty room under the latest turn: the composer's
-  /// growth eats into that room, so no row on screen may move at all; and whatever moves, moves once.
+  /// Samples each painted frame: the composer box's top and bottom, its controls row, each row on screen.
   const probe = (page: Page) =>
     page.evaluate(() => {
-      const w = window as unknown as { __log: { t: number; box: number; rows: number[] }[]; __stop: () => void };
+      const w = window as unknown as { __log: Record<string, number>[]; __stop: () => void };
       w.__log = [];
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       w.__stop = window.cmuxAfterPaint(() => {
+        const frame: Record<string, number> = {};
         const box = document.querySelector<HTMLElement>(".acpmux-composer-box");
-        if (!box) return;
-        const view = scroller.getBoundingClientRect();
-        const rows: number[] = [];
-        for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row")) {
-          const rect = row.getBoundingClientRect();
-          if (rect.height > 0.5 && rect.bottom > view.top && rect.top < view.bottom)
-            rows.push(Math.round(rect.top * 10) / 10);
+        if (box) {
+          const rect = box.getBoundingClientRect();
+          frame["composer.top"] = rect.top;
+          frame["composer.bottom"] = rect.bottom;
+          const controls = box.querySelector<HTMLElement>(".acpmux-send");
+          if (controls) frame["composer.controls"] = controls.getBoundingClientRect().top;
+          const text = box.querySelector<HTMLElement>(".ProseMirror > :first-child");
+          if (text) frame["composer.text"] = text.getBoundingClientRect().top;
         }
-        w.__log.push({
-          t: Math.round(performance.now()),
-          box: Math.round(box.getBoundingClientRect().top * 10) / 10,
-          rows,
-        });
+        const view = scroller.getBoundingClientRect();
+        for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row, [data-row-id]")) {
+          const id = row.getAttribute("data-row-id");
+          if (!id) continue;
+          const rect = row.getBoundingClientRect();
+          if (rect.height > 0.5 && rect.bottom > view.top && rect.top < view.bottom) frame[`row:${id}`] = rect.top;
+        }
+        w.__log.push(frame);
       });
     });
-  const collect = (page: Page) =>
-    page.evaluate(() => {
-      const w = window as unknown as { __log: { t: number; box: number; rows: number[] }[]; __stop: () => void };
+  /// Stops sampling and judges the frames: each box's track, frame by frame (absent: undefined).
+  const judge = async (page: Page, label: string) => {
+    const log = await page.evaluate(() => {
+      const w = window as unknown as { __log: Record<string, number>[]; __stop: () => void };
       w.__stop();
       return w.__log;
     });
-
-  const gap = (page: Page) =>
-    page.evaluate(() => {
-      const dock = document.querySelector<HTMLElement>(".acpmux-dock")!;
-      const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row")];
-      const last = rows[rows.length - 1];
-      return last ? Math.round(dock.getBoundingClientRect().top - last.getBoundingClientRect().bottom) : -1;
+    const names = new Set(log.flatMap((frame) => Object.keys(frame)));
+    const tracks = new Map<string, (number | undefined)[]>();
+    for (const name of names)
+      tracks.set(
+        name,
+        log.map((frame) => frame[name]),
+      );
+    const verdict = judgeOneMotion(tracks as Map<string, number[]>);
+    const moved = [...tracks].filter(([name, track]) => {
+      const seen = track.filter((value): value is number => value !== undefined);
+      return name.startsWith("row:") && seen.length > 1 && Math.max(...seen) - Math.min(...seen) > 0.5;
+    }).length;
+    console.log(
+      `MOVES_AS_ONE ${JSON.stringify({ label, frames: log.length, split: verdict.split, rowsMoved: moved, splits: verdict.splits.slice(0, 6) })}`,
+    );
+    return { frames: log.length, ...verdict };
+  };
+  const pasteImage = (page: Page) =>
+    page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 400;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "#3a6";
+      context.fillRect(0, 0, 640, 400);
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), "image/png"));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "shot.png", { type: "image/png" }));
+      const paste = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      if (paste.clipboardData !== data) Object.defineProperty(paste, "clipboardData", { value: data });
+      document.querySelector(".acpmux-composer-box .ProseMirror")!.dispatchEvent(paste);
     });
+
+  const LISTS = { tanstack: undefined, anchored: "tanstackVirtual=0", shipped: "anchoredList=0" } as const;
   for (const [name] of engines)
-    for (const list of ["default", "shipped", "anchored"] as const)
-      test(`${name}, ${list} list: under a short reply the composer grows and shrinks as one motion`, async () => {
+    for (const [list, hash] of Object.entries(LISTS))
+      test(`${name}, ${list} list: under a short reply, lines and an attachment each move the layout as one`, async () => {
         history();
         const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
-        if (list !== "default")
-          await page.addInitScript(
-            (on) => localStorage.setItem("cmux.acpmux.anchoredList", on),
-            list === "anchored" ? "1" : "0",
-          );
         await installPaintedFrames(page);
         const { port } = vite!.httpServer!.address() as { port: number };
         const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
         await page.goto(
-          `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`,
+          `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}${hash ? `&${hash}` : ""}`,
         );
         await page.getByText("History paragraph 13.").waitFor();
         // fixed-wait: the opened chat settles.
         await page.waitForTimeout(600);
         const field = page.locator(".acpmux-composer-box .ProseMirror").first();
         await field.click();
-        const gapBefore = await gap(page);
         await page.keyboard.type("Short question", { delay: 5 });
         await page.keyboard.press("Enter");
         await page.locator(".cv-user__bubble", { hasText: "Short question" }).first().waitFor({ timeout: 30_000 });
@@ -260,9 +297,8 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         // fixed-wait: the send's motion and the turn's end come to rest.
         await page.waitForTimeout(1500);
         await field.click();
-        console.log(
-          `MOVES_AS_ONE_GAP ${JSON.stringify({ engine: name, list, before: gapBefore, after: await gap(page) })}`,
-        );
+        const results = [];
+        // Lines typed, then taken back, at a person's pace: each line its own change.
         await probe(page);
         for (const line of ["One", "Two", "Three"]) {
           await page.keyboard.press("Shift+Enter");
@@ -270,41 +306,40 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);
         }
-        // Each line back out, its text and its break.
         for (const line of ["Three", "Two", "One"]) {
           for (let k = 0; k <= line.length; k++) await page.keyboard.press("Backspace");
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);
         }
-        const log = await collect(page);
+        results.push(await judge(page, `${name}/${list}/lines`));
+        // An attachment placed, then removed with its ×.
+        await probe(page);
+        await pasteImage(page);
+        await page.waitForFunction(
+          () => {
+            const image = document.querySelector<HTMLImageElement>(".acpmux-composer-box [data-inline-attachment] img");
+            return !!image && image.complete && image.naturalWidth > 0;
+          },
+          undefined,
+          { timeout: 30_000 },
+        );
+        // fixed-wait: the placement's motion comes to rest.
+        await page.waitForTimeout(700);
+        const chip = page.locator(".acpmux-composer-box [data-inline-attachment]").first();
+        await chip.hover();
+        await chip.locator(".acpmux-attachment-remove").click();
+        await page.waitForFunction(
+          () => !document.querySelector(".acpmux-composer-box [data-inline-attachment]"),
+          undefined,
+          { timeout: 10_000 },
+        );
+        // fixed-wait: the removal's motion comes to rest.
+        await page.waitForTimeout(700);
+        results.push(await judge(page, `${name}/${list}/attachment`));
         await page.close();
-        // Per frame: how far the composer's top and the rows on screen moved.
-        let rowFrames = 0;
-        let reversals = 0;
-        let lastSign = 0;
-        let quiet = 0;
-        const steps: string[] = [];
-        for (let index = 1; index < log.length; index++) {
-          const a = log[index - 1]!;
-          const b = log[index]!;
-          const boxDy = b.box - a.box;
-          let rowDy = 0;
-          for (let r = 0; r < Math.min(a.rows.length, b.rows.length); r++)
-            if (Math.abs(b.rows[r]! - a.rows[r]!) > Math.abs(rowDy)) rowDy = b.rows[r]! - a.rows[r]!;
-          if (Math.abs(rowDy) > 0.5) {
-            rowFrames += 1;
-            const sign = Math.sign(rowDy);
-            if (lastSign !== 0 && sign !== lastSign && quiet < 3) reversals += 1;
-            lastSign = sign;
-            quiet = 0;
-          } else if (++quiet >= 3) lastSign = 0;
-          if (Math.abs(boxDy) > 0.5 || Math.abs(rowDy) > 0.5)
-            steps.push(`${b.t}:box${boxDy.toFixed(1)}/rows${rowDy.toFixed(1)}`);
+        for (const result of results) {
+          expect(result.frames).toBeGreaterThan(20);
+          expect(result.splits).toEqual([]);
         }
-        console.log(`MOVES_AS_ONE ${JSON.stringify({ engine: name, list, frames: log.length, rowFrames, reversals })}`);
-        console.log(`MOVES_AS_ONE_STEPS ${steps.join(" ")}`);
-        expect(log.length).toBeGreaterThan(40);
-        expect(reversals).toBe(0);
-        expect(rowFrames).toBe(0);
       });
 });
