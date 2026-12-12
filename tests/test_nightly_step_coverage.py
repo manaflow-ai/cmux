@@ -57,9 +57,15 @@ EVENT, BASE = "pull_request", "feat-cmux-next"
 GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def load_workflow(path: Path) -> dict:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
 def load_workflows(directory: Path = WORKFLOWS) -> dict:
-    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-            for path in sorted(directory.glob("*.y*ml"))}
+    return {path.name: load_workflow(path) for path in sorted(directory.glob("*.y*ml"))}
 
 
 def triggers(workflow: dict) -> dict:
@@ -493,8 +499,30 @@ class NightlyStepCoverageTests(unittest.TestCase):
 
     def test_the_publishing_job_is_named(self) -> None:
         gates = json.loads(REGISTRY.read_text(encoding="utf-8")).get("gates") or {}
-        self.assertTrue(gating_steps(load_workflows(), gates), "the registry's gates name nightly.yml's publishing "
+        nightly = {"nightly.yml": load_workflow(WORKFLOWS / "nightly.yml")}
+        self.assertTrue(gating_steps(nightly, gates), "the registry's gates name nightly.yml's publishing "
                         "job and its last step (the Final publication gate)")
+
+
+    def test_publishing_gate_reads_only_the_nightly_workflow(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            registry = root / "registry.json"
+            registry.write_text('{"gates":{"job":"publish","until":"Final publication gate"}}', encoding="utf-8")
+            workflow = root / "nightly.yml"
+            workflow.write_text(
+                "on: {push: null}\n"
+                "jobs: {publish: {steps: [{name: Verify}, {name: Final publication gate}]}}\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(sys.modules[__name__], "WORKFLOWS", root), mock.patch.object(
+                sys.modules[__name__], "REGISTRY", registry
+            ), mock.patch.object(sys.modules[__name__], "load_workflow", wraps=load_workflow) as load:
+                self.test_the_publishing_job_is_named()
+                load.assert_called_once_with(workflow)
 
 
 def counterpart(on=None, job=None, step_if=None, pr="pull_request") -> dict:
