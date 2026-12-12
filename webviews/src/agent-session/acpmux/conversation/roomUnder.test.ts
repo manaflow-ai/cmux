@@ -236,6 +236,15 @@ describe("roomUnder", () => {
     ).toBe(220);
   });
 
+  test("heldRoom: a turn's end fold takes the stack's room, not the room kept for the reader (tray case)", () => {
+    const back = roomUnder(pass({ held: { room: 300, reader: { followed: false, left: true } } }));
+    const next = { room: 300, reader: { followed: true, kept: back.kept } };
+    const input = { following: true, sessionSwitched: false, followedRoom: 220, prompt: "u1" };
+    expect(roomUnderRows(next, input).room).toBe(300);
+    const folded = roomUnderRows(next, { ...input, folding: true });
+    expect(folded).toEqual({ room: 220, kept: undefined });
+  });
+
   test("floor: a sent prompt's end holds past the rows, less what the rows shrank", () => {
     expect(floorEnd({ kept: false, height: 1500, rowsBefore: 1000, rows: 1000 })).toBe(0);
     expect(floorEnd({ kept: true, height: 1500, rowsBefore: 1000, rows: 900 })).toBe(1400);

@@ -4456,6 +4456,7 @@ function TranscriptView({
     prompt: keptAt >= 0 ? rows[keptAt]!.id : undefined,
     // From the prompt's top, so older history landing above it takes none of the room.
     promptTail,
+    folding: turnEndCapture.current !== undefined,
     // Opt-in (Leo, cmux#56827: "sent message scrolls to top"): a prompt this view sent sits at the
     // view's top, THREAD_TOP under it, with room under it for the reply. A chat opened on an old prompt
     // keeps its end: only prompts sent here (`sentPromptIds`) go to the top.
