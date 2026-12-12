@@ -54,6 +54,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "install's own first write, `sudo -n mkdir`, both pass; otherwise installs job-locally"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
+    "scripts/cmux-next/bench_memory.py": (
+        6, "safe: FsUsage only; every call is `sudo -n`, run only after `sudo -n -l /usr/bin/fs_usage` passes, else "
+        "the idle window records `traced: False` with its reason (one docstring names it)"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
     "scripts/ci/macos-tailnet-keep-dns.sh": (
@@ -71,6 +74,7 @@ SCRIPTS: dict[str, tuple[int, str]] = {
 if (WORKFLOWS / "auto-journey.yml").is_file():
     SCRIPTS["scripts/cmux-next/auto-journey.ts"] = (
         1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files")
+
 
 def scripts_run_by(text: str) -> list[Path]:
     found = []
@@ -144,11 +148,7 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
         fix = ("name a literal one-job label with `# ephemeral-required: why`, set DEVELOPER_DIR instead of"
                " `sudo xcode-select`, or fall back when `sudo -n` fails")
         errors = ratchet(inline, ALLOWED, lambda key: f"{key[0]} {key[1]}", fix)
-        script_allowed = dict(SCRIPTS)
-        if "scripts/ci/nightly-steps/ensure-gh.sh" in scripts:
-            script_allowed["scripts/ci/nightly-steps/ensure-gh.sh"] = (
-                8, "safe: apt-get, reached only on Linux when gh is missing")
-        errors += ratchet({script: count for script, (count, _) in scripts.items()}, script_allowed,
+        errors += ratchet({script: count for script, (count, _) in scripts.items()}, SCRIPTS,
                           lambda script: f"{script} (run by {' '.join(scripts.get(script, (0, ('-', '-')))[1])})", fix)
         self.assertEqual(errors, [], "\n".join(errors))
 
