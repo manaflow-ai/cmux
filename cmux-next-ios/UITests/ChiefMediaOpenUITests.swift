@@ -185,7 +185,8 @@ final class ChiefMediaOpenUITests: XCTestCase {
             let row = app.cells["conversation.message.msg_local_10"]
             pause(0.6)
             // The video's tile: the row under its words (the row's lower two thirds).
-            let waiting = row.frame.divided(atDistance: row.frame.height / 3, from: .minYEdge).remainder
+            let whole = row.frame
+            let waiting = whole.divided(atDistance: whole.height / 3, from: .minYEdge).remainder
             var shots: [XCUIScreenshot] = []
             for index in 0..<6 {
                 shots.append(XCUIScreen.main.screenshot())
@@ -199,8 +200,8 @@ final class ChiefMediaOpenUITests: XCTestCase {
             try require(waitForPicture(in: waiting, name: name), "the poster in the tile", app)
             pause(0.6)
             step(app, "\(name)-2-arrived")
-            XCTAssertEqual(row.frame.minY, waiting.minY, accuracy: 0.5, "the row did not move")
-            XCTAssertEqual(row.frame.height, waiting.height, accuracy: 0.5, "the row kept its height")
+            XCTAssertEqual(row.frame.minY, whole.minY, accuracy: 0.5, "the row did not move")
+            XCTAssertEqual(row.frame.height, whole.height, accuracy: 0.5, "the row kept its height")
             app.terminate()
         }
     }
