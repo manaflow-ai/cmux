@@ -6,6 +6,9 @@ description: >-
   copy while this job signs the real one. Nothing it makes ships.
   Pass mode: start / join to overlap the fleet artifact upload with the GitHub artifact upload and pre-secret checks,
   joining before refuse_stray_processes.py so zero background processes remain when secrets enter the job.
+  Pass mode: compare after the live sign (RFD 0217 / the signer design's step 3, parity in shadow): it waits for the
+  submitted shadow step, reads the per-Mach-O manifest its log ends with and compares it with the live signed app
+  (scripts/signed-app-manifest.py), writing match or mismatch to the job summary. mode: submit is an alias of sync.
 inputs:
   controller:
     description: The controller's URL (vars.CMUX_FLEET_CONTROLLER). Required for sync and start modes.
@@ -16,9 +19,17 @@ inputs:
     required: false
     default: ""
   mode:
-    description: Execution mode (sync, start, or join).
+    description: Execution mode (sync, start, join, or compare; submit is an alias of sync).
     required: false
     default: "sync"
+  app:
+    description: The live signed .app to compare with. mode=compare only.
+    required: false
+    default: ""
+  deadline:
+    description: How long mode=compare waits for the shadow step to finish.
+    required: false
+    default: 10m
 runs:
   using: composite
   steps:
@@ -27,7 +38,7 @@ runs:
       with:
         controller: ${{ inputs.controller }}
     - name: Upload the unsigned app and submit the signer shadow step
-      if: ${{ inputs.mode == 'sync' }}
+      if: ${{ inputs.mode == 'sync' || inputs.mode == 'submit' }}
       shell: bash
       env:
         REF: ${{ inputs.ref }}
@@ -63,3 +74,39 @@ runs:
           cat "$RUNNER_TEMP/signer-shadow-summary.md" >> "$GITHUB_STEP_SUMMARY"
         fi
         exit "$status"
+    - name: Wait for the signer shadow and compare it with the live signed app
+      if: ${{ inputs.mode == 'compare' }}
+      shell: bash
+      env:
+        LIVE_APP: ${{ inputs.app }}
+        DEADLINE: ${{ inputs.deadline }}
+      run: |
+        set -uo pipefail
+        say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+        receipt="$RUNNER_TEMP/signer-shadow.json"
+        id="$(python3 -I -c 'import json,sys
+        for line in open(sys.argv[1]):
+            line = line.strip()
+            if line.startswith("{"):
+                print(json.loads(line).get("id") or ""); break' "$receipt" 2>/dev/null)"
+        if [[ -z "$id" ]]; then say "### Signer shadow parity: not run (no submitted step in $receipt)"; exit 0; fi
+        [[ -d "$LIVE_APP" ]] || { say "### Signer shadow parity: not run (no live signed app at $LIVE_APP)"; exit 0; }
+        log="$RUNNER_TEMP/signer-shadow.log"
+        "$CMUX_CI_CLIENT" wait "$id" --deadline "$DEADLINE" --full-log "$log"
+        rc=$?
+        case "$rc" in
+          0) ;;
+          1) say "### Signer shadow parity: MISMATCH (shadow step $id failed; its log's last lines follow)"
+             { echo '```'; tail -n 30 "$log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+             echo "::warning title=signer shadow::shadow step $id failed"; exit 1 ;;
+          2) say "### Signer shadow parity: not finished (shadow step $id still running after $DEADLINE)"; exit 0 ;;
+          *) say "### Signer shadow parity: unknown (controller unreachable, wait exit $rc)"; exit 0 ;;
+        esac
+        python3 -I scripts/signed-app-manifest.py compare "$LIVE_APP" "$log" --summary "$GITHUB_STEP_SUMMARY"
+        rc=$?
+        case "$rc" in
+          0) ;;
+          1) echo "::warning title=signer shadow::parity MISMATCH (the job summary has the table)" ;;
+          *) say "### Signer shadow parity: not compared (no manifest line in shadow step $id's log; compare exit $rc)" ;;
+        esac
+        exit "$rc"

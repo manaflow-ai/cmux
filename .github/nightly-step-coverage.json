@@ -2555,6 +2555,12 @@
         }
       },
       "nightly-next-one": {
+        "Compare the signer shadow with the live signed app": {
+          "nightly_only": "compares the fleet signer shadow's per-Mach-O manifest with the live signed app (RFD 0217); a pull request signs nothing; continue-on-error"
+        },
+        "Finish signer shadow upload before secrets": {
+          "nightly_only": "joins the background signer shadow upload before refuse_stray_processes.py; a pull request starts no shadow upload"
+        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
