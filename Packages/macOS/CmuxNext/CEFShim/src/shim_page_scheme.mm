@@ -33,6 +33,14 @@ namespace {
 // chunk shorter than the rest of its file goes to Chromium as the rest of
 // the file (PageRangedStream): Read asks the page host for each next chunk,
 // under a token of its own, and Chunk hands it to the waiting read.
+static void MLog(const char* what, const std::string& url, long a = 0, long b = 0) {
+  if (url.find("__media") == std::string::npos) return;
+  FILE* f = fopen("/tmp/shim_media.log", "a");
+  if (!f) return;
+  struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+  fprintf(f, "%ld.%03ld %s %s %ld %ld\n", (long)ts.tv_sec, ts.tv_nsec / 1000000, what, url.substr(url.size() > 24 ? url.size() - 24 : 0).c_str(), a, b);
+  fclose(f);
+}
 class DynamicResource : public CefResourceHandler {
  public:
   DynamicResource(int token, int browser_id, std::string url, std::string csp,
@@ -56,6 +64,7 @@ class DynamicResource : public CefResourceHandler {
     headers.emplace("Cache-Control", "no-store");
     response->SetHeaderMap(headers);
     response_length = streaming_ ? stream_.length : static_cast<int64_t>(body_.size());
+    MLog("headers", url_, status_, (long)response_length);
   }
   bool Read(void* data_out, int bytes_to_read, int& bytes_read, CefRefPtr<CefResourceReadCallback> callback) override;
   void Cancel() override;
@@ -89,6 +98,7 @@ class DynamicResource : public CefResourceHandler {
       callback = callback_;
       callback_ = nullptr;
     }
+    MLog("respond", url_, status, (long)body_.size());
     callback->Continue();
     return true;
   }
@@ -188,6 +198,7 @@ class EmitResourceTask : public CefTask {
 
 bool DynamicResource::Open(CefRefPtr<CefRequest> request, bool& handle_request, CefRefPtr<CefCallback> callback) {
   handle_request = false;
+  MLog("open", url_, 0, 0);
   // A <video> asks for one byte range at a time; the page host answers it (206).
   const std::string range = request ? request->GetHeaderByName("Range").ToString() : std::string();
   {
@@ -215,12 +226,14 @@ bool DynamicResource::Read(void* data_out, int bytes_to_read, int& bytes_read,
       memcpy(data_out, body_.data() + offset_, count);
       offset_ += count;
       bytes_read = static_cast<int>(count);
+      MLog("read", url_, count, offset_);
       return true;
     }
     if (failed_) {
       bytes_read = -2;  // net::ERR_FAILED
       return false;
     }
+    MLog("read-eof", url_, offset_, body_.size());
     if (!streaming_ || stream_.next >= stream_.total || bytes_to_read <= 0) {
       bytes_read = 0;
       return false;
@@ -242,6 +255,7 @@ bool DynamicResource::Read(void* data_out, int bytes_to_read, int& bytes_read,
 }
 
 void DynamicResource::Cancel() {
+  MLog("cancel", url_);
   int chunk = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
