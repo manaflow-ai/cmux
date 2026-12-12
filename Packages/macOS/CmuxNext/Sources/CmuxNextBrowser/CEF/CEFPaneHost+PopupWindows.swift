@@ -48,6 +48,10 @@ extension CEFPaneHost {
                                   profile: key.profile, machineKey: key.machineKey, offTheRecord: key.offTheRecord)
         let host = runtime.host(for: popupKey, lifecycleTrace: lifecycleTrace, contextMenus: contextMenus)
         host.popupWindow = window
+        // The extension's own Chromium window is attached over the popup host's view as a child window
+        // (`cmux_popup_window_attach`): its page is never in the tree. Its presentation must say so, or every focus
+        // grant waits for an in-tree attach that never comes and the popout never takes the keys.
+        host.hostView.inTree.isAllowed = false
         let tab = CEFTab(id: id, profile: key.profile, host: host, runtime: runtime)
         tab.machineStore = opener.machineStore
         tab.navigationGuard = opener.navigationGuard
@@ -106,7 +110,7 @@ extension CEFPaneHost {
             popupAttachDeadline?.cancel()
             popupAttachDeadline = nil
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             hostView.postGeometryChange()
             lifecycleTrace.record(tab.id, "popup-window-attached")
             runtime.notePopupWindow("window=\(popupWindow) attached")

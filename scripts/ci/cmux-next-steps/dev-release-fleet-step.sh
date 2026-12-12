@@ -21,7 +21,11 @@ set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 1
-work="$(mktemp -d "${TMPDIR:-/tmp}/dev-release-step.XXXXXX")"
+# On the work volume, not in a fleet step's small TMPDIR image (lib/build-scratch.sh): the
+# Release DerivedData goes in RUNNER_TEMP below.
+# shellcheck source=scripts/cmux-next/lib/build-scratch.sh
+source scripts/cmux-next/lib/build-scratch.sh
+work="$(cmux_next_build_scratch_dir dev-release-step)" || exit 1
 trap 'rm -rf -- "$work"' EXIT
 # The job's step scripts write GITHUB_ENV/GITHUB_OUTPUT; a fleet step has neither, so they go to files here
 # and GITHUB_ENV is read back after each step, as Actions does between steps.
@@ -79,7 +83,10 @@ finish() {
 step "Select Xcode" 5 ./scripts/select-ci-xcode.sh || finish
 CMUX_TUI_TREE_WAIT_SECONDS=120 step "Fetch the same-tree cmux-tui" 50 scripts/cmux-next/pin-cmux-tui.sh fetch || finish
 step "Install Rust (diff sidecar)" 15 ./scripts/install-rust-ci.sh || finish
-CMUX_NEXT_ACPMUX_ARCHS=arm64 step "Build in-tree acpmux for the app bundle" 30 \
+# The workflow step's cache URL and bucket: a fleet step has no job env, so r2-cache.sh found no URL and every
+# DEV Release compile missed the acpmux tree cache ("CI_CACHE_R2_PUBLIC_URL is not set", job 147851671144).
+CI_CACHE_R2_PUBLIC_URL=https://ci-cache-next.cmux.com CI_CACHE_R2_BUCKET=cmux-ci-cache-next \
+  CMUX_NEXT_ACPMUX_ARCHS=arm64 step "Build in-tree acpmux for the app bundle" 30 \
   bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh || finish
 step "Web bundles" 30 bash scripts/ci/ensure-web-bundles.sh || finish
 mkdir -p .build/artifacts

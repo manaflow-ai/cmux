@@ -43,7 +43,7 @@ XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
 LLVM_BIN="/usr/lib/llvm-$LLVM_VERSION/bin"
 SYSROOT="$XC_ROOT/sysroot"
-read -r -a TARGETS <<< "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+read -r -a TARGETS < <(printf '%s\n' "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}")
 STUBS_DIR="$repo_root/scripts/ci/macos-stubs"
 # The rustc defaults the Mac build relies on (it sets no MACOSX_DEPLOYMENT_TARGET).
 declare -A MIN_OS=([aarch64-apple-darwin]=11.0 [x86_64-apple-darwin]=10.12)
@@ -191,6 +191,15 @@ compatibility-version: 7
 EOF
   # Apple framework stubs (CoreFoundation, CFNetwork, Security, CoreServices, CoreGraphics, IOKit) from our own binaries' imports.
   python3 "$repo_root/scripts/ci/macos_stubs.py" install "$STUBS_DIR" "$SYSROOT"
+  # aws-lc-sys builds its CPU jitter entropy source only when the target compiler finds
+  # <CoreServices/CoreServices.h> (builder/main.rs probe_apple_core_services); without it the
+  # cross build drops jitter that the Mac build keeps, and the parity check sees the Mac
+  # binary alone import _clock_gettime_nsec_np. jitterentropy takes mach_absolute_time and
+  # clock_gettime_nsec_np from <mach/mach_time.h> and <time.h>, which Zig's headers have,
+  # so the umbrella header itself can be empty.
+  mkdir -p "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers"
+  printf '/* Header-only shim: see scripts/ci/macos-cross.sh cmd_toolchain. */\n' \
+    > "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers/CoreServices.h"
   # The SDK version clang records in LC_BUILD_VERSION; the caller passes the Mac build's.
   cat > "$SYSROOT/SDKSettings.json" <<EOF
 {"Version":"$sdk","CanonicalName":"macosx$sdk","DisplayName":"macOS $sdk","MaximumDeploymentTarget":"$sdk.99",
@@ -498,8 +507,8 @@ cmd_cctools() {
 cmd_ffi() {
   local out=${1:-$XC_ROOT/ffi} ct="$XC_ROOT/cctools/bin/aarch64-apple-darwin" crates="$repo_root/cmux-tui/crates" libs=()
   mkdir -p "$out/slices" "$out/macos" "$out/work"
-  # Same settings as scripts/cmux-next/build-app-ffi.sh.
-  export CARGO_TARGET_DIR="$out/cargo" CARGO_PROFILE_RELEASE_LTO=fat
+  # Use the crate's profile rather than overriding the source manifest's LTO.
+  export CARGO_TARGET_DIR="$out/cargo"
   export LIBSQLITE3_FLAGS="${LIBSQLITE3_FLAGS:+$LIBSQLITE3_FLAGS }-DSQLITE_WITHOUT_ZONEMALLOC"
   # The Mac build's own export list: a copy of its header list here drifted to 3 of its headers.
   "$repo_root/scripts/cmux-next/build-app-ffi.sh" --list-exports > "$out/work/exports.txt"

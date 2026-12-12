@@ -22,9 +22,11 @@ import argparse
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -249,13 +251,41 @@ def render(summary: dict) -> str:
     return "\n".join(lines)
 
 
+# A page read can break off mid-body (2026-11-30 run 46370356259, Census (binaries): http.client.IncompleteRead
+# 24 minutes into a walk), and one dropped page failed the whole job. A page GET is read-only and the
+# continuation token is unchanged, so each page is tried again a few times before the walk gives up.
+PAGE_ATTEMPTS = 4
+PAGE_RETRY_BASE_SECONDS = 2.0
+
+
+def _transient(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    return isinstance(error, (http.client.HTTPException, urllib.error.URLError, ConnectionError, TimeoutError))
+
+
+def fetch_page(lister, endpoint_url: str, bucket: str, token: str | None, *, sleep=time.sleep) -> str:
+    """lister(endpoint_url, bucket, token), retried on a dropped connection, a short body, 429 or 5xx."""
+    for attempt in range(1, PAGE_ATTEMPTS + 1):
+        try:
+            return lister(endpoint_url, bucket, token)
+        except Exception as error:  # noqa: BLE001 - only transient errors are retried; the rest re-raise
+            if attempt == PAGE_ATTEMPTS or not _transient(error):
+                raise
+            delay = PAGE_RETRY_BASE_SECONDS * 2 ** (attempt - 1)
+            print(f"warning: {bucket} page read failed ({type(error).__name__}: {error}); "
+                  f"retry {attempt}/{PAGE_ATTEMPTS - 1} in {delay:.0f}s", file=sys.stderr)
+            sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def collect(endpoint_url: str, bucket: str, *, lister=list_page) -> tuple[list[dict], bool]:
     """Walk every page. Returns the objects and whether the walk is complete."""
     objects: list[dict] = []
     token: str | None = None
     seen_tokens: set[str] = set()
     while True:
-        page, token, truncated = parse_page(lister(endpoint_url, bucket, token))
+        page, token, truncated = parse_page(fetch_page(lister, endpoint_url, bucket, token))
         objects.extend(page)
         if token is None:
             # A truncated final page with no token leaves objects unreachable.

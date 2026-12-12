@@ -144,7 +144,10 @@ extension ProfileBarView {
         }
         let slot = rects[index]
         if let presentMenu { return presentMenu(menu, slot) }
-        menu.popUp(positioning: nil, at: NSPoint(x: slot.minX, y: slot.minY - Metrics.space1), in: self)
+        let gap = PopupPlacement.defaultGap
+        let opensAbove = window.map { convert(slot, to: nil).midY < $0.contentLayoutRect.midY } ?? true
+        let y = opensAbove ? slot.minY - gap - menu.size.height : slot.maxY + gap
+        menu.popUp(positioning: nil, at: NSPoint(x: slot.minX, y: y), in: self)
     }
 }
 

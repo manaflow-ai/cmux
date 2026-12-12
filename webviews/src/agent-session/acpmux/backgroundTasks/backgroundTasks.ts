@@ -33,7 +33,7 @@
 // on its line, as in the workflow pane (summary/WorkflowSideTab.tsx): acpmux stops a run, not one
 // agent of it, so a workflow's agents carry no stop button of their own.
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import type { BackgroundCommand } from "../session-info/processes";
+import { stopId, type BackgroundCommand } from "../session-info/processes";
 import type { StartedSession } from "../started/startedSessions";
 import { subagentsIn } from "../subagents/subagentRows";
 import type { ListedSubagent } from "./listedSubagents";
@@ -284,7 +284,7 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
     command: command.command,
     ...(command.processId !== undefined && { processId: command.processId }),
     ...(command.state === "running" &&
-      command.processId !== undefined && { stop: { kind: "process", id: command.processId } as StopTarget }),
+      stopId(command) !== undefined && { stop: { kind: "process", id: stopId(command)! } as StopTarget }),
   });
   const ownCommands: BackgroundCommand[] = [];
   const agentCommands = new Map<string, BackgroundTask[]>();

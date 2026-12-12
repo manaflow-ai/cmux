@@ -19,6 +19,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 MIRROR = "/var/lib/cmux-git/cmux.git/objects"
 
@@ -37,9 +45,11 @@ def pool_steps() -> list[tuple[str, str]]:
     return found
 
 
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 def git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
-    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, env=env, check=True,
+    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, env=GIT_ENV, check=True,
                           capture_output=True, text=True).stdout
 
 
@@ -58,7 +68,7 @@ class KeyedBySparse(unittest.TestCase):
         git(seed, "add", "-A")
         git(seed, "commit", "-qm", "two")
         self.seed, self.sha = seed, git(seed, "rev-parse", "HEAD").strip()
-        git(self.tmp, "clone", "-q", "--bare", str(seed), str(self.tmp / "mirror.git"))
+        git_fixture_env.clone_repo(seed, self.tmp / "mirror.git", "--bare", cwd=self.tmp, env=GIT_ENV)
         self.parent = self.tmp / "work"
         self.ws = self.parent / "ws"
         self.ws.mkdir(parents=True)
@@ -68,7 +78,7 @@ class KeyedBySparse(unittest.TestCase):
             "https://github.com/$GITHUB_REPOSITORY", "file://" + str(self.seed))
         env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_REPOSITORY": "o/r", "SHA": self.sha, "TOKEN": "t", "SPARSE": sparse}
-        result = subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 

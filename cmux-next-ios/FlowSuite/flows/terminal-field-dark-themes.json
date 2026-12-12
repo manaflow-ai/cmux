@@ -1,0 +1,20 @@
+{
+  "id": "terminal-field-dark-themes",
+  "title": "The terminal composer's field keeps its one-line look at every height over every dark terminal theme, colored ones and those with a channel above 64 too (Catppuccin Frappé, Tomorrow Night Blue, Selenized Dark), and draws the glass's own colors there",
+  "source": [
+    "regression:terminal-field-dark-themes"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/ComposerFieldLookTests"
+  ],
+  "ui": [
+    "ComposerTallRimUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MockMacPane.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerFieldSurface.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/ComposerFieldLookTests.swift",
+    "cmux-next-ios/UITests/ComposerTallRimUITests.swift"
+  ]
+}

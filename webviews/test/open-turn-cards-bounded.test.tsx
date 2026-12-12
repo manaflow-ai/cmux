@@ -251,9 +251,14 @@ async function mounted(rows: AcpmuxRow[]) {
   const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
   const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
   // Since #50987 a running turn's calls draw under a closed "Working for", one live line; the reader who
-  // opened it sees every card, the case this bounds.
-  const expanded = new Set(["worked-user-1"]);
-  const shown = turnView(rows, expanded, { working: true, now: 1_700_000_000_000 + rows.length * 10 });
+  // opened it sees every card, the case this bounds. Since #66575 each message sent mid-turn folds the stretch
+  // before it into its own "Worked for" and the turn goes on under the latest one, so this coordinator's cards
+  // sit under one header per steer; the reader opens them all (a fold opened stays open in the virtualized list).
+  const now = 1_700_000_000_000 + rows.length * 10;
+  const headers = turnView(rows, new Set(), { working: true, now }).filter((row) => row.id.startsWith("worked-"));
+  expect(headers.some((row) => row.turnPhase === "running")).toBe(true);
+  const expanded = new Set(headers.map((row) => row.id));
+  const shown = turnView(rows, expanded, { working: true, now });
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
   try {

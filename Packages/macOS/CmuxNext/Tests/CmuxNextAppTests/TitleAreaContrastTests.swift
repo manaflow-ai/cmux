@@ -5,6 +5,7 @@ import CmuxTheme
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The title area (Leo, 2026-11-11): "the contrast, I guess it's fine, but I feel like it may be too intense
@@ -14,7 +15,7 @@ import Testing
 /// `appearance.titleAreaContrast` scales the chrome's shade around the content (1, the default, is the shade
 /// as it was), and the selected folder tab paints the content's own glass (`Palette.folderTabFill`) with the
 /// shade cut away under it, so the tab and the content show the window's backdrop the same way.
-@MainActor @Suite(.serialized) struct TitleAreaContrastTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TitleAreaContrastTests {
     func snapshot(_ appearance: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["appearance": .object(appearance)]), validDensities: SettingsApplier.validDensities,
                                  validMetrics: SettingsApplier.validMetrics)
@@ -271,13 +272,8 @@ import Testing
         let saved = (design.chromeStyle, design.titleAreaTone)
         defer { (design.chromeStyle, design.titleAreaTone) = saved }
         design.titleAreaTone = .oneColor
-        design.chromeStyle = .blocks
-        guard !CornerFlush.current.isOn else { return }
+        design.chromeStyle = .shell
         #expect(Metrics.titleAreaShadeScale == design.titleAreaContrast)
-        if design.titleAreaContrast == 1 {
-            #expect(Metrics.mainPaneChromeShade(isDark: true) == Metrics.mainPaneChromeShadeBase(isDark: true),
-                    "One Color flattened the blocks style")
-        }
     }
 
     /// #40282 made the flush corner the default, which made `Metrics.mainPaneCurved` true under the stock chrome,

@@ -1,0 +1,22 @@
+{
+  "id": "list-refresh-never-stuck",
+  "title": "Pull to refresh never leaves the wheel turning: a read that never answers (a Mac whose list does not come back) still ends the refresh 2 s after the finger lifts (ListPullToRefresh.longestHoldAfterLift), the slot closes and the rows stay at rest with no new pull, on Workspaces (Home's Chiefs list went with Home, 2026-12-06)",
+  "source": [
+    "regression:list-refresh-never-stuck"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"
+  ],
+  "ui": [
+    "PullToRefreshSlotUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/RefreshPacer.swift",
+    "cmux-next-ios/UITests/PullToRefreshSlotUITests.swift"
+  ]
+}

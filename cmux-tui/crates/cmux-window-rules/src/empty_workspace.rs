@@ -92,6 +92,52 @@ pub enum FirstTerminal {
     Closing,
 }
 
+impl FirstTerminal {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Populating(_) => "populating",
+            Self::AwaitingPane => "awaiting_pane",
+            Self::Closing => "closing",
+        }
+    }
+}
+
+/// Derived per-workspace lifecycle phase across [`Repair`]'s maps and sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspacePhase<'a> {
+    /// Never seen with a pane and no repair or close in flight.
+    Empty,
+    /// Seen with a pane on `epoch`, currently settled.
+    Populated { epoch: i64 },
+    /// Held a pane earlier in this daemon session; eligible for refill when empty.
+    PreviouslyPopulated,
+    /// Emptied while disconnected or after a refused close; awaiting retry.
+    RetryPending,
+    /// First terminal failed; holds its error reason and failure epoch.
+    Failed { error: &'a str, epoch: Option<i64> },
+    /// Create-workspace + create-terminal in flight (nested caller count).
+    Populating { depth: u32, kept_after_failed_close: bool },
+    /// A first terminal was requested; waiting for the store to show a pane.
+    AwaitingPane,
+    /// Being closed (last tab closed, tab drag, or failed populate).
+    Closing,
+}
+
+impl WorkspacePhase<'_> {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Populated { .. } => "populated",
+            Self::PreviouslyPopulated => "previously_populated",
+            Self::RetryPending => "retry_pending",
+            Self::Failed { .. } => "failed",
+            Self::Populating { .. } => "populating",
+            Self::AwaitingPane => "awaiting_pane",
+            Self::Closing => "closing",
+        }
+    }
+}
+
 /// The app's answers at the time of a call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -170,11 +216,66 @@ pub struct Repair {
 }
 
 impl Repair {
+    /// Stable summary label of the daemon-wide repair state for accessibility
+    /// and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        if !self.states.is_empty() {
+            "settling"
+        } else if !self.retries.is_empty() {
+            "retrying"
+        } else if !self.failures.is_empty() {
+            "failed"
+        } else {
+            "idle"
+        }
+    }
+
+    /// Derived exclusive lifecycle phase for workspace `key`.
+    pub fn workspace_phase(&self, key: &str) -> WorkspacePhase<'_> {
+        if let Some(state) = self.states.get(key).copied() {
+            return match state {
+                FirstTerminal::Populating(depth) => WorkspacePhase::Populating {
+                    depth,
+                    kept_after_failed_close: self.kept_after_failed_close.contains(key),
+                },
+                FirstTerminal::AwaitingPane => WorkspacePhase::AwaitingPane,
+                FirstTerminal::Closing => WorkspacePhase::Closing,
+            };
+        }
+        if let Some(error) = self.failures.get(key) {
+            return WorkspacePhase::Failed {
+                error: error.as_str(),
+                epoch: self.failure_epochs.get(key).copied(),
+            };
+        }
+        if self.retries.contains(key) {
+            return WorkspacePhase::RetryPending;
+        }
+        if let Some(epoch) = self.populated.get(key).copied() {
+            return WorkspacePhase::Populated { epoch };
+        }
+        if self.ever_populated.contains(key) {
+            return WorkspacePhase::PreviouslyPopulated;
+        }
+        WorkspacePhase::Empty
+    }
+
+    /// Stable label of workspace `key`'s derived lifecycle phase.
+    pub fn workspace_phase_label(&self, key: &str) -> &'static str {
+        self.workspace_phase(key).phase_label()
+    }
+
     /// The store's membership changed: `present` is every workspace key in
     /// it. Forgets what it held for the ones that left.
     pub fn membership(&mut self, present: &BTreeSet<String>) {
         self.populated.retain(|key, _| present.contains(key));
-        self.states.retain(|key, state| present.contains(key) || *state != FirstTerminal::Closing);
+        self.states.retain(|key, state| {
+            present.contains(key)
+                || match state {
+                    FirstTerminal::Populating(_) | FirstTerminal::AwaitingPane => true,
+                    FirstTerminal::Closing => false,
+                }
+        });
         let gone: Vec<String> =
             self.failures.keys().filter(|key| !present.contains(*key)).cloned().collect();
         for key in gone {
@@ -216,8 +317,11 @@ impl Repair {
         }
         // Whoever created the terminal is done, unless this app is still
         // inside its own populate call or closing it.
-        if self.states.get(key) == Some(&FirstTerminal::AwaitingPane) {
-            self.states.remove(key);
+        match self.states.get(key).copied() {
+            Some(FirstTerminal::AwaitingPane) => {
+                self.states.remove(key);
+            }
+            Some(FirstTerminal::Populating(_) | FirstTerminal::Closing) | None => {}
         }
     }
 
@@ -225,8 +329,15 @@ impl Repair {
     /// nothing else owns it: whether it is (being) closed, and the close to
     /// start.
     fn close_if_emptied(&mut self, key: &str, now: Now) -> (bool, Option<Close>) {
-        if self.populated.get(key) != Some(&now.epoch) || self.states.contains_key(key) {
-            return (self.states.get(key) == Some(&FirstTerminal::Closing), None);
+        match self.states.get(key).copied() {
+            Some(FirstTerminal::Closing) => return (true, None),
+            Some(FirstTerminal::Populating(_) | FirstTerminal::AwaitingPane) => {
+                return (false, None);
+            }
+            None => {}
+        }
+        if self.populated.get(key) != Some(&now.epoch) {
+            return (false, None);
         }
         // Disconnected: the next change tries again.
         if !now.can_create {
@@ -241,22 +352,26 @@ impl Repair {
     /// The cause of `key`'s close is known. A lost terminal keeps the
     /// workspace with a new one, while the close still owns it.
     pub fn cause_known(&mut self, key: &str, cause: Cause) -> Option<Next> {
-        if cause == Cause::TerminalLost {
-            if self.states.get(key) != Some(&FirstTerminal::Closing) {
-                return None;
+        match cause {
+            Cause::TerminalLost => match self.states.get(key).copied() {
+                Some(FirstTerminal::Closing) => {
+                    self.states.insert(key.to_owned(), FirstTerminal::AwaitingPane);
+                    self.record(key, Cause::TerminalLost);
+                    Some(Next::Create)
+                }
+                Some(FirstTerminal::Populating(_) | FirstTerminal::AwaitingPane) | None => None,
+            },
+            Cause::TabClosed => {
+                self.record(key, Cause::TabClosed);
+                Some(Next::Close)
             }
-            self.states.insert(key.to_owned(), FirstTerminal::AwaitingPane);
-            self.record(key, Cause::TerminalLost);
-            return Some(Next::Create);
         }
-        self.record(key, Cause::TabClosed);
-        Some(Next::Close)
     }
 
     fn record(&mut self, key: &str, cause: Cause) {
         self.decisions.push(Decision { key: key.to_owned(), cause });
         if self.decisions.len() > DECISIONS_KEPT {
-            let extra = self.decisions.len() - DECISIONS_KEPT;
+            let extra = self.decisions.len().saturating_sub(DECISIONS_KEPT);
             self.decisions.drain(..extra);
         }
     }
@@ -266,8 +381,9 @@ impl Repair {
     /// it again instead of refilling it (#17632), and examine it again then
     /// (its pane changes were ignored while the close owned it).
     pub fn close_failed(&mut self, key: &str, populated_epoch: Option<i64>, now: Now) {
-        if self.states.get(key) != Some(&FirstTerminal::Closing) {
-            return;
+        match self.states.get(key).copied() {
+            Some(FirstTerminal::Closing) => {}
+            Some(FirstTerminal::Populating(_) | FirstTerminal::AwaitingPane) | None => return,
         }
         self.states.remove(key);
         if let Some(epoch) = populated_epoch
@@ -287,9 +403,12 @@ impl Repair {
     /// A first terminal (a repair, New, a person's first tab) failed with
     /// `error`: the workspace is released with its reason.
     pub fn create_failed(&mut self, key: &str, error: &str, now: Now) {
-        if self.states.get(key) == Some(&FirstTerminal::AwaitingPane) {
-            self.states.remove(key);
-            self.record_failure(key, error, now);
+        match self.states.get(key).copied() {
+            Some(FirstTerminal::AwaitingPane) => {
+                self.states.remove(key);
+                self.record_failure(key, error, now);
+            }
+            Some(FirstTerminal::Populating(_) | FirstTerminal::Closing) | None => {}
         }
     }
 
@@ -355,8 +474,11 @@ impl Repair {
 
     /// The move failed (the tabs stayed): repairs apply again.
     pub fn end_closing(&mut self, key: &str) {
-        if self.states.get(key) == Some(&FirstTerminal::Closing) {
-            self.states.remove(key);
+        match self.states.get(key).copied() {
+            Some(FirstTerminal::Closing) => {
+                self.states.remove(key);
+            }
+            Some(FirstTerminal::Populating(_) | FirstTerminal::AwaitingPane) | None => {}
         }
     }
 
@@ -370,9 +492,9 @@ impl Repair {
     /// This app starts populating `key` (create-workspace, then
     /// create-terminal); calls nest.
     pub fn begin_populating(&mut self, key: &str) {
-        let count = match self.states.get(key) {
-            Some(FirstTerminal::Populating(count)) => count + 1,
-            _ => 1,
+        let count = match self.states.get(key).copied() {
+            Some(FirstTerminal::Populating(count)) => count.saturating_add(1),
+            Some(FirstTerminal::AwaitingPane | FirstTerminal::Closing) | None => 1,
         };
         self.states.insert(key.to_owned(), FirstTerminal::Populating(count));
     }
@@ -382,20 +504,30 @@ impl Repair {
     /// never repaired, unless that close failed too
     /// ([`Repair::keep_after_failed_close`]): then it is released with `error`.
     pub fn finish_populating(&mut self, key: &str, succeeded: bool, error: Option<&str>, now: Now) {
-        let Some(FirstTerminal::Populating(count)) = self.states.get(key).copied() else {
-            return;
+        let count = match self.states.get(key).copied() {
+            Some(FirstTerminal::Populating(count)) => count,
+            Some(FirstTerminal::AwaitingPane | FirstTerminal::Closing) | None => return,
         };
         if count > 1 {
-            self.states.insert(key.to_owned(), FirstTerminal::Populating(count - 1));
-        } else if !succeeded && self.kept_after_failed_close.remove(key) {
-            self.states.remove(key);
-            if let Some(error) = error {
-                self.record_failure(key, error, now);
+            self.states.insert(key.to_owned(), FirstTerminal::Populating(count.saturating_sub(1)));
+            return;
+        }
+        // Always consume `kept_after_failed_close` when the outermost populate
+        // ends so a successful populate cannot leak it into a later failure.
+        let kept = self.kept_after_failed_close.remove(key);
+        match (succeeded, kept) {
+            (true, _) => {
+                self.states.insert(key.to_owned(), FirstTerminal::AwaitingPane);
             }
-        } else {
-            let state =
-                if succeeded { FirstTerminal::AwaitingPane } else { FirstTerminal::Closing };
-            self.states.insert(key.to_owned(), state);
+            (false, true) => {
+                self.states.remove(key);
+                if let Some(error) = error {
+                    self.record_failure(key, error, now);
+                }
+            }
+            (false, false) => {
+                self.states.insert(key.to_owned(), FirstTerminal::Closing);
+            }
         }
     }
 

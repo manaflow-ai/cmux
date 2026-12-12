@@ -17,7 +17,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   "appearance.borders": "none",
-  "appearance.chromeStyle": "bare",
+  "appearance.chromeStyle": "flat",
 
   // The sidebar is the same black, its sections split by lines.
   "appearance.sidebarSurface": "separate",

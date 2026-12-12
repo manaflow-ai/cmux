@@ -5,6 +5,7 @@ fn ask(redirect: bool, person: bool, local: bool, peers: bool) -> Ask<'static> {
         force: false,
         can_force: true,
         person,
+        chief: false,
         name: None,
         who: "test",
         local,
@@ -20,14 +21,30 @@ fn ask(redirect: bool, person: bool, local: bool, peers: bool) -> Ask<'static> {
 #[test]
 fn only_an_asking_agent_caller_on_a_lane_host_with_no_room_moves() {
     let agent = ask(true, false, true, true);
-    assert_eq!(considered(&agent, true, true, false), Some(Reason::OverCap));
-    assert_eq!(considered(&agent, true, false, true), Some(Reason::Busy));
-    assert_eq!(considered(&agent, true, false, false), None, "room here: it stays");
-    assert_eq!(considered(&agent, false, true, true), None, "no lanes entry: not a lane host");
-    assert_eq!(considered(&ask(false, false, true, true), true, true, false), None, "old client");
-    assert_eq!(considered(&ask(true, true, true, true), true, true, false), None, "a person");
-    assert_eq!(considered(&ask(true, false, false, true), true, true, false), None, "Web");
-    assert_eq!(considered(&ask(true, false, true, false), true, true, false), None, "a peer");
+    assert_eq!(considered(&agent, true, true, false, false), Some(Reason::OverCap));
+    assert_eq!(considered(&agent, true, false, true, false), Some(Reason::Busy));
+    assert_eq!(considered(&agent, true, false, false, false), None, "room here: it stays");
+    assert_eq!(
+        considered(&agent, false, true, true, false),
+        None,
+        "no lanes entry: not a lane host"
+    );
+    assert_eq!(
+        considered(&ask(false, false, true, true), true, true, false, false),
+        None,
+        "old client"
+    );
+    assert_eq!(
+        considered(&ask(true, true, true, true), true, true, false, false),
+        None,
+        "a person"
+    );
+    assert_eq!(considered(&ask(true, false, false, true), true, true, false, false), None, "Web");
+    assert_eq!(
+        considered(&ask(true, false, true, false), true, true, false, false),
+        None,
+        "a peer"
+    );
 }
 
 #[test]
@@ -84,4 +101,39 @@ fn the_forward_names_the_peer_and_keeps_no_folder_or_opt_in() {
     assert_eq!(a.pointer("/_meta/acpmux/placedOn"), Some(&json!("far")));
     assert_eq!(a.pointer("/_meta/acpmux/placement/version"), Some(&json!(VERSION)));
     assert_eq!(a.pointer("/_meta/acpmux/placement/reason"), Some(&json!("over-cap")));
+}
+
+#[test]
+fn a_lane_host_under_its_disk_floor_moves_a_create_it_may_move() {
+    let agent = ask(true, false, true, true);
+    assert_eq!(considered(&agent, true, false, false, true), Some(Reason::UnderDiskFloor));
+    assert_eq!(
+        considered(&agent, true, true, true, true),
+        Some(Reason::UnderDiskFloor),
+        "the disk names the move first: it is what fills",
+    );
+    assert_eq!(considered(&agent, false, false, false, true), None, "not a lane host");
+    assert_eq!(
+        considered(&ask(true, true, true, true), true, false, false, true),
+        None,
+        "a person"
+    );
+    assert_eq!(
+        considered(&ask(false, false, true, true), true, false, false, true),
+        None,
+        "old client"
+    );
+    assert_eq!(Reason::UnderDiskFloor.as_str(), "under-disk-floor");
+}
+
+#[test]
+fn under_disk_floor_reads_this_hosts_free_bytes_against_the_registry_floor() {
+    const GB: u64 = 1_000_000_000;
+    // 2026-12-01: a lane host almost out of disk, sixteen lanes started there.
+    let full = json!({"disk": {"freeBytes": 400_000_000u64, "totalBytes": 245 * GB}});
+    assert!(under_disk_floor(&full, 40 * GB));
+    let roomy = json!({"disk": {"freeBytes": 61 * GB, "totalBytes": 245 * GB}});
+    assert!(!under_disk_floor(&roomy, 40 * GB));
+    assert!(!under_disk_floor(&json!({}), 40 * GB), "no reading is never under it");
+    assert!(!under_disk_floor(&full, 0), "no floor is never under it");
 }

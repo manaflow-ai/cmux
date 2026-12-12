@@ -168,7 +168,7 @@ fn detach_fence_queues_prior_source_output_and_removes_the_client() {
     host.smart.taps.lock().unwrap().insert(7, target.clone());
 
     let before = host.smart.publish(Frame::new(MessageKind::Output, b"before".to_vec()));
-    assert!(host.fence_client_detach(7, 42, &target));
+    assert!(host.fence_client_detach(7, 42, &target, false));
     host.smart.publish(Frame::new(MessageKind::Output, b"after".to_vec()));
 
     let output = target_rx.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -236,7 +236,7 @@ fn detach_fence_reports_a_delayed_receipt_after_output_as_a_failure() {
     });
 
     let deadline = Instant::now() + Duration::from_millis(100);
-    let result = attachment.detach_for_daemon_shutdown_until(deadline);
+    let result = attachment.detach_for_daemon_shutdown_until(deadline, false);
     output_seen.recv_timeout(Duration::from_secs(1)).unwrap();
     assert!(result.unwrap_err().to_string().contains("timed out"));
     release_ack.send(()).unwrap();

@@ -62,23 +62,28 @@ the scripted walk below covers its path.
 
 | Check | Where | Catches |
 | --- | --- | --- |
-| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, iPad (dark mode, the iPhone app in compatibility mode) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
-| Dead-control walk | same file, `walkControls` | a tap that changes nothing (2.1(a), 2026-11-07) on sign-in, onboarding, Home, Settings (top and bottom) and Account; an already-selected option is skipped; sign out, Delete Account and Remove This iPhone are not tapped |
+| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, iPad (the iPad Air 11-inch (M3) App Review rejected 1.0.0 on, else a 13-inch one; dark mode, the iPhone app in compatibility mode; it also runs `ReviewerWalkUITests`, every screen with the demo account in light and dark) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
+| Dead-control walk | same file, `walkControls` | a tap that changes nothing (2.1(a), 2026-11-07) on sign-in, onboarding, the Chief tab, Settings (top and bottom) and Account; an already-selected option is skipped; sign out, Delete Account and Remove This iPhone are not tapped |
 | Guideline lint | `cmux-next-ios/scripts/app_review_gate.py lint` | the AppStore configuration (bundle `com.cmux.app`), metadata and every URL, account deletion, Sign in with Apple (source, shipping configuration, every entitlements file it can sign with, binary), outside purchase links, the subscription rules (below), purpose strings from `project.yml`, the App Store Connect processing rules (`scripts/cmux-next/check-app-store-rules.py`), privacy manifest, VPN and private APIs, entitlements, extensions, on the source and on the exact IPA |
-| Public-list classes | `app_review_gate.py` `check_ai_and_copy`, `check_metadata` | classes mapped from the public rejection lists (hq `docs/handbook/app-review-rejections.md`): `ai.consent` (5.1.2(i), Chief asks and names Anthropic and OpenAI before the first send), `ugc.report` (1.2, Report a Response), `copy.unfinished` (2.1, "still in progress" in UI copy), `metadata.decoration` and `metadata.competitor-terms` (2.3.7), and the warnings `net.ipv4-only` (2.5.5) and `privacy.pre-prompt` (5.1.1(iv)); the reviewer path asserts the consent question on the first send |
+| Public-list classes | `app_review_gate.py` `check_ai_and_copy`, `check_metadata` | classes mapped from the public rejection lists (hq `docs/handbook/app-review-rejections.md`): `ai.consent` (5.1.2(i), Chief asks before the first send and names the company of its Mac's engine, Anthropic (Claude) by default, OpenAI (Codex), Google (Gemini), else the coding agent's AI service in general words; another company asks again), `ugc.report` (1.2, Report a Response), `copy.unfinished` (2.1, "still in progress" in UI copy), `metadata.decoration` and `metadata.competitor-terms` (2.3.7), and the warnings `net.ipv4-only` (2.5.5) and `privacy.pre-prompt` (5.1.1(iv)); the reviewer path asserts the consent question on the first send |
 | Rejection history | `rejection-history.json` | every past rejection keeps a detector |
 | Common rejections | `common-rejections.json` | the rejections public repos catalogue (below), each mapped to a detector that exists or marked follow-up, not applicable or not deterministic, with the reason |
 | App Store Connect | `asc validate --strict` on the AppStore configuration's version, `asc metadata validate` | review state Apple will refuse |
+| Review preflight | `asc_review_package.py preflight` (same job, read-only in App Store Connect) | the demo account App Store Connect names is not the one the app gives the demo to, or production sign-in sends it no code (a run called for a submission only; never while the version is waiting for or in review); App Store Connect's age rating answers differ from `age-rating.json` |
 
-The NEXT app sells cmux Go, cmux Pro and cmux Max as monthly auto-renewable
-App Store subscriptions (products `com.cmux.app.{go,pro,max}.monthly`,
-`Packages/iOS/CmuxMobileBilling`). Settings → "Plan" opens "Plans": the offers
-with App Store prices, "Subscribe", "Restore Purchases", "Manage Subscription"
-(with an App Store subscription), "Terms of Use", "Privacy Policy" and the
-3.1.2 renewal terms. The Plan row exists only in builds that sign in to the
-production account (AppStore, TestFlight); Debug, mock and staging builds have
-none and show it only through the DEBUG billing demo. The
-lint's subscription rules apply once the judged sources use StoreKit:
+Billing is off in the first App Store version (Aziz, 2026-12-03: "hide everything IAP
+related for now"). `BillingGate.billingEnabled` (`CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift`)
+is false: no build shows Settings → "Plan", the plans screen, setup's plans page,
+"Subscribe", "Restore Purchases" or "Manage Subscription", and none calls StoreKit
+(`tests/test_ios_billing_gate.py`, `UITests/BillingHiddenUITests.swift`). The code stays
+(`Packages/iOS/CmuxMobileBilling`, products `com.cmux.app.next_{plus,pro,max}.monthly`); a
+DEBUG or Demo build turns it on with the developer switch `billing.enabled=on`, and turning
+it back on for release is that one constant. While it is false, `iap.review-notes` blocks
+notes that promise a plan, purchase, restore or Sandbox (both lanes), the selling rules
+below do not apply, and `metadata.iap-claim` is a blocker for an en-US description that
+names a subscription. Delete Account still warns an App Store subscriber that deleting
+does not cancel (5.1.1(v)), opening Apple's subscriptions page without StoreKit. With
+billing on, the lint's subscription rules apply once the judged sources use StoreKit:
 
 | Rule | Guideline | Catches |
 | --- | --- | --- |
@@ -86,10 +91,10 @@ lint's subscription rules apply once the judged sources use StoreKit:
 | `iap.disclosure` | 3.1.2 | the plans screen lacks the auto-renewal terms, the Terms of Use link or the Privacy Policy link |
 | `iap.manage` (warning) | 3.1.2 | no in-app Manage Subscription |
 | `metadata.subscription-terms` | 3.1.2 | no store description links the Terms of Use (EULA) |
-| `iap.review-notes` | 2.1(b) | `review-notes-asc.txt` says the app sells nothing, or never names "Plan", "Restore Purchases", "Manage Subscription" or the Sandbox (the 2026-11-07 "could not locate the in-app purchases"). Lane internal-submission reads `review-notes-asc-internal.txt`; when the sources list its bundle (`dev.cmux.app.internal`) in `appsWithoutSubscriptions`, the rule inverts (the notes must name "Plan" and promise no "Subscribe", "Restore Purchases", "Manage Subscription" or Sandbox) and `iap.restore`, `iap.disclosure`, `iap.manage` and `metadata.subscription-terms` do not apply |
+| `iap.review-notes` | 2.1(b) | billing off (`BillingGate`): the lane's notes promise "Plan", "Subscribe", "Restore Purchases", "Manage Subscription", the Sandbox or in-app purchases. Billing on: `review-notes-asc.txt` says the app sells nothing, or never names "Plan", "Restore Purchases", "Manage Subscription" or the Sandbox (the 2026-11-07 "could not locate the in-app purchases"). Lane internal-submission reads `review-notes-asc-internal.txt`; when the sources list its bundle (`dev.cmux.app.internal`) in `appsWithoutSubscriptions`, the rule inverts (the notes must name "Plan" and promise no "Subscribe", "Restore Purchases", "Manage Subscription" or Sandbox) and `iap.restore`, `iap.disclosure`, `iap.manage` and `metadata.subscription-terms` do not apply |
 
 The rules the common-rejections mapping added (Leo, 2026-11-22: "THERE ARE
-ENTIRE REPOS THAT WE CAN MAP FUCKING COMMON REJECTIONS AND APPLY SHIT TO OUR IOS
+entire repos that we can map common rejections and apply stuff to our IOS
 APP"):
 
 | Rule | Guideline | Catches |
@@ -98,12 +103,18 @@ APP"):
 | `privacy.reason-app-group` | 5.1.2 | App Group defaults (`UserDefaults(suiteName:)`, `sharedDefaults()`, `PushSharedPreference.live`) without reason 1C8F.1 in the manifest of the bundle that calls them |
 | `privacy.collected-data` | 5.1.2 | a collected data type or purpose that is not Apple's identifier (ITMS-91056) |
 | `privacy.tracking` | 5.1.2 | declared tracking without `NSPrivacyTrackingDomains` or without App Tracking Transparency |
-| `entitlement.unused` | 2.5.1 | a shipping entitlement (HealthKit, iCloud, Apple Pay, time-sensitive, App Group, ...) no linked source uses |
-| `background.unused-mode` | 2.5.4 | a `UIBackgroundModes` value no linked source uses for its purpose |
+| `entitlement.unused` | 2.5.1 | a shipping entitlement (HealthKit, iCloud, Apple Pay, time-sensitive, App Group, associated domains, keychain groups, ...) no code a shipping build compiles uses (DEBUG-only code does not count), in the entitlements files and in a built app's signed set |
+| `entitlement.unknown` | 2.5.1 | a shipping entitlement the gate cannot tie to an API (`ENTITLEMENT_APIS`; signing's own keys aside): map it to the API that uses it, or drop it |
+| `privacy.purpose-string-unused` | 5.1.1 | an `NS…UsageDescription` no code a shipping build compiles asks for (`PURPOSE_STRING_APIS`; the microphone and speech keys of a built app follow its binaries): App Review looks for the feature each prompt names |
+| `privacy.purpose-string-unknown` | 5.1.1 | an `NS…UsageDescription` the gate cannot tie to an API: map it, or remove it |
+| `background.unused-mode` | 2.5.4 | a `UIBackgroundModes` value no code a shipping build compiles uses for its purpose, from project.yml or a built app's Info.plist (only DEV builds declare `audio`, in project.yml's "Voice purpose strings" phase) |
 | `api.uiwebview` | 2.5.1 | UIWebView in a linked source or the binary (ITMS-90809) |
 | `ats.exception` (warning) | 2.5.1 | an App Transport Security exception that needs a written reason |
 | `privacy.policy-in-app` | 5.1.1(i) | no linked source opens the listing's privacy policy URL |
 | `review-notes.sign-in` | 2.1 | a submission lane's notes give no demo account |
+| `review-notes.remote-desktop` | 4.2.7 | a submission lane's notes do not say the app is a client for cmux on the user's own Macs (same cmux account), not a remote desktop or cloud thin client, and how it connects (directly or through a relay) |
+| `appstore.screen-sharing-hidden` | 4.2.7 | Screen Sharing (the Mac's whole screen) not held off in Release builds by `UnfinishedFeature.releaseEnabled` |
+| `metadata.age-rating` | 2.3.6 | a submission lane without `age-rating.json` answering every App Store Connect question, or one answering unrestrictedWebAccess no while the app has a web browser |
 | `metadata.keyword-trademark` | 2.3.7 | keywords that name another company or product |
 | `metadata.iap-claim` (warning) | 2.3.1 | a build that sells nothing whose en-US description says it sells in the app |
 

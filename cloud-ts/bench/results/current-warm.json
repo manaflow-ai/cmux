@@ -1,0 +1,64 @@
+{
+  "path": "warm",
+  "model": "claude-haiku-5-5",
+  "at": "2026-12-02T12:05:15.880Z",
+  "runs": [
+    {
+      "machine_ready": 7010,
+      "created": 6945,
+      "daemon_up": 6945,
+      "first_text": 53224,
+      "turn_end": 56806,
+      "send": 52210,
+      "prompt_sent": 55202,
+      "session_ready": 23877,
+      "session_start": 16883,
+      "total": 56806
+    },
+    {
+      "machine_ready": 3711,
+      "created": 3711,
+      "first_text": 24884,
+      "turn_end": 26339,
+      "send": 20737,
+      "prompt_sent": 22132,
+      "session_ready": 8935,
+      "session_start": 5683,
+      "total": 26339
+    },
+    {
+      "machine_ready": 10612,
+      "created": 10612,
+      "first_text": 27011,
+      "turn_end": 27302,
+      "send": 26121,
+      "prompt_sent": 26356,
+      "session_ready": 31793,
+      "session_start": 17695,
+      "total": 27302
+    },
+    {
+      "machine_ready": 483,
+      "created": 483,
+      "first_text": 33029,
+      "turn_end": 37849,
+      "send": 32009,
+      "prompt_sent": 34908,
+      "session_ready": 20253,
+      "session_start": 5210,
+      "total": 37849
+    },
+    {
+      "machine_ready": 8211,
+      "created": 8211,
+      "first_text": 30405,
+      "turn_end": 38543,
+      "send": 29260,
+      "prompt_sent": 35390,
+      "session_ready": 13757,
+      "session_start": 9960,
+      "total": 38543
+    }
+  ],
+  "failures": []
+}

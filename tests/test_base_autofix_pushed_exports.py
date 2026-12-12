@@ -29,6 +29,7 @@ from unittest import mock
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
@@ -42,6 +43,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 
 PACK_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-exports-pack.sh"
 AUTOFIX = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
@@ -601,7 +603,7 @@ class PackScript(unittest.TestCase):
         # A stale export the checks left in the checkout, for the job's later steps.
         (self.repo / NAMES[0]).write_text("left by the checks\n")
         result = subprocess.run(["bash", "scripts/cmux-next/base-autofix-exports-pack.sh", str(out)],
-                                cwd=self.repo, env=env, capture_output=True, text=True)
+                                cwd=self.repo, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, out
 
     def test_every_export_is_packed_with_its_digest_and_the_checkout_is_put_back(self):
@@ -669,12 +671,12 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             for run in range(1, 10):
                 primary = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/base-autofix-mac-busy.sh"), str(run)],
                                          env={**common, "GH_TOKEN": "unavailable-job-token"},
-                                         capture_output=True, text=True)
+                                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(primary.stdout, "mac_busy=false\n")
                 out = work / f"output-{run}"
                 done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                       env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": str(run),
-                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 deferred = "mac_busy=true" in (out.read_text() if out.exists() else "")
                 admitted += not deferred
@@ -684,7 +686,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = work / "disabled-output"
             done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                   env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": "9",
-                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(out.read_text(), "mac_busy=false\n")
 
@@ -700,7 +702,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = Path(tmp) / "out"
             env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_path),
                    "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
-            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return out.read_text() if out.exists() else ""
 
@@ -732,7 +734,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # read-token joins a CI pool token and the routing App's mint (cmux#69728); the mint reads only.
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
@@ -1021,8 +1024,10 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget): read what the step runs.
+        run = step_run(pack)
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]

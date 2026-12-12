@@ -172,7 +172,7 @@ final class CEFOrphanTabs {
     }
 
     private func moveIntoShownPaneNow(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost?, url: String?) {
-        // Chromium may have closed it meanwhile (a tab extension opened
+        // Chromium may have closed it meanwhile (a tab an extension opened
         // and removed at once): adopting it would leave a ghost tab.
         guard runtime.tabsByBrowser[browser] == nil, !ledger.isClosed(browser) else { return }
         let hosts = runtime.hosts

@@ -32,20 +32,33 @@ poll="${CMUX_TUI_TREE_REQUEST_POLL_SECONDS:-15}"
 # error, never a guess: NIGHTLY 46565402781 (2026-12-01) printed "the token needs actions: write" for a job that has
 # actions: write; its token had spent its rate limit (the runs reads beside it were 403 rate limit), and the
 # pool's spares were never tried.
+# NIGHTLY 48351372508 (2026-12-09): token 1 (github.token) was rate limited and tokens 2 and 3 (CI_POOL_TOKEN_1, _2)
+# answered 401. Those secrets hold one-hour App tokens the key home re-mints every 15 min, but a job reads its
+# secrets once at its start, so a job past an hour holds expired copies. A 401 token is dead for the rest of this
+# script: it is skipped from then on and named in one warning (NOW's nightly failure class reads it), so it never
+# costs a dispatch again. The nightly puts a token minted just before this step first among the spares.
+dead_tokens=" "
 dispatch() {
   local wf="$1" err tok n=0
   shift
   local -a toks=("${GH_TOKEN:-}")
-  read -r -a spares <<<"${GH_TOKEN_SPARES:-}" || true
-  toks+=("${spares[@]}")
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
+  # ${a[@]+...}: bash 3.2 (a Mac) reads an empty array under set -u as unbound.
+  toks+=(${spares[@]+"${spares[@]}"})
   for tok in "${toks[@]}"; do
     n=$((n + 1))
     [[ -n "$tok" ]] || continue
+    [[ "$dead_tokens" == *" $n "* ]] && continue
     if err="$(GH_TOKEN="$tok" gh workflow run "$wf" --repo "$repo" --ref "$branch" "$@" 2>&1 >/dev/null)"; then
       (( n == 1 )) || echo "request-tree: dispatched $wf on token $n of ${#toks[@]}" >&2
       return 0
     fi
-    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' <<<"$err" | cut -c1-240)" >&2
+    if [[ "$err" == *"HTTP 401"* || "$err" == *"Bad credentials"* ]]; then
+      dead_tokens+="$n "
+      echo "::warning title=CI token expired (HTTP 401)::request-tree: token $n of ${#toks[@]} answered HTTP 401 Bad credentials (an expired or revoked App token; a CI_POOL_TOKEN_* secret read at job start expires after 1 h); skipped for the rest of this step"
+      continue
+    fi
+    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
   done
   return 1
 }
@@ -56,9 +69,25 @@ active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || re
 if published; then echo "request-tree: tree $key is published; nothing to request"; exit 0; fi
 if active; then echo "request-tree: a cmux-tui artifacts run is publishing tree $key; not dispatching"; exit 0; fi
 
-echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
-dispatch cmux-tui-tree-request.yml -f commit="$commit" \
-  || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
+# cmux-tui-tree-request.yml refuses a commit that is not on feat-cmux-next (that run holds the R2 publish
+# credentials) and its refusal is a red run on the branch: run 47108407086 (2026-12-03) was a proof-build
+# nightly's merge commit 83ea16b58b3a ("proof build: #73718 with #73687"), and the base-red board carried
+# "cmux-tui tree request" for it. Such a commit skips the request and goes straight to the branch dispatch.
+# An unanswered compare (rate limit, network) keeps the request: the workflow still decides.
+on_branch() {
+  local st
+  st="$(gh api "repos/$repo/compare/$branch...$commit" --jq .status 2>/dev/null)" || return 0
+  [[ "$st" == identical || "$st" == behind || -z "$st" ]]
+}
+
+if on_branch; then
+  echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
+  dispatch cmux-tui-tree-request.yml -f commit="$commit" \
+    || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
+else
+  echo "request-tree: ${commit:0:12} is not on $branch; cmux-tui-tree-request.yml would refuse it, so not requesting it" >&2
+  grace=0
+fi
 
 deadline=$(( $(date +%s) + grace ))
 while (( $(date +%s) < deadline )); do

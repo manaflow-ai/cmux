@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[3]
 BENCH = ROOT / "scripts/cmux-next/acpmux-overhead-bench.py"
 GATE = ROOT / "scripts/measure/acpmux-overhead.sh"
 BUDGETS = ROOT / "scripts/measure/acpmux-overhead-budgets.json"
-# KB acpmux may add to each model request, per harness (cmux tool list + guidance), 2026-11-28 bench.
-PINNED_KB_EACH = {"codex": 7, "opencode": 16}
+# KB acpmux may add to each model request, per harness (cmux tool list + guidance), 2026-11-28 bench; gemini and pi
+# send the same tool list and guidance as Codex, measured the same size on run 46988811184 (2026-12-02, #73775).
+PINNED_KB_EACH = {"codex": 7, "opencode": 16, "gemini": 7, "pi": 7}
 
 spec = importlib.util.spec_from_file_location("overhead_request_size", BENCH)
 bench = importlib.util.module_from_spec(spec)

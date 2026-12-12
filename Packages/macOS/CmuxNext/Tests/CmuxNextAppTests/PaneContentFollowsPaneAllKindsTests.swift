@@ -62,7 +62,7 @@ struct PaneContentFollowsPaneAllKindsTests {
             let attachment = TerminalAttachment.Target(surface: tab.surface, terminalResourceID: nil, generation: nil)
             let io = DaemonTerminalIO(target: .init(attachment: attachment, initialSize: CellSize(cols: 80, rows: 24)), resizes: ResizeCoordinator(),
                                       visible: false, endpoint: { throw CancellationError() })
-            let entry = TerminalEntry(validity: "test", session: session, io: io, themeKey: TerminalThemeKey(machine: services.daemon.machineID, tab: tab),
+            let entry = TerminalEntry(validity: "test", session: session, io: io,
                                       store: services.daemon.store, surface: tab.surface)
             return Shown(content: .terminal(entry), keeping: [services, tab], close: { scripted.finish() })
         case .chromium:

@@ -35,6 +35,11 @@ pub const KEYS_PER_PAGE: usize = 100;
 /// bounds.
 const WALK_WINDOW_ROWS: u16 = 100;
 
+/// One transport read. It lives on the heap with its connection, never in a future: a reader
+/// polls these futures on a small worker thread (cmux-tui-core's `mux-agent-attach`, 256 KiB),
+/// and a 16 KiB array in each future overflowed it on every Cloud machine (#73990).
+const READ_BUF_BYTES: usize = 16 * 1024;
+
 /// What [`open`] gives: a list connection, or the transport back for the v1 path.
 pub enum Opened<R, W> {
     List(Box<ListConnection<R, W>>),
@@ -83,6 +88,8 @@ pub struct ListConnection<R, W> {
     client: Client<Summary>,
     reader: R,
     writer: W,
+    /// The transport's read buffer ([`READ_BUF_BYTES`]), kept off every future's stack.
+    read_buf: Box<[u8]>,
     /// Bytes read from the transport that the client has not taken yet.
     pending: Vec<u8>,
     origins: HashMap<String, OriginState>,
@@ -101,10 +108,13 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut connection = ListConnection {
+    // Boxed from the start: the connection (its client, maps and buffers) is not part of the
+    // `open` future, which a caller may poll on a small stack.
+    let mut connection = Box::new(ListConnection {
         client: Client::new(["list"]),
         reader,
         writer,
+        read_buf: vec![0_u8; READ_BUF_BYTES].into_boxed_slice(),
         pending: Vec::new(),
         origins: HashMap::new(),
         next_sid: 1,
@@ -112,11 +122,12 @@ where
         unhanded_peak: 0,
         pages_asked: 0,
         bytes_received: 0,
-    };
+    });
     match connection.upgrade().await? {
-        None => Ok(Opened::List(Box::new(connection))),
+        None => Ok(Opened::List(connection)),
         Some(bytes) => {
-            Ok(Opened::Fallback { reader: connection.reader, writer: connection.writer, bytes })
+            let ListConnection { reader, writer, .. } = *connection;
+            Ok(Opened::Fallback { reader, writer, bytes })
         }
     }
 }
@@ -139,9 +150,8 @@ where
     async fn upgrade(&mut self) -> io::Result<Option<Vec<u8>>> {
         self.client.connected();
         self.flush().await?;
-        let mut buf = [0_u8; 16 * 1024];
         loop {
-            let n = self.reader.read(&mut buf).await?;
+            let n = self.reader.read(&mut self.read_buf).await?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -149,7 +159,7 @@ where
                 ));
             }
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
-            let bytes = buf.get(..n).unwrap_or_default();
+            let bytes = self.read_buf.get(..n).unwrap_or_default();
             let used = self.client.received(bytes);
             match self.client.next_change() {
                 Some(Change::Fallback(rest)) => return Ok(Some(rest)),
@@ -161,9 +171,10 @@ where
             }
             // An accepted upgrade queues the client's hello.
             if let Some(hello) = self.client.take_send() {
+                // Kept before the writes: `bytes` is the connection's own buffer.
+                self.pending.extend_from_slice(bytes.get(used..).unwrap_or_default());
                 self.writer.write_all(&hello).await?;
                 self.flush().await?;
-                self.pending.extend_from_slice(bytes.get(used..).unwrap_or_default());
                 return Ok(None);
             }
         }
@@ -184,7 +195,6 @@ where
     /// The next change of any subscription on this connection, reading the transport as needed.
     /// Origin records are kept as they pass.
     async fn next_change(&mut self) -> io::Result<Change<Summary>> {
-        let mut buf = [0_u8; 16 * 1024];
         loop {
             self.flush().await?;
             if let Some(change) = self.client.next_change() {
@@ -217,7 +227,7 @@ where
                     continue;
                 }
             }
-            let n = self.reader.read(&mut buf).await?;
+            let n = self.reader.read(&mut self.read_buf).await?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -225,7 +235,7 @@ where
                 ));
             }
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
-            self.pending.extend_from_slice(buf.get(..n).unwrap_or_default());
+            self.pending.extend_from_slice(self.read_buf.get(..n).unwrap_or_default());
         }
     }
 

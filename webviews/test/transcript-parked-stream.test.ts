@@ -40,7 +40,12 @@ await requireBrowserLane("transcript-parked-stream.test.ts", async () => {
           load(id) {
             if (id.endsWith("/test/browser/transcript-follow.harness.tsx"))
               return readFileSync(id, "utf8")
-                .replace("<VirtualTranscript", '<VirtualTranscript jumpButton={location.search.includes("painted")}')
+                .replace(
+                  "<VirtualTranscript",
+                  // What the pane hears of following, from whichever list draws: the probes below are
+                  // sites in the shipped list's code, which the anchored list never runs.
+                  '<VirtualTranscript onFollowingChange={(next) => globalThis.__probe?.("following", next)} jumpButton={location.search.includes("painted")}',
+                )
                 .replace(
                   "turnView(shown, expanded)",
                   'turnView(shown, expanded, location.search.includes("painted") ? {working} : {})',

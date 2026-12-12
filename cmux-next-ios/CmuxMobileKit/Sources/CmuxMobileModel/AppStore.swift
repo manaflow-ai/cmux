@@ -5,6 +5,9 @@ import Observation
 @MainActor
 @Observable
 public final class AppStore {
+    /// Whether the person is moving the Workspaces list too fast to read it: the list says so,
+    /// and what brings it a change of structure waits for it (`ListMotion`).
+    @ObservationIgnored public let listMotion = ListMotion()
     public var teams: [Team] { didSet { refreshAttentionCount() } }
     public var activeTeamID: String { didSet { refreshAttentionCount() } }
     /// Every Mac's workspaces. Setting the same value again changes nothing
@@ -16,6 +19,9 @@ public final class AppStore {
             return workspaceStorage
         }
         set {
+            // Every row shows this phone's fold of its group, never the Mac's (`WorkspaceGroupFolds`).
+            var newValue = newValue
+            groupFolds.apply(to: &newValue)
             // One pass: equal lists change nothing; rows changed where they were are noted by
             // id (`rowsChanged(since:)`), so what reads the list can update those rows alone.
             var inPlace: Set<String>? = []
@@ -110,9 +116,9 @@ public final class AppStore {
     }
     public var feed: [FeedEvent]
     /// The last tab the user had open per workspace on this device,
-    /// persisted across launches through `tabMemory`.
-    public private(set) var lastTabByWorkspace: [String: String] = [:]
-    @ObservationIgnored private let tabMemory: TabMemory
+    /// persisted across launches through `tabMemory` (a row a workspace, never the whole map).
+    public internal(set) var lastTabByWorkspace: [String: String] = [:]
+    @ObservationIgnored let tabMemory: TabMemory
     /// Load state of the active team's live data (skeletons until the first
     /// `hello` frame; a failure shows the list-level error state).
     public var teamDataState: LoadState = .loaded
@@ -123,14 +129,45 @@ public final class AppStore {
     public var macLinkStatus: [String: String] = [:]
     /// Raw connection and service details, shown only in Settings diagnostics.
     public var macLinkDiagnostics: [String: String] = [:]
+    /// Each connected Mac's live link report (path, round trip, keystroke echo), refreshed about once a
+    /// second while a view that shows it is on screen (``followLinkReports()``). Empty in mock mode
+    /// unless a DEBUG capture fills it.
+    public var macLinkReport: [String: MacLinkReport] = [:]
+    /// Reads every connected Mac's report into ``macLinkReport`` (the live coordinator sets it).
+    @ObservationIgnored public var readLinkReports: (@MainActor () -> Void)?
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
     public var macData: [String: MacDataMachine] = [:]
-    /// Live mode: this phone's connection to each Mac it dials. A connected one marks its Mac
-    /// ``MacDevice/linked``, so every screen reads it as up.
-    public var macConnection: [String: MacConnection] = [:] { didSet { markLinkedMacs() } }
-    /// Live mode: why this phone's last try at each Mac failed (``MacReachability``); nil once it works.
-    public var macFailure: [String: MacLinkFailure] = [:]
+    /// Live mode: this phone's connection to each Mac it dials.
+    public var macConnection: [String: MacConnection] = [:]
+    /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
+    public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
+    public internal(set) var macWorkspacesRefusal: [String: MacWorkspacesRefusal] = [:]
+
+    /// Live mode: Macs whose workspace list is still being read (a bind, a rebind's try, a paged read
+    /// that goes on) and is not whole yet. The list says "Updating…" while one of its Macs is here,
+    /// whatever its data phase says: a long read over a slow relay, after a failure or under first
+    /// rows, is still coming (the TURN rig, 2026-12-08: dimmed rows for 70 s with nothing said).
+    public internal(set) var macListReading: Set<String> = []
+
+    /// Live mode: Macs showing part of their list (a long list's first pages, read on): "Updating…"
+    /// shows at once over them, with no slow-refresh wait, since the rows on screen are not the list.
+    public internal(set) var macListPartial: Set<String> = []
+
+    public func setMacListReading(_ reading: Bool, macID: String) {
+        guard macListReading.contains(macID) != reading else { return }
+        if reading { macListReading.insert(macID) } else { macListReading.remove(macID) }
+    }
+
+    public func setMacListPartial(_ partial: Bool, macID: String) {
+        guard macListPartial.contains(macID) != partial else { return }
+        if partial { macListPartial.insert(macID) } else { macListPartial.remove(macID) }
+    }
+    /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
+    public var macStarts = MacStarts()
+    /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
+    @ObservationIgnored public var startMac: (@MainActor (String) -> Void)?
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -143,11 +180,31 @@ public final class AppStore {
     /// Optimistic workspaces still being created on their Mac. A tree
     /// refresh keeps them until the creation settles.
     public private(set) var pendingWorkspaceIDs: Set<String> = []
-    /// Group edits (collapse, rename, color, delete, move) the Mac's list
+    /// Group edits (rename, color, delete, move) the Mac's list
     /// has not shown back yet: a tree refresh keeps them (`PendingGroupEdits`).
     @ObservationIgnored var groupEdits = PendingGroupEdits()
+    /// This phone's fold of each workspace group, kept apart from the Mac's: every row written to
+    /// `workspaces` shows it (`WorkspaceGroupFolds`).
+    @ObservationIgnored public let groupFolds: WorkspaceGroupFolds
+    /// Bumped by each fold this phone changes (`setGroupCollapsed`). A group with no row here (an
+    /// empty group's header) has no row to carry its fold, so what draws such a header reads this:
+    /// without it a tap on an empty group saved the fold and nothing redrew.
+    public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
+    /// What each Mac said it closed, and why (`ClosedLedger`): a screen showing it lands at once.
+    @ObservationIgnored public internal(set) var closedOnMac: [String: ClosedLedger] = [:]
+    /// The workspace whose page is on screen (its id), set by that page: a close of it keeps its
+    /// row until the page has gone, so the list shows the row leave (`releaseClosedRow`).
+    @ObservationIgnored public var workspaceOnScreen: String?
+    /// Closed workspaces whose rows stay until their page has left the screen.
+    @ObservationIgnored public internal(set) var heldClosedRows: Set<String> = []
+    /// Bumped by each close a Mac says (`noteClosed`): a page on what closed reads it to leave at
+    /// once, even when the list it sees has not changed (its own row is held, `heldClosedRows`).
+    public internal(set) var closedRevision = 0
+    /// The line for the screen the person was moved to after what they used closed, outside a
+    /// workspace page (the Workspaces list, a chat pushed from Home): shown once, then cleared.
+    public var closeNotice: CloseNotice?
 
     /// Forgets the group edits not yet shown back (sign-out, another account).
     public func resetGroupEdits() {
@@ -168,8 +225,13 @@ public final class AppStore {
         case loading, loaded, failed
     }
 
-    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard) {
+    /// `groupFolds`: the app passes `.standard` (kept across launches); tests and demos get a fresh one.
+    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard,
+                groupFolds: WorkspaceGroupFolds = .inMemory()) {
         self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
+        var workspaces = workspaces
+        groupFolds.apply(to: &workspaces)
         lastTabByWorkspace = tabMemory.load()
         self.teams = teams
         self.activeTeamID = activeTeamID
@@ -245,34 +307,8 @@ public final class AppStore {
 
     /// Replaces a team's Macs (presence snapshot or update).
     public func setMacs(_ macs: [MacDevice], teamID: String) {
-        let macs = linkMarked(macs)
         guard let index = teams.firstIndex(where: { $0.id == teamID }), teams[index].macs != macs else { return }
         teams[index].macs = macs
-    }
-
-    /// The Macs with ``MacDevice/linked`` set from this phone's links: the service's presence
-    /// (``MacDevice/listedOnline``) arrives without it.
-    func linkMarked(_ macs: [MacDevice]) -> [MacDevice] {
-        macs.map { mac in
-            var mac = mac
-            mac.linked = macConnection[mac.id] == .connected
-            return mac
-        }
-    }
-
-    /// A link came up or went down: its Mac's ``MacDevice/linked`` follows, in one write.
-    private func markLinkedMacs() {
-        var next = teams
-        var changed = false
-        for team in next.indices {
-            for index in next[team].macs.indices {
-                let linked = macConnection[next[team].macs[index].id] == .connected
-                guard next[team].macs[index].linked != linked else { continue }
-                next[team].macs[index].linked = linked
-                changed = true
-            }
-        }
-        if changed { teams = next }
     }
 
     /// The team's picked Mac (``Team/pickedMacID``): the one this phone focuses.
@@ -281,11 +317,23 @@ public final class AppStore {
         teams[index].pickedMacID = macID
     }
 
+    /// Collapse or expand one workspace group on this phone only: every member row shows the new
+    /// fold at once, and it is saved for the next launch. Nothing goes to the Mac, so nothing can
+    /// fail, and the Mac's sidebar keeps its own fold.
+    public func setGroupCollapsed(_ groupID: String, on macID: String, _ collapsed: Bool) {
+        if groupFolds.set(macID: macID, groupID: groupID, collapsed: collapsed) { groupFoldsRevision &+= 1 }
+        // The setter gives every row of the group the fold just saved (a group with no row
+        // changes no row: `groupFoldsRevision` tells its header).
+        workspaces = workspaceStorage
+    }
+
     /// Replaces one Mac's workspaces, keeping the others.
     public func replaceWorkspaces(macID: String, with next: [Workspace]) {
         var next = next
         groupEdits.apply(to: &next, now: now())
-        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
+        groupFolds.apply(to: &next)
+        if !heldClosedRows.isEmpty { heldClosedRows.subtract(next.map(\.id)) }
+        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs.union(heldClosedRows))
         if merged != workspaces { workspaces = merged }
     }
 
@@ -296,14 +344,30 @@ public final class AppStore {
     /// count moved by the changed rows alone. A busy Mac publishes once a display frame
     /// (`WorkspaceSync`), and each row written on its own copied, compared and recounted the
     /// whole list per row.
-    public func updateWorkspaces(macID: String, rows: [Workspace]) {
+    ///
+    /// `keepingPlaces`: the rows come from a tree whose order the store does not hold yet (a long
+    /// list's whole tree waits its turn, `WorkspaceSync.flushPublication`). Each keeps the place
+    /// the store has for it (its position in the Mac's order, its pin, its group) and takes the
+    /// rest: a row's position there is its index among every row, so one workspace added at the
+    /// top renumbers them all, and a row written with its new number among rows still at their
+    /// old ones read as a move.
+    public func updateWorkspaces(macID: String, rows: [Workspace], keepingPlaces: Bool = false) {
         guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
+        groupFolds.apply(to: &rows)
         var changes: [(index: Int, row: Workspace)] = []
-        for row in rows {
-            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
-                  workspaceStorage[index] != row else { continue }
+        for var row in rows {
+            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID) else { continue }
+            if keepingPlaces {
+                let held = workspaceStorage[index]
+                row.isPinned = held.isPinned
+                row.pinIndex = held.pinIndex
+                row.pinItemID = held.pinItemID
+                row.sidebarIndex = held.sidebarIndex
+                row.group = held.group
+            }
+            guard workspaceStorage[index] != row else { continue }
             changes.append((index, row))
         }
         guard !changes.isEmpty else { return }
@@ -366,7 +430,7 @@ public final class AppStore {
     }
 
     /// A Stack Auth team as the account reports it.
-    public struct AccountTeam: Hashable, Sendable, Codable {
+    public struct AccountTeam: Hashable, Sendable {
         public let id: String
         public let name: String
 
@@ -439,6 +503,31 @@ public final class AppStore {
         requestedTabByWorkspace[workspaceID] = nil
     }
 
+    /// Tabs a link or a tapped notification shows on its workspace's screen that is already up,
+    /// per workspace, until that screen takes them (`takeShownTab`). Never saved.
+    public private(set) var shownTabByWorkspace: [String: String] = [:]
+
+    /// Shows `tabID` on `workspaceID`'s screen that is up now, in place: that screen selects it
+    /// (`WorkspaceTabsSource`), and no second screen of the workspace is built. Also a request
+    /// (`requestOpen`), so a screen not built yet opens on it.
+    public func showInPlace(tabID: String, in workspaceID: String) {
+        requestOpen(tabID: tabID, in: workspaceID)
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        if shownTabByWorkspace[workspaceID] != tabID { shownTabByWorkspace[workspaceID] = tabID }
+    }
+
+    /// The tab a link asked the workspace's screen that is up to show (`showInPlace`), if any.
+    public func shownTab(in workspaceID: String) -> String? {
+        shownTabByWorkspace[resolvedWorkspaceID(workspaceID)]
+    }
+
+    /// Consumes the in-place request once the screen shows the tab.
+    public func takeShownTab(_ workspaceID: String) {
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        guard shownTabByWorkspace[workspaceID] != nil else { return }
+        shownTabByWorkspace[workspaceID] = nil
+    }
+
     /// When this device last opened each workspace (this session): "Done"
     /// stays cleared until the workspace has newer activity.
     public private(set) var seenAt: [String: Date] = [:]
@@ -453,19 +542,36 @@ public final class AppStore {
         lastActiveTabByWorkspace[workspaceID] = tabID
         guard lastTabByWorkspace[workspaceID] != tabID else { return }
         lastTabByWorkspace[workspaceID] = tabID
-        tabMemory.save(lastTabByWorkspace)
+        tabMemory.set(tabID, for: workspaceID)
     }
 
+    /// The workspace `id`. One id can be listed under two of the team's Macs: a Mac that
+    /// registered again (a new device id, the same machine) leaves its old registration in the
+    /// list, offline, with the rows the phone saved for it. The copy on the Mac answering now
+    /// wins, then one on an online Mac, then the first: the stale copy named the old Mac and its
+    /// old surfaces, so its terminal pages never attached (2026-12-02).
     public func workspace(id: String) -> Workspace? {
         let id = resolvedWorkspaceID(id)
-        return workspaces.first { $0.id == id }
+        var best: Workspace?
+        var bestRank = -1
+        for workspace in workspaces where workspace.id == id {
+            let rank = workspaceRank(macID: workspace.macID)
+            if rank > bestRank {
+                best = workspace
+                bestRank = rank
+            }
+            if rank == 2 { break }
+        }
+        return best
     }
 
-    /// The workspace as this phone last saved it (the live snapshot on disk), for a screen that
-    /// opens before `workspaces` lists it: a cold open from a notification while the list loads,
-    /// a workspace past the first screen of cached rows. Nil when the phone never saved it.
-    /// Live mode sets it (`LiveCoordinator`); it is never observed and reads no network.
-    @ObservationIgnored public var savedWorkspace: (String) -> Workspace? = { _ in nil }
+    /// Among the active team's Macs only (a team switch keeps the other team's rows a while):
+    /// 2: its list is live and its link connected now; 1: presence says it is online; 0: neither.
+    private func workspaceRank(macID: String) -> Int {
+        guard let mac = activeTeam?.macs.first(where: { $0.id == macID }) else { return 0 }
+        if macData[macID]?.source == .live, macConnection[macID] == .connected { return 2 }
+        return mac.isOnline ? 1 : 0
+    }
 
     /// Follows a created placeholder to its real workspace id.
     public func resolvedWorkspaceID(_ id: String) -> String {
@@ -540,7 +646,7 @@ public final class AppStore {
     public func removePending(_ placeholderID: String) {
         pendingWorkspaceIDs.remove(placeholderID)
         workspaces.removeAll { $0.id == placeholderID }
-        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.set(nil, for: placeholderID) }
         lastActiveTabByWorkspace[placeholderID] = nil
         if requestedTabByWorkspace[placeholderID] != nil { requestedTabByWorkspace[placeholderID] = nil }
     }
@@ -563,7 +669,7 @@ public final class AppStore {
         let workspaceID = resolvedWorkspaceID(workspaceID)
         guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return nil }
         let removed = workspaces.remove(at: index)
-        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
         lastActiveTabByWorkspace[workspaceID] = nil
         return (removed, index)
     }
@@ -638,7 +744,7 @@ public final class AppStore {
                 noteOpened(tabID: next.id, in: workspaceID)
             } else {
                 lastActiveTabByWorkspace[workspaceID] = nil
-                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
             }
         }
         return next

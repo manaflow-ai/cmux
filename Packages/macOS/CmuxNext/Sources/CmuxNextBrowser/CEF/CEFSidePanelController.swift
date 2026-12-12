@@ -20,11 +20,15 @@ final class CEFSidePanelController {
     /// arrives inside Chromium's layout, about 190 times per open or close
     /// animation), once for all events of this turn.
     func scheduleRefresh() {
-        guard !refreshPending else { return }
+        guard !refreshPending, let tab else { return }
         refreshPending = true
+        // `CEFTab.runtime` is `unowned`: held here, on the caller's turn while it is alive, so the
+        // refresh the Task runs never reads a runtime destroyed in between (that aborts the process in
+        // `swift_abortRetainUnowned`, as CEFMediaBridge.run notes).
+        let runtime = tab.runtime
         Task { @MainActor [weak self] in
             self?.refreshPending = false
-            self?.refresh()
+            withExtendedLifetime(runtime) { self?.refresh() }
         }
     }
 

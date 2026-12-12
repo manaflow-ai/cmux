@@ -33,6 +33,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 COVERS = ROOT / "scripts/ci/nightly_fallback_covers.py"
 CHECK = ROOT / "scripts/cmux-next/check-daemon-capabilities.sh"
 NEEDS = ROOT / "scripts/cmux-next/daemon_capability_needs.py"
@@ -242,7 +246,7 @@ class RefusedFallbackSkips(unittest.TestCase):
             write(repo, rel, body, 0o755)
         self.repo = repo
         (self.tmp / "runner").mkdir()
-        self.env = {
+        self.env = git_fixture_env.fixture_env({
             "PATH": os.environ["PATH"], "HOME": str(self.tmp), "RECORD": str(self.record),
             "INSTALLED": str(self.tmp / "installed"), "COUNT": str(self.tmp / "count"),
             "BAD_COMMIT": BAD_COMMIT, "TIP_COMMIT": TIP_COMMIT,
@@ -251,7 +255,10 @@ class RefusedFallbackSkips(unittest.TestCase):
             "CMUX_TUI_CLIENT_COMMIT": TIP_COMMIT, "CMUX_TUI_CLIENT_KEY": TIP_KEY,
             "CMUX_TUI_CLIENT_CACHE": str(self.tmp / "cache"), "TREE_PENDING": "true",
             "TREE_CANDIDATES": TIP_COMMIT, "TREE_FALLBACK": f"{BAD_COMMIT} {BAD_KEY}",
-        }
+            # These cases test the fallback chain under the in-run tree (RFD 0021), which builds the tip's
+            # client set when its tree is not published; off here, as when that build fails.
+            "CMUX_TUI_TREE_IN_RUN": "off",
+        })
         self.next_out = f"commit={NEXT_COMMIT}\\nkey={NEXT_KEY}\\nsource_commit={TIP_COMMIT}\\ntree_from={'1' * 40} 9 1\\n"
 
     def run_step(self, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str], str]:

@@ -462,8 +462,8 @@
     },
     {
       "path": "ClosePaneRequest.java",
-      "sha256": "81a73ccc0722cca1dcf941cefa9d45cf709bb92bc9d26340370fe5901a041a99",
-      "size": 2659
+      "sha256": "7ab3e9306fa09d678d73290c4895d7bba7c9884f41985b95dff676e2facdfeb3",
+      "size": 3531
     },
     {
       "path": "CloseProviderManagedWorkspaceRequest.java",
@@ -486,14 +486,19 @@
       "size": 2727
     },
     {
+      "path": "CloseSizingPolicy.java",
+      "sha256": "7be52701a4749d36d4bd9d6680dfea598e5300203e054bd170f6825dea7dc45e",
+      "size": 2718
+    },
+    {
       "path": "CloseSurfaceRequest.java",
-      "sha256": "393c2e92cd8969d83c221db5eed9a9b546f8bf014fbce242309592677607750a",
-      "size": 2046
+      "sha256": "71b6b22b8bc94f9463045fe6beb74b7d36e05782ddd8b4dcaef59051fde13cee",
+      "size": 2918
     },
     {
       "path": "CloseTabGroupRequest.java",
-      "sha256": "2158c7105c34678b0433585b0597e1e72f7e38d32527d69b90798ded34de708c",
-      "size": 2728
+      "sha256": "da403eae54bdecbe82c849fd16c30da5caff4c3f223ac12600e46bf46b8a3580",
+      "size": 3600
     },
     {
       "path": "CloseTabGroupResult.java",
@@ -502,8 +507,8 @@
     },
     {
       "path": "CloseTabsRequest.java",
-      "sha256": "76467642dc87913221cef88522b848f9fe0aa29df7efa338b25c8cbd838be0bd",
-      "size": 7325
+      "sha256": "aa3708f7bd141822bc222eaa5486fbae10530d1bdad139d2e13ca143ec0c05c6",
+      "size": 8197
     },
     {
       "path": "CloseTerminalRequest.java",
@@ -822,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "bdf68bbcfc21f8a6d8500708cf72336b761fd4e50884c7e8bb93cb411a43b10a",
-      "size": 88605
+      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
+      "size": 89714
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1162,8 +1167,8 @@
     },
     {
       "path": "ConversationTabSplit.java",
-      "sha256": "c775972d2bb18f672567ffe578ee387b84c042b9f862469a4d3502b79a706c7a",
-      "size": 4457
+      "sha256": "8c88afbc97c6a2f9301aee550ec236b7907e3b05c2057a889b01f46deefa4033",
+      "size": 5206
     },
     {
       "path": "ConversationTextRun.java",
@@ -1552,8 +1557,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "f64a96f3fed11c4f8bb80812338aa20e8599b33b250691d5eec863d408132432",
-      "size": 75664
+      "sha256": "9ea08f4397a846ba18ded0e899f705fc509e976b11e7e7bb796e178928e9d20b",
+      "size": 75940
     },
     {
       "path": "GetBlobRequest.java",
@@ -1792,8 +1797,8 @@
     },
     {
       "path": "LayoutChangedEvent.java",
-      "sha256": "860553e8272d47999220571d5c7a9793b5be28f696b7b5178dd552368cf41d1e",
-      "size": 5584
+      "sha256": "7709ad3e7dd11bd4781b53bf67189661ba714cbd5d75686bd70a649a836d4d66",
+      "size": 6411
     },
     {
       "path": "LayoutColumnNode.java",
@@ -1937,8 +1942,8 @@
     },
     {
       "path": "ListWorkspacesRequest.java",
-      "sha256": "aa3aff4864993d5ec445bd319aa2537308e497a9dc49b57c164b3ba2819e4cc6",
-      "size": 3894
+      "sha256": "ab27d22d690d3bb77519424edf814629045d030c51b43b47e8b7a291bffb10a1",
+      "size": 4540
     },
     {
       "path": "ListWorkspacesSince.java",
@@ -2062,8 +2067,8 @@
     },
     {
       "path": "MoveTabGroupToSplitRequest.java",
-      "sha256": "c37bd4e2f3de8fdffaf187ed16bf48053be74cd9a7bdc08adb4eb940d02c7e1a",
-      "size": 4735
+      "sha256": "dac3b85a78792f9df85b6730d938c2f96ae5af6a3f0a3da22ad0f0ada910b5c3",
+      "size": 5484
     },
     {
       "path": "MoveTabRequest.java",
@@ -2082,8 +2087,8 @@
     },
     {
       "path": "MoveTabToSplitRequest.java",
-      "sha256": "137ab26d664199ddfcc98eaa68cc85da1e323e947205b62a3a116b109edc0bab",
-      "size": 5992
+      "sha256": "f9bc1837520769b3526cd3a5868eb77789fa47d11db665b00780ab55f569609d",
+      "size": 7377
     },
     {
       "path": "MoveTabToWorkspaceRequest.java",
@@ -2361,6 +2366,21 @@
       "size": 5246
     },
     {
+      "path": "ProgramResumeRecord.java",
+      "sha256": "a0c53030ba5b4c88edfbd4a9966a258c1995b7608393d30d408ec0010a9e238f",
+      "size": 7074
+    },
+    {
+      "path": "ProgramResumeRecordsRequest.java",
+      "sha256": "d678fcaa43eafd8c18638366caf38b2d12a8245b7744330ff05d198239e7c080",
+      "size": 2144
+    },
+    {
+      "path": "ProgramResumeRecordsResult.java",
+      "sha256": "551f4fc012f7875d1a57059db8c500f494613caf00b1923dd545b7bfd9926719",
+      "size": 2168
+    },
+    {
       "path": "ProgramStatusChangedEvent.java",
       "sha256": "ec1da65619b7ac404903a2d01a4956044778b77f285658144799a8f090acfd4b",
       "size": 3280
@@ -2372,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
+      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
       "size": 8753
     },
     {
@@ -2727,8 +2747,8 @@
     },
     {
       "path": "Screen.java",
-      "sha256": "6e29cb3452809a231de7019769dad4fd97ccbc2b6c7c355930b9dc3bfb59cc0c",
-      "size": 14853
+      "sha256": "3df55cb28886e0e52a1b82f198787956b5229627165be810c96148f351f7dfc6",
+      "size": 15687
     },
     {
       "path": "ScreenAddedEvent.java",
@@ -2737,8 +2757,8 @@
     },
     {
       "path": "ScreenChangedEvent.java",
-      "sha256": "2cb825d641162cc1b52f4d4eec7329dc72b9621b3fff7cdae8602734895c8793",
-      "size": 4295
+      "sha256": "526d6adcea75ea6ca444343439411515d8d453218b3db8c6761986575e7453b3",
+      "size": 5186
     },
     {
       "path": "ScreenClosedEvent.java",
@@ -3032,8 +3052,8 @@
     },
     {
       "path": "SetLayoutSizesRequest.java",
-      "sha256": "afcebff7558c60c665d7e21f65971d817df95c06f66aa6d4ded1e15478b211b6",
-      "size": 2949
+      "sha256": "299abc561b06ca2443ca87f594b534a48162e80fcd962fb2750385b1f682448c",
+      "size": 4040
     },
     {
       "path": "SetPersonalTerminalRequest.java",
@@ -3057,8 +3077,8 @@
     },
     {
       "path": "SetRowHeightsRequest.java",
-      "sha256": "3acb33ef84068bdb6f6448f5d199ff6616f7cf71aa311611fd5ca82ac3ba5120",
-      "size": 4090
+      "sha256": "98249868560fe8504421efd93d6fb390713d9c9c66c95a1f2a26381651bed034",
+      "size": 5180
     },
     {
       "path": "SetScreenMetadataRequest.java",
@@ -3097,8 +3117,8 @@
     },
     {
       "path": "SetSplitRatioRequest.java",
-      "sha256": "cf8889ee1d32de4657cf5268e3f478438b31ee6e5bda26e74b9fef70bd52f0ce",
-      "size": 3374
+      "sha256": "b8d54a35815b077b3402ea3f731ac04d3a4b8a1314ba8cbb78b8ecabc32fdfe9",
+      "size": 4464
     },
     {
       "path": "SetTabPinnedRequest.java",
@@ -3142,8 +3162,8 @@
     },
     {
       "path": "SetViewportPaneWidthRequest.java",
-      "sha256": "fe05d186991def008910ab23a9b6b21fcd71acae99bb98fd6728852d7f31b152",
-      "size": 3436
+      "sha256": "8efcb68f4003b29acff15954d1f8b37df51b3312525ab52737867040e2a6a924",
+      "size": 4533
     },
     {
       "path": "SetWindowTitleRequest.java",
@@ -3187,8 +3207,8 @@
     },
     {
       "path": "ShutdownDaemonRequest.java",
-      "sha256": "a52698d0550159d4fd71b76f2a30afc3e5f8d54ba8a52b1953d02eaaf27872f5",
-      "size": 5953
+      "sha256": "af9bc90f41aa17ae6cf95f2faf22672e8196b7ce8a6815dbe412def372189180",
+      "size": 6752
     },
     {
       "path": "ShutdownDaemonResult.java",
@@ -3282,13 +3302,18 @@
     },
     {
       "path": "SplitRequest.java",
-      "sha256": "a4db21eddb105c934ef2d801b790b81051a19bf930d952e81220f83db809fc77",
-      "size": 11504
+      "sha256": "f5ff7790600c426e782388b83135d00a1f2323a360f19c1a1d77152962870727",
+      "size": 12253
     },
     {
       "path": "SplitRespawn.java",
       "sha256": "aae9374bbd369a26712a2b931dda93dc4e50ae58010afd5ed62d7f68832cf6bd",
       "size": 6525
+    },
+    {
+      "path": "SplitSizingPolicy.java",
+      "sha256": "6f3ae6df8a593c39de3f7a42095ae13158b8e602edb5a42dfcc733c5241d7d3b",
+      "size": 903
     },
     {
       "path": "StashChangedEvent.java",
@@ -3717,8 +3742,8 @@
     },
     {
       "path": "Tree.java",
-      "sha256": "7764697156cd30cbf4205cd919e95b4b457832d8dbb2194a5467c4a4b29ea1ec",
-      "size": 13502
+      "sha256": "66f87dc7eb43ed6527310cee0a4262a45f81a94795b452105afd3dc6b6104a04",
+      "size": 16941
     },
     {
       "path": "TreeChangedEvent.java",
@@ -3787,8 +3812,8 @@
     },
     {
       "path": "UpdateFrontendBrowserTabRequest.java",
-      "sha256": "3d025370f0f1753024c90089bc8adcd611eebfafb916097e5ac7f083ab0673dc",
-      "size": 5521
+      "sha256": "5bd18b830bac4c4cd8552c3de68ddb8fc14923d809e737e8c096c73fbbf89c59",
+      "size": 6310
     },
     {
       "path": "UpdatePersonalGroupRequest.java",
@@ -3977,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

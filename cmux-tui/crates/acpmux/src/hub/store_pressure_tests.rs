@@ -27,6 +27,118 @@ fn over_and_relieved_follow_the_cap_and_the_floor() {
 }
 
 #[test]
+fn cold_archive_runs_on_a_new_or_worsening_breach() {
+    let at = |free, bytes| pressure(free, Some(bytes), Some(1_000), Some(15));
+    let mut archive = ArchivePressure::default();
+    assert!(!archive.rose(at(200, 1_000)));
+    assert!(archive.rose(at(200, 1_001)));
+    archive.observe(at(140, 1_030), true);
+    assert!(!archive.rose(at(140, 1_030)), "steady pressure");
+    assert!(!archive.rose(at(141, 1_029)), "both limits improved");
+    assert!(!archive.rose(at(141, 1_039)), "store size rose by less than one percent of the cap");
+    assert!(archive.rose(at(141, 1_040)), "store pressure rose despite more disk space");
+    assert!(archive.rose(at(139, 1_029)), "disk pressure rose despite a smaller store");
+    archive.observe(at(200, 1_030), false);
+    assert!(archive.rose(at(149, 1_029)), "the free floor was breached again");
+    assert!(!archive.rose(at(200, 1_031)), "the store is still over its cap");
+    archive.observe(at(140, 1_030), true);
+    archive.observe(at(140, 1_000), false);
+    assert!(archive.rose(at(140, 1_001)), "the store cap was breached again");
+    assert!(!archive.rose(at(140, 1_000)), "the disk is still under its floor");
+}
+
+#[test]
+fn cold_archive_attempts_have_a_per_chat_cooldown() {
+    let mut archive = ArchivePressure::default();
+    let start = Instant::now();
+    let later = start + ARCHIVE_RETRY_GAP;
+    assert!(archive.start_attempt("chat-a", start));
+    assert!(archive.start_attempt("chat-b", start + Duration::from_secs(1)));
+    assert!(!archive.start_attempt("chat-a", later - Duration::from_secs(1)));
+    archive.expire_attempts(later);
+    assert_eq!(archive.attempts.len(), 1);
+    assert!(!archive.start_attempt("chat-b", later));
+    assert!(archive.start_attempt("chat-a", later));
+}
+
+#[test]
+fn wakes_measure_at_most_once_a_wake_gap_while_the_store_is_not_stuck() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock, WAKE_GAP};
+    let at = std::time::Instant::now();
+    let mut clock = PressureClock::default();
+    // No pressure, or a pass that relieved it: a wake measures again after WAKE_GAP.
+    clock.measured(at, false, false);
+    assert!(!clock.due(at + WAKE_GAP / 2));
+    assert!(clock.due(at + WAKE_GAP));
+    // A wake that came too soon waits for the rest of the gap; with none, CHECK_EVERY.
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, true), WAKE_GAP / 2);
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, false), CHECK_EVERY);
+    // A pass that failed (a panic) backs off as a stuck one does.
+    clock.measured(at, true, false);
+    assert!(!clock.due(at + WAKE_GAP));
+    assert!(clock.due(at + CHECK_EVERY));
+}
+
+/// cmux#74402: a disk under the floor from files acpmux does not hold. Every pass is stuck (still
+/// over, nothing freed), so each doubles the wait, up to an hour: a day of it is under 30 passes,
+/// not 288. A pass that frees something, or no pressure, starts over.
+#[test]
+fn stuck_passes_back_off_to_an_hour_and_progress_starts_over() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock, STUCK_CHECK_MAX, WAKE_GAP};
+    let mut clock = PressureClock::default();
+    let mut at = std::time::Instant::now();
+    let mut gaps = Vec::new();
+    let mut passes = 0u32;
+    let day = at + std::time::Duration::from_secs(24 * 60 * 60);
+    while at < day {
+        clock.measured(at, true, false);
+        passes += 1;
+        let mut next = at + WAKE_GAP;
+        while !clock.due(next) {
+            next += WAKE_GAP;
+        }
+        gaps.push(next - at);
+        at = next;
+    }
+    assert_eq!(gaps[0], CHECK_EVERY);
+    assert_eq!(gaps[1], CHECK_EVERY * 2);
+    assert_eq!(*gaps.last().unwrap(), STUCK_CHECK_MAX);
+    assert!(gaps.windows(2).all(|w| w[0] <= w[1]), "{gaps:?}");
+    assert!(passes < 30, "{passes} passes in a day");
+    // A pass that freed something while still over: back to CHECK_EVERY.
+    clock.measured(at, true, true);
+    assert!(clock.due(at + CHECK_EVERY));
+    // Stuck again, then no pressure at all: back to WAKE_GAP.
+    clock.measured(at, true, false);
+    clock.measured(at, true, false);
+    assert!(!clock.due(at + CHECK_EVERY));
+    clock.measured(at, false, false);
+    assert!(clock.due(at + WAKE_GAP));
+}
+
+#[test]
+fn a_pass_freed_when_it_archived_or_the_store_shrank() {
+    use super::store_pressure::pass_freed;
+    let report = |archived: u64, before: u64, after: u64| {
+        json!({
+            "coldArchived": archived,
+            "before": {"storeBytes": before},
+            "after": {"storeBytes": after},
+        })
+    };
+    assert!(!pass_freed(&report(0, 100, 100)));
+    assert!(!pass_freed(&report(0, 100, 120)), "chats still writing grew it");
+    assert!(pass_freed(&report(0, 100, 90)));
+    assert!(pass_freed(&report(2, 100, 100)));
+    let uncapped = json!({
+        "coldArchived": 0,
+        "before": {"storeBytes": null},
+        "after": {"storeBytes": null},
+    });
+    assert!(!pass_freed(&uncapped));
+}
+
+#[test]
 fn the_settings_default_to_a_quarter_of_the_disk_and_15_percent() {
     let mut store = crate::config::StoreConfig::default();
     assert_eq!(store.store_cap(4000), Some(1000));
@@ -83,13 +195,35 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
 
     let relieve = hub.clone();
     let cfg2 = store_cfg.clone();
-    let report = tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&cfg2))
-        .await
-        .unwrap()
-        .expect("a pass ran");
+    let (report, next_report) = tokio::task::spawn_blocking(move || {
+        let mut archive = ArchivePressure::default();
+        let report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        let next_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        (report, next_report)
+    })
+    .await
+    .unwrap();
+    let report = report.expect("a pass ran");
+    assert_eq!(report["coldArchiveRan"], json!(true));
+    assert_eq!(next_report.expect("still over the cap")["coldArchiveRan"], json!(false));
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
+    // A pass that leaves the store still over waits CHECK_EVERY for the next, whatever wakes
+    // (chats closing) come before it: no more walks of every chat folder each few seconds.
+    let at = std::time::Instant::now();
+    let mut clock = super::store_pressure::PressureClock::default();
+    assert!(clock.due(at), "the first wake measures at once");
+    let freed = super::store_pressure::pass_freed(&report);
+    clock.measured(at, report["stillOver"] == json!(true), freed);
+    assert!(!clock.due(at + super::store_pressure::WAKE_GAP));
+    assert!(!clock.due(at + super::store_pressure::CHECK_EVERY / 2));
+    assert!(clock.due(at + super::store_pressure::CHECK_EVERY));
+    let later = at + std::time::Duration::from_secs(10);
+    assert_eq!(
+        clock.wait(later, true),
+        super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
+    );
     // The open chat is left whole; both closed chats still read back their messages.
     assert_eq!(
         super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),
@@ -105,10 +239,12 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     off.min_free_percent = Some(0);
     let relieve = hub.clone();
     assert!(
-        tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&off))
-            .await
-            .unwrap()
-            .is_none()
+        tokio::task::spawn_blocking(move || {
+            relieve.relieve_store_pressure(&off, &mut ArchivePressure::default())
+        })
+        .await
+        .unwrap()
+        .is_none()
     );
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);

@@ -54,7 +54,8 @@
         "0016_cmux_vm_agent_keys.sql": "558b159aafaf1c7f64d4436b646e239c28e7f3f482b2046f81a03d9b27f86360",
         "0017_cmux_vm_client_session_index.sql": "219a97ca929c141b59ffb9e820e76b4051ce0b72b45dc8e40a3f8eb06ad9c882",
         "0018_cmux_vm_mesh_device_intents.sql": "2adce20690c9e70c9c92acb0465b48886d5d419f293bc4965aff14c9dcf5370c",
-        "0019_cmux_vm_mesh_device_intents_index.sql": "7b19ba73f9051afbff4a140ec09e6b9ec9a208d149bae85d209007e332ac3505"
+        "0019_cmux_vm_mesh_device_intents_index.sql": "7b19ba73f9051afbff4a140ec09e6b9ec9a208d149bae85d209007e332ac3505",
+        "0020_cmux_vm_mesh_member_network_held.sql": "892a41a762c6f72d56ad7b81f0ba913bfb88fc89fc88cadc5d4143048022ad04"
       }
     },
     "backend": {

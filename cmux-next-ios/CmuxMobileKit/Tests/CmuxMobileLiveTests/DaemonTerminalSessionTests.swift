@@ -38,10 +38,6 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     var missing = 0
     /// The `vt-state` replay an attach sends.
     var replay = "hello\r\n$ "
-    /// The Mac terminal's grid the `vt-state` replay is for.
-    var grid = (columns: 80, rows: 24)
-    /// The `vt-state` comes after the attach reply instead of before it.
-    var replayAfterReply = false
     /// Live output right after the attach reply (nil: none).
     var afterAttach: String? = "\u{1B}[?1049hTUI"
     /// `send` is recorded but never answered (its reply lost on the way).
@@ -59,17 +55,6 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     var historyRows = 0
     /// The lane refuses `replay_history_rows` (a Mac app older than its daemon).
     var laneRefusesHistoryRows = false
-    /// `identify` advertises attach-replay-history-window-v1: an attach with
-    /// `replay_history_start` gets that window of `historyRows` and the
-    /// screen, as cmux-tui's `HistoryWindow::plan` sends it (at most 10,000
-    /// rows; a gap shorter than the window is sent as rows down to the screen).
-    var windowReplay = false
-    /// The lane refuses `replay_history_start` (a Mac app older than its
-    /// daemon, whose daemon still advertises the window).
-    var laneRefusesHistoryStart = false
-    /// History rows each attach's replay held (tail or window), in order.
-    private var heldRows: [Int] = []
-    var replayedHistoryRows: [Int] { lock.withLock { heldRows } }
     /// A daemon that knows the hybrid stream (`agent-cli-hybrid-v1`): an attach of a
     /// connection that declared it gets these events after its reply instead of `afterAttach`
     /// (empty: the daemon is older than the hybrid stream and ignores the capability).
@@ -80,36 +65,15 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     var sendKeys = false
     /// `identify` lists send-expect-agent-v1 (`send` takes `submit` with `paste`).
     var pasteSubmit = false
-    /// `identify` lists send-typed-submit-v1 (`send {text, submit}` waits before its Return).
-    var typedSubmit = false
-    /// `send` with `submit` is answered with an error that wrote nothing (a daemon refusing the paste).
+    /// `send` with `submit` is answered with an error (a daemon refusing the paste).
     var refusesPasteSubmit = false
-    /// `send` with `submit` is answered with an error that may have typed it (the text went in,
-    /// its Return failed): no `error_delivery: known-not-delivered`.
-    var ambiguousPasteSubmit = false
     private var declaredHybrid = false
-    /// `identify` lists attach-identity-v1 and says the boot's `generation`;
-    /// an attach with `expected_generation` / `expected_terminal_id` is
-    /// refused unless both still match (the surface must hold the terminal).
-    var fencesAttach = false
-    var generation = "gen-1"
 
     var recorded: [[String: Any]] { lock.withLock { commands } }
 
-    private var writeLog: [[String]] = []
-    /// The commands of each write the phone made, in order (a batch is one write).
-    var writes: [[String]] { lock.withLock { writeLog } }
-
     func respond(_ service: String, _ data: Data) -> [Data] {
         // A batch (`DaemonClient.requests`) is several lines in one write.
-        let lines = data.split(separator: 0x0A)
-        if service == "daemon" {
-            let cmds = lines.compactMap { line in
-                (try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])?["cmd"] as? String
-            }
-            lock.withLock { writeLog.append(cmds) }
-        }
-        return lines.flatMap { respondLine(service, Data($0)) }
+        data.split(separator: 0x0A).flatMap { respondLine(service, Data($0)) }
     }
 
     private func respondLine(_ service: String, _ line: Data) -> [Data] {
@@ -127,29 +91,21 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         case "send" where lock.withLock({ unansweredSends }):
             return []
         case "send" where object["submit"] != nil && lock.withLock({ refusesPasteSubmit }):
-            return [Self.line(["id": id, "ok": false, "error": "send refused", "error_delivery": "known-not-delivered"])]
-        case "send" where object["submit"] != nil && lock.withLock({ ambiguousPasteSubmit }):
-            return [Self.line(["id": id, "ok": false, "error": "submit failed after the text was written", "error_delivery": "ambiguous"])]
+            return [Self.line(["id": id, "ok": false, "error": "send refused"])]
         case "resize-surface" where lock.withLock({ unansweredResizes }):
             return []
-        case "identify" where initialSize || sizeLease || shortSizeLease || sharedSizing || tailReplay || sendKeys || pasteSubmit || typedSubmit || fencesAttach || lock.withLock({ advertisesHybrid }):
+        case "identify" where initialSize || sizeLease || shortSizeLease || sharedSizing || tailReplay || sendKeys || pasteSubmit || lock.withLock({ advertisesHybrid }):
             // Built in steps: one long `+` chain is too slow for the type checker.
             var capabilities: [String] = []
-            if fencesAttach { capabilities.append("attach-identity-v1") }
             if initialSize { capabilities.append("attach-initial-size") }
             if sizeLease { capabilities.append("size-lease-v1") }
             if shortSizeLease { capabilities.append("size-lease-v2") }
             if lock.withLock({ advertisesHybrid }) { capabilities += ["agent-cli-hybrid-v1", "agent-cli-hybrid-v2"] }
             if sharedSizing { capabilities += ["shared-sizing-v1", "host-size-policy-v1"] }
             if tailReplay { capabilities.append("attach-replay-history-rows-v1") }
-            if lock.withLock({ windowReplay }) { capabilities.append("attach-replay-history-window-v1") }
             if sendKeys { capabilities.append("send-key-v1") }
             if pasteSubmit { capabilities.append("send-expect-agent-v1") }
-            if typedSubmit { capabilities.append("send-typed-submit-v1") }
-            let currentGeneration: String = lock.withLock { generation }
-            return [reply(["generation": currentGeneration, "capabilities": capabilities])]
-        case "attach-surface" where object["replay_history_start"] != nil && lock.withLock({ laneRefusesHistoryStart }):
-            return [Self.line(["id": id, "ok": false, "error": "attach-surface does not take replay_history_start from a phone"])]
+            return [reply(["capabilities": capabilities])]
         case "attach-surface" where object["replay_history_rows"] != nil && lock.withLock({ laneRefusesHistoryRows }):
             return [Self.line(["id": id, "ok": false, "error": "attach-surface does not take replay_history_rows from a phone"])]
         case "get-host-size-policy":
@@ -197,13 +153,6 @@ final class FakeTerminalDaemon: @unchecked Sendable {
                 return [Self.line(["event": "output", "surface": 7, "data": Data("stale".utf8).base64EncodedString()]),
                         Self.line(["id": id, "ok": false, "error": "unknown surface 7"])]
             }
-            if let expected = object["expected_generation"] as? String {
-                let (now, terminals) = lock.withLock { (generation, self.terminals ?? [:]) }
-                guard expected == now else { return [Self.line(["id": id, "ok": false, "error": "attachment_generation_mismatch"])] }
-                guard let terminal = object["expected_terminal_id"] as? String, terminals[terminal] == object["surface"] as? Int else {
-                    return [Self.line(["id": id, "ok": false, "error": "attachment_terminal_mismatch"])]
-                }
-            }
             let live = lock.withLock { liveSurface }
             guard object["surface"] as? Int == live else {
                 return [Self.line(["id": id, "ok": false, "error": "unknown surface \(object["surface"] as? Int ?? -1)"])]
@@ -215,36 +164,18 @@ final class FakeTerminalDaemon: @unchecked Sendable {
                  "participants": [["id": "c1", "device_kind": "mac", "viewport": ["cols": 80, "rows": 24], "counts": true],
                                   ["id": "c2", "device_kind": "iphone", "device_id": "ios-1", "viewport": ["cols": 80, "rows": 30], "counts": true]]]
             }
-            let (macGrid, after) = lock.withLock { (grid, replayAfterReply) }
-            var state: [String: Any] = ["event": "vt-state", "surface": live, "cols": macGrid.columns, "rows": macGrid.rows,
+            var state: [String: Any] = ["event": "vt-state", "surface": live, "cols": 80, "rows": 24,
                                         "data": Data(replay.utf8).base64EncodedString()]
-            let history = lock.withLock { historyRows }
-            if let allowance = object["replay_history_rows"] as? Int, let asked = object["replay_history_start"] as? Int,
-               lock.withLock({ tailReplay && windowReplay }) {
-                let rows = min(max(allowance, 1), 10_000)
-                let start = min(asked, history)
-                let skipped = max(0, history - (start + rows))
-                if skipped < rows {
-                    state["history_rows_omitted"] = start
-                    state["data"] = Data("[rows \(start)..<\(history)]\(replay)".utf8).base64EncodedString()
-                    lock.withLock { heldRows.append(history - start) }
-                } else {
-                    state["history_rows_omitted"] = start
-                    state["history_rows_skipped"] = skipped
-                    state["data"] = Data("[rows \(start)..<\(start + rows)]\(replay)".utf8).base64EncodedString()
-                    lock.withLock { heldRows.append(rows) }
-                }
-            } else if let allowance = object["replay_history_rows"] as? Int, lock.withLock({ tailReplay }) {
+            if let allowance = object["replay_history_rows"] as? Int, lock.withLock({ tailReplay }) {
+                let history = lock.withLock { historyRows }
                 let kept = min(history, allowance)
                 state["history_rows_omitted"] = history - kept
                 state["data"] = Data("[\(kept) rows]\(replay)".utf8).base64EncodedString()
-                lock.withLock { heldRows.append(kept) }
-            } else {
-                lock.withLock { heldRows.append(history) }
             }
-            let answer = reply(shared ? ["lease": "l1", "participant": "c2", "size_state": sizeState(1)] as [String: Any] : ["lease": "l1"])
-            let lines: [Data] = (after ? [answer, Self.line(state)] : [Self.line(state), answer])
-                + (shared ? [Self.line(["event": "size-state", "surface": live, "self_participant": "c2", "state": sizeState(2)])] : [])
+            let lines: [Data] = [
+                Self.line(state),
+                reply(shared ? ["lease": "l1", "participant": "c2", "size_state": sizeState(1)] as [String: Any] : ["lease": "l1"]),
+            ] + (shared ? [Self.line(["event": "size-state", "surface": live, "self_participant": "c2", "state": sizeState(2)])] : [])
             let hybrid: [[String: Any]] = lock.withLock { declaredHybrid ? hybridEvents : [] }
             if !hybrid.isEmpty {
                 return lines + hybrid.map { event in
@@ -276,21 +207,18 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         defer { session.stop() }
         session.reattachBackoff = []
         var screenState = session.connectionState
-        // No grid before the attach: it goes in series, one attach-surface (TerminalAttachPlan).
         if !wasAttached { daemon.failNextAttaches = 1 }
         session.start { screenState = screenState.applying($0) }
         if wasAttached {
             try await waitUntil { session.isAttached }
-            await channels.last?.close(code: "eof", reason: "remote closed")
-            try await waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "remote closed")
             daemon.failNextAttaches = 1
+            channels.restoreLink()
             session.reconnect()
         }
         try await waitUntil { if case .failed = screenState { true } else { false } }
@@ -352,12 +280,16 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.start { _ in }
         session.resize(columns: 80, rows: 30)
         try await waitUntil { session.isAttached }
-        // The lane opens just after the attach; wait until it carries a send.
+        // The lane opens just after the attach: type a key each time the last one was answered
+        // until one rides the lane.
         var typed = 0
-        for _ in 0..<50 where !lane.recorded.contains(where: { $0["cmd"] as? String == "send" }) {
-            session.send(Data("x".utf8))
-            typed += 1
-            try await Task.sleep(for: .milliseconds(20))
+        try await waitUntil("a send on the input lane") {
+            if lane.recorded.contains(where: { $0["cmd"] as? String == "send" }) { return true }
+            if session.inputsInFlight == 0, !session.inputDrainPending {
+                session.send(Data("x".utf8))
+                typed += 1
+            }
+            return false
         }
         #expect(lane.recorded.contains { $0["cmd"] as? String == "send" })
         #expect(!lane.recorded.contains { $0["cmd"] as? String == "resize-surface" })
@@ -411,9 +343,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var events: [TerminalSessionEvent] = []
         // A fixed clock keeps detached-input expiration out of this test.
@@ -425,9 +355,10 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         try await waitUntil { sends() == 1 }
         session.send(Data("pwd".utf8))
         try await waitUntil { sends() == 2 }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
+        try await linkDrops(channels, under: session, reason: "link dropped")
         try await waitUntil { events.contains(.inputNotSent(bytes: 6)) }
         daemon.unansweredSends = false
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         session.send(Data("x".utf8))
@@ -442,16 +373,23 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let gate = WriteGate()
+        let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            DaemonClient(channel: GatedChannel(try await link.openChannel(service: "daemon", args: [:]), gate: gate))
+            DaemonClient(channel: GatedChannel(try await channels.open(on: link), gate: gate))
         }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
         gate.failSends = 1
+        // The write fails with the link: the session's own reattach finds none, so `b` is
+        // typed while it is detached.
+        channels.takeLinkDown()
         session.send(Data("a".utf8))
-        try await waitUntil { !session.isAttached }
+        try await waitUntil("the session's own reattach to find no link") {
+            channels.refusedOpens > 0 && !session.isAttached && !session.isAttaching
+        }
         session.send(Data("b".utf8))
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let typed = { daemon.recorded.filter { $0["cmd"] as? String == "send" }
@@ -468,8 +406,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let gate = WriteGate()
+        let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            DaemonClient(channel: GatedChannel(try await link.openChannel(service: "daemon", args: [:]), gate: gate))
+            DaemonClient(channel: GatedChannel(try await channels.open(on: link), gate: gate))
         }
         var events: [TerminalSessionEvent] = []
         // A fixed clock keeps detached-input expiration out of this test.
@@ -479,10 +418,16 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.send(Data("a".utf8))
         try await waitUntil { daemon.recorded.contains { $0["cmd"] as? String == "send" } }
         gate.failSends = 1
+        // The write fails with the link: the session's own reattach finds none.
+        channels.takeLinkDown()
         session.send(Data("b".utf8))
         // "a" was written and is dropped with "b" (it may have been typed).
         try await waitUntil { events.contains(.inputNotSent(bytes: 2)) }
+        try await waitUntil("the session's own reattach to find no link") {
+            channels.refusedOpens > 0 && !session.isAttached && !session.isAttaching
+        }
         daemon.unansweredSends = false
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         session.send(Data("c".utf8))
@@ -596,9 +541,10 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             try #require(received != nil, "write stream ended: \(session.lastError ?? "none")")
             try #require(sends() == n)
         }
-        // The cap still holds: the next one waits for an answer.
+        // The cap still holds: the next one waits for an answer (its drain ran and wrote nothing).
         session.send(Data("y".utf8))
-        for _ in 0..<10 where sends() <= cap { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the drain of y") { !session.inputDrainPending }
+        #expect(session.inputsInFlight == cap)
         #expect(sends() == cap)
     }
 
@@ -673,7 +619,8 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let sends = { daemon.recorded.filter { $0["cmd"] as? String == "send" }
             .compactMap { ($0["bytes"] as? String).flatMap { Data(base64Encoded: $0) } } }
         try await waitUntil { !sends().isEmpty }
-        try await Task.sleep(for: .milliseconds(50))
+        // Answered, with nothing left to drain: a second `send` would be written by now.
+        try await waitUntil("the send answered") { session.inputsInFlight == 0 && !session.inputDrainPending }
         #expect(sends() == [Array(repeating: report, count: 5).reduce(Data(), +)])
     }
 
@@ -776,9 +723,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         // This fake Mac replays its own 80x24 grid and never answers the
         // phone's 54x42 claim with a resize, so the page holds that grid
@@ -791,11 +736,11 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         try await waitUntil { session.isAttached }
         try await waitUntil { daemon.recorded.contains { $0["cmd"] as? String == "resize-surface" } }
 
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
         #expect(!events.contains(.exited(code: 0)), "a dropped link is not the end of the terminal")
 
         let before = events.count
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.count == 2 }
@@ -822,17 +767,15 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached && session.isAlternateScreen }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
 
         let before = events.count
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let after = Array(events[before...])
@@ -842,11 +785,11 @@ final class FakeTerminalDaemon: @unchecked Sendable {
 
         // A replay that is back on the primary screen (the program quit
         // during the drop) leaves TUI mode before its rows.
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
         daemon.replay = "hello\r\n$ "
         daemon.afterAttach = nil
         let mark = events.count
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let primary = Array(events[mark...])
@@ -863,9 +806,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.macName = "mini"
         var events: [TerminalSessionEvent] = []
@@ -876,8 +817,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         #expect(session.connectionState == .attached)
         session.setMacOffline(false)
 
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
         #expect(session.connectionState == .reattaching(mac: "mini"))
         session.setMacOffline(true)
         #expect(session.connectionState == .offline(mac: "mini"))
@@ -887,6 +827,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.setMacOffline(false)
         #expect(events.last == .connection(.reattaching(mac: "mini")))
         let back = events.count
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         #expect(events[back...].contains(.connection(.attached)))
@@ -901,31 +842,29 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var clock: TimeInterval = 1000
         session.now = { clock }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
 
         // Typed during the outage, then the Mac is back 15 minutes later.
         session.send(Data("echo STALE\r".utf8))
         clock += 15 * 60
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { events.contains(.inputNotSent(bytes: 11)) }
         #expect(!daemon.recorded.contains { $0["cmd"] as? String == "send" }, "a stale command ran on the Mac")
 
         // A blip: typed and the terminal back within the bound, sent once.
-        await channels.last?.close(code: "link_closed", reason: "blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "blip")
         session.send(Data("x".utf8))
         clock += DaemonTerminalSession.inputHoldLimit / 2
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { daemon.recorded.contains { $0["cmd"] as? String == "send" } }
         let sends = daemon.recorded.filter { $0["cmd"] as? String == "send" }
@@ -941,17 +880,14 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var clock: TimeInterval = 1000
         session.now = { clock }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "LTE blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "LTE blip")
 
         // Typed over 8 s of the blip (more than the old 2 s hold), then the link is back.
         for key in ["g", "i", "t", "\r"] {
@@ -959,6 +895,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             clock += 2
         }
         #expect(DaemonTerminalSession.inputHoldLimit >= 10)
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let typed = { daemon.recorded.filter { $0["cmd"] as? String == "send" }
@@ -970,65 +907,24 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         #expect(!events.contains { if case .inputNotSent = $0 { true } else { false } })
     }
 
-    /// Leo, 2026-11-24, back from another app: "I can't interact with anything at all". Keys
-    /// typed while the terminal reconnects wait for the attach however long it takes (past
-    /// the old 10 s drop), then go once, in order, and nothing says they were not sent.
-    @Test func keysTypedWhileReattachingOutlastTheOldHoldAndGoOnAttach() async throws {
+    /// Past the hold the keys are dropped and the screen says so: a real outage, not a blip.
+    @Test func keysTypedDuringAnOutagePastTheHoldAreDroppedWithANotice() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var clock: TimeInterval = 1000
         session.now = { clock }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "app in the background")
-        try await waitUntil { !session.isAttached }
-
-        session.send(Data("l".utf8))
-        clock += DaemonTerminalSession.inputHoldLimit + 5
-        session.send(Data("s\r".utf8))
-        clock += DaemonTerminalSession.inputHoldLimit
-        #expect(DaemonTerminalSession.inputHoldLimit * 2 + 5 < DaemonTerminalSession.inputHoldCeiling)
-        session.reconnect()
-        try await waitUntil { session.isAttached }
-        let typed = { daemon.recorded.filter { $0["cmd"] as? String == "send" }
-            .compactMap { ($0["bytes"] as? String).flatMap { Data(base64Encoded: $0) } }
-            .reduce(into: Data()) { $0.append($1) } }
-        try await waitUntil { typed() == Data("ls\r".utf8) }
-        for _ in 0..<50 { await Task.yield() }
-        #expect(typed() == Data("ls\r".utf8), "each key once, in order")
-        #expect(!events.contains { if case .inputNotSent = $0 { true } else { false } })
-    }
-
-    /// The Mac offline past the hold: the reconnect gave up, so the keys are dropped and the
-    /// screen says so, never typed when it comes back.
-    @Test func keysTypedWhileTheMacStaysOfflinePastTheHoldAreDroppedWithANotice() async throws {
-        let daemon = FakeTerminalDaemon()
-        let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let channels = ChannelLog()
-        let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
-        }
-        var clock: TimeInterval = 1000
-        session.now = { clock }
-        var events: [TerminalSessionEvent] = []
-        session.start { events.append($0) }
-        try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "outage")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "outage")
 
         session.send(Data("ls\r".utf8))
-        session.setMacOffline(true)
         clock += DaemonTerminalSession.inputHoldLimit + 0.5
-        session.setMacOffline(false)
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { events.contains(.inputNotSent(bytes: 3)) }
@@ -1042,20 +938,18 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.now = { 1000 }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "blip")
 
         session.send(Data("a".utf8))
         session.send(Data(repeating: UInt8(ascii: "x"), count: DaemonTerminalSession.inputHoldBytes))
         #expect(events.contains(.inputNotSent(bytes: DaemonTerminalSession.inputHoldBytes + 1)))
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         for _ in 0..<50 { await Task.yield() }
@@ -1070,23 +964,19 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var clock: TimeInterval = 1000
         session.now = { clock }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
 
-        session.setMacOffline(true)
         session.send(Data("ls -la /t".utf8))
         clock += DaemonTerminalSession.inputHoldLimit + 1
         session.send(Data("mp\r".utf8))
-        session.setMacOffline(false)
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { events.contains(.inputNotSent(bytes: 12)) }
@@ -1108,23 +998,21 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var clock: TimeInterval = 1000
         session.now = { clock }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
 
         // A focus report and a cursor report while the Mac is unreachable,
         // then the outage outlasts the hold limit.
         session.sendReply(Data("\u{1B}[O".utf8))
         session.sendReply(Data("\u{1B}[12;1R".utf8))
         clock += DaemonTerminalSession.inputHoldLimit + 1
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
 
@@ -1150,9 +1038,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var events: [TerminalSessionEvent] = []
         session.now = { 1000 }
@@ -1161,9 +1047,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let sends = { daemon.recorded.filter { $0["cmd"] as? String == "send" }.count }
         session.sendReply(Data("\u{1B}[O".utf8))
         try await waitUntil { sends() == 1 }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
         daemon.unansweredSends = false
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         session.send(Data("x".utf8))
@@ -1182,20 +1068,18 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "host restarted")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "host restarted")
 
         daemon.failNextAttaches = 2
         let before = events.count
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
+        try await waitUntil { session.isAttached }
         let after = Array(events[before...])
         let outputs = after.compactMap { event -> String? in
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
@@ -1218,9 +1102,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.start { _ in }
         session.resize(columns: 53, rows: 42)
@@ -1230,9 +1112,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         // The Mac keeps 39 rows.
         session.handle(FakeTerminalDaemon.line(["event": "resized", "surface": 7, "cols": 53, "rows": 39,
                                                 "replay": Data("x".utf8).base64EncodedString()]))
-        await channels.last?.close(code: "link_closed", reason: "background")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "background")
         let resizesBefore = daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.count
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let second = try #require(daemon.recorded.last { $0["cmd"] as? String == "attach-surface" })
@@ -1258,9 +1140,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.start { _ in }
         session.resize(columns: 53, rows: 42)
@@ -1268,8 +1148,8 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         // The Mac keeps its own 113x84.
         session.handle(FakeTerminalDaemon.line(["event": "resized", "surface": 7, "cols": 113, "rows": 84,
                                                 "replay": Data("x".utf8).base64EncodedString()]))
-        await channels.last?.close(code: "link_closed", reason: "background")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "background")
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let second = try #require(daemon.recorded.last { $0["cmd"] as? String == "attach-surface" })
@@ -1304,13 +1184,6 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.start { events.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
         #expect(events.contains(.exited(code: 0)))
-    }
-
-    private func waitUntil(attempts: Int = 200, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
     }
 }
 
@@ -1425,8 +1298,59 @@ final class ProbeCancellationChannel: LinkChannel, @unchecked Sendable {
 final class ChannelLog: @unchecked Sendable {
     private let lock = NSLock()
     private var channels: [any LinkChannel] = []
+    private var down = false
+    private var refused = 0
     func append(_ channel: any LinkChannel) { lock.withLock { channels.append(channel) } }
     var last: (any LinkChannel)? { lock.withLock { channels.last } }
+
+    /// Opens the session's daemon channel on `link` and logs it. While the link is down there is
+    /// no link to open one on: the open fails `no-link`, as the app's opens do
+    /// (`LiveCoordinator+Links`).
+    func open(on link: MockMacLink) async throws -> any LinkChannel {
+        let isDown = lock.withLock { () -> Bool in
+            if down { refused += 1 }
+            return down
+        }
+        if isDown { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
+        let channel = try await link.openChannel(service: "daemon", args: [:])
+        append(channel)
+        return channel
+    }
+
+    /// Opens refused while the link was down.
+    var refusedOpens: Int { lock.withLock { refused } }
+
+    /// The link drops: the open channel closes as a dropped link's channels do, and opens fail
+    /// until ``restoreLink()``.
+    func dropLink(reason: String) async {
+        takeLinkDown()
+        await last?.close(code: "link_closed", reason: reason)
+    }
+
+    /// Opens fail from now until ``restoreLink()``; the channel stays as it is (a test whose
+    /// channel fails by itself, a write that fails, has the link go with it).
+    func takeLinkDown() { lock.withLock { down = true } }
+
+    /// The link is back: opens work again (its return reattaches the session: `reconnect()`).
+    func restoreLink() { lock.withLock { down = false } }
+}
+
+/// The link drops under `session`, and the session's own reattach (``DaemonTerminalSession``
+/// attaches again at once when a channel ends) has found no link: the session waits detached,
+/// "Reattaching…", until the test brings the link back. A test that closed the channel and left
+/// the link up raced that reattach: it saw the detached session only when its poll woke before
+/// the reattach was done, which a busy runner made rare (T38: `staleInputIsNeverSentAfterAReattach`
+/// typed into a session that was attached again and ran its "stale" command). The wait ends once
+/// the session has taken the refusal (its attach is over): a `reconnect()` while that attach is on
+/// its way does nothing, and the session then waits for a link that is already back.
+@MainActor
+func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, reason: String,
+              sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    let refused = channels.refusedOpens
+    await channels.dropLink(reason: reason)
+    try await waitUntil("the session's own reattach to find no link", sourceLocation: sourceLocation) {
+        channels.refusedOpens > refused && !session.isAttached && !session.isAttaching
+    }
 }
 
 /// Verifier round 3: every reattach logged `attach surface 14: unknown surface
@@ -1462,99 +1386,14 @@ final class ChannelLog: @unchecked Sendable {
 /// terminal by its durable id (`resolve-terminal`), and a terminal the Mac no
 /// longer has ends with a clear line instead of waiting forever.
 @MainActor @Suite struct TerminalRenumberTests {
-    private func waitUntil(attempts: Int = 200, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(condition())
-    }
 
     func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let session = DaemonTerminalSession.patient(surface: 7, terminalID: "term_a") {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.reattachBackoff = [0.02, 0.02, 0.02]
         return session
-    }
-
-    /// Leo, 2026-11-17: "the gosh darn loading of everything needs to be FASTER".
-    /// Against a daemon that fences attaches (`attach-identity-v1`), a
-    /// reattach is one write: the client info, identify and the attach with
-    /// the boot's generation and the terminal id. No `resolve-terminal` and
-    /// no wait for identify first: one round trip instead of three.
-    @Test func aReattachToTheSameBootIsOneWrite() async throws {
-        let daemon = FakeTerminalDaemon()
-        daemon.terminals = ["term_a": 7]
-        daemon.fencesAttach = true
-        let channels = ChannelLog()
-        let session = session(daemon, channels)
-        session.start { _ in }
-        try await waitUntil { session.isAttached }
-        // The first attach knows no daemon yet: identify first, then the attach, unfenced.
-        let first = daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }
-        #expect(first.count == 1)
-        #expect(first.first?["expected_generation"] == nil)
-        await channels.last?.close(code: "eof", reason: "background")
-        try await waitUntil { !session.isAttached }
-
-        let before = daemon.recorded.count
-        session.reconnect()
-        try await waitUntil { session.isAttached }
-        let sent = daemon.recorded[before...].compactMap { $0["cmd"] as? String }
-        #expect(sent.prefix(3) == ["set-client-info", "identify", "attach-surface"], "\(sent)")
-        #expect(!sent.contains("resolve-terminal"))
-        let attach = daemon.recorded[before...].first { $0["cmd"] as? String == "attach-surface" }
-        #expect(attach?["expected_generation"] as? String == "gen-1")
-        #expect(attach?["expected_terminal_id"] as? String == "term_a")
-        #expect(attach?["surface"] as? Int == 7)
-        #expect(session.surface == 7)
-    }
-
-    /// The Mac's daemon restarted (a new boot) and put the terminal on
-    /// another surface: the fenced attach is refused before any stream or
-    /// lease, and the session resolves the terminal and attaches the long way.
-    @Test func aFencedReattachToANewBootResolvesAndAttaches() async throws {
-        let daemon = FakeTerminalDaemon()
-        daemon.terminals = ["term_a": 7]
-        daemon.fencesAttach = true
-        let channels = ChannelLog()
-        let session = session(daemon, channels)
-        var events: [TerminalSessionEvent] = []
-        session.start { events.append($0) }
-        try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "Mac app restarted")
-        try await waitUntil { !session.isAttached }
-
-        daemon.generation = "gen-2"
-        daemon.liveSurface = 15
-        daemon.terminals = ["term_a": 15]
-        let before = daemon.recorded.count
-        let shown = events.count
-        session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
-        let sent = daemon.recorded[before...]
-        let attaches = sent.filter { $0["cmd"] as? String == "attach-surface" }
-        #expect(attaches.count == 2, "the refused fenced attach, then the resolved one")
-        #expect(attaches.first?["expected_generation"] as? String == "gen-1")
-        #expect(attaches.last?["surface"] as? Int == 15)
-        #expect(sent.contains { $0["cmd"] as? String == "resolve-terminal" })
-        #expect(session.surface == 15)
-        let after = events[shown...].compactMap { event -> String? in
-            if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
-            return nil
-        }
-        #expect(after.contains("hello\r\n$ "), "the new surface's replay shows")
-
-        // The next reattach is fenced by the new boot.
-        await channels.last?.close(code: "eof", reason: "background")
-        try await waitUntil { !session.isAttached }
-        let again = daemon.recorded.count
-        session.reconnect()
-        try await waitUntil { session.isAttached }
-        let fenced = daemon.recorded[again...].first { $0["cmd"] as? String == "attach-surface" }
-        #expect(fenced?["expected_generation"] as? String == "gen-2")
-        #expect(!daemon.recorded[again...].contains { $0["cmd"] as? String == "resolve-terminal" })
     }
 
     @Test func aReattachFollowsTheTerminalToItsNewSurface() async throws {
@@ -1565,15 +1404,15 @@ final class ChannelLog: @unchecked Sendable {
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "Mac app restarted")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "Mac app restarted")
 
         // The daemon came back and put the terminal on surface 15.
         daemon.liveSurface = 15
         daemon.terminals = ["term_a": 15]
         let before = events.count
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
+        try await waitUntil { session.isAttached }
         #expect(session.surface == 15)
         #expect(daemon.recorded.last { $0["cmd"] as? String == "attach-surface" }?["surface"] as? Int == 15)
         let after = events[before...].compactMap { event -> String? in
@@ -1595,13 +1434,13 @@ final class ChannelLog: @unchecked Sendable {
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "Mac app restarted")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "Mac app restarted")
 
         daemon.liveSurface = 15
         daemon.terminals = [:]
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { events.contains(.exited(code: 0)) }
+        try await waitUntil { events.contains(.exited(code: 0)) }
         let text = events.compactMap { event -> String? in
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
             return nil
@@ -1623,10 +1462,10 @@ final class ChannelLog: @unchecked Sendable {
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
 
         daemon.exited = ["term_a"]
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { events.contains(.exited(code: 0)) }
         let text = events.compactMap { event -> String? in
@@ -1648,13 +1487,13 @@ final class ChannelLog: @unchecked Sendable {
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "Mac app restarted")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "Mac app restarted")
         daemon.liveSurface = 15
         daemon.restoring = 2
         daemon.terminals = ["term_a": 15]
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
+        try await waitUntil { session.isAttached }
         #expect(session.surface == 15)
         #expect(!events.contains(.exited(code: 0)))
     }
@@ -1669,11 +1508,11 @@ final class ChannelLog: @unchecked Sendable {
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "Mac app restarted")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "Mac app restarted")
         daemon.missing = 1
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
+        try await waitUntil { session.isAttached }
         #expect(!events.contains(.exited(code: 0)))
     }
 
@@ -1683,10 +1522,10 @@ final class ChannelLog: @unchecked Sendable {
         let session = session(daemon, channels)
         session.start { _ in }
         try await waitUntil { session.isAttached }
-        await channels.last?.close(code: "link_closed", reason: "background")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "background")
+        channels.restoreLink()
         session.reconnect()
-        try await waitUntil(attempts: 400) { session.isAttached }
+        try await waitUntil { session.isAttached }
         #expect(session.surface == 7)
     }
 }
@@ -1720,41 +1559,29 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
 /// Leo, 2026-11-21: "i noticed intermittent 30s lag/disconnects on ios app on
 /// terminal. we need to be able to sustain stronger connections." A terminal
 /// whose daemon channel dies, or goes silent, while the link stays up attaches
-/// again by itself, within a second for a closed channel and within five for
-/// a silent one, without anyone calling `reconnect()`. Nothing typed is sent
-/// twice and the screen is the Mac's replay, once. Each test prints a
-/// `TERMRECOVER` line with the time to reattach (the PR quotes them).
+/// again by itself, without anyone calling `reconnect()`: at once for a closed
+/// channel, and for a silent one within the liveness check's waits (a key
+/// unanswered for ``DaemonTerminalSession/livenessSendWait``, or no frame for
+/// ``DaemonTerminalSession/livenessQuietWait``, then a ping unanswered for
+/// ``DaemonTerminalSession/livenessPingTimeout``). Nothing typed is sent twice
+/// and the screen is the Mac's replay, once.
+///
+/// The sessions run the product's waits on a clock the test moves
+/// (``SessionClockDriver``), so the times below are the session's own and the
+/// same on a loaded runner as on an idle one. On the wall clock these tests
+/// failed whenever the runner was busy (reattach 1839 ms < 1000 and 5194 ms <
+/// 5000 on base runs 45081481908 and 45081946888; 8 and 57 kit issues at
+/// b2879218 and 026bbd1a, T38), so CI ran them alone. Each test prints a
+/// `TERMRECOVER` line with the session-clock time to reattach.
 @MainActor @Suite struct TerminalSelfRecoveryTests {
-    /// The kit runs every suite at once, so a wait for a step that only has to happen (the first
-    /// attach, a key reaching the daemon) is a signal with room for a loaded host, and a failed
-    /// one stops the test instead of timing what follows. On a quiet Mac the first attach takes
-    /// milliseconds; in the full kit it read over 2 s, failing all four tests.
-    static let setup: Duration = .seconds(20)
-    /// What the recovery bounds tell apart: reattaching by itself (quiet: within a second when
-    /// closed, about 2-5 s when silent, the liveness check's waits) from the 30 s lag Leo saw,
-    /// which waited for someone to reconnect. The `TERMRECOVER` lines keep the quiet numbers.
-    static let lag: Duration = .seconds(30)
-    static let byItself = 15_000
-
-    /// Polls every 10 ms until `condition` holds or `limit` passes; whether it held.
-    private func poll(_ limit: Duration, _ condition: @MainActor () -> Bool) async throws -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            if ContinuousClock.now >= deadline { return false }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return true
-    }
-
     private static func ms(_ duration: Duration) -> Int {
         Int(duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000)
     }
 
-    private func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog) -> DaemonTerminalSession {
+    /// A session with the product's liveness waits, on `clock`.
+    private func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog, clock: LinkTestClock) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        // The product's liveness waits: these tests are about the liveness check (every other
-        // kit test makes its session with `DaemonTerminalSession.patient`).
-        return DaemonTerminalSession(surface: 7) {
+        return DaemonTerminalSession(surface: 7, clock: clock) {
             let channel = MutableChannel(try await link.openChannel(service: "daemon", args: [:]))
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1778,116 +1605,141 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         }
     }
 
+    /// The writes of `key` that vanished into a muted channel.
+    private func swallowed(_ key: String, _ channel: MutableChannel) -> Int {
+        channel.swallowed.filter { String(decoding: $0, as: UTF8.self).contains(Data(key.utf8).base64EncodedString()) }.count
+    }
+
     /// (i) The daemon closes the attach channel; the link is up.
     @Test(.timeLimit(.minutes(1))) func aClosedChannelReattachesByItself() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let channels = ChannelLog()
-        let session = session(daemon, channels)
+        let session = session(daemon, channels, clock: clock)
         defer { session.stop() }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
-        try #require(try await poll(Self.setup) { session.isAttached }, "the first attach never finished")
+        try await waitUntil("the attach") { session.isAttached }
         session.send(Data("a".utf8))
-        try #require(try await poll(Self.setup) { typed(daemon) == [Data("a".utf8)] })
+        try await waitUntil("a typed") { typed(daemon) == [Data("a".utf8)] }
 
         let mark = events.count
-        let start = ContinuousClock.now
+        let start = clock.now
         await channels.last?.close(code: "eof", reason: "daemon channel ended")
-        #expect(try await poll(Self.setup) { !session.isAttached })
-        let back = try await poll(Self.lag) { session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=closed ms=\(back ? String(took) : "never(>30000)")")
-        #expect(back, "a closed channel under a live link never reattached by itself")
-        guard back else { return }
-        #expect(took < Self.byItself, "reattach took \(took) ms")
-        #expect(attaches(daemon) == 2)
+        // Nothing moves the session's clock here: only a reattach that waits for nothing comes.
+        try await waitUntil("the reattach of a closed channel under a live link") {
+            attaches(daemon) == 2 && session.isAttached
+        }
+        let took = start.duration(to: clock.now)
+        print("TERMRECOVER mode=closed session-clock-ms=\(Self.ms(took))")
+        #expect(took == .zero, "the reattach waited \(Self.ms(took)) ms of the session's clock")
 
         // Output intact: one reset, then the Mac's replay, once.
         let after = outputs(events[mark...])
         #expect(after.first == "\u{1B}c")
         #expect(after.filter { $0 == "hello\r\n$ " }.count == 1)
-        // Typing works on the new channel, and nothing was typed twice.
+        // Typing works on the new channel, and nothing was typed twice: a key sent again would
+        // be written before `b`, which goes after the reattach on the same channel.
         session.send(Data("b".utf8))
-        #expect(try await poll(Self.setup) { typed(daemon).count == 2 })
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil("b typed") { typed(daemon).last == Data("b".utf8) }
         #expect(typed(daemon) == [Data("a".utf8), Data("b".utf8)])
     }
 
     /// (ii) The attach channel goes silent (its writes vanish) with a key on
     /// its way; the link is up.
     @Test(.timeLimit(.minutes(1))) func aSilentChannelWithAKeyOnItsWayReattachesByItself() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let channels = ChannelLog()
-        let session = session(daemon, channels)
+        let session = session(daemon, channels, clock: clock)
+        // The key's own request deadline runs on the wall clock; the liveness check is what
+        // this test watches, so the deadline stays past the test.
+        session.inputRequestDeadline = .seconds(3600)
         defer { session.stop() }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
-        try #require(try await poll(Self.setup) { session.isAttached }, "the first attach never finished")
+        try await waitUntil("the attach") { session.isAttached }
         session.send(Data("a".utf8))
-        try #require(try await poll(Self.setup) { typed(daemon) == [Data("a".utf8)] })
+        try await waitUntil("a typed") { typed(daemon) == [Data("a".utf8)] }
 
         let dead = try #require(channels.last as? MutableChannel)
         dead.mute()
         let mark = events.count
-        let start = ContinuousClock.now
         session.send(Data("x".utf8))
-        let back = try await poll(Self.lag) { attaches(daemon) >= 2 && session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=silent-send ms=\(back ? String(took) : "never(>30000)")")
-        #expect(back, "a silent channel under a live link never reattached by itself")
-        guard back else { return }
-        #expect(took < Self.byItself, "reattach took \(took) ms")
+        // The key is in the silent channel before the session's time moves.
+        try await waitUntil("x written into the silent channel") { swallowed("x", dead) == 1 }
+        let driver = SessionClockDriver(clock: clock, session: session, pingsAnswer: { false })
+        let took = try await driver.run("the reattach of a silent channel under a live link") {
+            attaches(daemon) >= 2 && session.isAttached
+        }
+        print("TERMRECOVER mode=silent-send session-clock-ms=\(Self.ms(took))")
+        // The check sees the key unanswered for the send wait at one of its looks, then its ping
+        // goes unanswered for the ping timeout.
+        let least = session.livenessSendWait + session.livenessPingTimeout
+        let most = least + DaemonTerminalSession.livenessTick
+        #expect(took >= least && took <= most,
+                "reattach took \(Self.ms(took)) ms of the session's clock, not \(Self.ms(least))-\(Self.ms(most))")
         #expect(outputs(events[mark...]).filter { $0 == "hello\r\n$ " }.count == 1)
 
-        // The key written into the silent channel may have been typed: never sent again.
+        // The key written into the silent channel may have been typed: never sent again. A key
+        // sent again would be written before `b`, on the same channel.
         session.send(Data("b".utf8))
-        #expect(try await poll(Self.setup) { typed(daemon).last == Data("b".utf8) })
-        try await Task.sleep(for: .milliseconds(100))
-        let swallowedX = dead.swallowed.filter { String(decoding: $0, as: UTF8.self).contains(Data("x".utf8).base64EncodedString()) }.count
+        try await waitUntil("b typed") { typed(daemon).last == Data("b".utf8) }
         let deliveredX = typed(daemon).filter { $0 == Data("x".utf8) }.count
-        #expect(swallowedX + deliveredX == 1, "x was written \(swallowedX + deliveredX) times")
+        #expect(swallowed("x", dead) + deliveredX == 1, "x was written \(swallowed("x", dead) + deliveredX) times")
         #expect(typed(daemon) == [Data("a".utf8), Data("b".utf8)])
     }
 
     /// (ii, idle) The attach channel goes silent with nothing typed; the link is up.
     @Test(.timeLimit(.minutes(1))) func aSilentIdleChannelReattachesByItself() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let channels = ChannelLog()
-        let session = session(daemon, channels)
+        let session = session(daemon, channels, clock: clock)
         defer { session.stop() }
-        var events: [TerminalSessionEvent] = []
-        session.start { events.append($0) }
-        try #require(try await poll(Self.setup) { session.isAttached }, "the first attach never finished")
+        session.start { _ in }
+        try await waitUntil("the attach") { session.isAttached }
 
         let dead = try #require(channels.last as? MutableChannel)
         dead.mute()
-        let start = ContinuousClock.now
-        let back = try await poll(Self.lag) { attaches(daemon) >= 2 && session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=silent-idle ms=\(back ? String(took) : "never(>30000)")")
-        #expect(back, "a silent idle channel under a live link never reattached by itself")
-        guard back else { return }
-        #expect(took < Self.byItself, "reattach took \(took) ms")
+        let driver = SessionClockDriver(clock: clock, session: session, pingsAnswer: { false })
+        let took = try await driver.run("the reattach of a silent idle channel under a live link") {
+            attaches(daemon) >= 2 && session.isAttached
+        }
+        print("TERMRECOVER mode=silent-idle session-clock-ms=\(Self.ms(took))")
+        // No frame for the quiet wait (counted from the check's first look, which sees the
+        // attach's replay), then a ping unanswered for the ping timeout.
+        let least = session.livenessQuietWait + session.livenessPingTimeout
+        let most = least + DaemonTerminalSession.livenessTick
+        #expect(took >= least && took <= most,
+                "reattach took \(Self.ms(took)) ms of the session's clock, not \(Self.ms(least))-\(Self.ms(most))")
         #expect(typed(daemon).isEmpty)
     }
 
-    /// A healthy idle terminal is never torn down by its own liveness check.
+    /// A healthy idle terminal is never torn down by its own liveness check: the check pings the
+    /// quiet channel, the Mac answers, and the channel stays.
     @Test(.timeLimit(.minutes(1))) func aHealthyQuietChannelStaysAttached() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let channels = ChannelLog()
-        let session = session(daemon, channels)
-        // The quiet wait stays the product's, so the check pings within the 6 s below; the
-        // ping gets the patient bound, so a starved host answering late is not a dead channel.
-        session.livenessPingTimeout = DaemonTerminalSession.patientLiveness
+        let session = session(daemon, channels, clock: clock)
         defer { session.stop() }
         session.start { _ in }
-        try #require(try await poll(Self.setup) { session.isAttached }, "the first attach never finished")
-        try await Task.sleep(for: .seconds(6))
+        try await waitUntil("the attach") { session.isAttached }
+        let pings = { daemon.recorded.filter { $0["cmd"] as? String == "ping" }.count }
+        // Twice the quiet wait: the check pings at least once and waits for each answer.
+        try await SessionClockDriver(clock: clock, session: session).run(for: session.livenessQuietWait * 2)
+        #expect(pings() >= 1, "the liveness check never pinged a channel quiet for \(session.livenessQuietWait * 2)")
         #expect(session.isAttached)
+        #expect(session.livenessArmed)
         #expect(attaches(daemon) == 1)
     }
 }

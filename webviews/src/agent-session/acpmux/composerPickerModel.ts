@@ -103,6 +103,8 @@ export function unrestricted(modeId: string): boolean {
  *  its ink is about 13 × 12 px, Claude Code's. */
 export const RETURN_GLYPH_PATH = "M13.1 3.45v4.1a1.2 1.2 0 0 1-1.2 1.2H2.9M6.7 4.95 2.9 8.75l3.8 3.8";
 export const LEVEL_KEYS: Record<string, StringKey> = {
+  none: "effort.level.none",
+  minimal: "effort.level.minimal",
   low: "effort.level.low",
   medium: "effort.level.medium",
   high: "effort.level.high",

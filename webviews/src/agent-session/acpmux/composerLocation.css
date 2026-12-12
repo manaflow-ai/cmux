@@ -615,7 +615,7 @@
 /* The mode chip names its mode in every row that shows the label: the chat's bar and New Tab's
    Codex row (.nt-pickers). Without .nt-pickers here New Tab's trigger kept the icon-only 34 px width
    above and its centred, clipped label read "s pern" for "Bypass permissions" (Leo 2026-10-31:
-   "OURS IS F***ING SHIT"). test/composer-codex-row.test.ts checks the label is drawn whole. */
+   "Ours is bad"). test/composer-codex-row.test.ts checks the label is drawn whole. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mode-text {
   display: inline;
   white-space: nowrap;
@@ -884,6 +884,22 @@
   visibility: visible;
   pointer-events: auto;
 }
+/* The row's measured last steps (composerRowFit.ts ROW_LAST_STEPS), for a row still too long at its icon step: the
+   model button's effort goes (an effort chip of its own keeps its short name), then the mode's chevron, so the
+   shield stands alone. Never at a width: only when the row measures it has no room. */
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-effort="hidden"] [data-fit-part="effort"]:not([data-fit-forms~="hidden"]),
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-access="bare"] [data-fit-part="access"]:not([data-fit-forms~="bare"]) {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-effort="hidden"] [data-fit-part="effort"][data-fit-forms~="hidden"] {
+  position: static;
+  visibility: visible;
+  pointer-events: auto;
+}
 /* The width steps below skip the plain quiet row only: ComposerFoot draws the same
    `.acpmux-composer-bar.acpmux-composer-foot` in both footer looks and marks only the plain one
    `data-footer-look="plain"`, so with the plain footer off its row takes these steps as the one row
@@ -1026,23 +1042,12 @@
 }
 .acpmux-composer-bar .acpmux-send:is(.acpmux-send-ready, .acpmux-cancel) { color: var(--agent-muted); }
 
-/* Permission cards use the same quiet material language as the composer: the composer's hairline,
-   clear under appearance.borders = none, and the floating step of the elevation scale. The icon and title form
-   one readable header, while coverage and request count stay secondary metadata. */
-.acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface {
-  border: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
-  border-radius: 10px;
-  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--agent-surface-elevated);
-  box-shadow: var(--elevation-2);
-}
+/* The permission card's heading (PermissionCardFrame); the card itself is the ask role's flat card (Unified C2). */
 .acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: var(--ds-space-fixed-2); min-width: 0; }
 .acpmux-permission-card-heading strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-title); letter-spacing: var(--text-title--letter-spacing); }
 .acpmux-permission-card-leading { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--agent-muted); }
 .acpmux-permission-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-fixed-2); margin-top: 2px; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
 .acpmux-permission-card-meta .acpmux-permission-coverage { margin-left: auto; }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button { border-radius: var(--ds-radius-control); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny) { background: var(--agent-accent); color: var(--agent-accent-text, #fff); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons .acpmux-permission-deny { background: transparent; border: 0; color: var(--agent-muted); }
 
 /* A new chat's strip (Leo 2026-10-25: "what is going on with the composer area in the Command I
    section? Like, why is that a different style from everything else?"): the folder and computer
@@ -1493,6 +1498,25 @@
    the GitHub mark in the badge column and a quiet lock for a private one. */
 .acpmux-location-lock { display: inline-flex; flex: none; align-items: center; margin-left: auto; color: var(--agent-muted); }
 .acpmux-location-lock + .acpmux-location-check { margin-left: 0; }
+/* Locked Cloud row in the environment picker: compact `[lock Upgrade]` pill matching locked machine sizes
+   (`acpmux-cloud-size-badge`), keeping the row strictly on one line. */
+.acpmux-location-lock-pill {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding: var(--grid-half-step) 8px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.acpmux-location-lock-pill > .acpmux-icon { flex: none; color: inherit; }
+.acpmux-location-lock-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Claude Code's split (Leo 2026-10-19, "stick it to the bottom"; ComposerFoot.tsx): under the plain
    footer look the box keeps +, the prompt, the mic and Send or Stop, and the mode, model and effort
@@ -1569,13 +1593,13 @@
    is. The mode was in the soft (tertiary) tone: #838383, 3.84:1 on the light page and 2.04:1 over a
    picture, under the 4.5:1 a button's text holds (test/control-contrast-N.test.ts). */
 .acpmux-composer-foot :is(.acpmux-access, .acpmux-model, .acpmux-effort) .acpmux-picker-button { color: var(--acpmux-chip-ink, var(--agent-muted)); }
-/* The model button is a quiet text button (Leo 2026-10-21, of a bordered capsule: "WTF IS THIS UGLY
-   BULLSHIT"): the model's name in the row's muted ink, its effort one step back of it (secondary
+/* The model button is a quiet text button (Leo 2026-10-21, of a bordered capsule: "What is this ugly
+   NONSENSE"): the model's name in the row's muted ink, its effort one step back of it (secondary
    ink, in every theme and on hover), no edge and no capsule at rest. Hover draws the row's soft pill, as the mic's. Keyboard focus
    (a menu closed with Esc hands focus back here) draws the same pill and a hairline in the row's
    own ink, never the bright shared ring; Increase Contrast keeps the shared ring. The step back is 88%, the
    most it can be and keep 4.5:1 (68% drew "High" at 3.03:1 light, 3.99:1 dark). */
-.acpmux-composer-foot .acpmux-model .acpmux-model-detail { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
+.acpmux-composer-foot .acpmux-model .acpmux-model-detail:not([data-auth-warn]) { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
 /* The shared ring (pages/shared/desktop.css) draws from these two tokens with !important, so the
    button narrows them on itself. */
 @media not (prefers-contrast: more) {
@@ -1614,8 +1638,8 @@
    prompt (and the shell field), under the attachments' band. Menus over the box are absolute and
    keep its padding box. The strip's or the queue's first mark stands over the + glyph and its last
    over Send's, the box's content columns here.
-   The controls (Leo 2026-10-31: "composer still looks like shit with the + spacing indent to the
-   text" and "why is our shit not vertically centered like claude's is??? applies to the send and
+   The controls (Leo 2026-10-31: "composer still looks bad with the + spacing indent to the
+   text" and "why is our stuff not vertically centered like claude's is??? applies to the send and
    mic buttons"; leo-workspace design/composer.md, Controls): +, the mic and Send are one 28 px
    control, each `--acpmux-composer-inset` (8 px) off the box's sides and
    `--acpmux-composer-block-inset` (10 px) off its top and bottom (Leo 2026-11-01: "there's not
@@ -1790,10 +1814,19 @@
    row with the same specificity, so this names the bar too and wins by order (the diagnostics in
    composer-alignment-measure.test.ts showed the bar as one 102 px flex item in row 1). */
 .acpmux-composer-bar.acpmux-composer-inner { display: contents; }
+.acpmux-composer-box > .acpmux-unsigned-top-strip { grid-column: 1 / -1; grid-row: 1; align-self: stretch; }
 .acpmux-composer-box > .acpmux-attachments { grid-column: 1 / -1; grid-row: 1; }
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-attachments { grid-row: 2; }
 .acpmux-composer-box[data-composer-grid] > .acpmux-composer-field-menu > * {
   grid-column: 2;
   grid-row: 2;
+}
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-composer-field-menu > * {
+  grid-row: 3;
+}
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > :not(.acpmux-composer-actions),
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > .acpmux-composer-actions {
+  grid-row: 3;
 }
 /* Shell mode starts at the row's top as the prompt does (it stretches): where the controls' column
    is taller than one line in the field's insets (a large chrome size under the attachments' band),
@@ -2120,7 +2153,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--text-caption--letter-spacing);
 }
-.acpmux-env-row :is(.acpmux-env-key, .acpmux-env-count) + .acpmux-location-check { margin-left: 6px; }
+.acpmux-env-row :is(.acpmux-env-key, .acpmux-env-count, .acpmux-location-lock-pill) + .acpmux-location-check { margin-left: 6px; }
 .acpmux-env-popover .acpmux-env-icon { flex: none; color: var(--agent-muted); }
 .acpmux-env-popover .acpmux-env-icon[data-kind="ssh"] { color: var(--agent-ansi-2, currentColor); }
 .acpmux-env-popover .acpmux-env-icon[data-kind="cloud"] { color: var(--agent-ansi-4, currentColor); }
@@ -2369,7 +2402,25 @@
 .acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: var(--ds-surface-hover); }
 .acpmux-env-popover .acpmux-env-back-chevron { display: inline-flex; rotate: 180deg; }
 .acpmux-env-popover .acpmux-env-back-chevron:dir(rtl) { rotate: 0deg; }
-/* The agent machines' row while their list is open to the side: highlighted, as a Mac menu's open submenu row. */
-.acpmux-env-popover .acpmux-menu-item:has(> [data-action="agentMachines"][data-expanded]) {
+/* Other devices' and Agent machines' rows while their list is open to the side: highlighted, as a Mac menu's open
+   submenu row. */
+.acpmux-env-popover .acpmux-menu-item:has(> :is([data-action="otherDevices"], [data-action="agentMachines"])[data-expanded]) {
   background: var(--ds-color-selection);
 }
+/* Other devices and Agent machines open to the side (EnvironmentPicker, cascadeSubmenu.ts) at one width, so a load
+   warning, a link state or a Cloud stage landing while open never widens or narrows them (Leo 2026-12-10: "there's
+   a few weird layout shifts taht jitter it"): the name keeps the row's room and a status shortens with an ellipsis. */
+.acpmux-menu.acpmux-location-menu.acpmux-folder-popover.acpmux-env-popover.acpmux-env-side {
+  width: min(calc(340 * var(--ui-px, 1px)), calc(100vw - 32px));
+}
+.acpmux-env-side .acpmux-env-row > .acpmux-location-name { flex: 1 1 auto; max-width: none; }
+.acpmux-env-side .acpmux-env-row .acpmux-env-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A count's slot holds two digits, so a count landing or growing never widens its row (or the main list). */
+.acpmux-env-row .acpmux-env-count { min-width: 2ch; text-align: end; }

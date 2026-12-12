@@ -81,12 +81,15 @@ struct TerminalChatPlaceTests {
         #expect(chat.shows == [0, nil])
     }
 
+    /// The swap (``TerminalChatPlacing/swap(toTerminal:)``, #60606) skips the place when both are at their latest; a
+    /// direct `placeTerminal` still asks the page, as `aChatAtItsLatestBringsTheTerminalToItsNewestRows` needs.
     @Test func bothAtTheirLatestMoveNothingAndAskThePageNothing() async {
         let chat = Chat(at: nil), terminal = Terminal()
         let placing = TerminalChatPlacing(chat: chat, terminal: terminal)
         #expect(placing.settled)
-        await placing.placeTerminal()
-        await placing.placeChat()
+        #expect(placing.settled(toTerminal: true) && placing.settled(toTerminal: false))
+        await placing.swap(toTerminal: true)
+        await placing.swap(toTerminal: false)
         #expect(chat.reads == 0 && chat.shows.isEmpty && terminal.scrolls.isEmpty && terminal.reads.isEmpty)
     }
 

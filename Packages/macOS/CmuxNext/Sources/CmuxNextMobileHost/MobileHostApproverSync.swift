@@ -14,7 +14,7 @@ import os
 ///   none: the connection stays open, and each new one sends the list again.
 /// - Nothing to sync (no paired phones) and no connection: it does not connect, once it has
 ///   listed acpmux's phone records (``MobileHostPhoneCredentials``).
-/// - Each paired phone the account lists gets its own acpmux credential
+/// - Each paired phone gets its own acpmux credential
 ///   (``MobileHostPhoneCredentials``), handed to hostd, so the phone's Full-access setting
 ///   (Settings > Devices, on by default for a phone) can cover it.
 @MainActor
@@ -73,9 +73,9 @@ final class MobileHostApproverSync {
         }
     }
 
-    /// The paired phones (link ids) and, once the account's list is read, the ones it lists
-    /// (``MobileHostPairedDevices/listed(in:)``): each listed one gets its own credential; one that
-    /// left has its record revoked.
+    /// The paired phones (link ids) and the ones that get their own credential
+    /// (``MobileHostPairedDevices/credentialed(connections:signedIn:)``; nil before that is
+    /// known); one that left has its record revoked.
     func updatePhones(paired: Set<String>, listed: Set<String>?) {
         run(credentials.update(paired: paired, listed: listed, ids: &nextID))
         if !proven, connection == nil, reconnect == nil, needed { connect() }

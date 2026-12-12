@@ -586,8 +586,12 @@ async fn sign_in_with_chatgpt_is_codex_s_own_sign_in() {
     assert_eq!(route.file.openai_base_url.as_deref(), Some(super::CODEX_BACKEND));
     assert_eq!(route.file.name.as_deref(), Some("ChatGPT (alex@example.com)"));
 
-    // A later sign-in of the same person keeps one record.
+    // A later new-add sign-in of the same person refuses duplicating the connected account;
+    // explicit reauth of the same route succeeds and keeps one record.
     let (status, _) = sign_in(&s, &[("code", "c2")]).await;
+    assert_eq!(status, Status::Failed("already_signed_in".into()));
+    assert_eq!(store::all(&s.places.home).len(), 1);
+    let (status, _) = sign_in_again(&s, Some("chatgpt"), &[("code", "c3")]).await;
     assert_eq!(status, Status::Done("chatgpt".into()));
     assert_eq!(store::all(&s.places.home).len(), 1);
 }
@@ -871,31 +875,39 @@ async fn a_stale_disconnect_does_not_revoke_the_replacement_grant() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chatgpt_remove_reports_an_unreadable_keychain_and_keeps_the_index() {
+async fn chatgpt_remove_blocks_on_locked_keychain_and_allows_other_build_local_disconnect() {
     let s = setup().await;
     sign_in(&s, &[("code", "c1")]).await;
     let home = &s.places.home;
     let id = "chatgpt";
     let store = crate::subscription_store::Store::new(home, id);
+    store.refuse_test_item(id, crate::subscription_store::Error::KeychainLocked);
+    assert!(matches!(store::read(home, id), Err(crate::subscription_store::Error::KeychainLocked)));
+
+    let route = routes::find(s.places.routes.as_deref(), id).unwrap();
+    let instance = route.file.credential_instance.as_deref().unwrap();
+    let error = s.service.remove(&s.places, id, instance).await.unwrap_err();
+    assert_eq!(error.code, "keychain_locked");
+    assert_eq!(store.metadata(id).unwrap()["signed_in"], true);
+    assert!(s.fake.state.lock().unwrap().revoke_forms.is_empty());
+
+    // Another build's Keychain ACL does not trap the user with an undeletable connection:
+    // disconnect removes the local index and route best-effort without revoking.
+    store.allow_test_item(id);
     store.refuse_test_item(id, crate::subscription_store::Error::KeychainOtherBuild);
     assert!(matches!(
         store::read(home, id),
         Err(crate::subscription_store::Error::KeychainOtherBuild)
     ));
-
-    let route = routes::find(s.places.routes.as_deref(), id).unwrap();
-    let error = s
-        .service
-        .remove(&s.places, id, route.file.credential_instance.as_deref().unwrap())
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "keychain_other_build");
-    assert_eq!(store.metadata(id).unwrap()["signed_in"], true);
+    let revoked = s.service.remove(&s.places, id, instance).await.unwrap();
+    assert!(!revoked);
+    assert!(store.metadata(id).is_none());
+    assert!(routes::find(s.places.routes.as_deref(), id).is_err());
     assert!(s.fake.state.lock().unwrap().revoke_forms.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chatgpt_disconnect_requires_cleanup_of_the_retired_grant() {
+async fn chatgpt_disconnect_skips_other_build_retired_grant_and_cleans_active_grant() {
     let s = setup().await;
     let id = "chatgpt";
     let home = &s.places.home;
@@ -916,23 +928,28 @@ async fn chatgpt_disconnect_requires_cleanup_of_the_retired_grant() {
     assert_ne!(active, retired);
     let route = crate::routes::find(s.places.routes.as_deref(), id).unwrap();
     let instance = route.file.credential_instance.as_deref().unwrap();
+
+    // A transiently locked retired grant blocks disconnect until unlocked; an unreadable
+    // other-build retired grant is skipped so the active grant and route still disconnect.
+    store.allow_test_item(&retired);
+    store.refuse_test_item(&retired, crate::subscription_store::Error::KeychainLocked);
     assert_eq!(
         s.service.remove(&s.places, id, instance).await.unwrap_err().code,
-        "keychain_other_build"
+        "keychain_locked"
     );
     assert!(routes::find(s.places.routes.as_deref(), id).is_ok());
     assert!(store.has_test_item(&active));
 
     store.allow_test_item(&retired);
-    assert!(store.has_test_item(&retired));
+    store.refuse_test_item(&retired, crate::subscription_store::Error::KeychainOtherBuild);
     assert!(s.service.remove(&s.places, id, instance).await.unwrap());
-    assert!(store::read(home, id).unwrap().is_none());
-    assert!(!store.has_test_item(&retired));
+    assert!(routes::find(s.places.routes.as_deref(), id).is_err());
     assert!(!store.has_test_item(&active));
+    assert!(store.has_test_item(&retired));
     let revoked = &s.fake.state.lock().unwrap().revoke_forms;
     assert_eq!(
         revoked.iter().map(|form| form["token"].as_str()).collect::<Vec<_>>(),
-        ["refresh-0", "fixture-retired-refresh"]
+        ["refresh-0"]
     );
 }
 
@@ -1241,11 +1258,8 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
     assert!(!odd.contains("<script>"));
     assert!(odd.contains("&lt;script&gt;"));
     // The colors are the web sign-in page's own (web/app/globals.css), light and dark.
-    let globals = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../web/app/globals.css"
-    ))
-    .expect("web/app/globals.css");
+    let globals = std::fs::read_to_string(crate::manifest_path("/../../../web/app/globals.css"))
+        .expect("web/app/globals.css");
     let token = |block: &str, name: &str| -> String {
         let start = globals.find(block).expect(block);
         let rest = &globals[start..];
@@ -1265,11 +1279,65 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
     };
     let own = css_of(include_str!("oauth.rs"));
     let other = "Native/OptChat/optchat-chief/src/mcp_hub/oauth.rs";
-    let path = format!("{}/../../../{other}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../../{other}", crate::manifest_dir());
     let text = std::fs::read_to_string(&path).expect(other);
     assert_eq!(css_of(&text), own, "{other} drifted from the sign-in page styles");
     if let Ok(dir) = std::env::var("CHATGPT_CALLBACK_PAGE_DUMP") {
         std::fs::write(format!("{dir}/success.html"), ok).unwrap();
         std::fs::write(format!("{dir}/error.html"), err).unwrap();
     }
+}
+
+/// A Cloud machine's token is refreshed once half its lifetime is spent, so a machine whose Mac
+/// goes away keeps half a token's life; a local `token` still waits for the short margin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_token_is_refreshed_at_half_its_lifetime() {
+    let s = setup().await;
+    sign_in(&s, &[("code", "c1")]).await;
+    let mut record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    assert!((record.issued_at - now()).abs() < 30, "a sign-in keeps its issue time");
+    // An hour-long token, half of it gone and a minute more.
+    record.issued_at = now() - 1860;
+    record.expires_at = record.issued_at + 3600;
+    store::write(&s.places.home, "chatgpt", &record).unwrap();
+    let (token, _) = s.service.token(&s.places.home, "chatgpt").await.unwrap();
+    assert_eq!(token, "access-0", "a local token waits for the short margin");
+    let (token, expires_at) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-r1");
+    assert!((expires_at - (now() + 1800)).abs() < 30);
+    let record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    assert!((record.issued_at - now()).abs() < 30, "a refresh keeps its issue time");
+    // Fresh again: handed out as it is.
+    let (token, _) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-r1");
+    assert_eq!(s.fake.state.lock().unwrap().refresh_calls, 1);
+}
+
+/// A record from before issue times were kept falls back to the short margin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_token_with_no_issue_time_keeps_the_short_margin() {
+    let s = setup().await;
+    sign_in(&s, &[("code", "c1")]).await;
+    let mut record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    record.issued_at = 0;
+    record.expires_at = now() + 1700;
+    store::write(&s.places.home, "chatgpt", &record).unwrap();
+    let (token, _) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-0");
+    assert_eq!(s.fake.state.lock().unwrap().refresh_calls, 0);
+    let path = store::dir(&s.places.home).join("chatgpt.json");
+    let json = std::fs::read_to_string(path).unwrap();
+    assert!(!json.contains("issued_at"), "an unknown issue time is not written");
 }

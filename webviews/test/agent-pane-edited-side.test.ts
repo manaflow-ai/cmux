@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts, replies and file text, not shipped UI.
 // A finished turn's Edited files card (cx-ncc.82, Claude parity). The card's header shows the turn's
 // +/- totals as plain counts, with no View changes beside them and no hover link in their place
-// (Leo, 2026-11-22: "we can support both or one, but stop making it look so fucking stupid"); a file
+// (Leo, 2026-11-22: "we can support both or one, but stop making it look so stupid"); a file
 // row opens its diff inline, and that diff's Open in Changes icon opens the turn's diff in a tab
 // beside the chat (agent-pane-changes-tab.test.ts covers the tab). The page is the pane's dev entry with its browser host, talking
 // JSON-RPC to a stand-in acpmux daemon.

@@ -1,12 +1,6 @@
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 import Foundation
-#if canImport(os)
 import os
-#endif
 
 /// The newest messages of a conversation as this device last saw them, so a store built again
 /// (the app back from the background, a relaunch, a reconnect) shows them at once instead of a
@@ -64,11 +58,14 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         var account: String?
         var generation: Int
         var key: String
-        var info: ConversationInfo?
-        var meID: String?
+        /// The conversation's title, participants and my id, when a save carries them (nil
+        /// leaves what is stored).
+        var head: (info: ConversationInfo?, meID: String?)?
         var changed: [String: ConversationMessage] = [:]
         var deleted: Set<String> = []
-        var window: ClosedRange<Int>?
+        /// Each stretch of the conversation the store held without a gap: its window, and the
+        /// newest messages it keeps aside while the window sits far up in history.
+        var windows: [ClosedRange<Int>] = []
         var reachedStart = false
     }
     private let pending = OSAllocatedUnfairLock(initialState: [String: PendingWrite]())
@@ -130,6 +127,14 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
 
     // MARK: Reads
 
+    #if DEBUG
+    /// Messages the cache holds in memory across every key (snapshots and the last-written
+    /// copies): the conversation bench checks it stays bounded.
+    @MainActor public var heldMessageCount: Int {
+        memory.values.reduce(0) { $0 + $1.messages.count } + written.values.reduce(0) { $0 + $1.count }
+    }
+    #endif
+
     /// The snapshot for `key` read or written this run, without touching the disk.
     @MainActor public func cached(_ key: String) -> ConversationTranscriptSnapshot? { memory[key] }
 
@@ -164,6 +169,48 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         return page
     }
 
+    /// Up to `limit` stored messages older than `beforeSeq`, oldest first, when the device holds
+    /// them in the stretch it stores without a gap and that stretch reaches `beforeSeq`: the page
+    /// above a window, there with no wait for the server (``sync(_:pageSize:fetch:)`` stores a
+    /// conversation's whole history). The store then reads the server's copy of the same page
+    /// behind it (`ConversationStore.loadOlder`), for what changed while the phone was away. Nil
+    /// when the device does not hold the page (the server has it), after an account switch or a
+    /// failed read.
+    @MainActor public func olderStored(_ key: String, beforeSeq: Int, limit: Int) async -> ConversationHistoryPage? {
+        let started = scope
+        let slot = Self.slot(account: started.account, key: key)
+        let page: ConversationHistoryPage?? = try? await run(started) { [self] db in
+            // What the store saved a moment ago is part of the answer.
+            write(slot)
+            guard let range = try db.syncedRange(key), beforeSeq > range.oldestSeq, beforeSeq <= range.newestSeq + 1 else { return nil }
+            let rows = try db.older(key, beforeSeq: beforeSeq, limit: limit).filter { ($0.seq ?? .min) >= range.oldestSeq }
+            guard let first = rows.first?.seq else { return nil }
+            // More above: on the device, or on the server when the stretch stops short of the
+            // conversation's first message.
+            return ConversationHistoryPage(messages: rows, hasMore: first > range.oldestSeq || !range.complete)
+        }
+        guard started == scope, let page else { return nil }
+        return page
+    }
+
+    /// Up to `limit` stored messages newer than `afterSeq`, oldest first: the page below a window
+    /// that sits far up in history, read from the device. Only messages inside the stretch the
+    /// device holds without a gap are returned, so the page continues the window exactly; empty
+    /// when `afterSeq` is outside that stretch (the server has the page). Nil after an account
+    /// switch or a failed read.
+    @MainActor public func newer(_ key: String, afterSeq: Int, limit: Int) async -> [ConversationMessage]? {
+        let started = scope
+        let slot = Self.slot(account: started.account, key: key)
+        let rows: [ConversationMessage]? = try? await run(started) { [self] db in
+            // What the store saved a moment ago is part of the answer.
+            write(slot)
+            guard let range = try db.syncedRange(key), afterSeq >= range.oldestSeq - 1, afterSeq < range.newestSeq else { return [] }
+            return try db.newer(key, afterSeq: afterSeq, limit: limit).filter { ($0.seq ?? .max) <= range.newestSeq }
+        }
+        guard started == scope else { return nil }
+        return rows
+    }
+
     /// How much of `key` is stored without gaps (tests, diagnostics).
     public func syncedRange(_ key: String) async -> ConversationHistoryRange? {
         try? await run(scope) { try $0.syncedRange(key) }
@@ -181,41 +228,100 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
     /// acknowledged, Send Later rows and image bytes are not kept (a send the store never confirmed
     /// lives only in that store). `deleted`: rows deleted for me, which leave the disk for good. `reachedStart`:
     /// the store holds the conversation's first message, so its history is stored whole.
+    /// `newest`: the conversation's newest messages when `messages` (the store's window) sits far
+    /// up in history and no longer reaches them; they are the snapshot then, and are stored too.
+    /// `unchangedPrefix`: how many leading `messages` are as the last save of this key saw them
+    /// (the store's journal knows), and `unchangedSuffix`: how many at the end are (a page that
+    /// landed above them moved them, and changed none), so a save costs what changed, not the
+    /// window.
+    ///
+    /// What the cache remembers of its writes follows the store's window, not the
+    /// conversation's length: copies of messages that left the window are let go.
     @MainActor public func save(_ key: String, info: ConversationInfo?, meID: String?, messages: [ConversationMessage],
-                                deleted: Set<String> = [], reachedStart: Bool = false) {
-        let snapshot = Self.snapshot(info: info, meID: meID, messages: messages, limit: limit)
-        var before = written[key] ?? [:]
+                                newest: [ConversationMessage] = [], deleted: Set<String> = [], reachedStart: Bool = false,
+                                unchangedPrefix: Int = 0, unchangedSuffix: Int = 0) {
+        let snapshot = Self.snapshot(info: info, meID: meID, messages: newest.isEmpty ? messages : newest, limit: limit)
+        // Taken out while it changes: a second reference to it here made the first write below
+        // copy every remembered message (a window of 1,500, on each save: a quarter of the
+        // save's time, Chief bench 2026-12-10).
+        var held = written.removeValue(forKey: key) ?? [:]
+        // Nothing remembered (a first save, an account change): every message is compared.
+        let from = held.isEmpty ? 0 : min(max(0, unchangedPrefix), messages.count)
+        let upTo = held.isEmpty ? messages.count : max(from, messages.count - max(0, unchangedSuffix))
         var changed: [String: ConversationMessage] = [:]
-        var low = Int.max, high = Int.min
-        for message in messages where message.seq != nil && !message.isScheduled {
-            let stored = ConversationHistoryDatabase.stored(message)
-            if let seq = stored.seq { low = min(low, seq); high = max(high, seq) }
-            if before[stored.id] != stored {
-                before[stored.id] = stored
-                changed[stored.id] = stored
+        for stretch in [messages[from..<upTo], newest[...]] {
+            for message in stretch where message.seq != nil && !message.isScheduled {
+                let stored = ConversationHistoryDatabase.stored(message)
+                if held[stored.id] != stored {
+                    held[stored.id] = stored
+                    changed[stored.id] = stored
+                }
             }
         }
+        // Each stretch ascends by number: its ends give the range it holds without a gap.
+        var windows: [ClosedRange<Int>] = []
+        for stretch in [messages, newest] {
+            guard let low = stretch.first(where: { $0.seq != nil && !$0.isScheduled })?.seq,
+                  let high = stretch.last(where: { $0.seq != nil && !$0.isScheduled })?.seq, low <= high else { continue }
+            windows.append(low...high)
+        }
         let newlyDeleted = deleted.subtracting(deletedWritten[key] ?? [])
-        for id in newlyDeleted { before[id] = nil }
+        for id in newlyDeleted { held[id] = nil }
         deletedWritten[key, default: []].formUnion(newlyDeleted)
+        // Copies of messages the store no longer holds go, a batch at a time.
+        if held.count > messages.count + newest.count + Self.writtenSlack {
+            var current = Set<String>()
+            current.reserveCapacity(messages.count + newest.count)
+            for message in messages { current.insert(message.id) }
+            for message in newest { current.insert(message.id) }
+            held = held.filter { current.contains($0.key) }
+        }
         let infoChanged = memory[key]?.info != info || memory[key]?.meID != meID
-        written[key] = before
+        written[key] = held
         memory[key] = snapshot
         guard !changed.isEmpty || !newlyDeleted.isEmpty || infoChanged || reachedStart else { return }
-        let current = scope, account = current.account
-        let slot = "\(account ?? "")\u{1F}\(key)"
-        let window = low <= high ? low...high : nil
-        let changedRows = changed
-        let waiting = pending.withLock { pending in
-            let waiting = pending[slot] != nil
-            var write = pending[slot] ?? PendingWrite(account: account, generation: current.generation, key: key)
-            write.info = info
-            write.meID = meID
-            write.changed.merge(changedRows) { $1 }
+        enqueue(key) { write in
+            write.head = (info, meID)
+            write.changed.merge(changed) { $1 }
             for id in newlyDeleted { write.changed[id] = nil }
             write.deleted.formUnion(newlyDeleted)
-            write.window = window
+            // Every stretch saved since the last write had no gap and is on its way to the disk
+            // with it: they add up (a window that moved on before the write still counts).
+            write.windows = Self.joined(write.windows + windows)
             write.reachedStart = reachedStart
+        }
+    }
+
+    /// `ranges` with the ones that overlap or touch made one, ascending.
+    static func joined(_ ranges: [ClosedRange<Int>]) -> [ClosedRange<Int>] {
+        var joined: [ClosedRange<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = joined.last, range.lowerBound <= last.upperBound + 1 {
+                joined[joined.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+            } else {
+                joined.append(range)
+            }
+        }
+        return joined
+    }
+
+    /// Stores one acknowledged message the store's window does not hold (an edit or a tapback
+    /// for a message below a window that sits far up in history): the page that brings the
+    /// message back reads this copy.
+    @MainActor public func update(_ key: String, message: ConversationMessage) {
+        guard message.seq != nil, !message.isScheduled else { return }
+        let stored = ConversationHistoryDatabase.stored(message)
+        enqueue(key) { $0.changed[stored.id] = stored }
+    }
+
+    /// Adds to what waits to be written for `key`, and schedules the write when none waits.
+    @MainActor private func enqueue(_ key: String, _ change: (inout PendingWrite) -> Void) {
+        let current = scope, account = current.account
+        let slot = Self.slot(account: account, key: key)
+        let waiting = pending.withLockUnchecked { pending in
+            let waiting = pending[slot] != nil
+            var write = pending[slot] ?? PendingWrite(account: account, generation: current.generation, key: key)
+            change(&write)
             pending[slot] = write
             return waiting
         }
@@ -223,25 +329,38 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + writeDelay) { [self] in write(slot) }
     }
 
+    /// How many copies of messages that left the store's window the cache remembers before it
+    /// lets them go (letting go walks the window, so it is done in batches).
+    public static let writtenSlack = 256
+
+    private static func slot(account: String?, key: String) -> String { "\(account ?? "")\u{1F}\(key)" }
+
     /// Writes what waits under `slot`, if anything (on the queue).
     private func write(_ slot: String) {
         guard let write = pending.withLock({ $0.removeValue(forKey: slot) }),
               write.generation >= removedGeneration.withLock({ $0 }),
               let db = try? database(for: write.account) else { return }
-        // The store's window has no gap: it widens the synced range it overlaps (or starts one).
+        // Each stretch has no gap: it widens the synced range it overlaps (or starts one). The
+        // newest stretch goes first, so with nothing stored the range starts at the newest
+        // messages (stretches that touch were joined, so one pass finds every one that widens it).
         var range: ConversationHistoryDatabase.SyncedRange?? = nil
-        if let window = write.window {
-            let current = try? db.syncedRange(write.key)
-            if let current, window.lowerBound <= current.newestSeq + 1, window.upperBound >= current.oldestSeq {
-                let oldest = min(current.oldestSeq, window.lowerBound)
-                range = .some(.init(oldestSeq: oldest, newestSeq: max(current.newestSeq, window.upperBound),
-                                    complete: current.complete || (write.reachedStart && oldest == window.lowerBound)))
+        var current = try? db.syncedRange(write.key)
+        for window in write.windows.sorted(by: { $0.lowerBound > $1.lowerBound }) {
+            if let held = current, window.lowerBound <= held.newestSeq + 1, window.upperBound >= held.oldestSeq - 1 {
+                let oldest = min(held.oldestSeq, window.lowerBound)
+                current = .init(oldestSeq: oldest, newestSeq: max(held.newestSeq, window.upperBound),
+                                complete: held.complete || (write.reachedStart && oldest == window.lowerBound))
+                range = .some(current)
             } else if current == nil {
-                range = .some(.init(oldestSeq: window.lowerBound, newestSeq: window.upperBound, complete: write.reachedStart))
+                current = .init(oldestSeq: window.lowerBound, newestSeq: window.upperBound, complete: write.reachedStart)
+                range = .some(current)
             }
         }
-        try? db.write(write.key, messages: Array(write.changed.values), info: .some(write.info), meID: .some(write.meID),
-                      range: range, deleting: write.deleted)
+        // No head: the stored title, participants and my id stay as they are.
+        let info: ConversationInfo?? = write.head.map(\.info)
+        let meID: String?? = write.head.map(\.meID)
+        try? db.write(write.key, messages: Array(write.changed.values), info: info, meID: meID, range: range,
+                      deleting: write.deleted)
         try? db.trim(to: byteLimit, keepingNewest: limit)
     }
 

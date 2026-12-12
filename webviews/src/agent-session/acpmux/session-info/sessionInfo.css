@@ -77,7 +77,7 @@
   );
 }
 /* Its foot follows the composer's top on the composer's own motion, never a jump, as a draft grows or
-   shrinks (Leo, 2026-10-31: "THE FACT THIS SHIT FUCKING EXPANDS WHEN THE COMPOSER GROWS OR SHRINKS
+   shrinks (Leo, 2026-10-31: "The fact this stuff expands when the composer grows or shrinks
    IS... ok i guess but i feel like should have an animation"). Only max-height moves: a card shorter
    than its room never changes, and the open draws its first foot at once (data-foot-moves). Reduce
    Motion keeps the plain step. In a short pane
@@ -748,7 +748,7 @@ button.acpmux-session-info-port:hover,
 }
 /* The fold chevron sits one grid gap after the title, as the native panel draws it (#32674), and shows
    only while the head is hovered or has keyboard focus. At rest it keeps its room (hidden, not gone),
-   so the title never moves when it shows (cmux#32765; Leo, 2026-11-02: "WE FUCKING HAD THESE"). */
+   so the title never moves when it shows (cmux#32765; Leo, 2026-11-02: "We had these"). */
 .acpmux-session-info-section__fold {
   flex: none;
   /* A 12px chevron, half a grid step closer to the title than the row gap, as the lab draws it
@@ -1833,6 +1833,11 @@ button.acpmux-session-info-scope__parent:focus-visible {
 }
 .acpmux-cloud-repository-error {
   color: var(--agent-error, #d66);
+}
+.acpmux-cloud-repository-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
 }
 .acpmux-cloud-repository-connect {
   display: block;

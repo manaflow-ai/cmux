@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ACPMUX_EXIT_NO_WORK_USER, acpmuxKeyedStartCommand, acpmuxPersonHoldsCommand, acpmuxPrepareCommand, layoutSelector } from "../src/cloud-acpmux-guest.ts"
+import { ACPMUX_EXIT_NO_WORK_USER, layoutSelector } from "../src/cloud-acpmux-guest.ts"
 
 const ok = "#!/bin/sh\nexit 0\n"
 const report = '; printf %s:%s:%s "$CMUX_TUI_USER" "$CMUX_TUI_HOME" "$CMUX_TUI_BIN"'
@@ -23,11 +23,10 @@ const run = (snippet: string, stubs: Record<string, string>) => {
 }
 
 describe("the Worker's agent layout selector fails closed", () => {
-  it("never selects root, in any command", () => {
-    for (const command of [layoutSelector(), acpmuxPrepareCommand(), acpmuxKeyedStartCommand(), acpmuxPersonHoldsCommand()]) {
-      expect(command).not.toContain("CMUX_TUI_USER=root")
-      expect(command).not.toContain("/root")
-    }
+  it("never selects root", () => {
+    const command = layoutSelector()
+    expect(command).not.toContain("CMUX_TUI_USER=root")
+    expect(command).not.toContain("/root")
   })
 
   it("runs the agent as the work user when it is usable", () => {

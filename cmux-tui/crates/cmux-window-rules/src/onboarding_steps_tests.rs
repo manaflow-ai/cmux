@@ -37,7 +37,7 @@ fn allow_opens_the_list_and_the_row_waits_gray() {
     let (state, _) = read(&window(), grants(false, false));
     let (state, outcome) = read(&state, Event::Allow { pane: Pane::Accessibility });
     assert_eq!(outcome.open_settings, Some(Pane::Accessibility));
-    assert_eq!(state.helping, Some(Pane::Accessibility));
+    assert_eq!(state.helping(), Some(Pane::Accessibility));
     assert!(
         !state.is_primary(Pane::Accessibility),
         "the row's Allow goes gray while the panel shows"
@@ -52,7 +52,7 @@ fn the_grant_landing_closes_the_panel_and_brings_the_window_back() {
     let (state, _) = read(&window(), grants(false, false));
     let (state, _) = read(&state, Event::Allow { pane: Pane::Accessibility });
     let (state, outcome) = read(&state, grants(true, false));
-    assert_eq!(state.helping, None);
+    assert_eq!(state.helping(), None);
     assert!(outcome.comeback);
     assert!(state.is_primary(Pane::ScreenRecording));
 
@@ -110,7 +110,7 @@ fn a_helper_failure_takes_the_panel_down() {
     let (state, _) = read(&state, Event::Allow { pane: Pane::Accessibility });
     let failed = Event::Grants { grants: Grants { helper_failed: true, ..Grants::default() } };
     let (state, outcome) = read(&state, failed);
-    assert_eq!(state.helping, None);
+    assert_eq!(state.helping(), None);
     assert!(!outcome.comeback, "a failure is not a grant landing");
 }
 
@@ -122,6 +122,38 @@ fn a_version_mismatch_hides_the_rows_and_says_so() {
     assert_eq!(outcome.view.next_pane, None);
     assert!(outcome.view.rows.iter().all(|row| row.control == Control::Hidden));
     assert_eq!(state.note(), Some(Note::HelperVersionMismatch));
+    assert_eq!(state.grants.phase_label(), "version_mismatch");
+}
+
+#[test]
+fn a_version_mismatch_takes_the_panel_down() {
+    let (state, _) = read(&window(), grants(false, false));
+    let (helping, _) = read(&state, Event::Allow { pane: Pane::Accessibility });
+    assert_eq!(helping.phase, StepPhase::Helping(Pane::Accessibility));
+    assert_eq!(helping.phase_label(), "helping");
+
+    let mismatch =
+        Event::Grants { grants: Grants { helper_version_mismatch: true, ..Grants::default() } };
+    let (after, outcome) = read(&helping, mismatch);
+    assert_eq!(after.helping(), None);
+    assert_eq!(after.phase, StepPhase::Browsing);
+    assert_eq!(after.phase_label(), "browsing");
+    assert!(!outcome.comeback, "a version mismatch is not a grant landing");
+    assert_eq!(outcome.view.note, Some(Note::HelperVersionMismatch));
+
+    // Even if the mismatch payload happens to report accessibility=true, it must not count as comeback.
+    let mismatch_granted = Event::Grants {
+        grants: Grants { accessibility: true, helper_version_mismatch: true, ..Grants::default() },
+    };
+    let (after_granted, outcome_granted) = read(&helping, mismatch_granted);
+    assert_eq!(after_granted.helping(), None);
+    assert!(!outcome_granted.comeback);
+
+    // Wire format still emits the flat camelCase fields.
+    assert_eq!(
+        serde_json::to_value(&after).ok().and_then(|v| v.get("helping").cloned()),
+        Some(serde_json::Value::Null)
+    );
 }
 
 #[test]
@@ -129,7 +161,7 @@ fn no_signed_helper_says_unavailable_and_opens_nothing() {
     let state = ComputerUse { helper: false, ..window() };
     let (state, _) = read(&state, grants(false, false));
     let (state, outcome) = read(&state, Event::Allow { pane: Pane::Accessibility });
-    assert!(state.unavailable);
+    assert!(state.is_unavailable());
     assert_eq!(outcome.open_settings, None);
     assert!(!state.is_primary(Pane::Accessibility));
     assert_eq!(outcome.view.note, Some(Note::Unavailable));
@@ -139,7 +171,7 @@ fn no_signed_helper_says_unavailable_and_opens_nothing() {
 fn no_source_allows_nothing() {
     let state = ComputerUse { source: false, helper: false, ..ComputerUse::default() };
     let (state, outcome) = read(&state, Event::Allow { pane: Pane::Accessibility });
-    assert!(!state.unavailable);
+    assert!(!state.is_unavailable());
     assert_eq!(outcome.open_settings, None);
 }
 
@@ -198,8 +230,8 @@ fn a_manual_close_cancels_the_timed_close() {
     let (state, _) = read(&state, Event::AllowOnceKnown { pane: Pane::ScreenRecording });
     let (state, outcome) = read(&state, Event::Stop);
     assert_eq!(outcome.timer, Some(Timer::Cancel));
-    assert_eq!(state.helping, None);
-    assert_eq!(state.pending_allow, None);
+    assert_eq!(state.helping(), None);
+    assert_eq!(state.pending_allow(), None);
 }
 
 #[test]
@@ -225,11 +257,11 @@ fn a_grant_entry_starts_its_allow_once_the_grants_are_read() {
     let reading = Event::Grants { grants: Grants { is_reading: true, ..Grants::default() } };
     let (state, outcome) = read(&state, reading);
     assert_eq!(outcome.open_settings, None, "grants still being read start nothing");
-    assert_eq!(state.pending_allow, Some(Pane::ScreenRecording));
+    assert_eq!(state.pending_allow(), Some(Pane::ScreenRecording));
     let (state, outcome) = read(&state, grants(false, false));
     assert_eq!(outcome.open_settings, Some(Pane::ScreenRecording));
-    assert_eq!(state.helping, Some(Pane::ScreenRecording), "the drag panel shows");
-    assert_eq!(state.pending_allow, None);
+    assert_eq!(state.helping(), Some(Pane::ScreenRecording), "the drag panel shows");
+    assert_eq!(state.pending_allow(), None);
 }
 
 #[test]
@@ -251,8 +283,8 @@ fn a_grant_entry_with_a_failed_helper_opens_nothing() {
     let failed = Event::Grants { grants: Grants { helper_failed: true, ..Grants::default() } };
     let (state, outcome) = read(&state, failed);
     assert_eq!(outcome.open_settings, None);
-    assert_eq!(state.helping, None);
-    assert_eq!(state.pending_allow, None, "the entry's Allow is spent");
+    assert_eq!(state.helping(), None);
+    assert_eq!(state.pending_allow(), None, "the entry's Allow is spent");
 }
 
 #[test]
@@ -271,7 +303,7 @@ fn the_back_button_closes_the_panel_and_brings_the_window_back() {
     let (state, _) = read(&state, Event::Allow { pane: Pane::Accessibility });
     let (state, outcome) = read(&state, Event::DismissHelper);
     assert!(outcome.comeback);
-    assert_eq!(state.helping, None);
+    assert_eq!(state.helping(), None);
     assert!(state.is_primary(Pane::Accessibility), "its row is primary again");
 }
 
@@ -282,6 +314,57 @@ fn events_and_states_read_from_the_apps_json() {
     assert_eq!(event, Event::AllowOnceKnown { pane: Pane::ScreenRecording });
     let state: ComputerUse = serde_json::from_str(r#"{"source":true,"helper":true}"#).unwrap();
     assert_eq!(state, window());
+}
+
+#[test]
+fn pending_allow_stays_orthogonal_to_helping_and_unavailable() {
+    // Wire deserialization keeps pendingAllow alongside helping and unavailable.
+    let helping_wire: ComputerUse = serde_json::from_str(
+        r#"{"helping":"accessibility","pendingAllow":"screenRecording","source":true,"helper":true}"#,
+    )
+    .unwrap();
+    assert_eq!(helping_wire.phase, StepPhase::Helping(Pane::Accessibility));
+    assert_eq!(helping_wire.pending_allow, Some(Pane::ScreenRecording));
+    let roundtrip = serde_json::to_value(&helping_wire).unwrap();
+    assert_eq!(roundtrip["helping"], "accessibility");
+    assert_eq!(roundtrip["pendingAllow"], "screenRecording");
+
+    let unavailable_wire: ComputerUse = serde_json::from_str(
+        r#"{"unavailable":true,"pendingAllow":"accessibility","source":true,"helper":false}"#,
+    )
+    .unwrap();
+    assert_eq!(unavailable_wire.phase, StepPhase::Unavailable);
+    assert_eq!(unavailable_wire.pending_allow, Some(Pane::Accessibility));
+    let (stopped, _) = read(&unavailable_wire, Event::Stop);
+    assert_eq!(stopped.phase, StepPhase::Unavailable);
+    assert_eq!(stopped.pending_allow, None);
+
+    // AllowOnceKnown while re-reading preserves active Helping phase, and Grants settles Helping before draining pending_allow.
+    let (state, _) = read(&window(), grants(false, false));
+    let (state, _) = read(&state, Event::Allow { pane: Pane::Accessibility });
+    let reading = Event::Grants { grants: Grants { is_reading: true, ..Grants::default() } };
+    let (state, _) = read(&state, reading);
+    let (state, _) = read(&state, Event::AllowOnceKnown { pane: Pane::ScreenRecording });
+    assert_eq!(state.phase, StepPhase::Helping(Pane::Accessibility));
+    assert_eq!(state.pending_allow, Some(Pane::ScreenRecording));
+
+    let (state, outcome) = read(&state, grants(true, false));
+    assert!(outcome.comeback, "Helping(Accessibility) must settle before draining pending_allow");
+    assert_eq!(outcome.open_settings, Some(Pane::ScreenRecording));
+    assert_eq!(state.phase, StepPhase::Helping(Pane::ScreenRecording));
+    assert_eq!(state.pending_allow, None);
+
+    // Restart on a failed helper resets phase to Browsing without dropping pending_allow.
+    let failed_unavailable = ComputerUse {
+        grants: Grants { helper_failed: true, ..Grants::default() },
+        phase: StepPhase::Unavailable,
+        pending_allow: Some(Pane::Accessibility),
+        ..window()
+    };
+    let (restarted, outcome) = read(&failed_unavailable, Event::Restart);
+    assert!(outcome.restart);
+    assert_eq!(restarted.phase, StepPhase::Browsing);
+    assert_eq!(restarted.pending_allow, Some(Pane::Accessibility));
 }
 
 fn agent(id: &str, auth: Auth, installed: bool) -> Agent {

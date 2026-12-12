@@ -1,6 +1,6 @@
 //! `cmux link offload`: runs one local command on a Cloud machine over this folder's view, then
 //! publishes what it wrote back here (RFD 0007, build order step 7, "Offload"; Leo, 2026-11-22:
-//! "being able to auto-offload shit, having things be fucking extension arms of your computer").
+//! "being able to auto-offload stuff, having things be extension arms of your computer").
 //!
 //! No copy step and no new transport. It composes three pieces that already ship, all over the
 //! one machine socket every `cmux link` command takes (`--socket`, the app's link to the machine):
@@ -207,7 +207,7 @@ fn offload(parsed: &Args, started: Instant) -> anyhow::Result<(i32, Value)> {
     let run_ms = ms(run_started);
 
     let publish_started = Instant::now();
-    let found = super::project_back::recorded(&folder, &at)
+    let found = super::project_back::recorded(socket, &folder, &at)
         .context("this Mac kept no record of the view to publish from")?;
     let back = super::project_back::bring_back(socket, &found, parsed.keep);
     let publish_ms = ms(publish_started);

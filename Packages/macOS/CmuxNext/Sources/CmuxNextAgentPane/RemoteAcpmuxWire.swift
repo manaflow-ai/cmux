@@ -277,9 +277,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard names(params["sessionId"]), let visible = params["visible"] as? Bool else { return refuse(id, method) }
             let attending = params["attending"] as? Bool
             let seenSeq = (params["seenSeq"] as? NSNumber).flatMap { UInt64(exactly: $0) }
+            // acpmux's answer goes to the page as it came: `readThrough` (the person read the chat on
+            // another device) and `lastReturn` (what came since they looked), cmux#75990.
             run(id) { client in
-                try await client.view(visible, attending: attending, seenSeq: seenSeq)
-                return Data("{}".utf8)
+                let answer = try await client.view(visible, attending: attending, seenSeq: seenSeq)
+                return answer.isEmpty ? Data("{}".utf8) : answer
             }
         case "_acpmux/watch" where state.withLock({ $0.client == nil }):
             // A new chat before its first send: no session on that machine yet.

@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -154,8 +155,8 @@ extension CEFSparePageSuites {
             host.createDeferred()
 
             #expect(link.browserID == page)
-            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "move \(page)", "activate \(page)", "load \(page)"],
-                    "thawed, then moved, shown and loaded in the take's turn")
+            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "load \(page)", "move \(page)", "activate \(page)"],
+                    "thawed and loaded when the pane showed the tab, then moved and shown by the take")
             #expect(host.hostView.layerHosting.browser == page, "shown in the same turn")
         }
 
@@ -349,27 +350,36 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.added.count == 1, "a slow cold page within the budget sets no rest")
         }
 
-        /// Memory pressure (Chrome's Memory Saver drops spare renderers first): a warning closes the waiting
-        /// spare page and no idle moment makes another until the level is normal again; then the spare window
-        /// asks for its page, and the next idle moment makes it.
-        @Test func memoryPressureClosesTheWaitingSparePageAndMakesNoneUntilNormal() throws {
+        /// Memory pressure (Chrome's Memory Saver drops spare renderers first): a warning from the app's memory
+        /// pressure events closes the waiting spare page, and no idle moment makes another while the level stays. The
+        /// kernel's normal event can miss the app (2026-12-02: the New Tab spare stayed empty for a whole run), so the
+        /// idle moment asks the events, which read the level again: the first reading back at normal, with no event,
+        /// asks for the page and makes it.
+        @Test func memoryPressureClosesTheWaitingSparePageAndMakesNoneUntilANormalReading() throws {
             let (runtime, root) = try Self.runtime()
             defer { Self.tearDown(runtime, root) }
             let page = try Self.spareWithPage(runtime)
             let needed = Count()
             runtime.spareWindow.onNeeded = { needed.value += 1 }
+            let source = ManualMemoryPressureSource()
+            let events = MemoryPressureEvents(source: source)
+            runtime.spareWindow.follow(events)
             SpareSpy.clearRecords()
 
-            runtime.spareWindow.holdPages(true)
+            source.level = .warning
+            source.send(.warning)
             #expect(SpareSpy.closed == [page], "the waiting spare page closes under pressure")
             #expect(runtime.spareWindow.pageState == "none")
             runtime.spareWindow.prepare(runtime: runtime)
-            #expect(SpareSpy.added.isEmpty, "no spare page is made under pressure")
+            #expect(SpareSpy.added.isEmpty, "no spare page is made while the level is still warning")
+            #expect(needed.value == 0, "a reading still at warning asked for a page")
 
-            runtime.spareWindow.holdPages(false)
-            #expect(needed.value == 1, "back to normal: the spare window asks for its page")
+            source.level = .normal // and no event: the kernel's normal event never comes
             runtime.spareWindow.prepare(runtime: runtime)
-            #expect(SpareSpy.added.count == 1 && runtime.spareWindow.pageState == "waiting", "the next idle moment makes it")
+            #expect(needed.value == 1, "the reading back at normal did not ask for the page")
+            #expect(SpareSpy.added.count == 1 && runtime.spareWindow.pageState == "waiting",
+                    "the idle moment that read normal made no spare page")
+            withExtendedLifetime(events) {}
         }
     }
 }

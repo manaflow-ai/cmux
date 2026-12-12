@@ -66,6 +66,21 @@ extension LiveCoordinator {
         await rebindAcpmux(session)
     }
 
+    /// A Mac's agents channel failed to bind or closed while its link may still be up
+    /// (``AcpmuxHub/onDown``): a fresh channel is opened on the same link, with backoff, until one
+    /// is ready (``AgentsChannelKeeper``); a link that is down stops it (the next link binds its own).
+    func keepAgentsConnected(macID: String) {
+        guard !stopped, let session = sessions[macID] else { return }
+        session.agentsKeeper.keep(session.acpmux, clock: clock, canTry: { [weak self, weak session] in
+            guard let self, let session else { return false }
+            return self.sessions[macID] === session && !self.stopped && self.canLink(macID: macID)
+                && session.link.phase.isConnected && session.servedLink != nil
+        }, reopen: { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.rebindAcpmux(session)
+        })
+    }
+
     private func rebindAcpmux(_ session: MacSession) async {
         let macID = session.macID
         do {

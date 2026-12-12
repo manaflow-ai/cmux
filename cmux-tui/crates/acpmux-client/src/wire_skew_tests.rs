@@ -62,3 +62,57 @@ fn a_hello_reply_from_a_newer_daemon_still_decodes() {
     assert_eq!(decoded.daemon_id, "d");
     assert_eq!(decoded.limits.max_frame, 4);
 }
+
+#[test]
+fn the_protocol_is_the_newest_one_both_ranges_hold() {
+    // A client from before ranges, speaking only 2.
+    assert_eq!(negotiate_protocol(None, 2), Some(2));
+    // A client a release ahead whose range still holds 2: served at 2, not refused.
+    assert_eq!(negotiate_protocol(Some(2), 3), Some(2));
+    assert_eq!(negotiate_protocol(Some(1), u16::MAX), Some(2));
+    // Ranges that do not meet.
+    assert_eq!(negotiate_protocol(None, 3), None);
+    assert_eq!(negotiate_protocol(None, 1), None);
+    assert_eq!(negotiate_protocol(Some(3), 4), None);
+    // A backwards range counts as its max alone.
+    assert_eq!(negotiate_protocol(Some(5), 2), Some(2));
+}
+
+#[test]
+fn capabilities_keep_only_the_names_both_sides_have() {
+    let theirs = vec!["from-the-future".to_owned()];
+    assert!(shared_capabilities(&theirs).is_empty());
+    for ours in CAPABILITIES {
+        assert_eq!(shared_capabilities(&[(*ours).to_owned()]), vec![(*ours).to_owned()]);
+    }
+}
+
+#[test]
+fn a_hello_from_a_client_before_ranges_still_decodes() {
+    let hello: Hello = serde_json::from_str(r#"{"clientKind":"old","protocol":2}"#).unwrap();
+    assert_eq!(hello.min_protocol, None);
+    assert!(hello.capabilities.is_empty());
+    let reply: HelloReply = serde_json::from_str(
+        r#"{"daemonId":"d","limits":{"creditWindow":1,"connectionBudget":2,
+        "maxSubscriptions":3,"maxFrame":4,"maxReplayFrame":5}}"#,
+    )
+    .unwrap();
+    assert_eq!(reply.protocol(), 2);
+}
+
+#[test]
+fn an_older_daemon_reads_this_builds_hello() {
+    // The fields this build adds are ones an older daemon's decoder ignores.
+    let encoded = serde_json::to_value(Hello::ours("acpmux-client", None)).unwrap();
+    assert_eq!(encoded["protocol"], 2);
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    #[allow(dead_code)]
+    struct OldHello {
+        client_kind: String,
+        protocol: u16,
+        identity: Option<String>,
+    }
+    let old: OldHello = serde_json::from_value(encoded).unwrap();
+    assert_eq!(old.protocol, 2);
+}

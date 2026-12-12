@@ -381,10 +381,18 @@ impl WorkspaceRegistry {
         Ok(())
     }
 
-    /// Durably acknowledge notifications, then drop acknowledgements of
-    /// notifications no longer retained by committed receipts. `extra` runs
-    /// in the same transaction (the local feed reads of the same tab).
-    /// Returns how many ids were newly acknowledged.
+    /// Durably acknowledge notifications. `extra` runs in the same
+    /// transaction (the local feed reads of the same tab). Returns how many
+    /// ids were newly acknowledged.
+    ///
+    /// It reads no notification receipt. It used to end with a delete of the
+    /// acknowledgements whose receipt was gone, which read the outcome of
+    /// every `notification.create` receipt the registry holds, and those are
+    /// never compacted (`effect_store/receipt_retention.rs`): each tab ack
+    /// held the registry lock for a scan that grew with the life of the
+    /// session (150 ms at the median, 2 s at most, on a 5.4 GB registry).
+    /// The open drops the stale acknowledgements instead
+    /// (`public_projection_store::prune_stale_notification_acks_at_open`).
     pub fn ack_notifications_durable(
         &mut self,
         notification_ids: &[String],
@@ -409,15 +417,6 @@ impl WorkspaceRegistry {
                 params![id, i64::try_from(acked_at_ms)?],
             )?;
         }
-        tx.execute(
-            "DELETE FROM notification_acks WHERE notification_id NOT IN (
-               SELECT json_extract(outcome_json, '$.value.id')
-               FROM resource_effect_receipts
-               WHERE operation = 'notification.create' AND state = 'committed'
-                 AND json_extract(outcome_json, '$.value.id') IS NOT NULL
-             )",
-            [],
-        )?;
         if added > 0 {
             presentation_store::append_presentation_record(
                 &tx,

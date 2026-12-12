@@ -97,7 +97,7 @@ await requireBrowserLane("glass-material.test.ts", async () => {
   const SHEEN = "0px 16px 20px -16px inset";
   // The composer's own depth (glass.css --glass-material-depth-composer): the popups' one drop,
   // --elevation-2 (0 2px 6px at 11%, 16% in dark), so the composer and its pickers are one material
-  // (Leo 2026-11-21: "our shitty multi layer glass + web view"). Still subtle (Leo 2026-11-06: "maybe less
+  // (Leo 2026-11-21: "our poor multi layer glass + web view"). Still subtle (Leo 2026-11-06: "maybe less
   // shadow?"), never the floating glass's 0 12px 32px -12px at 22% / 55%. Before: 0 6px 18px -8px.
   const DEPTH = "0px 2px 6px 0px";
   /** A solid card's depth: the floating card draws none. The docked card is the borderless composer

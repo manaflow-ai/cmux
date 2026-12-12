@@ -110,29 +110,79 @@ pub struct Answer {
     pub accepted: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// Exclusive lifecycle phase of [`NoActivateGuard`].
+///
+/// Replaces the loosely coupled `is_enabled`, `in_chosen_activation`,
+/// `in_given_back_activation`, `waiting_trigger`, and `wait_started_at_ns`
+/// fields so impossible states (such as waiting while disabled or waiting while
+/// already given back) cannot be represented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActivationPhase {
+    Disabled,
+    #[default]
+    Inactive,
+    Waiting {
+        trigger: Trigger,
+        started_at_ns: i64,
+        generation: u64,
+    },
+    Chosen,
+    GivenBack,
+}
+
+impl ActivationPhase {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Inactive => "inactive",
+            Self::Waiting { .. } => "waiting",
+            Self::Chosen => "chosen",
+            Self::GivenBack => "given_back",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "NoActivateGuardWire", into = "NoActivateGuardWire")]
 pub struct NoActivateGuard {
     pub give_backs: Vec<GiveBack>,
     pub total_give_backs: u64,
     pub previous_app_pid: Option<i32>,
     pub pending_application_sequence: u64,
-    pub is_enabled: bool,
+    pub phase: ActivationPhase,
+    pub next_wait_generation: u64,
     pub ignores_held_input_until_ns: Option<i64>,
     pub last_user_input_ns: Option<i64>,
     pub last_reopen_ns: Option<i64>,
     pub last_space_change_ns: Option<i64>,
-    pub in_chosen_activation: bool,
-    pub wait_started_at_ns: Option<i64>,
     pub launch_activation_until_ns: Option<i64>,
-    pub in_given_back_activation: bool,
-    pub waiting_trigger: Option<Trigger>,
-    pub wait_generation: u64,
 }
 
-impl Default for NoActivateGuard {
+/// Wire snapshot DTO preserving the exact camelCase JSON shape exchanged with
+/// the macOS app over `focus_ui_no_activate`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct NoActivateGuardWire {
+    give_backs: Vec<GiveBack>,
+    total_give_backs: u64,
+    previous_app_pid: Option<i32>,
+    pending_application_sequence: u64,
+    is_enabled: bool,
+    ignores_held_input_until_ns: Option<i64>,
+    last_user_input_ns: Option<i64>,
+    last_reopen_ns: Option<i64>,
+    last_space_change_ns: Option<i64>,
+    in_chosen_activation: bool,
+    wait_started_at_ns: Option<i64>,
+    launch_activation_until_ns: Option<i64>,
+    in_given_back_activation: bool,
+    waiting_trigger: Option<Trigger>,
+    wait_generation: u64,
+}
+
+impl Default for NoActivateGuardWire {
     fn default() -> Self {
-        NoActivateGuard {
+        Self {
             give_backs: Vec::new(),
             total_give_backs: 0,
             previous_app_pid: None,
@@ -152,10 +202,111 @@ impl Default for NoActivateGuard {
     }
 }
 
+impl From<NoActivateGuardWire> for NoActivateGuard {
+    fn from(wire: NoActivateGuardWire) -> Self {
+        let (phase, next_wait_generation) = if !wire.is_enabled {
+            let next_gen = if wire.waiting_trigger.is_some() {
+                wire.wait_generation.wrapping_add(1)
+            } else {
+                wire.wait_generation
+            };
+            (ActivationPhase::Disabled, next_gen)
+        } else if wire.in_chosen_activation {
+            (ActivationPhase::Chosen, wire.wait_generation)
+        } else if wire.in_given_back_activation {
+            (ActivationPhase::GivenBack, wire.wait_generation)
+        } else if let Some(trigger) = wire.waiting_trigger {
+            (
+                ActivationPhase::Waiting {
+                    trigger,
+                    started_at_ns: wire.wait_started_at_ns.unwrap_or(0),
+                    generation: wire.wait_generation,
+                },
+                wire.wait_generation,
+            )
+        } else {
+            (ActivationPhase::Inactive, wire.wait_generation)
+        };
+        Self {
+            give_backs: wire.give_backs,
+            total_give_backs: wire.total_give_backs,
+            previous_app_pid: wire.previous_app_pid,
+            pending_application_sequence: wire.pending_application_sequence,
+            phase,
+            next_wait_generation,
+            ignores_held_input_until_ns: wire.ignores_held_input_until_ns,
+            last_user_input_ns: wire.last_user_input_ns,
+            last_reopen_ns: wire.last_reopen_ns,
+            last_space_change_ns: wire.last_space_change_ns,
+            launch_activation_until_ns: wire.launch_activation_until_ns,
+        }
+    }
+}
+
+impl From<NoActivateGuard> for NoActivateGuardWire {
+    fn from(guard: NoActivateGuard) -> Self {
+        let (
+            is_enabled,
+            in_chosen_activation,
+            in_given_back_activation,
+            waiting_trigger,
+            wait_started_at_ns,
+            wait_generation,
+        ) = match guard.phase {
+            ActivationPhase::Disabled => {
+                (false, false, false, None, None, guard.next_wait_generation)
+            }
+            ActivationPhase::Inactive => {
+                (true, false, false, None, None, guard.next_wait_generation)
+            }
+            ActivationPhase::Waiting { trigger, started_at_ns, generation } => {
+                (true, false, false, Some(trigger), Some(started_at_ns), generation)
+            }
+            ActivationPhase::Chosen => (true, true, false, None, None, guard.next_wait_generation),
+            ActivationPhase::GivenBack => {
+                (true, false, true, None, None, guard.next_wait_generation)
+            }
+        };
+        Self {
+            give_backs: guard.give_backs,
+            total_give_backs: guard.total_give_backs,
+            previous_app_pid: guard.previous_app_pid,
+            pending_application_sequence: guard.pending_application_sequence,
+            is_enabled,
+            ignores_held_input_until_ns: guard.ignores_held_input_until_ns,
+            last_user_input_ns: guard.last_user_input_ns,
+            last_reopen_ns: guard.last_reopen_ns,
+            last_space_change_ns: guard.last_space_change_ns,
+            in_chosen_activation,
+            wait_started_at_ns,
+            launch_activation_until_ns: guard.launch_activation_until_ns,
+            in_given_back_activation,
+            waiting_trigger,
+            wait_generation,
+        }
+    }
+}
+
 impl NoActivateGuard {
     /// A guard whose previous app is the frontmost one at launch.
     pub fn new(frontmost_pid: Option<i32>) -> Self {
         NoActivateGuard { previous_app_pid: frontmost_pid, ..Self::default() }
+    }
+
+    /// Stable label of the current activation phase for accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        self.phase.phase_label()
+    }
+
+    /// Whether the guard is currently enabled.
+    pub fn is_enabled(&self) -> bool {
+        match self.phase {
+            ActivationPhase::Disabled => false,
+            ActivationPhase::Inactive
+            | ActivationPhase::Waiting { .. }
+            | ActivationPhase::Chosen
+            | ActivationPhase::GivenBack => true,
+        }
     }
 
     /// The give-backs over the guard's life.
@@ -203,32 +354,71 @@ impl NoActivateGuard {
             }
             Event::AppDidBecomeActive => self.check(host, Trigger::AppActivated, true, effects),
             Event::WindowDidBecomeKey => self.check(host, Trigger::WindowKey, true, effects),
-            Event::AppDidResignActive => {
-                self.in_given_back_activation = false;
-                self.in_chosen_activation = false;
-                self.end_wait();
-            }
+            Event::AppDidResignActive => match self.phase {
+                ActivationPhase::Disabled => {}
+                ActivationPhase::Waiting { generation, .. } => {
+                    self.next_wait_generation = generation.wrapping_add(1);
+                    self.phase = ActivationPhase::Inactive;
+                }
+                ActivationPhase::Inactive
+                | ActivationPhase::Chosen
+                | ActivationPhase::GivenBack => {
+                    self.phase = ActivationPhase::Inactive;
+                }
+            },
             Event::SettleWait { generation } => self.settle_wait(host, generation, effects),
-            Event::SetEnabled { enabled } => self.is_enabled = enabled,
+            Event::SetEnabled { enabled } => match (self.phase, enabled) {
+                (ActivationPhase::Disabled, true) => {
+                    self.phase = ActivationPhase::Inactive;
+                }
+                (ActivationPhase::Disabled, false) => {}
+                (ActivationPhase::Waiting { generation, .. }, false) => {
+                    self.next_wait_generation = generation.wrapping_add(1);
+                    self.phase = ActivationPhase::Disabled;
+                }
+                (
+                    ActivationPhase::Inactive
+                    | ActivationPhase::Chosen
+                    | ActivationPhase::GivenBack,
+                    false,
+                ) => {
+                    self.phase = ActivationPhase::Disabled;
+                }
+                (
+                    ActivationPhase::Inactive
+                    | ActivationPhase::Waiting { .. }
+                    | ActivationPhase::Chosen
+                    | ActivationPhase::GivenBack,
+                    true,
+                ) => {}
+            },
             Event::IgnoreHeldInputUntil { until_ns } => self.ignores_held_input_until_ns = until_ns,
         }
         answer
     }
 
     fn keep_waiting_activation(&mut self, host: HostReading, effects: &mut Vec<Effect>) {
-        if self.waiting_trigger.is_none() || !self.is_enabled || !host.is_app_active {
+        if !host.is_app_active {
             return;
         }
-        self.end_wait();
-        self.chose(effects);
+        match self.phase {
+            ActivationPhase::Waiting { generation, .. } => {
+                self.next_wait_generation = generation.wrapping_add(1);
+                self.chose(effects);
+            }
+            ActivationPhase::Disabled
+            | ActivationPhase::Inactive
+            | ActivationPhase::Chosen
+            | ActivationPhase::GivenBack => {}
+        }
     }
 
     fn chose(&mut self, effects: &mut Vec<Effect>) {
-        self.in_chosen_activation = true;
+        self.phase = ActivationPhase::Chosen;
         effects.push(Effect::Chose);
     }
 
-    fn user_intends(&self, host: HostReading) -> bool {
+    fn user_intends(&self, host: HostReading, wait_started_at_ns: Option<i64>) -> bool {
         let now = host.now_ns;
         let held_counts = self.ignores_held_input_until_ns.is_none_or(|until| now >= until);
         if held_counts && (host.mouse_button_down || host.command_held) {
@@ -247,7 +437,7 @@ impl NoActivateGuard {
         }
         // Input during the wait: a click ended the wait already, so this is
         // a key typed after the activation began (meant for the person's app).
-        self.wait_started_at_ns.is_none_or(|started| last_input < started)
+        wait_started_at_ns.is_none_or(|started| last_input < started)
     }
 
     fn check(
@@ -257,68 +447,81 @@ impl NoActivateGuard {
         waits: bool,
         effects: &mut Vec<Effect>,
     ) {
-        if !self.is_enabled || !host.is_app_active {
+        if !host.is_app_active {
             return;
         }
-        // The person put the app in front: another window of it becoming key is theirs too.
-        if self.in_chosen_activation {
-            return;
+        match self.phase {
+            // Disabled, or the person already put the app in front (another window becoming key is theirs too).
+            ActivationPhase::Disabled | ActivationPhase::Chosen => {}
+            ActivationPhase::GivenBack => {
+                if self.user_intends(host, None) {
+                    self.chose(effects);
+                } else {
+                    // The same activation's other notification: step aside again, count once.
+                    effects.push(Effect::StepAside);
+                }
+            }
+            ActivationPhase::Waiting { started_at_ns, generation, .. } => {
+                if self.user_intends(host, Some(started_at_ns)) {
+                    self.next_wait_generation = generation.wrapping_add(1);
+                    self.chose(effects);
+                    return;
+                }
+                let launching =
+                    self.launch_activation_until_ns.is_some_and(|until| host.now_ns < until);
+                if !waits || launching {
+                    self.next_wait_generation = generation.wrapping_add(1);
+                    self.give_back(trigger, effects);
+                }
+                // Otherwise: the activation's other notification while it waits; one wait settles it.
+            }
+            ActivationPhase::Inactive => {
+                if self.user_intends(host, None) {
+                    self.chose(effects);
+                    return;
+                }
+                let launching =
+                    self.launch_activation_until_ns.is_some_and(|until| host.now_ns < until);
+                if !waits || launching {
+                    self.give_back(trigger, effects);
+                    return;
+                }
+                let generation = self.next_wait_generation;
+                self.phase =
+                    ActivationPhase::Waiting { trigger, started_at_ns: host.now_ns, generation };
+                effects.push(Effect::Schedule { delay_ns: INTENT_ARRIVAL_WINDOW_NS, generation });
+            }
         }
-        if self.user_intends(host) {
-            self.end_wait();
-            self.chose(effects);
-            return;
-        }
-        if self.in_given_back_activation {
-            // The same activation's other notification: step aside again, count once.
-            effects.push(Effect::StepAside);
-            return;
-        }
-        let launching = self.launch_activation_until_ns.is_some_and(|until| host.now_ns < until);
-        if !waits || launching {
-            self.give_back(trigger, effects);
-            return;
-        }
-        // The activation's other notification while it waits: one wait settles it.
-        if self.waiting_trigger.is_some() {
-            return;
-        }
-        self.waiting_trigger = Some(trigger);
-        self.wait_started_at_ns = Some(host.now_ns);
-        effects.push(Effect::Schedule {
-            delay_ns: INTENT_ARRIVAL_WINDOW_NS,
-            generation: self.wait_generation,
-        });
     }
 
     fn settle_wait(&mut self, host: HostReading, generation: u64, effects: &mut Vec<Effect>) {
-        if generation != self.wait_generation {
-            return;
+        match self.phase {
+            ActivationPhase::Waiting { trigger, started_at_ns, generation: active_generation } => {
+                if generation != active_generation {
+                    return;
+                }
+                // Read before the wait ends: a key typed during it is not intent.
+                let intends = self.user_intends(host, Some(started_at_ns));
+                self.next_wait_generation = active_generation.wrapping_add(1);
+                self.phase = ActivationPhase::Inactive;
+                if !host.is_app_active {
+                    return;
+                }
+                if intends {
+                    self.chose(effects);
+                } else {
+                    self.give_back(trigger, effects);
+                }
+            }
+            ActivationPhase::Disabled
+            | ActivationPhase::Inactive
+            | ActivationPhase::Chosen
+            | ActivationPhase::GivenBack => {}
         }
-        let Some(trigger) = self.waiting_trigger else { return };
-        // Read before the wait ends: a key typed during it is not intent.
-        let intends = self.user_intends(host);
-        self.end_wait();
-        if !self.is_enabled || !host.is_app_active {
-            return;
-        }
-        if intends {
-            self.chose(effects);
-        } else {
-            self.give_back(trigger, effects);
-        }
-    }
-
-    fn end_wait(&mut self) {
-        if self.waiting_trigger.take().is_none() {
-            return;
-        }
-        self.wait_started_at_ns = None;
-        self.wait_generation = self.wait_generation.wrapping_add(1);
     }
 
     fn give_back(&mut self, trigger: Trigger, effects: &mut Vec<Effect>) {
-        self.in_given_back_activation = true;
+        self.phase = ActivationPhase::GivenBack;
         let give_back = GiveBack {
             trigger,
             cause: "no_user_input".to_owned(),
@@ -330,7 +533,7 @@ impl NoActivateGuard {
             restored_to: give_back.restored_to,
         });
         self.give_backs.push(give_back);
-        self.total_give_backs += 1;
+        self.total_give_backs = self.total_give_backs.saturating_add(1);
         if self.give_backs.len() > KEPT_GIVE_BACKS {
             self.give_backs.remove(0);
         }

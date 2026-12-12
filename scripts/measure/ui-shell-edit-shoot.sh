@@ -8,7 +8,7 @@
 #   cmux-ci run --class light --script scripts/measure/ui-shell-edit-shoot.sh --ref SHA --display \
 #     --artifact Prototypes/UiLayerHost/.build/ui-shell-edit.tar
 #
-# OUT defaults to Prototypes/UiLayerHost/.build/ui-shell-edit; SCENE to tabs (the edit below is a tabs title).
+# OUT defaults to Prototypes/UiLayerHost/.build/ui-shell-edit. SCENE defaults to tabs and must include tabs.
 # On a fleet step the Xcode is chosen the way run-swift-testing-suites.sh chooses it. The edit is made in the step's
 # own checkout and put back on exit.
 set -euo pipefail
@@ -17,9 +17,15 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package="$repo/Prototypes/UiLayerHost"
 out="${1:-$package/.build/ui-shell-edit}"
 scene="${2:-tabs}"
-edited="$repo/Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundSection.swift"
-before='defaultValue: "Crowded Tabs"'
-after='defaultValue: "Crowded Tabs (edited in the shell)"'
+source_path="Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift"
+edited="$repo/$source_path"
+before='private var tabCount = 26'
+after='private var tabCount = 10'
+
+case ",$scene," in
+  *,tabs,*) ;;
+  *) echo "error: SCENE must include tabs to show the edit" >&2; exit 1 ;;
+esac
 
 if [ -n "${CMUX_CI_STEP_KEY:-}" ] && [ -z "${DEVELOPER_DIR:-}" ]; then
   xcode_env="$(mktemp)"
@@ -46,21 +52,47 @@ t=$(now); "$bin" --shoot "$out/before" --scene "$scene"; first_shoot=$(since "$t
 
 python3 - "$edited" "$before" "$after" <<'PY'
 import sys
+from pathlib import Path
+
 path, old, new = sys.argv[1:]
-text = open(path, encoding="utf-8").read()
-open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+source = Path(path)
+text = source.read_text(encoding="utf-8")
+if text.count(old) != 1:
+    sys.exit(f"error: expected one occurrence of {old!r} in {path}")
+source.write_text(text.replace(old, new), encoding="utf-8")
 PY
 edit_start=$(now)
 t=$(now); swift build --package-path "$package" --product cmux-ui-layer 2>&1 | tail -n 3; rebuild=$(since "$t")
 t=$(now); "$bin" --shoot "$out/after" --scene "$scene"; second_shoot=$(since "$t")
 edit_to_png=$(since "$edit_start")
 
-python3 - "$out/timings.json" "$scene" "$first_build" "$first_shoot" "$rebuild" "$second_shoot" "$edit_to_png" <<'PY'
-import json, sys
-path, scene, *values = sys.argv[1:]
+verdict=0
+python3 - "$out" "$source_path" "$scene" "$first_build" "$first_shoot" "$rebuild" "$second_shoot" "$edit_to_png" <<'PY' || verdict=$?
+import json
+import sys
+from pathlib import Path
+
+out, source_path, scene, *values = sys.argv[1:]
+out = Path(out)
+before = out / "before/tabs.png"
+after = out / "after/tabs.png"
+shot_error = None
+if any(not shot.is_file() or not shot.stat().st_size for shot in (before, after)):
+    shot_error = "missing or empty tabs.png in before or after capture"
+elif before.read_bytes() == after.read_bytes():
+    shot_error = "before and after tabs.png are identical"
+
 keys = ["first_build_s", "first_shoot_s", "rebuild_s", "second_shoot_s", "edit_to_png_s"]
-report = {"scene": scene, "edited": "CmuxNextTabs/Playground/TabBarPlaygroundSection.swift", **dict(zip(keys, map(float, values)))}
-json.dump(report, open(path, "w"), indent=2, sort_keys=True)
+report = {
+    "scene": scene,
+    "edited": source_path,
+    "capture_error": shot_error,
+    **dict(zip(keys, map(float, values))),
+}
+(out / "timings.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 print("ui-shell-edit:", json.dumps(report, sort_keys=True))
+if shot_error:
+    sys.exit(f"error: {shot_error}")
 PY
 tar -cf "$package/.build/ui-shell-edit.tar" -C "$out" .
+exit "$verdict"

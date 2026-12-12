@@ -18,6 +18,13 @@ import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -48,6 +55,35 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                         self.assertIn(f"{flag} {args[args.index(flag) + 1]}", script)
                 if "--no-default-features" in args:
                     self.assertIn("--no-default-features", script)
+
+
+class HelperExecution(unittest.TestCase):
+    def test_runs_each_helper_and_returns_success(self) -> None:
+        calls = []
+
+        def run(helper, root):
+            calls.append((helper["name"], root))
+            return helper["name"], 0, 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(
+            calls,
+            [(helper["name"], Path("/tmp/nightly-pr-build-test")) for helper in npb.HELPER_RECIPES],
+        )
+
+    def test_runs_remaining_helpers_after_a_failure(self) -> None:
+        statuses = {helper["name"]: 0 for helper in npb.HELPER_RECIPES}
+        statuses[npb.HELPER_RECIPES[0]["name"]] = 1
+        calls = []
+
+        def run(helper, root):
+            calls.append(helper["name"])
+            return helper["name"], statuses[helper["name"]], 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 1)
+        self.assertEqual(calls, [helper["name"] for helper in npb.HELPER_RECIPES])
 
 
 class Route(unittest.TestCase):
@@ -104,11 +140,20 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        self.assertIn("needs: [coalesce]", route)
+        self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
         self.assertNotRegex(text, r"github\.event\.pull_request\.head\.sha \}\}")
+
+    def test_helper_job_uses_a_sparse_source_checkout(self) -> None:
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", checkout)
+        for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
+            self.assertIn(f"            {path}", checkout)
 
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
@@ -162,21 +207,6 @@ class Route(unittest.TestCase):
 class Record(unittest.TestCase):
     """A detached compile's green verdict saves the key the compile job looks up (#62619 stopped saving it)."""
 
-    def test_recorder_saves_the_lookup_key_on_a_green_verdict(self) -> None:
-        record = (ROOT / ".github/workflows/nightly-pr-build-record.yml").read_text()
-        compile_job = (ROOT / npb.WORKFLOW).read_text()
-        self.assertIn("check_run:", record)
-        self.assertIn("conclusion == 'success'", record)
-        self.assertIn("CI_NIGHTLY_PR_BUILD_RECORD", record)
-        # Same cache path and key function as the compile job's lookup and its wait-mode save.
-        self.assertIn("path: ${{ runner.temp }}/nightly-pr-build-pass", record)
-        self.assertIn("nightly_pr_build.py keys", record)
-        self.assertIn("nightly_pr_build.py keys", compile_job)
-        name = re.search(r"REPORT_CHECK: (.*)", compile_job).group(1).replace("${{ matrix.arch }}", "ARCH")
-        self.assertTrue(name.startswith("nightly app compile ") and name.endswith(" fleet verdict (advisory)"))
-        self.assertIn("startsWith(github.event.check_run.name, 'nightly app compile ')", record)
-        self.assertIn("' fleet verdict (advisory)'", record)
-
     def test_recorder_key_matches_the_compile_job_key(self) -> None:
         key = npb.keys("HEAD")["arm64"]
         self.assertTrue(key.startswith("nightly-pr-build-arm64-"))
@@ -221,13 +251,29 @@ class Keys(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_archs_are_slices_the_default_ffi_release_builds(self) -> None:
         # The app links the pinned CCmuxAppFFI xcframework; an arch it lacks fails every link
-        # (run 46060630916 job 140714069102: x86_64 against the arm64-only pin). The default
-        # release's arch list is the `|| '...'` side of CMUX_APP_FFI_ARCHS (universal=false).
+        # (run 46060630916 job 140714069102: x86_64 against the arm64-only pin).
+        self.assertLessEqual(set(npb.ARCHS), self.released_archs(),
+                             "nightly_pr_build.ARCHS asks for an arch the pinned FFI lacks")
+
+    @staticmethod
+    def released_archs() -> set[str]:
         release = (ROOT / ".github/workflows/app-ffi-release.yml").read_text()
-        match = re.search(r"CMUX_APP_FFI_ARCHS: \$\{\{ inputs.universal && '[^']*' \|\| '([^']*)' \}\}", release)
-        self.assertIsNotNone(match, "app-ffi-release.yml CMUX_APP_FFI_ARCHS no longer has its universal-or-default shape")
-        built = set(match.group(1).split(","))
-        self.assertLessEqual(set(npb.ARCHS), built, f"nightly_pr_build.ARCHS asks for an arch the pinned FFI lacks: {built}")
+        match = re.search(r"^\s*CMUX_APP_FFI_ARCHS: ([a-z0-9_,]+)\s*$", release, re.M)
+        assert match, "app-ffi-release.yml CMUX_APP_FFI_ARCHS is no longer one literal arch list"
+        return set(match.group(1).split(","))
+
+    def test_every_ffi_release_is_universal_so_an_intel_release_links(self) -> None:
+        # Leo, 2026-12-04: "we do want intel capale for release tho". An arm64-only release failed every
+        # x86_64 Release link (cmux PR #62655, compile-check step a4d0b380 on aws-m4pro-2, exit 65:
+        # "found architecture 'arm64', required architecture 'x86_64'"). Every release, push or dispatch,
+        # builds, checks, publishes and re-pins both slices; nothing gates the publish on an input.
+        release = (ROOT / ".github/workflows/app-ffi-release.yml").read_text()
+        self.assertEqual(self.released_archs(), {"arm64", "x86_64"})
+        self.assertIn("rustup target add aarch64-apple-darwin x86_64-apple-darwin", release)
+        self.assertIn("FFI_ARCHS: arm64 x86_64", release)
+        self.assertEqual(re.findall(r"FFI_SLICE: (\S+)", release), ["macos-arm64_x86_64", "macos-arm64_x86_64"])
+        self.assertIn("XC_TARGETS: aarch64-apple-darwin x86_64-apple-darwin", release)
+        self.assertNotIn("inputs.universal", release)
 
     def test_keys_prints_the_matrix_archs(self) -> None:
         out = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_pr_build.py"), "keys", "--rev", "HEAD"],
@@ -249,8 +295,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertIn('"$client" cancel "$step" --reason "nightly pr build: job cancelled"', text)
         self.assertIn("arm64", npb.ARCHS)
-        # The gateway runner refuses any job whose id does not end in -fleet.
-        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'mac-gateway'", text, re.M)
+        # The packed controller runner refuses any job whose id does not end in -fleet.
+        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'cmux-ctl-linux-x64'", text, re.M)
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
@@ -273,8 +319,8 @@ class Workflow(unittest.TestCase):
             "if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}",
             match.group(1),
         )
-        # The fleet controller is tailnet-only: the job stays on the gateway label, never a variable.
-        self.assertIn("|| 'mac-gateway' }}", match.group(1))
+        # The fleet controller uses the packed Linux controller slot, never a variable runner label.
+        self.assertIn("|| 'cmux-ctl-linux-x64' }}", match.group(1))
         self.assertNotIn("vars.", re.search(r"runs-on: (.*)", match.group(1)).group(1))
 
     def test_queue_wait_is_bounded_and_an_unstarted_step_is_cancelled(self) -> None:

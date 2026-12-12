@@ -1,6 +1,6 @@
 // The line above the composer never shows acpmux's own words, and never shows at all while a chat's
 // machine is only reconnecting or slow (Leo, 2026-10-30: "it was literally just loading. Then it gave
-// me that red message, like I could have fucking done something. But no, it was just a slow fucking
+// me that red message, like I could have done something. But no, it was just a slow
 // connection.").
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

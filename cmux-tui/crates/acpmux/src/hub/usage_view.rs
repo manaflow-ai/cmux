@@ -68,6 +68,20 @@ const LAUNCH_ENV_TTL_MS: u64 = 10 * 60_000;
 /// (none when its spawn would refuse).
 type LaunchEnv = Option<(bool, BTreeMap<String, String>)>;
 
+/// The Claude Code autocompact window the settings name
+/// ([`crate::harness_limits::claude_autocompact_window`]), read once a pass. Each chat's source
+/// read it, so a pass read and parsed the settings file once per Claude chat it read: on a
+/// heavy daemon host most of a pass's CPU (992 of the 1,388 samples `refresh_usage_stats` held
+/// in a 30 s sample of its daemon, 2026-12-06). Leo, 2026-12-06: "how can we optimize those random
+/// errant processes? let's examine them".
+struct AutocompactWindow(Option<(&'static str, String)>);
+
+impl AutocompactWindow {
+    fn read() -> Self {
+        Self(crate::harness_limits::claude_autocompact_window())
+    }
+}
+
 /// The parts of a chat's metadata its launch env is built from that change after it is made: a
 /// change to any of them builds it again before [`LAUNCH_ENV_TTL_MS`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -607,6 +621,7 @@ impl Hub {
     /// [`NO_MODEL_FAMILY`]: no records are read for it.
     async fn usage_sources(&self, sessions: &[Arc<Session>], now: u64) -> Vec<(String, Source)> {
         let no_model = self.no_model_harnesses().await;
+        let autocompact = AutocompactWindow::read();
         let mut sources = Vec::new();
         for session in sessions {
             if !session.read_meta(|m| Self::reads_usage(m, now, &no_model)) {
@@ -617,7 +632,7 @@ impl Hub {
             if !Self::reads_usage(&m, now, &no_model) {
                 continue;
             }
-            sources.push((m.id.clone(), self.usage_source(&m, now, &no_model).await));
+            sources.push((m.id.clone(), self.usage_source(&m, now, &no_model, &autocompact).await));
         }
         sources
     }
@@ -635,6 +650,8 @@ impl Hub {
         );
         let no_model =
             if rows.is_empty() { HashSet::new() } else { self.no_model_harnesses().await };
+        let autocompact =
+            if rows.is_empty() { AutocompactWindow(None) } else { AutocompactWindow::read() };
         let mut next = HashMap::with_capacity(rows.len());
         let mut sources = Vec::new();
         for row in rows {
@@ -649,7 +666,7 @@ impl Hub {
                         _ => None,
                     };
                     let source = match &meta {
-                        Some(m) => Some(self.usage_source(m, now, &no_model).await),
+                        Some(m) => Some(self.usage_source(m, now, &no_model, &autocompact).await),
                         None => None,
                     };
                     let size = meta.as_ref().and_then(Self::reported_window);
@@ -684,7 +701,13 @@ impl Hub {
     }
 
     /// The source a pass reads `m`'s chat by, which it reads ([`Self::reads_usage`]).
-    async fn usage_source(&self, m: &SessionMeta, now: u64, no_model: &HashSet<String>) -> Source {
+    async fn usage_source(
+        &self,
+        m: &SessionMeta,
+        now: u64,
+        no_model: &HashSet<String>,
+        autocompact: &AutocompactWindow,
+    ) -> Source {
         let argv = m.spawn_argv.clone().filter(|_| m.watching.is_none());
         // A chat whose agent never ran and never named its session has no transcript to
         // look for: zeros, read as a no-model chat's.
@@ -733,7 +756,7 @@ impl Hub {
         // The window acpmux started it with when the person set none and the settings name
         // one (`harness_limits::lift_claude`).
         if claude_stdio
-            && let Some((key, value)) = crate::harness_limits::claude_autocompact_window()
+            && let Some((key, value)) = autocompact.0.clone()
             && crate::usage_stats::claude_autocompact_unset(&source)
         {
             source.env.insert(key.into(), value);

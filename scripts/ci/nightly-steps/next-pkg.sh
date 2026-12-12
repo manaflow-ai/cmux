@@ -17,6 +17,7 @@
 # ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64 (notary-auth.sh); AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, R2_ENDPOINT,
 # NIGHTLY_NEXT_R2_BUCKET, NIGHTLY_NEXT_R2_PREFIX (upload); CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT (the stable name).
 # Tools can be replaced for tests: HDIUTIL, SECURITY, DITTO, BUILD_PKG, KEYCHAIN_TOOL, UPLOAD, GUARD.
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,6 +27,8 @@ SECURITY="${SECURITY:-security}"
 DITTO="${DITTO:-ditto}"
 BUILD_PKG="${BUILD_PKG:-$ROOT/scripts/cmux-next/pkg/build-pkg.sh}"
 KEYCHAIN_TOOL="${KEYCHAIN_TOOL:-$ROOT/scripts/ci/signing-keychain.sh}"
+# shellcheck source=../lib/signing-runtime-guard.sh
+source "$ROOT/scripts/ci/lib/signing-runtime-guard.sh"
 UPLOAD="${UPLOAD:-python3 $ROOT/scripts/ci/upload-r2-object.py}"
 GUARD="${GUARD:-python3 $ROOT/scripts/ci/nightly-next-guard.py}"
 
@@ -46,7 +49,7 @@ main() {
   }
   trap cleanup RETURN
 
-  # NEXT_PKG_KEYCHAIN_READY=1: the workflow's own step made build.keychain (signing-keychain.sh create) and its
+  # NEXT_PKG_KEYCHAIN_READY=1: the workflow's own step made this job's signing keychain (signing-keychain.sh create) and its
   # always() step deletes it, so this step never holds the certificate.
   if [ "${NEXT_PKG_KEYCHAIN_READY:-}" != 1 ]; then
     if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
@@ -56,8 +59,9 @@ main() {
     keychain_made=1
   fi
   # productbuild signs with an installer identity, which `find-identity -p codesigning` never lists.
-  local identity
-  identity="$("$SECURITY" find-identity -v -p basic build.keychain 2>/dev/null \
+  local identity keychain_name
+  keychain_name="$(cmux_signing_keychain_name)"
+  identity="$("$SECURITY" find-identity -v -p basic "$keychain_name" 2>/dev/null \
     | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -1)"
   if [ -z "$identity" ]; then
     say "the signing certificate holds no Developer ID Installer identity; no package (add one to APPLE_CERTIFICATE_BASE64 to ship it)"
@@ -75,7 +79,7 @@ main() {
 
   local pkg="$out_dir/$stem.pkg"
   "$KEYCHAIN_TOOL" unlock >/dev/null 2>&1
-  if ! "$BUILD_PKG" "$work/$(basename "$app")" "$pkg" --sign "$identity" --keychain build.keychain --notarize; then
+  if ! "$BUILD_PKG" "$work/$(basename "$app")" "$pkg" --sign "$identity" --keychain "$keychain_name" --notarize; then
     rm -f "$pkg"; say "build-pkg.sh failed (above); no package"; return 0
   fi
   "$KEYCHAIN_TOOL" delete >/dev/null 2>&1; keychain_made=0

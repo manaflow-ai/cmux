@@ -206,12 +206,44 @@ struct NewTabHoldMovesItsPageTests {
         return (pressed, most, views.count - before)
     }
 
-    /// Shows the pane's tab `key` and waits for one frame of the app.
-    static func show(_ key: String, in pane: PaneController, _ services: AppServices) async throws {
+    /// Shows the pane's tab `key` and waits for one frame of the app. Returns the key that the tab has after that
+    /// frame: `key`, or the key of the daemon's tab when the answer to the tab's creation came in that frame. The
+    /// stand-in then became its tab and the pane shows the same tab under the new key: the daemon answers a creation
+    /// about one frame after its key (the rows' `SETUP WAIT:` lines: the answer was there at the first frame in 2 to
+    /// 6 of 12 rows of a run).
+    ///
+    /// A pane that shows ANOTHER tab fails the setup, and the message names what the run had: the key's alias, what
+    /// the store says the stand-in became, the stand-in that the shown tab took the place of, the strip's selection
+    /// and order, and what the pane waited to select before the select and after the frame. A shown tab that took
+    /// the place of another stand-in is a selection that jumped, not a tab with a new key. Row 2 failed here in 2 of
+    /// 5 runs (2026-12-08, a load of 11 to 15) with a stand-in selected and a daemon's tab shown one frame later, and
+    /// the message then did not say which of the two it was.
+    @discardableResult
+    static func show(_ key: String, in pane: PaneController, _ services: AppServices) async throws -> String {
         let id = try #require(pane.orderedIDs.first { $0.rawValue == key }, "setup: the tab \(key) is not in the strip")
+        let store = services.daemon.store, waitedBefore = pane.pendingSelect
         pane.select(id)
         await NewTabPageAtItsFrameTests.frame(services)
-        try #require(pane.currentTabKey == key, "setup: the pane does not show the tab that the row selected, one frame after the select")
+        let shown = pane.currentTabKey
+        // The same tab under the key that it has now: the tab store's alias of the stand-in, or the tab that the store's
+        // record of the creation names for it.
+        let alias = services.agentTabs.resolve(key), fate = store.creations.fate(ofStandIn: key, in: pane.pane)
+        let tookThePlaceOf = shown.flatMap { store.tab(idOrResource: $0)?.surface }.flatMap { store.creations.standIn(replacedBy: $0) }
+        func waits(_ select: PendingTabSelect) -> String {
+            "surface \(select.surface.map { "\($0.rawValue)" } ?? "none"), tab \(select.tab ?? "none")"
+        }
+        try #require(shown == key || shown == alias || shown == fate.tab, """
+            setup: the pane does not show the tab that the row selected, one frame after the select. The row selected \(key) \
+            (its alias: \(alias == key ? "none" : alias); the store's fate of that stand-in: \(fate)). The pane shows \
+            \(shown ?? "no tab") (the stand-in that this tab took the place of: \(tookThePlaceOf ?? "none")). The strip selects \
+            \(pane.stripModel.selectedID?.rawValue ?? "no tab") and lists \(pane.orderedIDs.map(\.rawValue)). The pane waited to \
+            select, before the select: \(waits(waitedBefore)); after the frame: \(waits(pane.pendingSelect))
+            """)
+        // ONE line for a run in which the tab got its new key in the step's frame: how often that order comes.
+        if let shown, shown != key {
+            print("SETUP NOTE: NewTabHoldMovesItsPageTests show: \(key) has the key \(shown) one frame after its select; the store's fate of the stand-in: \(fate)")
+        }
+        return shown ?? key
     }
 
     /// Opens a terminal tab in the pane (in the folder `cwd`, when the row gives one) and waits until the daemon made
@@ -270,10 +302,11 @@ struct NewTabHoldMovesItsPageTests {
             for step in 1...held.pressed {
                 // The key that the tab has now: a tab can get a new key between two steps.
                 let key = Self.newTabs(of: pane, services)[count - 1 - step]
-                try await Self.show(key, in: pane, services)
+                // The key that the tab has after the step's frame: the answer to its creation can come in that frame.
+                let shown = try await Self.show(key, in: pane, services)
                 steps += 1
                 most = max(most, views.read(pane, services).count)
-                if services.agentTabs.existingView(key) == nil { withNoPage += 1 }
+                if services.agentTabs.existingView(shown) == nil { withNoPage += 1 }
             }
             let inTheWalk = views.count - madeBeforeTheWalk
             print("""

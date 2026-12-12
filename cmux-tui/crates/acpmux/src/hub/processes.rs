@@ -116,6 +116,13 @@ pub(super) struct Process {
     /// its folder, not the harness, says how it ends (`bg_registry.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     daemon_task: bool,
+    /// False for a process `_acpmux/process/kill` cannot stop: an ACP agent's command, which
+    /// the agent offers no request to stop (`acp_background.rs`). Absent (true) for every other.
+    #[serde(
+        default = "acp_background::stoppable_default",
+        skip_serializing_if = "acp_background::stoppable_omitted"
+    )]
+    stoppable: bool,
     /// Its latest state is in a logged `process_update`.
     #[serde(skip)]
     logged: bool,
@@ -254,6 +261,9 @@ mod process_workflow_tests;
 
 #[path = "process_preview.rs"]
 mod preview;
+// An ACP agent's call still open past its foreground wait is a background command.
+#[path = "acp_background.rs"]
+mod acp_background;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_preview_tests.rs"]
@@ -620,6 +630,13 @@ impl ProcessTable {
             None => {
                 let id =
                     self.unused_id(format!("{}/{}", session.id, text("taskId").unwrap_or(tool)));
+                // A command that ran in the foreground first started with its call
+                // (`acp_background.rs`), before this update.
+                let started_at = update
+                    .get("startedAt")
+                    .and_then(Value::as_u64)
+                    .filter(|&s| s <= at)
+                    .unwrap_or(at);
                 let meta = session.meta();
                 let subagent = params.pointer("/_meta/acpmux/subagent").and_then(Value::as_str);
                 let process = Process {
@@ -633,7 +650,7 @@ impl ProcessTable {
                     command: text("command").unwrap_or("").to_owned(),
                     description: text("description").map(str::to_owned),
                     cwd: meta.cwd.to_string_lossy().into_owned(),
-                    started_at: at,
+                    started_at,
                     ended_at: None,
                     state: ProcessState::Running,
                     exit_code: None,
@@ -645,6 +662,7 @@ impl ProcessTable {
                     output_file: None,
                     preview: None,
                     daemon_task: false,
+                    stoppable: update.get("stoppable").and_then(Value::as_bool).unwrap_or(true),
                     logged: false,
                 };
                 self.insert(process)
@@ -1005,6 +1023,7 @@ pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process>
         output_file: None,
         preview: None,
         daemon_task: true,
+        stoppable: true,
         logged: false,
     })
 }
@@ -1301,74 +1320,9 @@ async fn read_output(
     Ok((data, start, len))
 }
 
-/// Whether a record of `dir` and `kind` is one `Hub::read_processes` folds: each kind is in
-/// `INDEXED_KINDS`, so the read takes the log's copies where they are good.
-fn folds_process(dir: &[u8], kind: &[u8]) -> bool {
-    matches!(
-        (dir, kind),
-        (b"in", b"background_task_update")
-            | (b"mux", b"process_update" | b"stopped" | b"exited" | b"host_started")
-    )
-}
-
-/// A record `Hub::read_processes` folds, cut to what its fold reads.
-enum Folded {
-    /// A `background_task_update`: the params `ProcessTable::fold` reads, no more.
-    Task { at: u64, params: Value },
-    /// A `process_update`'s process: `None` when it reads as none, whose seq still counts.
-    Update(Option<Box<Process>>),
-    /// A harness that stopped or exited, or a new one.
-    Harness { at: u64 },
-}
-
-impl Folded {
-    /// The record's seq and what is folded of it; `None` for a record nothing folds.
-    fn of(mut e: EventRecord) -> Option<(u64, Self)> {
-        let f = match (e.dir.as_str(), e.kind.as_str()) {
-            ("in", "background_task_update") => {
-                Self::Task { at: e.at, params: task_params(e.msg.get_mut("params")) }
-            }
-            ("mux", "process_update") => {
-                let process = e.msg.get_mut("process").map_or(Value::Null, Value::take);
-                Self::Update(serde_json::from_value(process).ok().map(Box::new))
-            }
-            ("mux", "stopped" | "exited" | "host_started") => Self::Harness { at: e.at },
-            _ => return None,
-        };
-        Some((e.seq, f))
-    }
-}
-
-/// The fields of a `background_task_update`'s params `ProcessTable::fold` reads.
-fn task_params(params: Option<&mut Value>) -> Value {
-    const UPDATE: [&str; 10] = [
-        "toolCallId",
-        "state",
-        "taskId",
-        "command",
-        "description",
-        "workflowAgentId",
-        "origin",
-        "reason",
-        "summary",
-        "exitCode",
-    ];
-    let Some(params) = params else { return Value::Null };
-    let mut out = serde_json::Map::new();
-    if let Some(update) = params.get_mut("update").and_then(Value::as_object_mut) {
-        let kept: serde_json::Map<String, Value> =
-            UPDATE.iter().filter_map(|&k| Some((k.to_owned(), update.remove(k)?))).collect();
-        out.insert("update".into(), Value::Object(kept));
-    }
-    if let Some(acpmux) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-        let kept: serde_json::Map<String, Value> = ["endedBy", "subagent"]
-            .iter()
-            .filter_map(|&k| Some((k.to_owned(), acpmux.remove(k)?)))
-            .collect();
-        out.insert("_meta".into(), json!({ "acpmux": kept }));
-    }
-    Value::Object(out)
-}
+#[path = "processes_folded.rs"]
+mod folded;
+use folded::{Folded, folds_process};
 
 impl Hub {
     /// The session's table, read from its log's copies the first time, then shrunk: it holds its
@@ -1690,6 +1644,7 @@ impl Hub {
 
     /// The harness is gone: every process still running is `lost`.
     pub(super) fn processes_lost(&self, session: &Session, reason: &str) {
+        acp_background::forget(&session.id);
         let lost = self.process_table(session).lose_running(now_ms(), reason, true);
         for process in lost {
             self.append(session, "mux", "process_update", json!({"process": process}));

@@ -41,7 +41,13 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              itself skips it unless $CI_MC_HANDOFF_LABEL_SKIP is 0 (handoff_label_skip). Any other head,
              full tier or not, skips it;
   land_affected
-             true to consider the callee's paths on the affected landing tier as well as the full tier;
+             true to consider the callee's paths on the affected landing tier as well as the full tier; or a list
+             of globs: on the affected landing tier the callee starts only when a changed file matches one of them
+             (land_affected_hit), its own paths still deciding every other tier;
+  gate_producer
+             true for the callee that posts a check land-judge requires for a path only the nightly compiles
+             (scripts/ci/nightly_only_compile_paths.py): it also starts on a ready-to-land head held at the land-ask
+             cheap tier when a changed file is in `affects` (gate_producer_held), not only at the land pulse;
   land_ask_only
              with land_affected: on the affected landing tier it starts only on the land handoff (the `labeled`
              event adding ready-to-land or full-ci, which land-judge pulses at the head it lands) and the merge
@@ -49,6 +55,11 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              it on every landing head again (land_ask_only_on);
   trunk_only true for a callee that runs on the feat-cmux-next tip instead (its own coalesced push trigger): it
              starts on no pull request unless $CI_NIGHTLY_PR_BUILD_PER_PR=1 (per_pr_on);
+  post_merge_only
+             true for a callee that runs on the feat-cmux-next tip after the merge (its own push trigger) and starts
+             on no pull request: a PR check over 5 min that the base-red watch can judge after the merge
+             (.github/pr-slow-checks.json class post_merge). $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests
+             again (post_merge_only_on);
   draft      true for a workflow that also runs on a draft head (scripts/ci/head_tier.py's cheap tier);
              any other callee starts on a draft only with full-ci, and runs when the PR is marked ready
              for review, so every callee must listen to `ready_for_review` (`check` says so).
@@ -138,6 +149,11 @@ def per_pr_on() -> bool:
     return os.environ.get("CI_NIGHTLY_PR_BUILD_PER_PR", "0").strip() == "1"
 
 
+def post_merge_only_on() -> bool:
+    """Whether a post_merge_only callee waits for the merge ($CI_PR_POST_MERGE_ONLY, on unless 0)."""
+    return os.environ.get("CI_PR_POST_MERGE_ONLY", "1").strip() != "0"
+
+
 def land_ask_only_on() -> bool:
     """Whether a land_ask_only callee waits for land's ask ($CI_NIGHTLY_PR_BUILD_AT_LAND, on unless 0)."""
     return os.environ.get("CI_NIGHTLY_PR_BUILD_AT_LAND", "1").strip() != "0"
@@ -160,6 +176,11 @@ def full_ci_kept(event: dict) -> bool:
 MANIFEST = HERE / "pr_router.json"
 ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
+# Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
+# another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
+# fails (scripts/ci/head_fail_fast.py). ci-infra-overlay.yml is shared plumbing that only stages scripts/ci for the
+# router; neither has a route start gate, so `check` must not require either in the callee manifest.
+NOT_ROUTED = frozenset({"head-fail-fast.yml", "ci-infra-overlay.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -189,6 +210,25 @@ def matches_filter(config: dict, files: list[str]) -> bool:
     if "paths-ignore" in config:
         return any(filters.admits("paths-ignore", config["paths-ignore"], f) for f in files)
     return True
+
+
+def land_affected_hit(config: dict, files: list[str] | None) -> bool:
+    """Whether the callee runs on the affected landing tier for FILES: `land_affected` true, or a list of globs one
+    changed file matches (unknown files: it starts). cmux-next-ui-shells.yml's paths are every CmuxNext source, a
+    20 min fleet build; only the UI hosts' own files (cmux-ui-gallery among them) have no other compile before merge."""
+    value = config.get("land_affected")
+    if isinstance(value, list):
+        return files is None or any(filters.admits("paths", value, f) for f in files)
+    return bool(value)
+
+
+def gate_producer_held(config: dict, decided: tuple[str, str], files: list[str] | None) -> bool:
+    """Whether a `gate_producer` callee starts on a ready-to-land head held at the land-ask cheap tier: its changed
+    files are known and reach the callee's affects. cmux#72697 (CEFShim/src/shim_page_scheme.mm, 2026-12-10): the
+    router skipped the shim compile at every push while land-judge waited on compile_missing for the check only it
+    posts."""
+    return bool(config.get("gate_producer") and files and head_tier.land_ask_held(decided)
+                and affects(config, files))
 
 
 def affects(config: dict, files: list[str]) -> bool:
@@ -298,15 +338,14 @@ def pipeline_tier(labels: set[str]) -> str:
     return "full" if FULL_CI in labels or os.environ.get("CI_PR_PIPELINE_TIER") == "full" else "pr"
 
 
-def route(event: dict, callees: dict, files: list[str] | None,
-          draft_switch: str = "1", decided: tuple[str, str] | None = None,
-          land_update: bool = False, carried: set[str] | None = None,
-          same_head: set[str] | None = None) -> tuple[list[str], dict[str, str]]:
-    """(the callee files to start, a reason per callee) for one pull_request event. DECIDED: head_tier's
+def route_candidates(event: dict, callees: dict, files: list[str] | None,
+                     draft_switch: str = "1", decided: tuple[str, str] | None = None,
+                     land_update: bool = False, carried: set[str] | None = None
+                     ) -> tuple[list[str], dict[str, str], set[str]]:
+    """(callee files to start, a reason per callee, candidates for same-head reuse). DECIDED: head_tier's
     (tier, reason) when the caller read the head's facts (route mode); else the draft rule alone. LAND_UPDATE:
     the head is GitHub's base merge into a ready-to-land PR (land_update_head), for `land_handoff_only` callees.
-    CARRIED: callees the red-head base merge rule keeps off (rerun_plan): they passed at the previous head.
-    SAME_HEAD: callees the same-head rerun rule keeps off (same_head_carry): they passed at this very head."""
+    CARRIED: callees the red-head base merge rule keeps off (rerun_plan): they passed at the previous head."""
     tier, tier_reason = decided or head_tier.tier("pull_request", event, draft_switch)
     cheap = tier == "cheap"
     landing_affected = head_tier.land_affected((tier, tier_reason))
@@ -339,6 +378,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
     train_tip = (head.get("ref") == TRAIN_TIP
                  and (head.get("repo") or {}).get("full_name") == ((pr.get("base") or {}).get("repo") or {}).get("full_name"))
     start, why = [], {}
+    required = set()
     for name, config in sorted(callees.items()):
         if action not in config["types"]:
             why[name] = f"does not listen to '{action}'"
@@ -347,11 +387,16 @@ def route(event: dict, callees: dict, files: list[str] | None,
             why[name] = ("trunk only: runs once per 30-minute window on the feat-cmux-next tip (base-red-watch bisects a "
                          "red); $CI_NIGHTLY_PR_BUILD_PER_PR=1 starts it on pull requests too")
             continue
+        if config.get("post_merge_only") and post_merge_only_on():
+            why[name] = ("post merge: runs on the feat-cmux-next push after the merge (.github/pr-slow-checks.json); "
+                         "the base-red watch names the owner of a red; $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests")
+            continue
         if config.get("land_handoff_only") and train_tip and action in ("opened", "reopened", "synchronize"):
             # The merge train's combined tip is the tree its last member squashes to: the one head whose build a
             # merge can take when every member's own head is behind the base (cmux_machine_channel_pr_head.py).
             if files is None or (matches_filter(config, files) and reaches(config, files)):
                 start.append(name)
+                required.add(name)
                 why[name] = f"the merge train's tip ({TRAIN_TIP})"
             else:
                 why[name] = "no changed file is one of its inputs"
@@ -372,6 +417,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
             continue
         if added and added in config.get("labels", []):
             start.append(name)
+            required.add(name)
             why[name] = f"label '{added}' added"
             continue
         if tier == "none":
@@ -380,11 +426,6 @@ def route(event: dict, callees: dict, files: list[str] | None,
         if carried and name in carried:
             why[name] = (f"{head_tier.RERUN_REASON}: this base merge's previous head ran it green; only what was "
                          f"red there runs again ({FULL_CI} or the land runs it)")
-            continue
-        if same_head and name in same_head:
-            why[name] = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head ran it green with this "
-                         f"workflow file; only what was red there runs again ({FULL_CI} or "
-                         f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
             continue
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
         if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
@@ -406,7 +447,14 @@ def route(event: dict, callees: dict, files: list[str] | None,
         if cheap and fast and not config.get("draft"):
             why[name] = "fast-track: runs after the merge (post-merge batch and push runs)"
             continue
-        if cheap and not config.get("draft") and not (landing_affected and config.get("land_affected")):
+        # A gate producer (pr_router.json `gate_producer`) posts the only check land-judge accepts for a path only the
+        # nightly compiles. A ready-to-land head's cheap tier waits for a land pulse, and land-judge refuses
+        # compile_missing before it sends one, so such a head runs the producer when its changed files reach it.
+        if gate_producer_held(config, (tier, tier_reason), files):
+            start.append(name)
+            why[name] = f"gate producer: land-judge refuses compile_missing until it passes ({tier_reason})"
+            continue
+        if cheap and not config.get("draft") and not (landing_affected and land_affected_hit(config, files)):
             why[name] = ("draft: starts when marked ready for review (or with full-ci)" if pr.get("draft") is not False
                          else tier_reason)
             continue
@@ -439,7 +487,25 @@ def route(event: dict, callees: dict, files: list[str] | None,
             continue
         start.append(name)
         why[name] = "a changed file reaches it"
-    return start, why
+    return start, why, set(start) - required - SAME_HEAD_TIER_ROUTED
+
+
+def apply_same_head(start: list[str], why: dict[str, str], same_head: set[str]) -> list[str]:
+    """Keep off routed callees with a verified pass at this head and record why."""
+    for name in same_head:
+        why[name] = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head ran it green with this "
+                     f"workflow file; only what was red there runs again ({FULL_CI} or "
+                     f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
+    return [name for name in start if name not in same_head] if same_head else start
+
+
+def route(event: dict, callees: dict, files: list[str] | None,
+          draft_switch: str = "1", decided: tuple[str, str] | None = None,
+          land_update: bool = False, carried: set[str] | None = None,
+          same_head: set[str] | None = None) -> tuple[list[str], dict[str, str]]:
+    """(callee files to start, a reason per callee) with any supplied same-head passes applied."""
+    start, why, candidates = route_candidates(event, callees, files, draft_switch, decided, land_update, carried)
+    return apply_same_head(start, why, candidates.intersection(same_head or ())), why
 
 
 # The compile preflight (cmux-next-compile-preflight.yml) has no tier rule and no `start` gate: pr-router.yml calls it on
@@ -826,7 +892,7 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
                 if unknown:
                     problems.append(f"{name}: table_jobs {unknown} are not jobs of ci/steps.toml")
     for name in jobs:
-        if name not in callees:
+        if name not in callees and name not in NOT_ROUTED:
             problems.append(f"{name}: pr-router.yml calls it but pr_router.json does not route it")
     if any(config.get("areas") for config in callees.values()):
         known = area_names()
@@ -873,6 +939,48 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
         return "success"
     return ("success" if decided[0] == "full" or head_tier.carried(decided) or head_tier.land_affected(decided)
             or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
+
+
+# A land tier with nothing to compile. Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed
+# when it won't need a compile". cmux#77413 changed two scripts/measure files: its cheap-tier run went green, nothing
+# posted cmux/land-tier anything but `pending`, and `cmux-ci merge` refused; adding ready-to-land by hand ran no job
+# and turned it green six minutes later. A head every changed path of which is compile-free carries `success` at once,
+# saying why; its non-compile checks run after the merge (the post-merge batch, the push tier). Anything a build can
+# read, a workflow, a package's Tests, web/, workers/ and the like keeps the land tier: when unsure, it compiles.
+# vars.CI_LAND_COMPILE_FREE=0 gives such a head the land tier again.
+LAND_COMPILE_FREE_DESC = "Nothing here compiles (docs, plans, prose, measure or test scripts): no land tier; its checks run after the merge"
+# Trees app_input_digest denies (never in the app bundle) that still compile, or publish, on their own.
+COMPILING_DENIED_ROOTS = frozenset({"web", "workers", "ios", "daemon/remote", "evals", "experiments", "agent-chat",
+                                    "homebrew-cmux", "scripts/fuzz", ".asc", "capture-scratch"})
+
+
+def land_compile_free_on() -> bool:
+    return os.environ.get("CI_LAND_COMPILE_FREE", "1").strip() != "0"
+
+
+def compile_free(files: list[str] | None) -> bool:
+    """Whether no changed path is one a compile reads: each is in a tree app_input_digest.deny_root denies (never
+    bundled) that is not one of COMPILING_DENIED_ROOTS and not a package's Tests. False for unknown or no files."""
+    if not files:
+        return False
+    try:
+        import app_input_digest
+    except ImportError:
+        return False
+    for path in files:
+        root = app_input_digest.deny_root(path)
+        if root is None or root in COMPILING_DENIED_ROOTS or app_input_digest.PACKAGE_TESTS_RE.match(path):
+            return False
+    return True
+
+
+def land_status_compile_free(event: dict, files: list[str] | None, status: str) -> tuple[str, str]:
+    """(status, description) for cmux/land-tier: an agent head held `pending` on the cheap tier whose change is
+    compile_free carries `success` with LAND_COMPILE_FREE_DESC; any other answer is STATUS unchanged with no
+    description (pr-router.yml then words it by state). Never turns a `success` into anything else."""
+    if status == "pending" and pr_author.agent_pr(event) and land_compile_free_on() and compile_free(files):
+        return "success", LAND_COMPILE_FREE_DESC
+    return status, ""
 
 
 def ios_status(event: dict, files: list[str] | None, start: list[str], land: str,
@@ -973,11 +1081,12 @@ def same_head_applies(event: dict, switch: str = "1") -> bool:
 
 
 def earlier_router_runs(runs: list | None, current: str, workflow: str = "pr-router.yml") -> list[dict] | None:
-    """This head's WORKFLOW (a .github/workflows file name) runs other than CURRENT (this run's id), newest first, at
-    most SAME_HEAD_RUNS; None when RUNS is unread. scripts/ci/same_head_job.py reads it for a workflow's own job."""
+    """This head's WORKFLOW runs other than CURRENT, newest first, at most SAME_HEAD_RUNS. Completed, skipped
+    workflows have no verdict to spend a slot on. None when RUNS is unread. Also used by same_head_job.py."""
     if not isinstance(runs, list):
         return None
     mine = [r for r in runs if isinstance(r, dict)
+            and not (r.get("status") == "completed" and r.get("conclusion") == "skipped")
             and str(r.get("path") or "").split("@")[0].endswith(f"/{workflow}")
             and str(r.get("id") or "") != str(current) and re.fullmatch(r"\d+", str(r.get("id") or ""))]
     return sorted(mine, key=lambda r: int(r["id"]), reverse=True)[:SAME_HEAD_RUNS]
@@ -1039,7 +1148,7 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
                     moved=None, candidates: set[str] | None = None) -> set[str]:
     """The callees the same-head rerun rule keeps off at EVENT's head (see SAME_HEAD_RERUN_VAR); set() when it does
     not apply or anything it needs is unread. The readers are head_tier.runs_at, run_jobs and workflow_moved (tests
-    pass fakes). CANDIDATES: the callees whose route the rule can change (same_head_candidates); None is every one.
+    pass fakes). CANDIDATES: the callees whose route the rule can change (route_candidates); None is every one.
     Reads stop once the answer is known: no candidate reads nothing, an older run's jobs are read only while a
     candidate is undecided, and each (workflow file, since) is asked once."""
     if decided[0] == "none" or not same_head_applies(event, os.environ.get(SAME_HEAD_RERUN_VAR, "1")):
@@ -1082,16 +1191,6 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
         if all(moved_once(f".github/workflows/{path}", since) is False for path in (callee, ENTRY.name)):
             keep.add(callee)
     return keep
-
-
-def same_head_candidates(event: dict, callees: dict, files: list[str] | None, decided: tuple[str, str],
-                         land_update: bool, carried: set[str]) -> set[str]:
-    """The callees whose route the same-head rerun rule can change: those route() reaches the rule for (it gives
-    them its reason when every callee is offered). Every other callee starts or stays off for an earlier reason,
-    whatever the rule answers, so its earlier runs' jobs and workflow history need not be read."""
-    _, why = route(event, callees, files, decided=decided, land_update=land_update, carried=carried,
-                   same_head=set(callees))
-    return {name for name, reason in why.items() if str(reason).startswith(SAME_HEAD_RERUN_REASON)}
 
 
 def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
@@ -1173,13 +1272,15 @@ def areas_output(files: list[str] | None) -> str:
 def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None,
                   table: list[str] | None = None, status: str = "", ios: tuple[str, str] = ("", ""),
                   ui: tuple[str, str] = ("", ""), only: list[str] | None = None,
-                  preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, "")) -> None:
+                  preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, ""),
+                  land_desc: str = "") -> None:
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"start={json.dumps(start, separators=(',', ':'))}\n")
         out.write(f"areas={areas_output(files)}\n")
         out.write(f"table={json.dumps(table or [], separators=(',', ':'))}\n")
         out.write(f"only={' '.join(only or [])}\n")
         out.write(f"land_status={status}\n")
+        out.write(f"land_status_description={land_desc}\n")
         out.write(f"ios_status={ios[0]}\n")
         out.write(f"ios_status_description={ios[1]}\n")
         out.write(f"ui_status={ui[0]}\n")
@@ -1218,10 +1319,10 @@ def main(argv: list[str]) -> int:
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
         land_update = land_update_head(event, callees)
-        candidates = same_head_candidates(event, callees, files, decided, land_update, carried)
-        same_head = same_head_carry(event, decided, callees, candidates=candidates) - carried
-        start, why = route(event, callees, files, decided=decided, land_update=land_update,
-                           carried=carried, same_head=same_head)
+        start, why, candidates = route_candidates(event, callees, files, decided=decided,
+                                                   land_update=land_update, carried=carried)
+        same_head = same_head_carry(event, decided, callees, candidates=candidates)
+        start = apply_same_head(start, why, same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
         table = [job for job in table_jobs_routed(callees, files, full=full,
@@ -1236,11 +1337,12 @@ def main(argv: list[str]) -> int:
         # rule's rerun is the land tier itself, on the label land pulsed, so it keeps success (else land pulses again).
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held and pr_author.agent_pr(event) else status
+        status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
                       ui_status(event, files), only,
                       preflight_same_head(event, decided, callees, same_head, candidates,
                                           preflight_web(event, callees, files, start)),
-                      ios_fast_skip(files, event))
+                      ios_fast_skip(files, event), land_desc)
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

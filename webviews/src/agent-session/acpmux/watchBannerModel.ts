@@ -1,8 +1,19 @@
 /// The app a watched chat's conversation runs in, by acpmux harness family. Product names, never
 /// translated.
 export function watchedApp(family: string): string {
-  // l10n-allow: product names (Codex, Claude Code), never translated.
+  // l10n-allow: product names (Codex, Claude Code, Antigravity), never translated.
+  if (family === "antigravity") return "Antigravity";
   return family === "codex" ? "Codex" : family === "claude" ? "Claude Code" : family;
+}
+
+/// Whether a terminal holds this chat's conversation (acpmux `hub/terminal_owner.rs` tags it `held: terminal`):
+/// one process at a time runs a conversation acpmux cannot follow (Antigravity), so the chat shows what it has
+/// and takes no reply until it takes the conversation back. That happens by itself when the terminal's agent
+/// ends, and at once on Switch to Chat or a reply (direct.ts `takeOver`).
+export function heldByTerminal(
+  summary: { watching?: string | null; tags?: Record<string, string> } | undefined,
+): boolean {
+  return !!summary?.watching && summary.tags?.held === "terminal";
 }
 
 /// Whether a watched chat (acpmux's session summary) is a Claude or Codex desktop session acpmux lists and delivers

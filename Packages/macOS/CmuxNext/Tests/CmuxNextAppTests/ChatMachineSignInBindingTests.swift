@@ -11,7 +11,7 @@ import Foundation
 import Testing
 @testable import CmuxNextApp
 
-/// A Cloud chat's sign-in tab is bound to the chat's machine (ChatMachineSignInTab): its localhost
+/// A remote chat's sign-in tab is bound to the chat's machine (ChatMachineSignInTab): its localhost
 /// is that machine's, never this Mac's. The binding outlives a relaunch (a restored tab still holds
 /// the machine's route), and only closed tabs' bindings are ever dropped.
 @MainActor
@@ -41,8 +41,7 @@ struct ChatMachineSignInBindingTests {
     @Test func settingsApprovalOnlyForwardsItsCallbackWhileCurrent() throws {
         let defaults = Self.defaults()
         let machines = MachineRegistry(local: DaemonService())
-        let machine = CloudTestLink.session(id: "vm-1", name: "Approval")
-        machines.add(machine)
+        let machine = try TabMachineColorTests.sshMachine(machines)
         machine.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.loopbackForward.rawValue],
                                                          generation: "callback-test"))
         let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
@@ -52,7 +51,7 @@ struct ChatMachineSignInBindingTests {
         let wrongPort = try #require(URL(string: "http://localhost:8101/callback"))
         let wrongPath = try #require(URL(string: "http://localhost:8100/other"))
         var current = true
-        service.expectCallbackPage(page, machine: "vm-1", port: 8100, owner: "approval", current: { current })
+        service.expectCallbackPage(page, machine: machine.machineID, port: 8100, owner: "approval", current: { current })
         service.adoptPage(page, key: tab.id)
         #expect(service.storePlan(for: tab, url: callback) == .derived)
         #expect(service.storePlan(for: tab, url: wrongPort) == .blank)
@@ -66,17 +65,15 @@ struct ChatMachineSignInBindingTests {
         #expect(service.isSignInApprovalTab(tab.id))
         #expect(service.storePlan(for: tab, url: callback) == .blank)
         let relaunched = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
-        #expect(relaunched.boundMachine(ofTab: tab.id) == "vm-1")
+        #expect(relaunched.boundMachine(ofTab: tab.id) == machine.machineID)
         #expect(relaunched.storePlan(for: tab, url: callback) == .blank)
     }
 
     @Test func aChatApprovalExpiresWhenItsOwnTabCloses() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
-        let first = CloudTestLink.session(id: "vm-a", name: "A")
-        let second = CloudTestLink.session(id: "vm-b", name: "B")
-        services.machines.add(first)
-        services.machines.add(second)
+        let first = try MachineIconTests.sshMachine(services, host: "me@sign-in-a.invalid", name: "A")
+        let second = try MachineIconTests.sshMachine(services, host: "me@sign-in-b.invalid", name: "B")
         let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, tabResourceID: "tab_forked", kind: .conversation)])
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
         let tree = DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "Chat", screens: [screen])])

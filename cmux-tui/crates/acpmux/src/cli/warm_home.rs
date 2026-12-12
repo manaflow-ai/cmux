@@ -5,8 +5,8 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -37,11 +37,13 @@ pub(crate) fn request_params(args: &WarmHomeArgs) -> Value {
         })
         .collect();
     let mut params = json!({"reserveHome": true, "wait": args.wait, "shapes": shapes});
-    if args.claude_team_route {
-        params["claudeTeamRoute"] = json!(true);
-    }
-    if args.claude_machine_login {
-        params["claudeMachineLogin"] = json!(true);
+    if let Some(map) = params.as_object_mut() {
+        if args.claude_team_route {
+            map.insert("claudeTeamRoute".to_owned(), json!(true));
+        }
+        if args.claude_machine_login {
+            map.insert("claudeMachineLogin".to_owned(), json!(true));
+        }
     }
     params
 }

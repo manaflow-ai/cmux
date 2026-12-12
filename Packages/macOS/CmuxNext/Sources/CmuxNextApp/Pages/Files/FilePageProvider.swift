@@ -45,11 +45,13 @@ protocol FilePageHosting: AnyObject {
     func edited(_ url: URL, text: String, baseHash: String?, writable: Bool) -> RecoveryDraftAcceptance
     /// A normal save of `url` wrote `hash`.
     func saved(_ url: URL, hash: String)
+    func read(_ text: String, of url: URL) // the page saw `text` as `url`'s content (on disk or typed): its tab's name follows its title
     /// A runbook's Run (a new terminal beside the page) or Run all (a new agent chat), started in `cwd`; false when none opened.
     func run(_ run: RunbookRun, cwd: String) -> Bool
 }
 
 extension FilePageHosting {
+    func read(_ text: String, of url: URL) {}
     var showsOmnibar: Bool { false }
     func historyChanged(canBack: Bool, canForward: Bool) {}
     func run(_ run: RunbookRun, cwd: String) -> Bool { false }
@@ -340,6 +342,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     private func config(_ file: FileSnapshot) async -> JSONValue {
+        host?.read(file.text, of: file.url)
         var config: [String: JSONValue] = ["path": .string(file.url.path), "text": .string(file.text), "hash": .string(file.hash)]
         writable = file.readOnlyReason == nil
         if let recovered = recoveredText, file.url == self.file {
@@ -448,6 +451,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     private func publishChange(_ snapshot: FileSnapshot?, of url: URL) {
         guard url == file else { return }
+        if let snapshot { host?.read(snapshot.text, of: url) }
         let event: JSONValue = if let snapshot {
             ["path": .string(url.path), "hash": .string(snapshot.hash), "text": .string(snapshot.text)]
         } else {
@@ -472,6 +476,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         reportedEdits.reported()
         // Crash drafts are keyed by this Mac's paths (FilePageRecovery): none for another machine's file.
         guard files.isLocal else { return ["recovery": "invalidID"] }
+        host.read(text, of: file) // a typed title renames the tab as a page's document.title does
         let accepted = host.edited(file, text: text, baseHash: params["baseHash"]?.stringValue, writable: writable)
         return ["recovery": .string(accepted.rawValue)]
     }

@@ -50,7 +50,7 @@ extension CEFPaneHost {
     func reactivateVisibleTab() {
         guard let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID else { return }
         lastActivated = browser
-        _ = runtime.shim?.tabActivate(browser)
+        hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// The panel shows a popup that is still in its opener's window: create
@@ -115,10 +115,16 @@ extension CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID {
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             // The shown popup names the page window now: its placeholder closes below.
             hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
             hostView.postGeometryChange()
+            // The popup window asked for its page's keyboard when it showed (`BrowserPopupWindows.open`), while the
+            // page was still in its opener's window: the ask was kept (`awaitsWindowMove`), and the in-tree attach of
+            // this window's placeholder came before the move, so nothing granted it. In tree the page takes the keys
+            // only through a grant (no page window becomes key), so the move grants it now (CMUX-1255).
+            visible.grantPendingFocusIfShown()
         }
         if let blank = placeholder, tabs.contains(where: { $0 !== blank && !$0.awaitsWindowMove && $0.browserID != nil }) {
             placeholder = nil

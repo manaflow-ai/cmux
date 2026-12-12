@@ -26,7 +26,8 @@ def load(name, rel):
     return mod
 
 
-reader = load("fleet_compile_result", "scripts/ci/fleet_compile_result.py")
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fleet_compile_result as reader  # noqa: E402
 parity = load("app_bundle_parity", "scripts/ci/app_bundle_parity.py")
 SHA = "a" * 40
 
@@ -39,10 +40,13 @@ class Workflow(unittest.TestCase):
         cls.mac = cls.jobs["cmux-scheme-compile"]
 
     def step(self, job, name):
-        return next(s for s in job["steps"] if s.get("name") == name)
+        # A compile step may end its name with its cache receipt: "Compile the cmux scheme (${{ ... }} DerivedData)".
+        return next(s for s in job["steps"] if s.get("name") == name or str(s.get("name") or "").startswith(name + " ("))
 
     def test_the_fleet_job_holds_no_mac(self):
-        self.assertEqual(self.fleet["runs-on"], "cmux-linux")
+        # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):
+        # either way the job never takes a Mac.
+        self.assertIn(self.fleet["runs-on"], ("cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"))
         self.assertEqual(self.fleet["name"], "cmux app scheme compile (build fleet)")
         checkout = next(s for s in self.fleet["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", "scripts/cmux-next"])
@@ -52,7 +56,12 @@ class Workflow(unittest.TestCase):
         # The Mac compile also waits on the web bundles it packs (#61532); the fleet compile reads no bundle.
         web_bundles = "(needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && "
         self.assertIn(web_bundles, self.mac["if"])
-        mac_if = self.mac["if"][len("${{ "):-len(" }}")].replace(web_bundles, "", 1)
+        # A dev_daily run whose Release compile the build fleet answered skips the Mac job (#67751); the fleet job
+        # never runs on dev_daily (inputs.dev_daily != true below), so that term is the dev_daily part it leaves out.
+        dev_release = (" && !(inputs.dev_daily == true && contains(fromJSON('[\"pass\",\"fail\"]'), "
+                       "needs.dev-release-fleet.outputs.verdict))")
+        self.assertIn(dev_release, self.mac["if"])
+        mac_if = self.mac["if"][len("${{ "):-len(" }}")].replace(web_bundles, "", 1).replace(dev_release, "", 1)
         self.assertTrue(self.fleet["if"].endswith(mac_if + " }}"))
         for part in ("inputs.dev_daily != true", "(vars.CI_SCHEME_COMPILE_FLEET || '1') != '0'",
                      "github.repository_owner == 'manaflow-ai'",

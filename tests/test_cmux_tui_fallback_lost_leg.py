@@ -105,7 +105,7 @@ def leg(target: str, conclusion: str | None, failed_step: str | None = None, job
 
 @unittest.skipIf(shutil.which("jq") is None, "jq runs the step's --jq filters (GitHub's runners have it)")
 class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
-    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None) -> tuple[dict, str, str]:
+    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None, mac_live_only=False) -> tuple[dict, str, str]:
         """built=None: the artifacts read fails (the fake gh answers an unrouted path with exit 1)."""
         step = plan_step()
         with tempfile.TemporaryDirectory() as temp:
@@ -133,7 +133,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "HOME": temp,
                 "GITHUB_OUTPUT": str(output),
-                "GITHUB_REF": "refs/heads/feat-cmux-next",
+                "GITHUB_REF": "refs/heads/lane/try-mac" if mac_live_only else "refs/heads/feat-cmux-next",
                 "GITHUB_SHA": "a" * 40,
                 "FAKE_GH_ROUTES": str(temp_path / "routes.json"),
                 "FAKE_GH_LOG": str(log),
@@ -144,6 +144,8 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "RUN_ID": "100",
                 "RUN_ATTEMPT": attempt,
                 "BUILD_RESULT": build_result,
+                "MAC_LIVE_ONLY": "1" if mac_live_only else "",
+                "RC_BUILD_MODE": "",
                 "BRANCH_PUSH": "",
             }
             for name in step["env"]:
@@ -152,6 +154,20 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
             return values, result.stdout, log.read_text()
+
+    def test_mac_live_try_build_needs_no_linux_artifacts(self) -> None:
+        values, out, log = self.run_plan(["aarch64-apple-darwin"], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "", out)
+        self.assertEqual(values.get("recovered"), "true", out)
+        self.assertNotIn("/jobs", log)
+        self.assertNotIn("build failed too", out)
+
+        # A failed Mac leg still gets its normal retry even when Linux was
+        # intentionally omitted. The fixture supplies the real workflow input.
+        values, out, _ = self.run_plan([], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "macos-arm64", out)
+        self.assertEqual(values.get("builder"), "mac", out)
+        self.assertNotIn("build failed too", out)
 
     def test_a_cancelled_linux_leg_still_plans_the_macos_fallback(self) -> None:
         # Run 44942698705: x86_64 musl cancelled 60 s in, aarch64 musl built, the macOS link failed.
@@ -318,6 +334,55 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         self.assertEqual(step["env"].get("RUN_ATTEMPT"), "${{ github.run_attempt }}")
         document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(document["jobs"]["darwin-fallback-plan"]["permissions"].get("actions"), "read")
+
+    def test_rc_x86_64_only_plans_intel_fallback_without_linux_or_arm64_artifacts(self) -> None:
+        step = plan_step()
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            bin_dir = temp_path / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text(FAKE_GH, encoding="utf-8")
+            gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+            routes = {
+                f"repos/{REPO}/actions/runs/100/artifacts": {"artifacts": []},
+                f"repos/{REPO}/actions/runs/100/attempts/1/jobs": {
+                    "total_count": 1,
+                    "jobs": [leg("x86_64-apple-darwin", "failure", DARWIN_BUILD_STEP, job_id=9)],
+                },
+                f"repos/{REPO}/actions/jobs/9/logs": "error: No space left on device (os error 28)\n",
+            }
+            (temp_path / "routes.json").write_text(json.dumps(routes), encoding="utf-8")
+            output = temp_path / "output"
+            output.touch()
+            log = temp_path / "gh.log"
+            log.touch()
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "HOME": temp,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_REF": "refs/heads/rc/v2.0.0",
+                "GITHUB_SHA": "a" * 40,
+                "FAKE_GH_ROUTES": str(temp_path / "routes.json"),
+                "FAKE_GH_LOG": str(log),
+                "GH_TOKEN": "x",
+                "GH_TOKEN_SPARES": "",
+                "GH_BUDGET_WAIT_MAX_SECONDS": "0",
+                "REPOSITORY": REPO,
+                "RUN_ID": "100",
+                "RUN_ATTEMPT": "1",
+                "BUILD_RESULT": "failure",
+                "RC_BUILD_MODE": "x86_64-only",
+                "BRANCH_PUSH": "",
+                "CMUX_TUI_DARWIN_X86_64": "1",
+            }
+            result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60, cwd=ROOT)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+            self.assertEqual(values.get("target_set"), "macos-x86_64", result.stdout)
+            self.assertEqual(values.get("builder"), "linux", result.stdout)
+            self.assertEqual(values.get("cold"), "true", result.stdout)
+            self.assertNotIn("build failed too", result.stdout)
 
 
 if __name__ == "__main__":

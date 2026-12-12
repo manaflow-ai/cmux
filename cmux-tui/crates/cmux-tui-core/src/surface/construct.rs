@@ -131,6 +131,14 @@ impl Surface {
                 .unwrap_or_default();
             set_env(&mut opts.extra_env, crate::shell_state::SHELL_STATE_ENV, &shell_state);
         }
+        // The pty's own OSC 7577 token (docs/program-resume.md); set empty
+        // without one, so a token the daemon inherited never reaches a child.
+        let program_resume_token = terminal_public_id
+            .as_ref()
+            .zip(mux.upgrade())
+            .and_then(|(terminal, mux)| mux.mint_program_resume_token(terminal))
+            .unwrap_or_default();
+        set_env(&mut opts.extra_env, crate::program_resume::TOKEN_ENV, &program_resume_token);
         let kitty_reservation = mux
             .upgrade()
             .map(|mux| match kitty_quota {

@@ -121,6 +121,11 @@ class KeptDerivedDataTests(unittest.TestCase):
         for n, error in enumerate(errors, 1):
             (root / f"out/{n}").write_text(error + "\n", encoding="utf-8")
         (root / "scripts/cmux-next/stale-pcm-retry-needed.sh").write_text(STALE_HELPER.read_text(encoding="utf-8"))
+        # The measured pass after test-without-building (T43): the real helper, which finds no kit tests in this tree,
+        # so it selects none and runs nothing.
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "scripts/ci/ios_kit_measured_alone.py").write_text(
+            (SCRIPT.parent / "ios_kit_measured_alone.py").read_text(encoding="utf-8"), encoding="utf-8")
         (root / "scripts/cmux-next/clear-stale-scheme-build-state.sh").write_text(
             f'echo "$1" >>"{root}/cleared"\nexit {clear_status}\n', encoding="utf-8")
         xcodebuild = root / "bin/xcodebuild"

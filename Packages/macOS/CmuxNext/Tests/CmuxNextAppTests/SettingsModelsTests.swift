@@ -93,7 +93,6 @@ import Testing
                       waitForReady: @escaping @MainActor () async -> Void = {},
                       waitForDevice: @escaping @Sendable () async -> Data = { Data(#"{"status":"cancelled"}"#.utf8) },
                       spread: (read: @MainActor () -> Bool, write: @MainActor (Bool) async throws -> Void)? = nil,
-                      approval: SettingsModels.CloudClaudeApproval = .init(),
                       harnesses: SettingsHarnesses? = nil) -> SettingsModels {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-models-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -188,7 +187,7 @@ import Testing
             openURL: { opened.urls.append($0) },
             spreadSetting: spread?.read,
             writeSpreadSetting: spread?.write,
-            cloudClaudeApproval: approval, harnesses: harnesses)
+            harnesses: harnesses)
     }
 
     private var click: PageCallContext {
@@ -282,465 +281,6 @@ import Testing
         #expect(daemon.calls.withLock { $0 }.first == Call(method: "_acpmux/account/set", params: [
             "id": "openai-key", "instance": "same-instance", "keyRevision": "replacement", "cloudUse": "true",
         ]))
-    }
-
-    @Test func cloudClaudeLoginStaysOnItsSelectedMachine() async throws {
-        let daemon = Daemon()
-        let opened = Opened()
-        let models = make(daemon: daemon, opened: opened)
-        var presented: [String] = []
-        var dismissed: [String] = []
-        models.dismissSignInPage = { dismissed.append($0) }
-        let machine = SettingsModels.CloudClaudeMachine(id: "owner", request: { op, fields in
-            daemon.calls.withLock { $0.append(Call(method: op, params: fields)) }
-            switch op {
-            case "status": return Data(#"{"signedIn":false}"#.utf8)
-            case "start": return Data(#"{"loginId":"cloud-id","callbackPort":1234,"autoUrl":"https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback"}"#.utf8)
-            default: return Data(#"{"signedIn":true}"#.utf8)
-            }
-        }, openCallback: { url, owner, current in
-            #expect(current())
-            opened.urls.append(url)
-            presented.append(owner)
-            return true
-        })
-        let other = SettingsModels.CloudClaudeMachine(id: "other", request: { _, _ in throw NoAnswer() },
-                                                      openCallback: { _, _, _ in false })
-        var ready = false
-        models.cloudClaudeLogin = { preferred, _, _ in
-            guard ready else { return .connectable }
-            return .ready(preferred == machine.id ? machine : other)
-        }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in
-            #expect(preferred == "owner")
-            ready = true
-            return machine
-        }
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "idle")
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "owner"], context: click)
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "preparing")
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(opened.urls.first?.host == "claude.ai")
-        #expect(daemon.calls.withLock { $0 }.contains(Call(method: "finish", params: ["loginId": "cloud-id"])))
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "connected")
-        #expect(models.state["cloudClaudeLogin"]?["completion"]?.stringValue != nil)
-        #expect(presented.count == 1)
-        #expect(dismissed == presented)
-        #expect(!models.state.compactText.contains("cloud-id"))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSecondSettingsWindowShowsBusyAndLeavesTheFirstClaudeApprovalOpen() async throws {
-        let daemon = Daemon()
-        let approval = SettingsModels.CloudClaudeApproval()
-        let firstBrowser = Opened(), secondBrowser = Opened()
-        let first = make(daemon: daemon, opened: firstBrowser, approval: approval)
-        let second = make(daemon: daemon, opened: secondBrowser, approval: approval)
-        var pending: Set<String> = []
-        var started: [String] = []
-        var finished: [String] = []
-        let (cancellations, reportCancellation) = AsyncStream<String>.makeStream()
-        defer { reportCancellation.finish() }
-        func machine(_ id: String) -> SettingsModels.CloudClaudeMachine {
-            .init(id: id, request: { op, fields in
-                switch op {
-                case "start":
-                    started.append(id)
-                    pending.insert(id)
-                    return Data(#"{"loginId":"\#(id)-approval","url":"https://claude.ai/oauth/manual"}"#.utf8)
-                case "finish":
-                    guard fields["loginId"] == "\(id)-approval", pending.remove(id) != nil,
-                          let chat = fields["recoverySession"] else { throw NoAnswer() }
-                    finished.append(chat)
-                    return Data(#"{"signedIn":true}"#.utf8)
-                case "cancel":
-                    pending.remove(id)
-                    reportCancellation.yield(fields["loginId"] ?? "")
-                    reportCancellation.finish()
-                    return Data("{}".utf8)
-                default:
-                    throw NoAnswer()
-                }
-            }, openCallback: { _, _, _ in false })
-        }
-        first.cloudClaudeLogin = { _, _, _ in .ready(machine("vm_a")) }
-        second.cloudClaudeLogin = { _, _, _ in .ready(machine("vm_b")) }
-        let secondSubscription = try await second.subscribe("cmux.settings.models.changed", filter: .object([:]), context: click) { _ in }
-        func connect(_ id: String, _ chat: String) -> JSONValue {
-            ["action": "connectClaude", "cloud": true, "machine": .string(id), "recoverySession": .string(chat)]
-        }
-        let connectFirst = connect("vm_a", "chat-a")
-        let connectSecond = connect("vm_b", "chat-b")
-        _ = try await first.run(connectFirst, context: click)
-        #expect(second.state["cloudClaudeApprovalBusy"] == true)
-        await first.claudeLoginTasks[.cloud]?.value
-        _ = try await second.run(connectSecond, context: click)
-        await second.claudeLoginTasks[.cloud]?.value
-        #expect(started == ["vm_a"])
-        #expect(first.state["cloudClaudeLogin"]?["phase"] == "code")
-        #expect(second.state["cloudClaudeLogin"]?["error"] == "busy")
-        #expect(second.state["cloudClaudeLogin"]?["recoverySession"] == "chat-b")
-        #expect(firstBrowser.urls.count == 1)
-        #expect(secondBrowser.urls.isEmpty)
-
-        _ = try await first.run(["action": "finishClaudeLogin", "cloud": true, "code": "fixture", "recoverySession": "chat-a"], context: click)
-        await first.claudeLoginTasks[.cloud]?.value
-        #expect(first.state["cloudClaudeLogin"]?["phase"] == "connected")
-        #expect(finished == ["chat-a"])
-        #expect(second.state["cloudClaudeApprovalBusy"] == false)
-        _ = try await second.run(connectSecond, context: click)
-        await second.claudeLoginTasks[.cloud]?.value
-        #expect(second.state["cloudClaudeLogin"]?["phase"] == "code")
-        #expect(started == ["vm_a", "vm_b"])
-        #expect(secondBrowser.urls.count == 1)
-        secondSubscription.cancel()
-        for await id in cancellations { #expect(id == "vm_b-approval") }
-        #expect(pending.isEmpty)
-        #expect(first.state["cloudClaudeApprovalBusy"] == false)
-    }
-
-    @Test func cloudClaudePreparationFailureKeepsItsRequestedEnvironment() async throws {
-        let models = make(daemon: Daemon())
-        models.prepareCloudClaudeLogin = { _, _, _ in throw SettingsCloudClaudeLogin.startFailure }
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "environment": "env_b"], context: click)
-        #expect(models.state["cloudClaudeLogin"]?["environment"] == "env_b")
-        await models.claudeLoginTasks[.cloud]?.value
-        let login = models.state["cloudClaudeLogin"]
-        #expect(login?["phase"] == "failed")
-        #expect(login?["error"] == "machine_start_failed")
-        #expect(login?["machine"] == "vm_b")
-        #expect(login?["environment"] == "env_b")
-    }
-
-    @Test func cloudClaudeShowsUnsupportedForTheRequestedGuest() async throws {
-        let models = make(daemon: Daemon())
-        models.cloudClaudeLogin = { _, _, _ in .connectable }
-        models.prepareCloudClaudeLogin = { _, _, _ in
-            throw PageError(code: "cmux.models.unsupported", message: "unsupported")
-        }
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "environment": "env_b"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        let login = models.state["cloudClaudeLogin"]
-        #expect(login?["phase"] == "disabled")
-        #expect(login?["error"] == "unsupported")
-        #expect(login?["machine"] == "vm_b")
-        #expect(login?["environment"] == "env_b")
-    }
-
-    @Test func cloudClaudeCanConnectOnceTheSameGuestSupportsLogin() async throws {
-        let models = make(daemon: Daemon())
-        var updated = false
-        var operations: [String] = []
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", environment: "env_b", request: { op, _ in
-            operations.append(op)
-            return Data((op == "status" ? #"{"signedIn":false}"# : #"{"signedIn":true}"#).utf8)
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { preferred, _, _ in
-            updated && preferred == machine.id ? .ready(machine) : .connectable
-        }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in
-            guard updated, preferred == machine.id else {
-                throw PageError(code: "cmux.models.unsupported", message: "unsupported")
-            }
-            return machine
-        }
-        let request: JSONValue = ["action": "connectClaude", "cloud": true, "machine": "vm_b", "environment": "env_b"]
-        _ = try await models.run(request, context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(models.state["cloudClaudeLogin"]?["error"] == "unsupported")
-
-        updated = true
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "idle")
-        #expect(models.state["cloudClaudeLogin"]?["machine"] == "vm_b")
-        _ = try await models.run(request, context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(operations == ["start"])
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "connected")
-    }
-
-    @Test(arguments: [false, true], ["update_claude", "cli_missing"])
-    func cloudClaudeCanRetryAfterInstallingOrUpdatingTheCLI(connect: Bool, refusal: String) async throws {
-        let models = make(daemon: Daemon())
-        var updated = false
-        var operations: [String] = []
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", environment: "env_b", request: { op, _ in
-            operations.append(op)
-            return Data((updated ? #"{"signedIn":true}"# : #"{"refused":{"reason":"\#(refusal)"}}"#).utf8)
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { _, _, _ in .ready(machine) }
-        await models.checkClaudeLogin(.cloud, machine: "vm_b", environment: "env_b")
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "disabled")
-        #expect(models.state["cloudClaudeLogin"]?["error"] == .string(refusal))
-        updated = true
-        if connect {
-            _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "environment": "env_b"], context: click)
-            await models.claudeLoginTasks[.cloud]?.value
-        } else {
-            await models.checkClaudeLogin(.cloud, machine: "vm_b", environment: "env_b")
-        }
-        #expect(operations == ["status", connect ? "start" : "status"])
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "connected")
-    }
-
-    @Test(arguments: [false, true])
-    func namedClaudeStatusRefreshesBeforeCheckingTheMachine(refreshSucceeds: Bool) async {
-        let models = make(daemon: Daemon())
-        var refreshed = false
-        var probed: [String] = []
-        func machine(_ id: String) -> SettingsModels.CloudClaudeMachine {
-            .init(id: id, name: "Named VM", request: { _, _ in
-                probed.append(id)
-                return Data(#"{"signedIn":true}"#.utf8)
-            }, openCallback: { _, _, _ in false })
-        }
-        models.claudeLogins[.cloud] = .init(phase: "disabled", error: "unsupported", machine: "vm_a", machineName: "Named VM")
-        models.cloudClaudeLogin = { _, _, _ in .ready(machine(refreshed ? "vm_b" : "vm_a")) }
-        models.refreshCloudClaudeMachines = { refreshed = refreshSucceeds; return refreshSucceeds }
-        await models.checkClaudeLogin(.cloud, machine: nil, name: "Named VM")
-        #expect(probed == (refreshSucceeds ? ["vm_b"] : []))
-        if refreshSucceeds {
-            #expect(models.state["cloudClaudeLogin"]?["machine"] == "vm_b")
-            #expect(models.state["cloudClaudeLogin"]?["phase"] == "connected")
-        } else {
-            #expect(models.state["cloudClaudeLogin"]?["phase"] == "idle")
-        }
-    }
-
-    @Test func cloudClaudeSignOutKeepsTheRowsMachineWhenItsLinkDrops() async throws {
-        let models = make(daemon: Daemon())
-        var requests: [String] = []
-        let first = SettingsModels.CloudClaudeMachine(id: "vm_a", request: { op, _ in
-            requests.append("vm_a:\(op)")
-            return Data(#"{"signedIn":true}"#.utf8)
-        }, openCallback: { _, _, _ in false })
-        let other = SettingsModels.CloudClaudeMachine(id: "vm_b", request: { op, _ in
-            requests.append("vm_b:\(op)")
-            return Data(#"{"signedIn":true}"#.utf8)
-        }, openCallback: { _, _, _ in false })
-        var dropped = false
-        models.cloudClaudeLogin = { id, _, _ in .ready(id == first.id && !dropped ? first : other) }
-        await models.checkClaudeLogin(.cloud, machine: first.id)
-        dropped = true
-        await #expect(throws: PageError.self) {
-            try await models.run(["action": "signOutClaude", "cloud": true, "machine": "vm_a"], context: click)
-        }
-        #expect(requests == ["vm_a:status"])
-        dropped = false
-        _ = try await models.run(["action": "signOutClaude", "cloud": true, "machine": "vm_a"], context: click)
-        #expect(requests == ["vm_a:status", "vm_a:logout"])
-    }
-
-    @Test func cloudClaudeSignOutPropagatesTheRefusalAndKeepsTheConnection() async throws {
-        let models = make(daemon: Daemon())
-        var refusesLogout = true
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", request: { op, _ in
-            if op == "logout", refusesLogout { return Data(#"{"refused":{"reason":"failed"}}"#.utf8) }
-            return Data(#"{"signedIn":true}"#.utf8)
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { _, _, _ in .ready(machine) }
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        let request: JSONValue = ["action": "signOutClaude", "cloud": true, "machine": "vm_b"]
-        await #expect(throws: PageError(code: "cmux.models.failed", message: "Claude sign-out was refused")) {
-            try await models.run(request, context: click)
-        }
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "connected")
-        #expect(models.state["cloudClaudeLogin"]?["signedIn"] == true)
-        refusesLogout = false
-        _ = try await models.run(request, context: click)
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "idle")
-    }
-
-    @Test func cloudClaudeReauthenticationTargetsTheConnectedMachineAndKeepsOtherTokens() async throws {
-        let daemon = Daemon()
-        daemon.committedClaudeToken.withLock { $0 = true }
-        let models = make(daemon: daemon)
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", request: { op, fields in
-            daemon.calls.withLock { $0.append(Call(method: op, params: fields)) }
-            if op == "start" {
-                return Data(#"{"loginId":"reauth","callbackPort":1234,"autoUrl":"https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback"}"#.utf8)
-            }
-            return Data(#"{"signedIn":true}"#.utf8)
-        }, openCallback: { _, _, _ in true })
-        models.cloudClaudeLogin = { _, _, _ in .ready(machine) }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? machine : nil }
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "replace": "claude-cloud-login"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(daemon.calls.withLock { $0 }.contains(Call(method: "start", params: ["agent": "claude", "reauthenticate": "true"])))
-        #expect(daemon.calls.withLock { $0 }.contains(Call(method: "finish", params: ["loginId": "reauth"])))
-        #expect(models.state["cloudClaudeLogin"]?["completion"]?.stringValue != nil)
-        #expect(daemon.committedClaudeToken.withLock { $0 })
-    }
-
-    @Test func cancellingCloudClaudeReauthenticationKeepsTheConnectedMachine() async throws {
-        let models = make(daemon: Daemon())
-        var operations: [String] = []
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", name: "Named VM", environment: "env_b", request: { op, fields in
-            operations.append(op)
-            if op == "start" {
-                #expect(fields["reauthenticate"] == "true")
-                return Data(#"{"loginId":"reauth","url":"https://claude.ai/oauth/manual"}"#.utf8)
-            }
-            if op == "cancel" { #expect(fields["loginId"] == "reauth") }
-            return Data(#"{"signedIn":true}"#.utf8)
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? .ready(machine) : .connectable }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? machine : nil }
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "replace": "claude-cloud-login"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "code")
-
-        _ = try await models.run(["action": "cancelClaudeLogin", "cloud": true, "machine": "vm_b"], context: click)
-        let login = models.state["cloudClaudeLogin"]
-        #expect(login?["phase"] == "connected")
-        #expect(login?["signedIn"] == true)
-        #expect(login?["machine"] == "vm_b")
-        #expect(login?["machineName"] == "Named VM")
-        #expect(login?["environment"] == "env_b")
-        #expect(login?["completion"] == .null)
-        #expect(operations == ["status", "start", "cancel"])
-    }
-
-    @Test(arguments: ["bad_code", "unknown_login"])
-    func failedCloudClaudeReauthenticationCanRefreshTheExistingSignIn(refusal: String) async throws {
-        let models = make(daemon: Daemon())
-        var signedIn = true
-        var operations: [String] = []
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", name: "Cloud VM", environment: "env_b", request: { op, _ in
-            operations.append(op)
-            switch op {
-            case "start":
-                return Data(#"{"loginId":"reauth","url":"https://claude.ai/oauth/manual"}"#.utf8)
-            case "finish":
-                return Data(#"{"refused":{"reason":"\#(refusal)"}}"#.utf8)
-            default:
-                return Data(#"{"signedIn":\#(signedIn)}"#.utf8)
-            }
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? .ready(machine) : .connectable }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? machine : nil }
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "replace": "claude-cloud-login"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        _ = try await models.run(["action": "finishClaudeLogin", "cloud": true, "machine": "vm_b", "code": "fixture"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-
-        let failed = models.state["cloudClaudeLogin"]
-        #expect(failed?["phase"] == "failed")
-        #expect(failed?["error"] == .string(refusal == "unknown_login" ? "expired" : refusal))
-        #expect(failed?["signedIn"] == true)
-        #expect(failed?["machine"] == "vm_b")
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        #expect(models.state["cloudClaudeLogin"] == failed)
-
-        signedIn = false
-        await models.checkClaudeLogin(.cloud, machine: machine.id)
-        #expect(models.state["cloudClaudeLogin"]?["signedIn"] == false)
-        #expect(operations == ["status", "start", "finish", "cancel", "status", "status"])
-    }
-
-    @Test(arguments: [true, false])
-    func unavailableAutomaticCloudCallbackUsesTheManualCodeOnTheSameMachine(signedIn: Bool) async throws {
-        let daemon = Daemon()
-        daemon.committedClaudeToken.withLock { $0 = true }
-        let opened = Opened()
-        let models = make(daemon: daemon, opened: opened)
-        _ = await models.loadedState()
-        let machine = SettingsModels.CloudClaudeMachine(id: "vm_b", request: { op, fields in
-            daemon.calls.withLock { $0.append(Call(method: op, params: fields)) }
-            if op == "start" {
-                return Data(#"{"loginId":"manual-id","url":"https://claude.ai/oauth/manual","callbackPort":1234,"autoUrl":"https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback"}"#.utf8)
-            }
-            return Data(#"{"signedIn":\#(signedIn)}"#.utf8)
-        }, openCallback: { _, _, _ in false })
-        models.cloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? .ready(machine) : .connectable }
-        models.prepareCloudClaudeLogin = { preferred, _, _ in preferred == machine.id ? machine : nil }
-        _ = try await models.run(["action": "connectClaude", "cloud": true, "machine": "vm_b", "replace": "claude-token-1"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "code")
-        #expect(opened.urls.map(\.path) == ["/oauth/manual"])
-        #expect(daemon.committedClaudeToken.withLock { $0 })
-        #expect(daemon.calls.withLock { $0 }.filter { ["finish", "cancel"].contains($0.method) }.isEmpty)
-
-        _ = try await models.run(["action": "finishClaudeLogin", "cloud": true, "code": "fixture"], context: click)
-        await models.claudeLoginTasks[.cloud]?.value
-        #expect(daemon.calls.withLock { $0 }.contains(Call(method: "finish", params: ["loginId": "manual-id", "code": "fixture"])))
-        #expect(models.state["cloudClaudeLogin"]?["phase"]?.stringValue == (signedIn ? "connected" : "failed"))
-        #expect(daemon.committedClaudeToken.withLock { $0 }, "saved-token chats can still restore their route")
-    }
-
-    @Test func cloudClaudeMachinePickPrefersReadyThenPausedOrOfflineThenCreate() {
-        typealias Candidate = SettingsCloudClaudeLogin.Candidate
-        let owner = "user_owner"
-        func candidate(_ id: String, status: CloudMachine.Status = .running, creator: String = "user_owner",
-                       linked: Bool, supportsLogin: Bool = false, environment: String? = nil) -> Candidate {
-            var record = CloudMachine(id: id, status: status)
-            record.createdBy = creator
-            record.environmentId = environment
-            record.team = "team-1"
-            return Candidate(record: record, status: status, linked: linked, supportsLogin: supportsLogin)
-        }
-        let shared = candidate("a-shared", creator: "user_colleague", linked: true, supportsLogin: true)
-        let paused = candidate("b-paused", status: .paused, linked: false)
-        let offline = candidate("c-offline", linked: false)
-        let outdated = candidate("d-outdated", linked: true)
-        let ready = candidate("e-ready", linked: true, supportsLogin: true)
-        let later = candidate("f-ready", linked: true, supportsLogin: true)
-
-        #expect(SettingsCloudClaudeLogin.pickMachine([later, shared, paused, ready], owner: owner, personal: false) == .ready(ready.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([later, ready], owner: owner, personal: false, preferred: later.record.id) == .ready(later.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready, paused], owner: owner, personal: false, preferred: paused.record.id, requirePreferred: true) == .link(paused.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready, shared], owner: owner, personal: false, preferred: shared.record.id, requirePreferred: true) == .unavailable)
-        #expect(SettingsCloudClaudeLogin.pickMachine([offline, outdated, shared, paused], owner: owner, personal: false) == .link(paused.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([offline], owner: owner, personal: true) == .link(offline.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([outdated], owner: owner, personal: true) == .link(outdated.record.id))
-        let unnamed = candidate("g-unnamed", creator: "", linked: true, supportsLogin: true)
-        #expect(SettingsCloudClaudeLogin.pickMachine([shared, unnamed], owner: owner, personal: false) == .ready(unnamed.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([], owner: owner, personal: true) == .create)
-        #expect(SettingsCloudClaudeLogin.pickMachine([shared], owner: owner, personal: false) == .create)
-        let inside = candidate("inside", linked: true, supportsLogin: true, environment: "env_b")
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready, inside], owner: owner, personal: false, environment: "env_b") == .ready(inside.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready, inside], owner: owner, personal: false, preferred: ready.record.id, requirePreferred: true, environment: "env_b") == .unavailable)
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready], owner: owner, personal: false, name: "new Claude") == .create)
-        #expect(SettingsCloudClaudeLogin.pickMachine([ready, inside], owner: owner, personal: false, name: "inside") == .ready(inside.record.id))
-        #expect(SettingsCloudClaudeLogin.pickMachine([shared, inside], owner: owner, personal: false, name: shared.record.id) == .unavailable)
-    }
-
-    @Observable fileprivate final class CloudAccount {
-        var scope: [String?]? = ["user", "first-team"]
-    }
-
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func cancellingCloudClaudePreparationStopsTheWait(teamChanged: Bool) async throws {
-        let models = make(daemon: Daemon())
-        let account = CloudAccount()
-        let (started, reportStarted) = AsyncStream<Void>.makeStream()
-        let (waiting, releaseWait) = AsyncStream<Void>.makeStream()
-        models.observeCloudClaudeAccount { account.scope }
-        models.cloudClaudeLogin = { _, _, _ in .connectable }
-        models.prepareCloudClaudeLogin = { _, _, _ in
-            reportStarted.finish()
-            for await _ in waiting {}
-            try Task.checkCancellation()
-            return nil
-        }
-        defer { releaseWait.finish() }
-        _ = try await models.run(["action": "connectClaude", "cloud": true], context: click)
-        for await _ in started {}
-        let task = try #require(models.claudeLoginTasks[.cloud])
-        if teamChanged {
-            account.scope = ["user", "second-team"]
-        } else {
-            _ = try await models.run(["action": "cancelClaudeLogin", "cloud": true], context: click)
-        }
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            releaseWait.finish()
-        }
-        #expect(task.isCancelled)
-        #expect(models.state["cloudClaudeLogin"]?["phase"] == "idle")
     }
 
     @Test func firstSettingsReadWaitsForDaemonReadiness() async throws {
@@ -940,7 +480,7 @@ import Testing
         #expect(daemon.calls.withLock { $0 }.isEmpty)
     }
 
-    @Test(arguments: ["grok", "cursor"])
+    @Test(arguments: ["grok", "cursor", "antigravity"])
     func nativeSubscriptionReflectsAnExistingLogin(provider: String) async throws {
         let daemon = Daemon()
         daemon.nativeProvider.withLock { $0 = provider }
@@ -966,6 +506,43 @@ import Testing
         await models.refresh()
         let afterLogout = try #require(models.state["personal"]?["connections"]?.arrayValue)
         #expect(!afterLogout.contains { $0["id"]?.stringValue == "\(provider)-native-login" })
+    }
+
+    @Test func grokDeviceReportsMissingCLIWithoutOpeningABrowser() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "cli_missing", message: "missing CLI")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "not_installed"])
+    }
+
+    @Test func grokDeviceApprovalUsesTheNativeLoginAndRefreshesModels() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .success(Data(
+                #"{"loginId":"native-attempt","userCode":"TEST-1234","url":"https://accounts.x.ai/oauth2/device?user_code=TEST-1234","expiresAtMs":4102444800000}"#.utf8
+            ))
+            $0[AcpmuxHarnessMethod.claudeLoginFinish.rawValue] = .success(Data(#"{"agent":"grok","signedIn":true}"#.utf8))
+        }
+        daemon.nativeProvider.withLock { $0 = "grok" }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.first?.host == "accounts.x.ai")
+        #expect(models.state["chatgptDevice"] == ["phase": "connected", "id": "grok-native-login"])
+        #expect(models.connections.contains { $0["id"] == "grok-native-login" })
+        #expect(daemon.calls.withLock { Array($0.prefix(2)) } == [
+            Call(method: "_acpmux/agent_login/start", params: ["agent": "grok"]),
+            Call(method: "_acpmux/agent_login/finish", params: ["loginId": "native-attempt"])
+        ])
     }
 
     @Test func deviceReauthenticationReportsItsTargetWithTheChallenge() async throws {
@@ -1441,5 +1018,57 @@ import Testing
         // A note without a state reads it again.
         await models.changed(Data(#"{"jsonrpc":"2.0","method":"_acpmux/connections.changed"}"#.utf8))
         #expect(daemon.calls.withLock { $0 }.last?.method == "_acpmux/connections")
+    }
+
+    @Test func subscriptionWithNullInstanceCanBeRenamedAndRemoved() async throws {
+        let daemon = Daemon()
+        let models = make(daemon: daemon)
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+            ["id": "openai-key", "kind": "api-key", "provider": "openai", "families": ["codex"], "label": "OpenAI", "signed_in": true, "enabled": true],
+        ]])
+
+        // A subscription with a real instance still requires that instance.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "codex-2", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "codex-2", "instance": .null], context: click)
+        }
+        // An API key without an instance is still rejected.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "openai-key", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "openai-key", "instance": .null], context: click)
+        }
+        #expect(daemon.calls.withLock { $0 }.isEmpty)
+
+        _ = try await models.run(["action": "rename", "id": "claude-2", "instance": .null, "name": "Work Claude"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/account/set", params: ["id": "claude-2", "name": "Work Claude"])) })
+
+        // Re-apply because mutate(.accountSet) refreshed connections above.
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "claude-2", "instance": .null], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/route/remove", params: ["id": "claude-2"])) })
+
+        models.apply(["connections": [
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "codex-2", "instance": "sub-inst"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/connections/remove", params: ["id": "codex-2", "instance": "sub-inst"])) })
+    }
+
+    @Test func openRouterDeviceProviderMatchesApiKeyConnections() {
+        #expect(ModelDeviceProvider.openrouter.connectionKind == "api-key")
+        #expect(ModelDeviceProvider.chatgpt.connectionKind == "chatgpt-plan")
+        #expect(ModelDeviceProvider.kimi.connectionKind == "kimi-plan")
+        #expect(ModelDeviceProvider.openrouter.matches(["id": "openrouter-key", "kind": "api-key", "provider": "openrouter"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "openai-key", "kind": "api-key", "provider": "openai"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "chatgpt-1", "kind": "chatgpt-plan", "provider": "openai"]))
     }
 }

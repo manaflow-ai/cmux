@@ -46,6 +46,15 @@ pub(super) enum Refusal {
     Failed(String),
 }
 
+/// `cmux setup cloud-machine`'s report, for `cmux chat move` when a move to Cloud finds no
+/// Cloud machine: it has one, or asks the person for one on a card in cmux.
+pub(super) fn cloud_machine_report(global: &GlobalArgs) -> Result<Value, String> {
+    match cloud_machine::run(global, &[]) {
+        Ok(outcome) => Ok(outcome.report),
+        Err(Refusal::Usage(message) | Refusal::Failed(message)) => Err(message),
+    }
+}
+
 /// Handles `cmux setup` before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command_args) = parse_globals(args).ok()?;
@@ -265,7 +274,7 @@ const TASKS: &[Task] = &[
         prompt: "Make me a cmux Cloud machine. I know it costs money every hour it runs. Run `cmux setup cloud-machine`, tell me which card to click, and tell me the undo.",
     },
     // Leo, 2026-11-20: "you say there's a copy pastable command that you can just get to your
-    // agents? Like, people love that shit." The first Cloud chat and its follow-up, with the
+    // agents? Like, people love that stuff." The first Cloud chat and its follow-up, with the
     // CLI the composer's Cloud start shares (chat_start.rs, chat_send.rs).
     Task {
         id: "cloud_chat",

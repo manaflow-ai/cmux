@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """IOS_VERIFY_DETACH=1: a step without --sign-in goes `cmux-ci run --report-check NAME --detach` and the verify
 exits DETACHED_EXIT with nothing posted, instead of holding a mac-gateway runner on the simulator queue. A resumed
-verify (cmux-next-ios-verify-resume.yml, on the step's check run) reads the step by its key: a finished one is its
+verify (cmux-next-ios-verify-auto.yml#resume, on the step's check run) reads the step by its key: a finished one is its
 verdict, an open one is never sent again, a cancelled one is sent under a new key."""
 import json
 import sys
 import unittest
+
+import yaml
 from pathlib import Path
 from unittest import mock
 
@@ -121,8 +123,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(ios_verify.DETACHED_EXIT, 76)
 
     def test_resume_matches_the_check_name_and_dispatches_verify(self):
-        text = (ROOT / ".github/workflows/cmux-next-ios-verify-resume.yml").read_text()
-        self.assertIn("check_run:", text)
+        # cmux-next-ios-verify-resume.yml folded into the verify workflow as its resume job (CI v2 row 3).
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text())
+        self.assertIn("check_run", wf.get(True) or wf.get("on"))
+        self.assertIn("github.event_name == 'check_run'", wf["jobs"]["resume"]["if"])
+        text = yaml.safe_dump(wf["jobs"]["resume"], width=10**6)
         self.assertIn(f"startsWith(github.event.check_run.name, '{ios_verify.REPORT_CHECK_PREFIX}')", text)
         self.assertIn("gh workflow run cmux-next-ios-verify-auto.yml", text)
         self.assertIn("--ref feat-cmux-next", text)

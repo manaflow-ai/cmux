@@ -1,20 +1,22 @@
 // P4: a narrower scope's theme shows inline on the theme setting ("Overridden in this workspace by
-// Dracula · Reset") instead of space/workspace/terminal tabs. The scopes are the host's theme
-// levels of the active window; Reset runs the level's clear action (the palette's path). A space or
-// workspace theme colors its window's chrome too, so with an App Theme set its note says it replaces
-// that as well (a terminal's own theme colors only the terminal).
+// Dracula · Reset") instead of space/workspace tabs. The scopes are the host's theme levels of the
+// active window; Reset runs the level's clear action (the palette's path). A space or workspace
+// theme colors its window's chrome too, so with an App Theme set its note says it replaces that as
+// well. A terminal has no theme of its own: it takes its workspace's.
 import { Button } from "../../../ui/Button";
+import { useColorScheme } from "../colorScheme";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
+import type { ThemeLevel } from "../ops";
 import { valueOf } from "../store";
 import { t } from "../strings";
+import { parseThemeSpec, themeFor } from "../themeSpec";
 
-function overriddenText(level: string, theme: string, appTheme: boolean): string | null {
+function overriddenText(level: ThemeLevel, theme: string, appTheme: boolean): string | null {
   if (level === "room")
     return t(appTheme ? "settingsPage.theme.overriddenSpaceApp" : "settingsPage.theme.overriddenSpace", theme);
   if (level === "workspace")
     return t(appTheme ? "settingsPage.theme.overriddenWorkspaceApp" : "settingsPage.theme.overriddenWorkspace", theme);
-  if (level === "terminal") return t("settingsPage.theme.overriddenTerminal", theme);
   return null;
 }
 
@@ -23,11 +25,16 @@ export function ScopeOverrides() {
   const state = useSettingsState();
   const { host, connected } = state;
   const theme = host?.theme;
+  // A level's spec may be a light/dark pair (`light:X,dark:Y`): the note names the scheme it shows
+  // on the side in effect, as appearance.theme's own row does (#80076), not the raw pair. A single
+  // name colors that scope in light and dark alike, so it is named as stored.
+  const side = useColorScheme();
   if (!theme) return null;
   const app = valueOf(state, "appearance.appTheme");
   const appTheme = typeof app === "string" && app !== "followTerminal";
   const overrides = theme.levels.flatMap((level) => {
-    const name = theme.current[level];
+    const stored = theme.current[level];
+    const name = stored ? themeFor(parseThemeSpec(stored), side, stored) : null;
     const label = name ? overriddenText(level, name, appTheme) : null;
     return label ? [{ level, label }] : [];
   });

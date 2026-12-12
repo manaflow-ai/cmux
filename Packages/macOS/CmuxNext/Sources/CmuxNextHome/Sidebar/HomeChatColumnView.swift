@@ -38,14 +38,27 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// Shows the compose button (every list width; off while New Message is on screen).
-    var showsCompose: Bool {
-        get { !compose.isHidden }
-        set {
-            guard compose.isHidden == newValue else { return }
-            compose.isHidden = !newValue
-            needsLayout = true
+    /// Shows the top-left Chats and Compose buttons (`HomeTunables.topLeftButtons`).
+    var showsTopLeftButtons = true {
+        didSet {
+            guard showsTopLeftButtons != oldValue else { return }
+            updateButtonVisibility()
         }
+    }
+
+    /// Shows the compose button (every list width; off while New Message is on screen or when
+    /// top-left buttons are hidden).
+    var showsCompose = false {
+        didSet {
+            guard showsCompose != oldValue else { return }
+            updateButtonVisibility()
+        }
+    }
+
+    private func updateButtonVisibility() {
+        chats.isHidden = !showsTopLeftButtons
+        compose.isHidden = !showsTopLeftButtons || !showsCompose
+        needsLayout = true
     }
 
     /// The button sits on the traffic lights' line (the list header's top row, `homeLightsRow`),
@@ -53,7 +66,8 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// down. Under the lights (a folded list, or the chat at the window's left edge with the
     /// window's sidebar closed) it starts after them, as Messages' compose beside its lights;
     /// elsewhere it keeps its inset. In full screen (no lights) it is centred in the header's band.
-    /// The traffic lights' row (its line) and what of them lies over the column, at its last layout.
+    /// The traffic lights' row (its line) and what of them lies over the column, at the buttons' last placement (a layout
+    /// or a re-check of the lights).
     private var windowControls: (row: CGRect?, over: CGRect?)
 
     /// The line from the lights' row (else, in full screen, the toolbar band's own line), and what to
@@ -64,11 +78,14 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         return (homeLightsRow(band: HomeSidebarHeaderLayout.band) ?? reserve?.line, reserve?.clear)
     }
 
-    /// Relays out only when the traffic lights over the column changed (the page moved in its window).
+    /// Re-places Chats and compose when the traffic lights over the column changed (the page moved in its window), at
+    /// once. The lights decide only where the buttons sit, so nothing else is laid out here: a live window resize moves
+    /// the main pane on every step, and laying out the column's whole subtree (the chat and its transcript) at its size
+    /// before the panes took their new one, which the pass then laid out again, cost about 1.6 ms of a 21.7 ms step.
     func updateWindowControlsAvoidance() {
-        guard currentWindowControls != windowControls else { return }
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        let controls = currentWindowControls
+        guard controls != windowControls else { return }
+        placeButtons(controls)
     }
 
     override func viewDidMoveToWindow() {
@@ -85,8 +102,13 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
 
     override func layout() {
         super.layout()
-        windowControls = currentWindowControls
-        let frames = Self.buttonFrames(height: bounds.height, row: windowControls.row, over: windowControls.over,
+        placeButtons(currentWindowControls)
+    }
+
+    /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
+    private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
+        windowControls = controls
+        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
                                        scale: window?.backingScaleFactor ?? 2)
         chats.frame = frames.chats
         compose.frame = frames.compose

@@ -4,6 +4,7 @@
 # The state file and signed DMG must come from the same recovery artifact.
 
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 usage() {
   cat >&2 <<'EOF'
@@ -178,12 +179,14 @@ trap cleanup EXIT
 # stapler writes the ticket to Contents/CodeResources with the process umask.
 # The shipped app must be readable by every user, so its ticket is 0644.
 staple_app() {
-  "$XCRUN_TOOL" stapler staple "$1"
+  staple_with_retry "$XCRUN_TOOL" "$1"
   [ ! -e "$1/Contents/CodeResources" ] || chmod 0644 "$1/Contents/CodeResources"
 }
 
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
+# shellcheck source=lib/staple-retry.sh
+source "$ROOT_DIR/scripts/ci/lib/staple-retry.sh"
 NOTARY_DIR="$TMP_DIR/notary"
 mkdir -m 700 "$NOTARY_DIR"
 notary_auth_init "$NOTARY_DIR"
@@ -279,7 +282,7 @@ if [ "$RESUME_APP_ONLY" = true ]; then
   echo "Accepted submission $SUBMISSION_ID: the app is stapled; the DMG around the stapled app comes next"
   exit 0
 fi
-"$XCRUN_TOOL" stapler staple "$DMG_RELEASE"
+staple_with_retry "$XCRUN_TOOL" "$DMG_RELEASE"
 "$XCRUN_TOOL" stapler validate "$DMG_RELEASE"
 MOUNT_DIR="$(mktemp -d "$TMP_DIR/mount.XXXXXX")"
 "$HDIUTIL_TOOL" attach "$DMG_RELEASE" -nobrowse -readonly -mountpoint "$MOUNT_DIR"

@@ -374,8 +374,8 @@ REOPEN_BEHIND_ARGUMENT = "--cmux-update-reopened-behind"
 def is_frontmost(pid: int | None) -> bool:
     """Whether pid is the frontmost app now (lsappinfo). False when it is not, or when lsappinfo cannot say (ssh, no
     window server): a relaunch then stays behind, and a person who was in the app clicks it once, rather than a
-    relaunch nobody watched taking the keyboard from the app a person types in (Leo, 2026-10-31: "WHY THE F*** DOES
-    THE DEV BUILD KEEP STEALING F*** FOCUS")."""
+    relaunch nobody watched taking the keyboard from the app a person types in (Leo, 2026-10-31: "WHY DOES
+    the dev build keep stealing focus")."""
     if pid is None:
         return False
     try:

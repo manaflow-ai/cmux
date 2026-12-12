@@ -96,7 +96,7 @@ class PickTests(unittest.TestCase):
                 path = Path(tmp) / name
                 path.write_text(body)
                 result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], env=env,
-                                        capture_output=True, text=True)
+                                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
 

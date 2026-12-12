@@ -317,6 +317,7 @@ swift_r1() {
 # bench LABEL TREE SURFACE: one surface's bench in TREE; its NETCOND lines labelled into lines.txt.
 bench() {
   local label="$1" tree="$2" surface="$3" crate log code=0
+  local target=mobile_link_conditions prefix=
   [[ "$surface" == transcript || "$surface" == terminal-r1 ]] && { swift_r1 "$label" "$tree" "$surface"; return; }
   case "$surface" in terminal) crate=cmux-tui ;; chat) crate=acpmux ;; esac
   [[ -f "$tree/cmux-tui/crates/$crate/tests/mobile_link_conditions.rs" ]] || {
@@ -325,13 +326,20 @@ bench() {
   local locked=(--locked)
   [[ "$tree" != "$root" && "$overlaid" == *" $label "* ]] && locked=()
   local filter=()
-  [[ "$mode" == duress && "$surface" == terminal ]] && filter=(--exact open_path_under_duress)
-  [[ "$mode" == links && "$surface" == terminal ]] && filter=(--exact terminal_attach_under_link_profiles)
+  # Newer cmux-tui revisions compile this file as a module of the shared
+  # integration test binary. An older comparison tree uses the original target.
+  if [[ "$surface" == terminal ]] && grep -Fxq 'autotests = false' "$tree/cmux-tui/crates/$crate/Cargo.toml"; then
+    target=it
+    prefix=mobile_link_conditions::
+    filter=("$prefix")
+  fi
+  [[ "$mode" == duress && "$surface" == terminal ]] && filter=(--exact "${prefix}open_path_under_duress")
+  [[ "$mode" == links && "$surface" == terminal ]] && filter=(--exact "${prefix}terminal_attach_under_link_profiles")
   # The send phase and the time-away bench have their own tests; the other modes skip them.
   [[ "$mode" != send && "$mode" != background && "$surface" == chat ]] && filter=(--skip chat_send_under_link_conditions --skip chat_attach_under_link_conditions --skip chat_background_catch_up_after_time_away)
-  [[ "$mode" == send && "$surface" == terminal ]] && filter=(--exact terminal_send_under_link_conditions)
+  [[ "$mode" == send && "$surface" == terminal ]] && filter=(--exact "${prefix}terminal_send_under_link_conditions")
   [[ "$mode" == send && "$surface" == chat ]] && filter=(--exact chat_send_under_link_conditions chat_attach_under_link_conditions)
-  [[ "$mode" == background && "$surface" == terminal ]] && filter=(--exact background_catch_up_after_time_away)
+  [[ "$mode" == background && "$surface" == terminal ]] && filter=(--exact "${prefix}background_catch_up_after_time_away")
   [[ "$mode" == background && "$surface" == chat ]] && filter=(--exact chat_background_catch_up_after_time_away)
   # One target directory for every leg: the dependencies build once.
   # env, not a bare prefix: a ${x:+NAME=v} expansion is never an assignment, bash runs it as the command.
@@ -340,7 +348,7 @@ bench() {
     NETCOND_DURESS_PROFILES="$duress_profiles" NETCOND_SENDS="$n" NETCOND_SEND_BLACKOUT_MS="$blackout_ms" \
     NETCOND_SEND_ROWS="$send_rows" NETCOND_AWAY="$away" NETCOND_LOADS="$loads" ${attach_bytes:+NETCOND_ATTACH_BYTES="$attach_bytes"} \
     ${attach_rows:+NETCOND_ATTACH_ROWS="$attach_rows"} ${attach_sends:+NETCOND_ATTACH_SENDS="$attach_sends"} \
-    cargo test --release ${locked[@]+"${locked[@]}"} -p "$crate" --test mobile_link_conditions -- \
+    cargo test --release ${locked[@]+"${locked[@]}"} -p "$crate" --test "$target" -- \
       ${filter[@]+"${filter[@]}"} --ignored --nocapture --test-threads 1 2>&1 | tee "$log" |
     # Live as they come, so a run cut at its deadline still shows how far it got.
     { sed -un -e "s/$netcond_line/NETCOND-LIVE $label /p" -e "s/^netcond: /NETCOND-PROGRESS $label /p" || true; }) || code=$?
@@ -356,7 +364,7 @@ bench() {
 
 : >"$work/lines.txt"
 status=0
-IFS=, read -r -a surface_list <<<"$surfaces"
+IFS=, read -r -a surface_list < <(printf '%s\n' "$surfaces")
 # Labels whose tree got this checkout's harness files, space-separated: a plain string, since macOS
 # runs /bin/bash 3.2, which has no associative arrays (declare -A).
 overlaid=" "

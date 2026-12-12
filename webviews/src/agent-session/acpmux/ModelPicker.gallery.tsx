@@ -10,7 +10,12 @@ import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";
 import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
-import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
+import {
+  SOL_SEARCH_CATALOG,
+  SOL_SEARCH_QUERY,
+  FABLE_SEARCH_CATALOG,
+  FABLE_SEARCH_QUERY,
+} from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
 
@@ -109,6 +114,28 @@ const curated: ModelPickerProps = {
       ...(topModelsFor(harness.id) ? { top: topModelsFor(harness.id) } : {}),
     })),
 };
+
+/// Claude Code (acpmux's own backend: Ultracode on a model that runs Extra High) beside a router that
+/// serves the same models and lists no levels: what a typed level or mode ranks.
+const levelModeCatalog: ModelPickerProps["catalog"] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    kind: "claude-stdio",
+    models: [
+      { id: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true },
+      { id: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    models: [
+      { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
+      { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    ],
+  },
+];
 
 /// Provider-family recommendation states: synthetic harness reports make each family and its
 /// newest release visible, including a newly shipped Codex family and older releases in More.
@@ -368,7 +395,7 @@ const startedFork: ModelPickerProps = {
 
 /// The same chat with a Codex model held for its next message: the chip names it with its effort
 /// and the fork mark, and the menus mark what the chat ran in `used`'s look. `glyph` ships (the
-/// history glyph after the running model and its provider, a hairline ring on the chat's own tab);
+/// undo glyph after the running model and its provider, a hairline ring on the chat's own tab);
 /// `dot` and `caption` are the versions it was chosen over.
 const heldCodex = curated.catalog.find((entry) => entry.id === "codex")!.models[0]!;
 const startedHeld = (used: UsedLook): ModelPickerProps => ({
@@ -488,6 +515,25 @@ const openSignInCard: Play = async (ctx) => {
   await ctx.click({ selector: ".acpmux-cols-profile" });
   await ctx.waitFor(
     () => ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "Claude subscription",
+  );
+  opened();
+};
+
+/// An Antigravity or Gemini CLI chat whose Google sign-in acpmux names by email (Leo, 2026-11-30: "i
+/// have a couple google accounts so idk which one this is supposed to be"): the card names the
+/// account and draws its initial, not a bare person ring.
+const googleSignIn: ModelPickerProps = {
+  ...reportedSignIn,
+  quick: { ...reportedSignIn.quick!, signIn: "alex.rivera@example.com (Google account; 1 more on this machine)" },
+};
+
+const openGoogleSignInCard: Play = async (ctx) => {
+  await openColumns(ctx);
+  const opened = declareCardOpens(ctx);
+  await ctx.click({ selector: ".acpmux-cols-profile" });
+  await ctx.waitFor(
+    () =>
+      ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "alex.rivera@example.com",
   );
   opened();
 };
@@ -830,7 +876,7 @@ export default componentEntry<GalleryProps>({
     // The "used here" mark's versions, each on the chat's own tab beside the held Codex pick, the
     // rail listing every harness the chat can fork to (Leo 2026-11-06: "Everybody wants to see the
     // models").
-    // C, shipped: the history glyph after the running model, a hairline ring on its tab; hovering
+    // C, shipped: the undo glyph after the running model, a hairline ring on its tab; hovering
     // the glyph says "In this chat".
     "started-chat-used-glyph": { props: startedHeld("glyph"), play: openOwnTab },
     // A: a dot after the running model's name and on its tab.
@@ -852,6 +898,8 @@ export default componentEntry<GalleryProps>({
     "started-chat-accounts": { props: startedFork, play: openAccountCard("Anthropic API key") },
     // The account card on a chat whose sign-in acpmux reports (cmux#63167): a strip above the lists.
     "quick-menu-reported-sign-in": { props: reportedSignIn, play: openSignInCard },
+    // The same card on a Google sign-in (Antigravity, Gemini CLI): the email and its initial.
+    "quick-menu-google-sign-in": { props: googleSignIn, play: openGoogleSignInCard },
     // The columns as the model button opens them, and the same on a short harness list.
     "quick-menu": { props: quick, play: openColumns },
     // Lawrence 2026-11-19 (clip 3.37.01 PM): "why does the model disappear briefly". "opus 5.5 m" is
@@ -976,6 +1024,14 @@ export default componentEntry<GalleryProps>({
       props: searchLook(quick, "always"),
       play: typeSearch("opus high"),
     },
+    // A level and a mode typed with the model (user report 2026-12-06: "'neon xhigh' and 'opus ultracode' fail
+    // to match the proper ones"): Claude Code's Opus 5.5 leads with Ultracode lit, ahead of a router's Opus
+    // that lists no levels.
+    "quick-search-level-mode": {
+      note: "A typed level or mode: the harness whose catalog lists it leads, and Enter lands it (opus ultracode).",
+      props: { ...searchLook(quick, "always"), catalog: levelModeCatalog },
+      play: typeSearch("opus ultracode"),
+    },
     "quick-search-field-opencode": {
       note: "Search version A on Lawrence's OpenCode chat (no rail, the list menu): typing narrows its long provider list.",
       props: searchLook(openCodeChat, "always"),
@@ -1031,6 +1087,12 @@ export default componentEntry<GalleryProps>({
     "search-grouped": { props: solSearch("harness"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-grouped-top-rail": { props: solSearch("harness", "top"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-flat": { props: solSearch("flat"), play: typeSearch(SOL_SEARCH_QUERY) },
+    // Lawrence's "fable" search (2026-12-03): each harness lists a line's bigger versions first.
+    "search-fable": {
+      note: 'Searching "fable": Fable 5.2, 5.1, 5 under each harness, newest first.',
+      props: { ...quick, catalog: FABLE_SEARCH_CATALOG },
+      play: typeSearch(FABLE_SEARCH_QUERY),
+    },
     // A search that finds nothing says what to do next.
     "search-empty": { props: solSearch("harness"), play: typeSearch("sol 9.9") },
     "more-models": {

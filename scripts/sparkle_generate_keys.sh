@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # The output contains the private update-signing key. Keep both newly created
 # files and replacement temporaries private regardless of the caller's umask.

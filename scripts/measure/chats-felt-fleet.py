@@ -59,6 +59,8 @@ HARNESS = "felt-fleet"
 ROWS_PER_ITEM = 2
 FRAME_120 = 1000 / 120
 KEY_TO_GLYPH_MS = 50
+MAX_STREAM_SECONDS = 300
+STREAM_INTERVAL = 0.1
 
 
 def load(name, path):
@@ -81,6 +83,18 @@ def run_agent():
 
     def handle_prompt(rid, params):
         text = fake.prompt_text(params)
+        stream = re.fullmatch(r"\s*stream:\s*(\d{1,3})\s*", text)
+        if stream and 1 <= int(stream[1]) <= MAX_STREAM_SECONDS:
+            sid = params["sessionId"]
+            end = time.monotonic() + int(stream[1])
+            chunk = 0
+            while time.monotonic() < end:
+                fake.update(sid, {"sessionUpdate": "agent_message_chunk",
+                                  "content": {"type": "text", "text": f"Streaming row {chunk}.\n"}})
+                chunk += 1
+                time.sleep(STREAM_INTERVAL)
+            fake.send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            return
         m = re.match(r"bulk:\s*(\d+)\s+(\d+)", text)
         if not m:
             return inner(rid, params)
@@ -251,7 +265,8 @@ def main():
     app = next((a for a in ("/Applications/cmux NIGHTLY.app", os.path.expanduser("~/Applications/cmux NIGHTLY.app"))
                 if os.path.exists(os.path.join(a, "Contents", "Info.plist"))), None)
     report = {"schema": "chats-felt-nightly/fleet-v1", "mode": "fleet", "sizes": sizes, "seconds": seconds, "drive_scroll": drive,
-              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(),
+              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval,
+              "in_tree_requested": "off" if keys > 0 else "keep", "request_120hz": request_120hz(),
               "facts": display_facts(vdisplay_line)}
     if not app:
         report["error"] = "no cmux NIGHTLY.app installed"
@@ -279,6 +294,11 @@ def main():
         def prepare(env):
             env["ACPMUX_HOME"], env["ACPMUX_SOCKET"] = daemon.home, daemon.sock
             env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # a fleet Mac's screen: the chat window is key, so the scroll lands in it
+            if keys > 0:
+                # perf.drive.keys types into the chat's own page window (PerfKeyDriver: a key window with a parent),
+                # which exists only with in-tree Chromium pages off, and they are on by default. A Release NIGHTLY
+                # has no debug.cef to read the mode back, so the report names what was asked (in_tree_requested).
+                env["CMUX_IN_TREE_PAGES"] = "0"
 
         def rpc(sock, method, params=None, timeout=60.0):
             import socket as s

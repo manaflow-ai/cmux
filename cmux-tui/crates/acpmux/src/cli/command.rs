@@ -4,6 +4,7 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 pub use crate::cli::command_daemon::DaemonCmd;
+use crate::cli::command_daemon::DaemonRunArgs;
 pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
@@ -111,7 +112,7 @@ pub struct MoveSessionsArgs {
     /// Move a chat whose checkout has uncommitted changes; they stay on this machine.
     #[arg(long)]
     pub leave_dirty: bool,
-    /// Carry a chat's uncommitted changes with it: tracked edits, deletions and untracked files
+    /// Carry a chat's uncommitted changes with it (the default for SSH checkout moves): tracked edits, deletions and untracked files
     /// that are not ignored arrive uncommitted in its worktree there. Likely secrets (`.env`,
     /// keys) stay on this machine.
     #[arg(long, conflicts_with = "leave_dirty")]
@@ -282,7 +283,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.
@@ -696,7 +697,7 @@ pub enum Command {
     },
     /// List sessions on every host: by default only live, named lanes, one short line each;
     /// `--json` with no filter is every session's full record.
-    #[command(aliases = aliases::LS, after_help = crate::cli::ls_table::HELP)]
+    #[command(aliases = aliases::LS, after_help = crate::ls_table::HELP)]
     Ls(crate::cli::run::LsArgs),
     /// Archive chats: off the chat lists until unarchived; `ls --archived` lists them. One
     /// archived already keeps its archive.
@@ -729,15 +730,19 @@ pub enum Command {
         #[arg(long)]
         plain: bool,
     },
-    /// Run a Claude Code or Codex chat's conversation in this terminal: shows the chat's turn
-    /// as it runs, then, once the chat is idle, the chat stops its agent and watches this
-    /// terminal, which runs the agent's own resume command (`claude --resume ID`, `codex
-    /// resume ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
+    /// Run a chat's conversation in this terminal (Claude Code, Codex, Antigravity): shows the
+    /// chat's turn as it runs, then, once the chat is idle, the chat stops its agent and watches
+    /// this terminal, which runs the agent's own resume command (`claude --resume ID`, `agy
+    /// --conversation ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
     ResumeHere {
         session: String,
         /// Print the resume command (with --json: `{argv, cwd, env}`) instead of running it.
         #[arg(long)]
         print: bool,
+        /// End the work the chat's agent runs in the background (a process it started, a
+        /// subagent) with the agent. Without it, the hand-off waits until that work is done.
+        #[arg(long)]
+        stop_background: bool,
     },
     /// Be an ACP agent on stdin/stdout for an editor (Zed: `"command": "cmux",
     /// "args": ["acp", "stdio", "-m", "claude"]`). Relays to the daemon;
@@ -834,6 +839,10 @@ pub enum Command {
     /// The old spellings `host`, `hosts` and `peer` still work.
     #[command(subcommand, name = "machine", aliases = aliases::MACHINE)]
     Host(PeerCmd),
+    /// Folders on this Mac your other machines may read: `grants` lists them and the asks
+    /// waiting in the cmux app, `revoke ID` stops one.
+    #[command(subcommand)]
+    Mac(crate::cli::mac_read_grants::MacCmd),
     /// Bring your own harness: list, add, doctor and reload harness profile
     /// files (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`.
     #[command(subcommand)]
@@ -841,6 +850,10 @@ pub enum Command {
     /// Forum rules: announce one, list the current ones, ack one.
     #[command(subcommand)]
     Forum(crate::cli::forum::ForumCmd),
+    /// Hook providers: endpoints of yours that answer Claude Code hook events for every chat this
+    /// daemon starts, on the chat's own stream (`acpmux hooks provider add|ls|rm|check`).
+    #[command(subcommand)]
+    Hooks(crate::cli::hooks::HooksCmd),
     /// The memory mount shared by your machines (~/.cmux/memory): sync, put, get, ls, history,
     /// status, and link a harness's memory folder into it.
     #[command(subcommand)]
@@ -907,8 +920,8 @@ pub enum Command {
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),
-    /// This machine as a hand of a Cloud Chief: pair, run, status.
-    #[command(subcommand)]
+    /// This machine as a hand of a Cloud Chief: pair, run, status. Internal for now (not in help).
+    #[command(subcommand, hide = true)]
     Hand(crate::hand::HandCmd),
     /// This Mac's share host: the daemon serves screen shares with no app running. status, on, off, link.
     #[command(subcommand)]
@@ -1048,6 +1061,9 @@ pub enum Command {
         /// With `--purge`: delete now, with no grace to restore it.
         #[arg(long, requires = "purge")]
         now: bool,
+        /// With `--purge`: also when other machines hold a copy of the same session id.
+        #[arg(long, requires = "purge")]
+        all_hosts: bool,
         /// Set from `session stop --if-idle`; the hidden spelling takes no condition.
         #[arg(skip)]
         condition: StopIf,
@@ -1061,7 +1077,7 @@ pub enum Command {
     #[command(hide = true)]
     Deleted,
     #[command(hide = true)]
-    RestartAgent { session: String },
+    RestartAgent { session: String, cwd: Option<std::path::PathBuf> },
     #[command(hide = true)]
     RouteDeath {
         session: Option<String>,
@@ -1211,6 +1227,8 @@ pub enum Command {
         on: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        wait: bool,
     },
     #[command(hide = true)]
     Export {
@@ -1319,7 +1337,7 @@ pub enum Command {
     #[command(hide = true)]
     DaemonService {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// App sign-out: clear peer tails without starting an agent or daemon.
     #[command(hide = true, name = "__clear-peer-snapshots")]
@@ -1357,59 +1375,8 @@ pub enum Command {
     },
     #[command(hide = true)]
     DaemonRun {
-        /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
-        #[arg(long)]
-        listen: Option<String>,
-        /// Bearer token WebSocket clients must present.
-        #[arg(long)]
-        token: Option<String>,
-        /// Allow a network (non-loopback) --listen or websocket.listen address.
-        /// The listener speaks plain ws://, so its token crosses that network
-        /// in clear; prefer loopback reached through ssh or a TLS proxy.
-        #[arg(long)]
-        insecure_network_listen: bool,
-        /// Keep everything in memory. Nothing survives restart.
-        #[arg(long)]
-        memory: bool,
-        /// Log level filter, e.g. debug or acpmux=trace
-        #[arg(long, default_value = "info")]
-        log: String,
-        /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
-        /// inherited file descriptor once the socket and listen address are bound.
-        #[arg(long)]
-        ready_fd: Option<i32>,
-        /// Read this launch's person key (64 hex characters) from this
-        /// inherited file descriptor, then close it. Only the cmux app passes
-        /// it, and only an unsigned daemon takes it (`hub/person.rs`).
-        #[arg(long)]
-        person_key_fd: Option<i32>,
-        /// A loopback page dev server origin the web listener also accepts
-        /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
-        /// Debug app passes it, for its agent pane dev server; it is not saved.
-        #[arg(long = "allow-dev-origin")]
-        allow_dev_origin: Vec<String>,
-        /// A development launch: `--allow-dev-origin` is honored only with it
-        /// (or in a debug build). Release launchers never pass it.
-        #[arg(long)]
-        dev: bool,
-        /// This daemon is the home's supervised owner (the systemd unit passes it): when another
-        /// daemon of this home holds the lock and serves this same socket, ask it to hand over
-        /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
-        /// then exits 1, never 75, so the unit keeps retrying.
-        #[arg(long)]
-        take_over: bool,
-        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
-        #[arg(long, hide = true)]
-        handoff_lock_fd: Option<i32>,
-        /// A restart's exec in place: the inherited unix socket listener.
-        #[arg(long, hide = true)]
-        handoff_unix_fd: Option<i32>,
-        /// A restart's exec in place: the inherited WebSocket listener.
-        #[arg(long, hide = true)]
-        handoff_ws_fd: Option<i32>,
-        /// A restart's exec in place: how many restarts this process came through.
-        #[arg(long, hide = true)]
-        handoff_count: Option<u32>,
+        #[command(flatten)]
+        args: DaemonRunArgs,
     },
     /// `daemon handoff-check`: the build and the restart handoff this binary takes.
     #[command(hide = true)]
@@ -1568,12 +1535,14 @@ pub fn flatten(c: Command) -> Command {
         Command::Session(sc) => match sc {
             SessionCmd::Info { session, fields } => Command::Info { session, fields },
             SessionCmd::Cancel { session } => Command::Cancel { session },
-            SessionCmd::Stop { session, purge, now, mesh, condition, close } if !mesh.mesh => {
-                Command::Kill { session, purge, now, condition, close }
+            SessionCmd::Stop { session, purge, now, all_hosts, mesh, condition, close }
+                if !mesh.mesh =>
+            {
+                Command::Kill { session, purge, now, all_hosts, condition, close }
             }
             SessionCmd::Undelete { session } => Command::Undelete { session },
             SessionCmd::Deleted => Command::Deleted,
-            SessionCmd::Restart { session } => Command::RestartAgent { session },
+            SessionCmd::Restart { session, cwd } => Command::RestartAgent { session, cwd },
             SessionCmd::Route { session, facts, show_facts } => {
                 Command::RouteDeath { session, facts, show_facts }
             }
@@ -1640,7 +1609,9 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Deny { session } => Command::Deny { session },
             SessionCmd::Answer { session, answer } => Command::Answer { session, answer },
-            SessionCmd::Place { session, on, reason } => Command::Place { session, on, reason },
+            SessionCmd::Place { session, on, reason, wait } => {
+                Command::Place { session, on, reason, wait }
+            }
             SessionCmd::Export { session, dest } => Command::Export { session, dest },
             SessionCmd::Import { path, name } => Command::Import { path, name },
             SessionCmd::Transfer { session, to, cwd, name, interrupt, after_turn } => {
@@ -1708,37 +1679,7 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Queue(q) => Command::QueueCmd(q),
         },
         Command::Daemon(dc) => match dc {
-            DaemonCmd::Run {
-                listen,
-                token,
-                insecure_network_listen,
-                memory,
-                log,
-                ready_fd,
-                person_key_fd,
-                allow_dev_origin,
-                dev,
-                take_over,
-                handoff_lock_fd,
-                handoff_unix_fd,
-                handoff_ws_fd,
-                handoff_count,
-            } => Command::DaemonRun {
-                listen,
-                token,
-                insecure_network_listen,
-                memory,
-                log,
-                ready_fd,
-                person_key_fd,
-                allow_dev_origin,
-                dev,
-                take_over,
-                handoff_lock_fd,
-                handoff_unix_fd,
-                handoff_ws_fd,
-                handoff_count,
-            },
+            DaemonCmd::Run(args) => Command::DaemonRun { args },
             DaemonCmd::HandoffCheck => Command::DaemonHandoffCheck,
             DaemonCmd::Status { show_token } => Command::Status { show_token },
             DaemonCmd::Start { person_key_fd, show_token } => {

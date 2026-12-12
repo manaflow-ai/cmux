@@ -312,6 +312,11 @@ final class PaneHostView: NSView, RestingPlacement {
         PaneChromeGeometry.roundedRect(inPadded: clipView.frame, headerHeight: headerHeight, footerHeight: footerHeight, leadingWidth: leadingWidth)
     }
 
+    /// The radius with which the content rounds its own content area (`PaneContentChrome`, ``roundedRect``) while the
+    /// clip stays square; 0 when the clip rounds or nothing does. A move of the clip rounds its moving corners with it
+    /// (`PaneCommitMotion/roundMovingClip(of:)`).
+    private(set) var contentRoundsItselfWith: CGFloat = 0
+
     /// Applies the pane padding and corner radius (live style values).
     func applyShape(padding: CGFloat, cornerRadius: CGFloat, wholeCard: Bool = false) {
         guard padding != self.padding || cornerRadius != self.cornerRadius || wholeCard != self.wholeCard else { return }
@@ -405,9 +410,11 @@ final class PaneHostView: NSView, RestingPlacement {
         if let reporter, !wholeCard {
             clipView.setCornerRadius(0)
             reporter.setPaneContentCornerRadius(radius)
+            contentRoundsItselfWith = radius
         } else {
             reporter?.setPaneContentCornerRadius(0)
             clipView.setCornerRadius(radius)
+            contentRoundsItselfWith = 0
         }
         if chrome.showsContentFrame != framesContent {
             chrome.showsContentFrame = framesContent

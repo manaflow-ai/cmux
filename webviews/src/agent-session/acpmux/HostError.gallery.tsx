@@ -190,7 +190,7 @@ export default componentEntry<Props>({
       note: "While acpmux starts, restarts or is handed off by an update, the pane shows nothing: no card, no spinner, no button. The composer stays usable.",
     },
     // Leo, 2026-11-12, after the machine hosting the agent rebooted: "the recovery needs to be a lot
-    // better and it shouldn't talk so much bullshit"; "try what? no, it should just automatically
+    // better and it shouldn't talk so much nonsense"; "try what? no, it should just automatically
     // do stuff". Picked: "automatic", one quiet line however long the outage, no button.
     // Leo, 2026-11-21: "these messages should not be pushing up the text... a small unobtrusive thing
     // somewhere without needing to block any content ... as a symbol or short thing, not a sentence.
@@ -279,7 +279,7 @@ export default componentEntry<Props>({
       note: "A refusal whose holder is no app bundle offers the same Restart acpmux.",
     },
     // A chat whose machine reconnects (Leo, 2026-10-30: "it was literally just loading. Then it gave
-    // me that red message ... that's not the fucking right time to be showing that kind of fucking
+    // me that red message ... that's not the right time to be showing that kind of
     // message."). Picked: "peer-connecting", nothing at all, as every loading chat (#27541); the
     // prompt stays in the composer and goes once the machine is back.
     "peer-connecting": {

@@ -35,8 +35,10 @@
 # Floor: the build needs CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB (25) free on the target's disk and in TMPDIR. Under it,
 # `floor` drops the target's incremental state, then the whole leftover target (a reused self-hosted workspace keeps
 # it), and fails the step when the disk is still under CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB (12): the build would die
-# 15 minutes later on "No space left on device" or an ld Bus error (run 45737327859, 2026-11-26), and a failed run is
-# retried (cmux-tui-artifacts-retry.yml) on another runner instead.
+# 15 minutes later on "No space left on device" or an ld Bus error (run 45737327859, 2026-11-26). The refusal names
+# the runner and its free GiB, in the error and the step summary: on 2026-12-08 three daemon-test runs in a row died
+# on runner disk (48060797137, 48070073390, 48079768384) and nothing on the run page said which runner. A failed push
+# run is retried by main's cmux-tui-artifacts-retry.yml; a failed dispatch by the channel heal.
 set -euo pipefail
 
 command="${1:-}"
@@ -108,7 +110,10 @@ floor() {
   tmp_free="$(free_gib "$tmp")"
   df -Ph "$here" "$tmp" || true
   if ((free < hard_floor_gib || tmp_free < hard_floor_gib)); then
-    echo "::error title=runner disk under the floor::${free} GiB free here, ${tmp_free} GiB in $tmp, under $hard_floor_gib after removing this workspace's cargo target; the build would die on No space left on device, so this runner is refused (a retry lands elsewhere)" >&2
+    local runner="${RUNNER_NAME:-an unnamed runner}"
+    local refused="runner $runner refused: ${free} GiB free here, ${tmp_free} GiB in $tmp, under the $hard_floor_gib GiB floor after removing this workspace's cargo target; the build would die on No space left on device (a failed push run is retried by cmux-tui-artifacts-retry.yml, a failed dispatch by the channel heal)"
+    echo "::error title=runner disk under the floor on $runner::$refused" >&2
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo "**Runner disk under the floor:** $refused" >>"$GITHUB_STEP_SUMMARY" || true; fi
     return 1
   fi
   say "now ${free} GiB free here, ${tmp_free} GiB in $tmp"
@@ -194,7 +199,9 @@ save() {
   # tests' build gives 159 third-party crates other features than acpmux's own build, other hashes, and every
   # agent-pane run rebuilt about 200 crates after a "hit" (5.8 to 9.1 min, no faster than a miss: 16 jobs,
   # 2026-11-26). Building acpmux here too puts its own feature set in the saved target.
-  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux) \
+  # Leave the 15-minute upload budget inside the workflow's 26-minute step, even on a cold prewarm.
+  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 bash "$repo/scripts/ci/timeout.sh" --kill-after=10 540 \
+    cargo build --locked -p acpmux --bin acpmux) \
     || say "cargo build -p acpmux ended with status $?; saving the test build as it is"
   find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} +
   rm -f -- "$manifest"

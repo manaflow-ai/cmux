@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the send arrow grows in softly with the first letter of a message and fades away when the message is cleared.",
+  "launch_args": ["-cmux-mobile-demo", "start-on-send", "-cmux-mobile-composer-demo", "send-transition"],
+  "steps": [
+    {"title": "A new agent chat opens with an empty composer", "wait": 3},
+    {"title": "A message is typed and cleared, and the send arrow comes and goes", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0.55, 1, 0.45]
+}

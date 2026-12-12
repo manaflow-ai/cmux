@@ -15,15 +15,16 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 PACKAGE = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 
-spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", SCRIPT)
-plan_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plan_module)
+sys.path.insert(0, str(SCRIPT.parent))
+import cmux_tui_linux_retry_plan as plan_module  # noqa: E402
 
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"
@@ -185,7 +186,7 @@ class CompileBesideTheLegs(unittest.TestCase):
             stub.write_text(f"#!/bin/bash\n[ \"$3\" = linux ] || exit 2\ncat {Path(tmp) / 'text'}\nexit {code}\n")
             out = Path(tmp) / "out"
             done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), SHA, "a" * 40], capture_output=True, text=True,
-                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp})
+                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}, stdin=subprocess.DEVNULL)
             return done.returncode, out.read_text().strip(), done.stdout
 
     def test_green_delays_and_cancels_nothing(self):
@@ -209,20 +210,25 @@ class CompileBesideTheLegs(unittest.TestCase):
             start = text.index(f"\n  {name}:\n")
             needs = next(line for line in text[start:].splitlines() if line.startswith("    needs:"))
             self.assertNotIn("compile-check", needs, f"{name} must not wait for the compile check")
-        check = text[text.index("\n  compile-check:\n"):text.index("\n  stop-linux-legs-on-compile-red:\n")]
-        self.assertIn("needs: [tree-preflight, tree-owner-wait]", check)
+        check = text[text.index("\n  compile-check-fleet:\n"):text.index("\n  stop-linux-legs-on-compile-red:\n")]
+        linux = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check-fleet:\n")]
+        needs = next(line for line in linux.splitlines() if line.startswith("    needs:"))
+        self.assertIn(needs + "\n", check)
         self.assertIn("scripts/ci/cmux-tui-compile-beside.sh", check)
+        self.assertIn("/scripts/ci/head-compile.sh", check)
+        self.assertIn("fetch-depth: 2", check)
 
     def test_red_cancels_this_runs_linux_legs_through_their_group(self):
         text = WORKFLOW.read_text()
         stop = text[text.index("\n  stop-linux-legs-on-compile-red:\n"):text.index("\n  # LOST_LINUX_LEG_RETRIED_IN_RUN")]
-        self.assertIn("needs.compile-check.outputs.red == 'true'", stop)
+        self.assertIn("needs: [tree-preflight, compile-check-fleet]", stop)
+        self.assertIn("needs.compile-check-fleet.outputs.red == 'true'", stop)
         self.assertIn("cancel-in-progress: true", stop)
         # The legs' group only when red; any other outcome names a group no leg is in.
-        group = ("group: ${{ needs.compile-check.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', "
+        group = ("group: ${{ needs.compile-check-fleet.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', "
                  "needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}")
         self.assertIn(group, stop)
-        legs = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check:\n")]
+        legs = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check-fleet:\n")]
         self.assertIn("format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)", legs)
 
 
@@ -246,7 +252,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.linux-retry-plan.outputs.target_set != ''", job)
         self.assertIn("target_set: ${{ needs.linux-retry-plan.outputs.target_set }}", job)
         self.assertIn("linux_retry_now: true", job)
-        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-gcp-nightly-jit-x64")
+        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-need-secret-nightly")
         package = PACKAGE.read_text()
         self.assertIn("linux_retry_now:", package)
         runs_on = next(line for line in package.splitlines() if line.startswith("    runs-on:") and "linux_retry_runner" in line)

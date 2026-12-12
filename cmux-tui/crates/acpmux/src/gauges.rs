@@ -106,6 +106,8 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "hookProviders": hook_providers().status(),
+            "hookOwned": hook_owned().status(),
             "promptLegs": prompt_legs().status(),
         })
     }
@@ -414,7 +416,7 @@ pub const LATENCY_RING: usize = 1024;
 /// a sample is one `fetch_add` and one store (no lock, no allocation) and `daemon status` reads
 /// it while samples land. A read racing a store may see that one slot's old or new value.
 ///
-/// Leo, 2026-11-19: "a couple thousand f***ing sessions across VMs talking to [the hub machine]": these
+/// Leo, 2026-11-19: "a couple thousand sessions across VMs talking to [the hub machine]": these
 /// rings say whether opening a chat and fanning a chat's change out stay flat as sessions and
 /// connections grow (`gauges.attach`, `gauges.fanout`).
 pub struct Latencies {
@@ -501,6 +503,42 @@ impl HookAnswers {
             fields.insert("misses".into(), json!(self.misses()));
         }
         status
+    }
+}
+
+/// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
+/// providers (`hook_providers.rs`): each answer's wall time, and `misses`, the calls whose
+/// provider could not be reached, answered late or answered with an error.
+pub fn hook_providers() -> &'static HookAnswers {
+    static PROVIDERS: OnceLock<HookAnswers> = OnceLock::new();
+    PROVIDERS.get_or_init(HookAnswers::default)
+}
+
+/// `gauges.hookOwned`: the Claude Code launches that left hook entries a provider owns out of
+/// their user settings (`hook_owned_settings.rs`), and how many entries.
+pub fn hook_owned() -> &'static HookOwned {
+    static OWNED: OnceLock<HookOwned> = OnceLock::new();
+    OWNED.get_or_init(HookOwned::default)
+}
+
+#[derive(Default)]
+pub struct HookOwned {
+    launches: AtomicU64,
+    entries: AtomicU64,
+}
+
+impl HookOwned {
+    /// A launch that left `entries` owned hook entries out of its user settings.
+    pub fn left_out(&self, entries: usize) {
+        self.launches.fetch_add(1, Ordering::Relaxed);
+        self.entries.fetch_add(entries as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "launches": self.launches.load(Ordering::Relaxed),
+            "entries": self.entries.load(Ordering::Relaxed),
+        })
     }
 }
 
@@ -674,7 +712,7 @@ impl FanoutClock {
 pub const CANARY_PERIOD: Duration = Duration::from_millis(10);
 
 /// The longest the canary sleeps while the runtime is quiet: an idle daemon pays 0.25 wakes a
-/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant fucking idle
+/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant idle
 /// resource usage"). A block that starts while it sleeps this long still shows: the wake comes
 /// late by the block's length, and the next one is back at [`CANARY_PERIOD`].
 pub const CANARY_IDLE_PERIOD: Duration = Duration::from_secs(4);
@@ -729,6 +767,21 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 #[cfg(not(unix))]
 pub(crate) fn host_overloaded() -> bool {
     false
+}
+
+/// This host's 1-minute load average per core (`getloadavg`, one sysctl); None when unreadable.
+#[cfg(unix)]
+pub(crate) fn host_load_per_core() -> Option<f64> {
+    let mut load = [0f64; 1];
+    // SAFETY: `load` holds the one sample asked for.
+    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
+    got.then(|| load[0] / host_cores() as f64)
+}
+
+/// This host's 1-minute load average per core; None off unix.
+#[cfg(not(unix))]
+pub(crate) fn host_load_per_core() -> Option<f64> {
+    None
 }
 
 /// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
@@ -924,7 +977,9 @@ async fn canary_from(
 /// Why not a wake with no timer at all, from tokio's `on_thread_unpark` hook: that wake is put in
 /// the waking worker's own LIFO slot, which no other worker takes, so a task that blocks that
 /// worker also holds the canary and its lag is never seen; and every other wake would cost the
-/// canary one more. The 4 s look stays, off the runtime: 0.25 thread wakes a second, no worker.
+/// canary one more. The 4 s look stays, off the runtime and only while a worker is awake: with
+/// every worker parked it sleeps until the runtime's unpark hook ([`runtime_unparked`]) says one
+/// woke, so an idle daemon's watch wakes no thread at all.
 struct IdleWatch {
     state: Mutex<WatchState>,
     changed: std::sync::Condvar,
@@ -948,6 +1003,7 @@ impl Drop for IdleWatchGuard {
     fn drop(&mut self) {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner).stopped = true;
         self.0.changed.notify_all();
+        wake_resting_watch();
     }
 }
 
@@ -1015,9 +1071,66 @@ impl IdleWatch {
                     u64::try_from(CANARY_IDLE_PERIOD.as_millis()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
+                // Every worker asleep: none runs a task that could block it, so there is nothing
+                // to look at until one wakes. The look every `every` woke an idle daemon 0.25
+                // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
+                // unpark, then looks `every` later as before.
+                drop(state);
+                Self::rest(metrics);
+                last_busy = busy();
+                state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
         }
     }
+
+    /// Sleeps while every worker of the runtime is parked, until one unparks (at most
+    /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
+    fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
+        if !WATCH_HOOKED.load(Ordering::Relaxed) {
+            return;
+        }
+        let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Set before the look: an unpark after it ends the sleep.
+        WATCH_RESTING.store(true, Ordering::SeqCst);
+        if workers_running(metrics) {
+            WATCH_RESTING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let _turn = WATCH_REST
+            .1
+            .wait_timeout_while(turn, WATCH_REST_BOUND, |_| WATCH_RESTING.load(Ordering::SeqCst))
+            .unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
+/// worker that unparks ends the sleep ([`runtime_unparked`]).
+static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
+static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+/// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
+const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
+
+/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
+/// a resting canary watch looks again. One atomic load per unpark otherwise.
+pub(crate) fn runtime_unparked() {
+    if !WATCH_HOOKED.load(Ordering::Relaxed) {
+        WATCH_HOOKED.store(true, Ordering::Relaxed);
+    }
+    if WATCH_RESTING.load(Ordering::SeqCst) {
+        let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+        WATCH_REST.1.notify_all();
+    }
+}
+
+/// Ends a resting watch's sleep (its canary is gone).
+fn wake_resting_watch() {
+    let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+    WATCH_RESTING.store(false, Ordering::SeqCst);
+    WATCH_REST.1.notify_all();
 }
 
 /// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a

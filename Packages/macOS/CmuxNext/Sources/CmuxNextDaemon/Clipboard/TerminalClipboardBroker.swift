@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import os
 
@@ -66,6 +67,12 @@ public final class TerminalClipboardBroker {
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon.clipboard")
     /// The terminals the app shows, sorted and capped.
     private var desired: [String] = []
+    /// Every terminal the app shows, sorted, each once: what `desired` is the first ``maxTerminals`` of.
+    private var shown: [String] = []
+    /// How many of the app's lists (one per workspace) name each shown terminal.
+    private var shownCounts: [String: Int] = [:]
+    /// `shown` is past ``maxTerminals`` (logged when it becomes so).
+    private var overCap = false
     /// The set the daemon acknowledged on this connection; nil before.
     private var acknowledged: [String]?
     /// The set being sent, while a subscribe is in flight.
@@ -95,14 +102,66 @@ public final class TerminalClipboardBroker {
 
     // MARK: Subscription
 
-    /// The terminals the app shows on this connection. Sends a new
-    /// subscription when the set changed.
+    /// The terminals the app shows on this connection, all of them: the first read, and a change of which
+    /// workspaces there are. Sends a new subscription when the set changed. It sorts every terminal, so one
+    /// workspace's change goes to ``changeTerminals(removing:adding:)`` instead.
     public func setTerminals(_ terminals: some Sequence<String>) {
-        let sorted = Array(Set(terminals)).sorted()
-        if sorted.count > Self.maxTerminals {
-            logger.error("clipboard reads: \(sorted.count) terminals, subscribing the first \(Self.maxTerminals)")
+        var counts: [String: Int] = [:]
+        var handed = 0
+        for terminal in terminals {
+            counts[terminal, default: 0] += 1
+            handed += 1
         }
-        desired = Array(sorted.prefix(Self.maxTerminals))
+        ObservationWork.visited(handed, "TerminalClipboardBroker.terminals")
+        shownCounts = counts
+        shown = counts.keys.sorted()
+        desire()
+    }
+
+    /// One of the app's lists (a workspace's terminals) changed from `old` to `new`: only those terminals are
+    /// looked at, never every terminal of the session (a session of 1,451 workspaces sorted each of its terminals
+    /// again when one tab came or went). Sends a new subscription when the set changed.
+    public func changeTerminals(removing old: [String], adding new: [String]) {
+        ObservationWork.visited(old.count + new.count, "TerminalClipboardBroker.terminals")
+        for terminal in new { shownCounts[terminal, default: 0] += 1 }
+        for terminal in old {
+            guard let count = shownCounts[terminal] else { continue }
+            shownCounts[terminal] = count > 1 ? count - 1 : nil
+        }
+        for terminal in Set(old).union(new) {
+            let place = Self.place(of: terminal, in: shown)
+            let listed = shown.dropFirst(place).first == terminal
+            if shownCounts[terminal] != nil, !listed {
+                shown.insert(terminal, at: place)
+            } else if shownCounts[terminal] == nil, listed {
+                shown.remove(at: place)
+            }
+        }
+        desire()
+    }
+
+    /// The first index of sorted `terminals` whose terminal is not before `terminal` (a binary search).
+    private static func place(of terminal: String, in terminals: [String]) -> Int {
+        var low = 0
+        var high = terminals.count
+        while low < high {
+            let middle = (low + high) / 2
+            guard let at = terminals.dropFirst(middle).first else { break }
+            if at < terminal { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// `desired` from `shown`: its first ``maxTerminals``, written only when they changed.
+    private func desire() {
+        let over = shown.count > Self.maxTerminals
+        // Said once when the session grows past the cap, not at each tab that comes or goes past it.
+        if over, !overCap {
+            logger.error("clipboard reads: \(self.shown.count) terminals, subscribing the first \(Self.maxTerminals)")
+        }
+        overCap = over
+        let first = shown.prefix(Self.maxTerminals)
+        if !first.elementsEqual(desired) { desired = Array(first) }
         pump()
     }
 

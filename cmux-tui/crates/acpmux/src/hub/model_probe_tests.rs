@@ -30,12 +30,309 @@ async fn model_ids(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
-async fn probed(hub: &Hub, dir: &std::path::Path, ids: &[&str]) -> bool {
-    let profile = hub.config.read().await.harnesses["acme"].clone();
+async fn probed(hub: &Arc<Hub>, dir: &std::path::Path, ids: &[&str]) -> bool {
+    remember_and_keep(hub, dir, "acme", None, Some(&listed(ids))).await
+}
+
+async fn remember_and_keep(
+    hub: &Arc<Hub>,
+    dir: &std::path::Path,
+    agent: &str,
+    options: Option<&Value>,
+    available: Option<&Value>,
+) -> bool {
+    let profile = hub.config.read().await.harnesses[agent].clone();
     let now = hub.model_lists.stamp();
-    let changed = hub.remember_models_from("acme", None, Some(&listed(ids)), now);
-    hub.keep_probed_models_in(dir.to_path_buf(), "acme", &profile, changed).await;
+    let changed = hub.remember_models_from(agent, options, available, now);
+    hub.keep_probed_models_in(dir.to_path_buf(), agent, &profile, changed).await;
     changed
+}
+
+fn model_options(ids: &[&str]) -> Value {
+    json!([{
+        "id": "model", "category": "model", "type": "select", "currentValue": ids.first(),
+        "options": ids.iter().map(|id| json!({"value": id, "name": id.to_uppercase()})).collect::<Vec<_>>(),
+    }])
+}
+
+fn effort_option(id: &str, levels: &[&str]) -> Value {
+    json!({
+        "id": id, "category": "thought_level", "type": "select", "currentValue": "high",
+        "options": levels.iter().map(|level| json!({"value": level, "name": level})).collect::<Vec<_>>(),
+    })
+}
+
+fn session_meta(harness: &str, options: Option<Value>, models: Option<Value>) -> SessionMeta {
+    serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "model-report",
+        "name": "Model report",
+        "harness": harness,
+        "cwd": std::env::temp_dir(),
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "configOptions": options,
+        "models": models,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn antigravity_keeps_its_configured_models_after_a_degraded_answer() {
+    const AGENT: &str = "antigravity";
+    let dir = tempfile::tempdir().unwrap();
+    let new_hub = || hub_with_harnesses(json!({AGENT: {"argv": ["agy", "acp"]}}));
+    let gemini = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-pro"];
+    let levels = ["low", "medium", "high", "xhigh"];
+    let mut ids = gemini.to_vec();
+    ids.extend([
+        "claude-sonnet-4-6",
+        "claude-opus-4-6-thinking",
+        "gpt-oss-120b-medium",
+        "gemini-pro-agent",
+    ]);
+    let mut options = model_options(&ids);
+    options.as_array_mut().unwrap().push(effort_option("thought_level", &levels));
+    let variants: Vec<String> = gemini
+        .iter()
+        .flat_map(|id| levels.map(|level| format!("{id}-{level}")))
+        .chain(ids.iter().skip(gemini.len()).map(|id| (*id).to_owned()))
+        .collect();
+    let available = listed(&variants.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(variants.len(), 20);
+
+    let first = new_hub();
+    assert!(remember_and_keep(&first, dir.path(), AGENT, Some(&options), Some(&available)).await);
+    let original = first.model_lists.acp_list(AGENT).unwrap();
+    assert_eq!(original.models.len(), 8);
+    for base in gemini {
+        assert_eq!(original.efforts[base], levels, "{base}");
+    }
+    let cache_path = dir.path().join("antigravity.json");
+    let saved = std::fs::read(&cache_path).unwrap();
+    let next = new_hub();
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    for hub in [&first, &next] {
+        assert!(!remember_and_keep(hub, dir.path(), AGENT, None, Some(&available)).await);
+        assert_eq!(hub.model_lists.acp_list(AGENT).as_ref(), Some(&original));
+        assert_eq!(std::fs::read(&cache_path).unwrap(), saved);
+    }
+}
+
+#[tokio::test]
+async fn a_new_binary_replaces_the_model_option_after_restart() {
+    check_restarted_fallback(|binary, _| std::fs::write(binary, b"agy updated").unwrap(), true)
+        .await;
+}
+
+#[tokio::test]
+async fn a_new_sign_in_replaces_the_model_option_after_restart() {
+    check_restarted_fallback(|_, token| std::fs::write(token, b"switched account").unwrap(), true)
+        .await;
+}
+
+#[tokio::test]
+async fn an_unchanged_fingerprint_refuses_the_fallback_after_restart() {
+    check_restarted_fallback(|_, _| {}, false).await;
+}
+
+async fn check_restarted_fallback(
+    change: impl FnOnce(&std::path::Path, &std::path::Path),
+    replaces: bool,
+) {
+    const AGENT: &str = "antigravity";
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("acp-models");
+    let binary = home.path().join("agy");
+    let auth_dir = home.path().join(".gemini/antigravity-cli");
+    let token = auth_dir.join("antigravity-oauth-token");
+    std::fs::create_dir_all(auth_dir).unwrap();
+    std::fs::write(&binary, b"agy").unwrap();
+    std::fs::write(&token, b"signed in").unwrap();
+    let new_hub = || {
+        hub_with_harnesses(json!({
+            AGENT: {"argv": [binary, "acp"], "env": {"HOME": home.path()}},
+        }))
+    };
+    let first = new_hub();
+    let profile = first.config.read().await.harnesses[AGENT].clone();
+    let fingerprint = || {
+        (
+            crate::live_models::CacheKey::of(&binary),
+            crate::harness_health::agent_files::auth_fingerprint(AGENT, &profile.env),
+        )
+    };
+    let original = fingerprint();
+    assert!(original.0.is_some() && original.1.is_some());
+    let report = first.remember_models_from_with(
+        AGENT,
+        Some(&model_options(&["old-model"])),
+        None,
+        Some(original.clone()),
+        first.model_lists.stamp(),
+    );
+    assert!(report.changed());
+    first.keep_probed_models_in(cache.clone(), AGENT, &profile, true).await;
+
+    change(&binary, &token);
+    let next = new_hub();
+    next.load_acp_cache_from(cache.clone()).await;
+    assert_eq!(next.model_lists.acp_fingerprint(AGENT), Some(original.clone()));
+    let available = listed(&["new-model"]);
+    next.remember_models(AGENT, &session_meta(AGENT, None, Some(available.clone())));
+    assert_eq!(next.reported_model_ids(AGENT), ["old-model"], "chat inherits the kept fingerprint");
+    let current = fingerprint();
+    let report = next.remember_models_from_with(
+        AGENT,
+        None,
+        Some(&available),
+        Some(current.clone()),
+        next.model_lists.stamp(),
+    );
+    assert_eq!(report.update.is_some(), replaces);
+    assert_eq!(report.changed(), replaces);
+    next.keep_probed_models_in(cache.clone(), AGENT, &profile, report.changed()).await;
+
+    let restarted = new_hub();
+    restarted.load_acp_cache_from(cache).await;
+    let expected_model = if replaces { "new-model" } else { "old-model" };
+    assert_eq!(restarted.reported_model_ids(AGENT), [expected_model]);
+    assert_eq!(restarted.model_lists.acp_fingerprint(AGENT), Some(current));
+    assert_eq!(restarted.model_lists.acp_list(AGENT).unwrap().from_model_option, !replaces);
+}
+
+#[tokio::test]
+async fn a_model_option_replaces_an_earlier_model_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    assert!(
+        remember_and_keep(&first, dir.path(), "acme", Some(&model_options(&["m-one"])), None).await
+    );
+    assert!(
+        remember_and_keep(&first, dir.path(), "acme", Some(&model_options(&["m-two"])), None).await
+    );
+    assert_eq!(model_ids(&first).await, ["m-two"]);
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&next).await, ["m-two"]);
+}
+
+#[tokio::test]
+async fn a_model_option_replaces_a_legacy_fallback_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    let profile = first.config.read().await.harnesses["acme"].clone();
+    let legacy = json!({
+        "profile": AcpCache::profile_key(&profile),
+        "models": [
+            {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+            {"id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+        ],
+    });
+    std::fs::write(dir.path().join("acme.json"), legacy.to_string()).unwrap();
+    first.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&first).await, ["gemini-4-neon-high", "gemini-4-neon-xhigh"]);
+    assert!(
+        remember_and_keep(
+            &first,
+            dir.path(),
+            "acme",
+            Some(&model_options(&["gemini-4-neon"])),
+            None,
+        )
+        .await
+    );
+    assert_eq!(model_ids(&first).await, ["gemini-4-neon"]);
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&next).await, ["gemini-4-neon"]);
+    assert!(!probed(&next, dir.path(), &["m-other"]).await);
+}
+
+#[test]
+fn a_chat_model_option_upgrades_an_identical_fallback_on_disk() {
+    crate::lost_home_race_tests::isolated(
+        module_path!(),
+        "a_chat_model_option_upgrades_an_identical_fallback_on_disk",
+        |home| {
+            let runtime =
+                tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async {
+                let dir = home.join("acp-models");
+                let first = hub(&["acme-acp"]);
+                assert!(probed(&first, &dir, &["m-one"]).await);
+                let mut changes = first.subscribe_harness_changes();
+                let meta = session_meta("acme", Some(model_options(&["m-one"])), None);
+                first.remember_models("acme", &meta);
+
+                let cache = AcpCache::new(dir.clone());
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while !cache.load_all()["acme"].list.from_model_option {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("chat model option source should be written to disk");
+
+                let next = hub(&["acme-acp"]);
+                next.load_acp_cache_from(dir).await;
+                assert!(!next.remember_models_from(
+                    "acme",
+                    None,
+                    Some(&listed(&["m-two"])),
+                    next.model_lists.stamp(),
+                ));
+                assert_eq!(model_ids(&next).await, ["m-one"]);
+                assert!(changes.try_recv().is_err(), "the picker rows stayed the same");
+            });
+        },
+        |_, _| {},
+    );
+}
+
+#[tokio::test]
+async fn a_fallback_keeps_each_id_selectable_with_or_without_an_effort_option() {
+    let mode = json!({"id": "mode", "category": "mode", "currentValue": "default"});
+    for options in [json!([mode]), json!([mode, effort_option("effort", &["low", "high"])])] {
+        let first = hub(&["codex-acp"]);
+        let profile = first.config.read().await.harnesses["acme"].clone();
+        let curated =
+            super::super::models_view::curated_for(&first.catalog, "acme", &profile).unwrap();
+        let default = curated.default_model.unwrap();
+        let ids = [default.as_str(), "foo-low", "foo-high"];
+        assert!(first.remember_models_from(
+            "acme",
+            Some(&options),
+            Some(&listed(&ids)),
+            first.model_lists.stamp(),
+        ));
+        // The agent lists no `foo`, so the ids are never folded into one: each is sent as listed.
+        assert_eq!(first.reported_model_ids("acme"), ids, "{options}");
+        let picker_ids = model_ids(&first).await;
+        for id in ["foo-low", "foo-high"] {
+            assert!(picker_ids.iter().any(|listed| listed == id), "{id}: {options}");
+            assert!(first.harness_offers("acme", &profile, id), "{id}: {options}");
+        }
+        assert!(!first.harness_offers("acme", &profile, "foo"), "{options}");
+        let efforts = first.model_lists.acp_list("acme").unwrap().efforts;
+        assert!(!efforts.contains_key("foo"), "{options}");
+    }
+}
+
+#[test]
+fn a_refused_codex_report_still_rechecks_the_live_list() {
+    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));
+    let model = serde_json::from_value(json!({"id": "old-model", "name": "Old model"})).unwrap();
+    let now = hub.model_lists.stamp();
+    hub.model_lists.put_live("codex", vec![model], None, now);
+    assert!(hub.remember_models_from("codex", Some(&model_options(&["old-model"])), None, now));
+    assert!(!hub.remember_models_from("codex", None, Some(&listed(&["new-model"])), now));
+
+    assert_eq!(hub.reported_model_ids("codex"), ["old-model"]);
+    assert!(hub.live_rechecks.lock().unwrap()["codex"].contains("new-model"));
 }
 
 /// Leo (2026-11-08): "why is there no models … we know what the models are." An ACP
@@ -222,7 +519,14 @@ async fn level_variants_in_the_model_list_become_each_models_efforts() {
     assert!(!hub.remember_models_from("acme", Some(&options), Some(&available), now));
     // A resumed chat's answer with no `availableModels` keeps the levels.
     hub.remember_models_from("acme", Some(&options), None, now);
-    assert_eq!(hub.known_efforts.lock().unwrap()["acme"]["gemini-3.8-flash"].len(), 3);
+    assert_eq!(hub.model_lists.acp_list("acme").unwrap().efforts["gemini-3.8-flash"].len(), 3);
+    // Also when its effort option lists other levels for the current model: only a report that
+    // lists `availableModels` says what the levels are, so the rows do not flip back and forth.
+    let mut resumed = options.as_array().unwrap().clone();
+    resumed[0]["currentValue"] = json!("gemini-3.8-flash");
+    resumed.push(effort_option("thought_level", &["low", "medium", "high", "xhigh"]));
+    assert!(!hub.remember_models_from("acme", Some(&Value::Array(resumed)), None, now));
+    assert_eq!(hub.model_lists.acp_list("acme").unwrap().efforts["gemini-3.8-flash"].len(), 3);
 }
 
 /// A model the list names as it is gets no levels from a sibling model whose id ends in a level
@@ -413,9 +717,13 @@ async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
     let stamp = hub.model_lists.stamp();
     hub.model_lists.put_acp_with(
         "antigravity",
-        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
-        Some(read_from),
-        None,
+        AcpModelList {
+            models: vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+            ..Default::default()
+        },
+        Some((Some(read_from), None)),
+        1,
+        true,
         stamp,
     );
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "unchanged binary");
@@ -430,6 +738,43 @@ async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
         "stale list stays served while revalidating"
     );
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per upgrade");
+}
+
+/// An `agy` older than 1.5.0 has no `agy acp`: its probe fails and records no list, so the check
+/// above had no fingerprint to compare and an update waited for the 15 min age bound (#74400).
+/// The binary that probe ran now stands in: updating it is probed again at once, once.
+#[tokio::test]
+async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy");
+    std::fs::write(&bin, b"agy-1.4.12").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": [bin, "acp"]},
+    }));
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "never probed");
+    hub.probed_binaries
+        .lock()
+        .unwrap()
+        .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    assert_eq!(hub.model_lists.acp("antigravity"), None, "the failed probe listed nothing");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "unchanged binary");
+
+    std::fs::write(&bin, b"agy-1.5.24-with-agy-acp").unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per update");
+}
+
+/// The picker's reason for an Antigravity CLI too old for `agy acp` names its version and
+/// `agy update`, not the error its missing subcommand gave; a newer or unknown one keeps it.
+#[test]
+fn an_agy_older_than_its_acp_server_says_to_update() {
+    let hint = super::agy_too_old("antigravity", Some("1.4.12")).unwrap();
+    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
+    assert_eq!(super::agy_too_old("antigravity", Some("1.5.0")), None);
+    assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
+    assert_eq!(super::agy_too_old("antigravity", None), None);
+    assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
 }
 
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)
@@ -452,9 +797,13 @@ async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
     let stamp = hub.model_lists.stamp();
     hub.model_lists.put_acp_with(
         "antigravity",
-        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
-        read_binary,
-        read_auth,
+        AcpModelList {
+            models: vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+            ..Default::default()
+        },
+        Some((read_binary, read_auth)),
+        1,
+        true,
         stamp,
     );
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "no sign-in change yet");
@@ -519,14 +868,17 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
         "gemini-4-neon-xhigh",
     ]);
     let now = first.model_lists.stamp();
-    assert!(first.remember_models_from_with(
-        "antigravity",
-        Some(&options),
-        Some(&available),
-        Some(binary_key.clone()),
-        None,
-        now,
-    ));
+    assert!(
+        first
+            .remember_models_from_with(
+                "antigravity",
+                Some(&options),
+                Some(&available),
+                Some((Some(binary_key.clone()), None)),
+                now,
+            )
+            .changed()
+    );
     let profile = first.config.read().await.harnesses["antigravity"].clone();
     first.keep_probed_models_in(dir.path().to_path_buf(), "antigravity", &profile, true).await;
 
@@ -648,6 +1000,10 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     let h = hub(&["acme-acp"]);
     let mut changes = h.subscribe_harness_changes();
 
+    // A launcher can have been marked unavailable before its CLI becomes visible on PATH. A
+    // successful model probe starts that launcher, so it must clear the stale refusal as well.
+    h.config.write().await.unavailable.insert("acme".into(), "stale PATH check".into());
+
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_ok(), "new probe error should announce");
     let catalog = h.models_catalog().await;
@@ -672,6 +1028,7 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    assert!(!h.config.read().await.unavailable.contains_key("acme"));
     let catalog = h.models_catalog().await;
     let row = catalog["harnesses"]
         .as_array()
@@ -684,4 +1041,110 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing when none is set is a no-op.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
+}
+
+/// Leo, 2026-12-10: "it seemed to cache a previous version of the agy harness and didnt show
+/// reasoning levels". An Antigravity updated under a running daemon: the first chat on the new
+/// binary reports its levels through its effort option (no `availableModels`), and the picker
+/// shows them at once, with no restart and no probe; the disk copy keeps them for the next start.
+#[tokio::test]
+async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
+    const AGENT: &str = "antigravity";
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("acp-models");
+    let binary = home.path().join("agy");
+    std::fs::write(&binary, b"agy 1.5.20").unwrap();
+    let hub =
+        hub_with_harnesses(json!({AGENT: {"argv": [binary, "acp"], "env": {"HOME": home.path()}}}));
+    let profile = hub.config.read().await.harnesses[AGENT].clone();
+    let old = crate::live_models::CacheKey::of(&binary);
+    let report = hub.remember_models_from_with(
+        AGENT,
+        Some(&model_options(&["gemini-4-neon"])),
+        None,
+        Some((old.clone(), None)),
+        hub.model_lists.stamp(),
+    );
+    assert!(report.changed());
+    hub.keep_probed_models_in(cache.clone(), AGENT, &profile, true).await;
+    let levels =
+        |hub: &Hub| hub.model_lists.acp_list(AGENT).unwrap().efforts.get("gemini-4-neon").cloned();
+    assert_eq!(levels(&hub), None, "the old agy named no levels");
+
+    // The update: a new binary in place, the daemon still running.
+    std::fs::write(&binary, b"agy 1.5.27, with reasoning levels").unwrap();
+    let mut options = model_options(&["gemini-4-neon"]).as_array().unwrap().clone();
+    options.push(effort_option("thinking_level", &["low", "medium", "high", "xhigh"]));
+    let mut meta = session_meta(AGENT, Some(Value::Array(options)), None);
+    meta.harness_argv = vec![binary.display().to_string(), "acp".into()];
+    hub.remember_models(AGENT, &meta);
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+    let current = crate::live_models::CacheKey::of(&binary);
+    assert_ne!(current, old);
+    assert_eq!(
+        hub.model_lists.acp_fingerprint(AGENT).unwrap().0,
+        current,
+        "kept as the new binary's"
+    );
+
+    // The picker's row names them.
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["harness"] == AGENT)
+        .unwrap()
+        .clone();
+    let neon = row["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "gemini-4-neon")
+        .unwrap()
+        .clone();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+
+    // A chat still on the old binary's report (no harness_argv to read) changes nothing.
+    hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+}
+
+#[tokio::test]
+async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
+    let hub = hub(&["/usr/bin/muse", "acp"]);
+    let mut options = model_options(&["muse-wonder-full-1.0", "muse-spark-1.2"]);
+    assert!(hub.remember_models_from("acme", Some(&options), None, hub.model_lists.stamp()));
+    let catalog = hub.models_catalog().await;
+    let models = &catalog["harnesses"][0]["models"];
+    assert_eq!(models[0]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh", "max"]));
+    assert_eq!(models[0]["defaultEffort"], "high");
+    assert_eq!(models[1]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh"]));
+
+    let mut meta = session_meta("acme", None, None);
+    meta.harness_argv = vec!["muse".into(), "acp".into()];
+    meta.config_options = Some(options.clone().into());
+    let session = hub.insert_test_session(meta.clone());
+    assert_eq!(hub.session_detail(&session)["configOptions"][1]["currentValue"], "high");
+    assert!(hub.set_muse_effort(&session, &json!("ultra")).await.is_err());
+    let reply = hub.set_muse_effort(&session, &json!("xhigh")).await.unwrap().unwrap();
+    assert_eq!(reply["configOptions"][1]["currentValue"], "xhigh");
+    assert_eq!(current_effort(&session.meta()).as_deref(), Some("xhigh"));
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &session.meta());
+    assert_eq!(argv, ["muse", "acp", "--config", "reasoning_effort=\"xhigh\""]);
+
+    meta.effort_request = Some("max".into());
+    let mut spark = model_options(&["muse-spark-1.2"]);
+    meta.config_options = Some(spark.clone().into());
+    crate::hub::muse_effort::options(&meta, &mut spark);
+    assert_eq!(spark[1]["currentValue"], "high");
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &meta);
+    assert_eq!(argv, ["muse", "acp"]);
+
+    options.as_array_mut().unwrap().push(effort_option("reasoning_effort", &["low", "high"]));
+    let original = options.clone();
+    crate::hub::muse_effort::options(&meta, &mut options);
+    assert_eq!(options, original);
 }

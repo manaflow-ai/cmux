@@ -578,91 +578,19 @@
       },
       "rows": [
         {
-          "key": "cloud.newWorkspacesInCloud",
-          "name": "inCloud",
-          "title": {
-            "key": "settings.cloud.newWorkspacesInCloud",
-            "text": "Run New Workspaces in Cloud"
-          },
-          "help": {
-            "key": "settings.cloud.newWorkspacesInCloud.help",
-            "text": "Each new workspace gets its own Cloud machine, and its chats run there."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "cloud",
-            "vm",
-            "remote",
-            "machine",
-            "new workspace",
-            "cmd-n",
-            "agent",
-            "local",
-            "toggle"
-          ]
-        },
-        {
-          "key": "cloud.newWorkspaceFolder",
-          "name": "folder",
-          "note": "What a new Cloud workspace starts with.",
-          "title": {
-            "key": "settings.cloud.newWorkspaceFolder",
-            "text": "New Cloud Workspaces Start In"
-          },
-          "help": {
-            "key": "settings.cloud.newWorkspaceFolder.help",
-            "text": "Current Folder copies your git working copy to the new machine."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "inherit",
-              "title": {
-                "key": "settings.choice.cloudFolderInherit",
-                "text": "Current Folder"
-              },
-              "note": "The person's current folder, synced to the machine."
-            },
-            {
-              "value": "empty",
-              "title": {
-                "key": "settings.choice.cloudFolderEmpty",
-                "text": "Empty Folder"
-              },
-              "note": "The machine's empty work folder (the image's working snapshot)."
-            }
-          ],
-          "default": "inherit",
-          "keywords": [
-            "cloud",
-            "vm",
-            "folder",
-            "sync",
-            "copy",
-            "inherit",
-            "empty",
-            "snapshot",
-            "working directory"
-          ],
-          "swift_enum": {
-            "name": "CloudWorkspaceFolder"
-          }
-        },
-        {
           "key": "cloud.useMyGitHubLogin",
           "name": "useMyGitHubLogin",
-          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub CLI login to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
+          "note": "Off by default (opt-in): when turned on, a Cloud start carries this Mac's GitHub CLI (gh) login to the person's own machine as a fallback when the cmux GitHub App does not cover a repository; the cmux GitHub App is always tried first. Only the person's own settings file turns it on or off; an administrator may only turn it off.",
           "title": {
             "key": "settings.cloud.useMyGitHubLogin",
             "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
             "key": "settings.cloud.useMyGitHubLogin.help",
-            "text": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "text": "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "cloud",
             "github",
@@ -678,30 +606,66 @@
           ]
         },
         {
-          "key": "cloud.defaultImage",
-          "name": "defaultImage",
-          "note": "The Cloud environment (image) a new Cloud chat boots from when the chat names none: `auto` (the default; cloud.startChat sends no environment and the platform derives one from the repository) or one of the account's Cloud environment ids (`cloud.environment.list`). Replaces the composer's Environment chip (PR 51769). Auto reuses the person's own Cloud machine for a new chat; a named environment makes a new machine per chat, as a machine boots in its image only when made (cmux-tui start_chat_cli.rs `reusable`). The chat page follows it (AgentPaneDisplaySetting.followedAppPaths; webviews chatCloudEnvironment.ts); Settings draws it as a menu of Auto and the environments (webviews settings editors/DefaultImageEditor.tsx).",
+          "key": "cloud.githubAuthMode",
+          "name": "githubAuthMode",
+          "note": "How the person chose to authenticate GitHub on Cloud machines during first-time setup or in Settings: unset (not chosen yet), app (cmux GitHub App only), local (also carry this Mac's gh login as a fallback), or none (no GitHub auth).",
           "title": {
-            "key": "settings.cloud.defaultImage",
-            "text": "Default Image"
+            "key": "settings.cloud.githubAuthMode",
+            "text": "Cloud GitHub Auth Mode"
           },
           "help": {
-            "key": "settings.cloud.defaultImage.help",
-            "text": "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine."
+            "key": "settings.cloud.githubAuthMode.help",
+            "text": "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
           },
-          "kind": "text",
-          "default": "auto",
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "unset",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeUnset",
+                "text": "Not Set"
+              },
+              "note": "No GitHub authentication mode chosen yet."
+            },
+            {
+              "value": "app",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeApp",
+                "text": "cmux GitHub App"
+              },
+              "note": "Use only the cmux GitHub App."
+            },
+            {
+              "value": "local",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeLocal",
+                "text": "Local GitHub Login (Fallback)"
+              },
+              "note": "Use the cmux GitHub App first, and carry this Mac's gh login as a fallback."
+            },
+            {
+              "value": "none",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeNone",
+                "text": "None"
+              },
+              "note": "Do not connect GitHub to Cloud machines."
+            }
+          ],
+          "default": "unset",
           "keywords": [
             "cloud",
-            "image",
-            "environment",
-            "default",
-            "auto",
-            "snapshot",
-            "vm",
-            "machine",
-            "new chat"
-          ]
+            "github",
+            "auth",
+            "login",
+            "app",
+            "local",
+            "mode",
+            "onboarding"
+          ],
+          "swift_enum": {
+            "name": "CloudGitHubAuthMode"
+          }
         },
         {
           "key": "cloud.defaultMachineSize",
@@ -786,135 +750,6 @@
           "swift_enum": {
             "name": "CloudDefaultMachineSize"
           }
-        },
-        {
-          "key": "cloud.agentsStartWithoutAsking",
-          "title": {
-            "key": "settings.cloud.agentsStartWithoutAsking",
-            "text": "Let Agents Use Cloud Without Asking"
-          },
-          "help": {
-            "key": "settings.cloud.agentsStartWithoutAsking.help",
-            "text": "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "cloud",
-            "vm",
-            "machine",
-            "agent",
-            "start",
-            "session",
-            "create",
-            "new machine",
-            "move",
-            "ask",
-            "approve",
-            "permission",
-            "bypass",
-            "without asking",
-            "delegate"
-          ],
-          "swift_owner": "CloudAgentStartSetting"
-        },
-        {
-          "key": "cloud.turnCheckpoints",
-          "name": "turnCheckpoints",
-          "title": {
-            "key": "settings.cloud.turnCheckpoints",
-            "text": "Save a Checkpoint Before Each Cloud Chat Turn"
-          },
-          "help": {
-            "key": "settings.cloud.turnCheckpoints.help",
-            "text": "Back to Before This Turn restores the machine in seconds. Keeps the newest few."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "cloud",
-            "checkpoint",
-            "snapshot",
-            "undo",
-            "rewind",
-            "restore",
-            "turn",
-            "back",
-            "machine"
-          ]
-        },
-        {
-          "key": "cloud.addFolderLive",
-          "name": "addFolderLive",
-          "note": "Add folder in a Cloud chat's Sources (Leo, 2026-11-25: \"mostly just the one you selected, right? then you can add more folders and files/select more as you go potentially\"): a Mac folder is copied read-only to the chat's machine and joins the chat's folders between turns, and an agent's access-request card in any Cloud chat lands its folder the same way. On by default (Leo, 2026-11-25: \"it doesnt work if it's not \\\"on by default\\\"\"); this switch turns it off.",
-          "title": {
-            "key": "settings.cloud.addFolderLive",
-            "text": "Add Folders to Running Cloud Chats"
-          },
-          "help": {
-            "key": "settings.cloud.addFolderLive.help",
-            "text": "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "cloud",
-            "folder",
-            "add",
-            "sources",
-            "share",
-            "access",
-            "directory",
-            "attach",
-            "machine"
-          ]
-        },
-        {
-          "key": "cloud.autoCloud",
-          "name": "autoCloud",
-          "note": "AutoCloud (Leo, 2026-11-24): the new-chat Where menu's Auto opens Auto, Cloud only and Machine…, and Auto may start a chat on a Cloud VM when this Mac has no room. A Settings switch, off by default, so a person can turn the preview on without editing cmux-next.json (Leo, 2026-11-24: \"can we put our mvp in?\"). Also the switch for keeping a chat running: with it on, a chat that starts on this Mac is copied to the Cloud, goes on there when this Mac sleeps or goes offline, and comes home (plans/cmux-next/auto-mode/DESIGN.md; the acpmux daemon reads it when a chat starts; nothing is copied where the Cloud store is not bound). The plan gate still applies.",
-          "title": {
-            "key": "settings.cloud.autoCloud",
-            "text": "Auto Places Chats in Cloud"
-          },
-          "help": {
-            "key": "settings.cloud.autoCloud.help",
-            "text": "Auto runs a new chat on this Mac when it has room, else on a Cloud machine."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "cloud",
-            "auto",
-            "place",
-            "where"
-          ]
-        },
-        {
-          "key": "cloud.agentMemory.follow",
-          "name": "agentMemoryFollow",
-          "title": {
-            "key": "settings.cloud.agentMemory.follow",
-            "text": "Carry Your Agent Memory to Cloud Machines"
-          },
-          "help": {
-            "key": "settings.cloud.agentMemory.follow.help",
-            "text": "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "cloud",
-            "agent",
-            "memory",
-            "claude",
-            "agents",
-            "skills",
-            "commands",
-            "sync",
-            "follow",
-            "machine"
-          ]
         }
       ]
     },
@@ -1038,7 +873,7 @@
           },
           "help": {
             "key": "settings.mobile.allowIPhoneConnections.help",
-            "text": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+            "text": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
           },
           "summary": {
             "key": "settings.mobile.allowIPhoneConnections.summary",
@@ -1056,6 +891,7 @@
         },
         {
           "key": "mobile.siteDataHandoff",
+          "note": "On by default (T45, Aziz 2026-12-06: a phone the person approved does what the Mac does, \"everything should be allowed by default\"). An explicit false in cmux-next.json or from MDM still turns it off.",
           "title": {
             "key": "settings.mobile.siteDataHandoff",
             "text": "Share Cookies and Site Data on iPhone"
@@ -1069,7 +905,7 @@
             "text": "Shares cookies and site storage when opening on iPhone"
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "iphone",
             "phone",
@@ -1080,6 +916,31 @@
             "site data",
             "storage",
             "handoff"
+          ]
+        },
+        {
+          "key": "mobile.phoneFolderAccess",
+          "title": {
+            "key": "settings.mobile.phoneFolderAccess",
+            "text": "Let iPhones Browse Folders"
+          },
+          "help": {
+            "key": "settings.mobile.phoneFolderAccess.help",
+            "text": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          },
+          "summary": {
+            "key": "settings.mobile.phoneFolderAccess.summary",
+            "text": "iPhones can browse this Mac's folders"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "folders",
+            "files",
+            "browse"
           ]
         },
         {
@@ -1106,6 +967,37 @@
             "allow",
             "pair",
             "automatic"
+          ]
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac. On by default (T45, Aziz 2026-12-06: \"everything should be allowed by default\"); an explicit false in cmux-next.json or from MDM keeps it off.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
           ]
         },
         {
@@ -1312,11 +1204,11 @@
           },
           "help": {
             "key": "settings.macScreen.debug.relayOnly.help",
-            "text": "Mac Screen tabs connect only through the relay, to test it."
+            "text": "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
           },
           "summary": {
             "key": "settings.macScreen.debug.relayOnly.summary",
-            "text": "Mac Screen streams use the relay only"
+            "text": "Streams only through the TURN relay, to test it"
           },
           "kind": "toggle",
           "default": false,
@@ -1761,11 +1653,11 @@
           },
           "help": {
             "key": "settings.deviceHub.url.help",
-            "text": "The device hub for Mac Screen sharing. Empty uses the built-in one."
+            "text": "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
           },
           "summary": {
             "key": "settings.deviceHub.url.summary",
-            "text": "Device hub address"
+            "text": "Screen Sharing hub; empty uses cmux's"
           },
           "kind": "url",
           "default": "",

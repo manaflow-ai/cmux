@@ -195,11 +195,4 @@ import Testing
         // The first resize is never answered; the refreshes still go out.
         try await waitUntil { commands(daemon, "resize-surface").count >= 3 }
     }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
 }

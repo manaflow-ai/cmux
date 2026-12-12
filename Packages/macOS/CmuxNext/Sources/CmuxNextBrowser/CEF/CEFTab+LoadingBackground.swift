@@ -170,16 +170,20 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
-    func applyPageBackground(to browser: Int32? = nil) {
+    func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
-        guard let browser = browser ?? browserID, let shim = runtime.shim else { return }
-        // The color stays the page's color whenever it is not see-through (and on a fork without API 17).
-        if let pageThemeSurface {
-            _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-        } else {
-            _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
-        }
+        guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }
         let clear = showsPaneGround
+        // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
+        // already see-through gets no color on a theme or window background change. (The old color that
+        // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
+        if targetBrowser != nil || !clear || !seeThroughSent {
+            if let pageThemeSurface {
+                _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
+            } else {
+                _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+            }
+        }
         if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
         seeThroughSent = clear
     }

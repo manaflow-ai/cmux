@@ -256,6 +256,91 @@ class BackendScriptContractTests(unittest.TestCase):
         self.assertTrue(stderr_lines, result.stdout)
         self.assertTrue(stderr_lines[-1].startswith("E2E FAIL step="), result.stderr)
 
+    def run_preflight_fixture(self, directory: str, screens: list[str], env_extra: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        """The driver up to the workspace-row tap. The fake axe answers describe-ui with SCREENS in turn
+        (the last one repeats) and fails the row tap, so the run stops right after preflight picks a row."""
+        import socket
+
+        fixture = Path(directory) / "repo"
+        e2e_dir = fixture / "scripts/e2e"
+        e2e_dir.mkdir(parents=True)
+        shutil.copy2(IOS_E2E_RUN, e2e_dir / IOS_E2E_RUN.name)
+        debug_cli = fixture / "scripts/cmux-debug-cli.sh"
+        debug_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        debug_cli.chmod(0o755)
+        fake_bin = Path(directory) / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "swiftc").write_text(
+            "#!/bin/sh\nout=\"\"; for arg do out=\"$arg\"; done; "
+            "printf '#!/bin/sh\\n' > \"$out\"; chmod +x \"$out\"\n",
+            encoding="utf-8",
+        )
+        (fake_bin / "xcrun").write_text(
+            "#!/bin/sh\n"
+            "case \"$1 $2\" in\n"
+            "  'simctl list') echo 'SIM-UDID (Booted)' ;;\n"
+            "  'simctl listapps') echo 'dev.cmux.ios.preflight' ;;\n"
+            "esac\nexit 0\n",
+            encoding="utf-8",
+        )
+        screens_dir = Path(directory) / "screens"
+        screens_dir.mkdir()
+        for index, screen in enumerate(screens):
+            (screens_dir / str(index)).write_text(screen, encoding="utf-8")
+        calls = Path(directory) / "axe-calls"
+        (fake_bin / "axe").write_text(
+            "#!/bin/sh\n"
+            f"echo \"$*\" >> '{calls}'\n"
+            "if [ \"$1\" = describe-ui ]; then\n"
+            f"  n=$(cat '{directory}/n' 2>/dev/null || echo 0)\n"
+            f"  [ -f '{screens_dir}'/$n ] || n={len(screens) - 1}\n"
+            f"  cat '{screens_dir}'/$n; echo $((n + 1)) > '{directory}/n'\n"
+            "  exit 0\nfi\n"
+            "case \"$*\" in 'tap --id MobileWorkspaceRow-'*) exit 3 ;; esac\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        for name in ("swiftc", "xcrun", "axe"):
+            (fake_bin / name).chmod(0o755)
+        tag = f"preflight-{os.getpid()}-{len(screens)}"
+        sock_path = f"/tmp/cmux-debug-{tag}.sock"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.bind(sock_path)
+        try:
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env['PATH']}"
+            env.update(env_extra)
+            result = subprocess.run(
+                ["bash", str(e2e_dir / IOS_E2E_RUN.name), "--tag", tag, "--sim-udid", "SIM-UDID",
+                 "--evidence-dir", str(Path(directory) / "evidence"), "--step-timeout", "2"],
+                cwd=fixture, env=env, text=True, capture_output=True, check=False, timeout=120,
+            )
+        finally:
+            sock.close()
+            os.unlink(sock_path)
+        return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
+
+    def test_ios_driver_preflight_allows_notifications_and_waits_for_the_first_row(self) -> None:
+        # Run 48049421757: the notification permission alert was up and Home had no rows yet, and
+        # preflight read the list once and failed.
+        alert = 'SpringBoard "cmux DEV ci-main" Would Like to Send You Notifications Allow'
+        empty = '{"AXLabel":"Home"}'
+        row = '{"AXUniqueId":"MobileWorkspaceRow-mac\u001fws-1"}'
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.run_preflight_fixture(directory, [alert, empty, empty, row], {"CMUX_E2E_ROW_WAIT_SECONDS": "30"})
+        self.assertIn("tap --label Allow --udid SIM-UDID", calls, result.stderr)
+        self.assertIn("tap --id MobileWorkspaceRow-mac\u001fws-1 ", calls, result.stderr)
+        self.assertIn("opening workspace row: MobileWorkspaceRow-mac\u001fws-1", result.stdout)
+
+    def test_ios_driver_preflight_names_a_list_that_never_fills(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.run_preflight_fixture(directory, ['{"AXLabel":"Home"}'], {"CMUX_E2E_ROW_WAIT_SECONDS": "2"})
+            ui_dump = (Path(directory) / "evidence/no-workspace-row-ui.txt").read_text(encoding="utf-8")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no MobileWorkspaceRow within 2s of preflight", result.stderr)
+        self.assertIn("Home", ui_dump)
+        self.assertNotIn("tap --id MobileWorkspaceRow-", calls)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers"
 import { exportJWK, generateKeyPair } from "jose"
+import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { defineConfig } from "vitest/config"
@@ -22,6 +23,25 @@ const deployedApnsTopics = Object.fromEntries(
   ["dev", "prod"].map((name) => [name, String(unstable_readConfig({ config: wranglerPath, env: name }, { hideWarnings: true }).vars.APNS_TOPICS ?? "")])
 )
 
+// test/telemetry.test.ts: the catalog files as they sit on disk (the fixtures are generated from them, so a catalog
+// change moves the tests) and the Swift side's histogram bounds and record kinds (so the Worker's copy cannot drift).
+const catalogDir = join(dirname(fileURLToPath(import.meta.url)), "../contract/telemetry")
+const catalogFiles = Object.fromEntries(readdirSync(catalogDir).filter((f) => f.endsWith(".json")).map((f) => [f, JSON.parse(readFileSync(join(catalogDir, f), "utf8"))]))
+const uplinkDir = join(dirname(fileURLToPath(import.meta.url)), "../../Packages/Shared/CmuxTelemetryUplink/Sources/CmuxTelemetryUplink")
+const histogramSource = readFileSync(join(uplinkDir, "LogHistogram.swift"), "utf8")
+const recordSource = readFileSync(join(uplinkDir, "TelemetryRecord.swift"), "utf8")
+const swiftBounds = (histogramSource.match(/boundsV1: \[Double\] = \[([^\]]*)\]/)?.[1] ?? "").split(",").map((n) => Number(n.replace(/_/g, "").trim()))
+const kindBlock = recordSource.match(/enum Kind:[^{]*\{([\s\S]*?)\n    \}/)?.[1] ?? ""
+const swiftKinds = [...kindBlock.matchAll(/^\s*case (\w+)(?: = "([a-z_]+)")?\s*$/gm)].map((m) => m[2] ?? m[1])
+
+// test/telemetry.test.ts: what each deployed environment binds (rate limits, Durable Objects, vars).
+const deployedBindings = Object.fromEntries(
+  ["dev", "prod"].map((name) => {
+    const c = unstable_readConfig({ config: wranglerPath, env: name }, { hideWarnings: true }) as any
+    return [name, { ratelimits: c.ratelimits ?? [], durableObjects: (c.durable_objects?.bindings ?? []).map((b: any) => b.name), migrations: (c.migrations ?? []).map((m: any) => m.tag), vars: c.vars }]
+  })
+)
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -30,6 +50,11 @@ export default defineConfig({
         bindings: {
           ENVIRONMENT: "test",
           TEAM_HUB_RETIRE_RETRY_MS: "0",
+          // test/mac-standby.test.ts: a wake the helper never answers comes back `sent` after this, not 8 s.
+          STANDBY_WAKE_WAIT_MS: "1500",
+          // The suite's presence tests expect a closed Mac socket announced at once; test/offline-grace.test.ts
+          // turns the grace on for its own hubs (`setOfflineGraceForTest`).
+          OFFLINE_GRACE_MS: "0",
           // test/link-relay.test.ts: a small per-user relay budget, so its cap shows within a few MiB.
           LINK_RELAY_USER_MIB_PER_MIN: "2",
           // A fake server key for the primary (dev) project: team creation runs its real Stack requests,
@@ -39,6 +64,10 @@ export default defineConfig({
           STACK_TEST_JWKS: JSON.stringify({ keys: [stackPublic] }),
           STACK_TEST_PRIVATE_JWK: JSON.stringify(stackPrivate),
           TEST_DEPLOYED_APNS_TOPICS: JSON.stringify(deployedApnsTopics),
+          TEST_DEPLOYED_BINDINGS: JSON.stringify(deployedBindings),
+          TEST_TELEMETRY_CATALOGS: JSON.stringify(catalogFiles),
+          TEST_SWIFT_HISTOGRAM_BOUNDS: JSON.stringify(swiftBounds),
+          TEST_SWIFT_TELEMETRY_KINDS: JSON.stringify(swiftKinds),
           // test/connectivity-alerts.test.ts: the Slack app and its two channels (the Slack call is faked).
           SLACK_BOT_TOKEN: "xoxb-test",
           CONNECTIVITY_ALERT_CHANNEL: "CTEAM",

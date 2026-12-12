@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 600
 // The composer's leading and trailing controls, in every layout and both looks. Leo, 2026-10-31:
-// "composer still looks like shit with the + spacing indent to the text" and "why is our shit not
+// "composer still looks bad with the + spacing indent to the text" and "why is our stuff not
 // vertically centered like claude's is??? applies to the send and mic buttons". leo-workspace
 // design/composer.md (Controls) and design/grid.md 5.1.
 //

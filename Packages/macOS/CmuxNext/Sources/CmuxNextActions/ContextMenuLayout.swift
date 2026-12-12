@@ -43,7 +43,9 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         self.hidden = hidden
     }
 
-    public static func folderKey(_ folder: MenuFolder) -> String { "folder:\(folder.rawValue)" }
+    public static func folderKey(_ folder: MenuFolder) -> String { folderKeyPrefix + folder.rawValue }
+    /// What every ``folderKey(_:)`` starts with.
+    public static let folderKeyPrefix = "folder:"
 
     public static func isGroup(_ key: String) -> Bool { key.hasPrefix(groupPrefix) }
 

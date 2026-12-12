@@ -12,7 +12,7 @@
     "agentPane.display.transcriptView": "verbose",
     "agentPane.display.minimap": "full",
     "agentPane.display.sessionInfo.placement": "push",
-    "appearance.chromeStyle": "panes",
+    "appearance.chromeStyle": "flat",
     "appearance.density": "compact"
   }
 }

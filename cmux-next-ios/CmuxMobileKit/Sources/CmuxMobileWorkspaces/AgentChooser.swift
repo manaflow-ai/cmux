@@ -7,13 +7,15 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// New Agent Chat With…: the Mac's agents and their models, as the Mac's model
-/// picker lists them (sections "Harness" and "Model"; an agent a phone can't start
+/// picker lists them (sections "Harness" and "Model"; an agent the Mac can't run now
 /// is "Unavailable" with the Mac's reason). Start Chat opens the chat on the Mac.
 struct AgentChooser: View {
+    /// The one symbol an agent picker error shows ("Couldn't load the agents"; Aziz, I37: "keep one
+    /// icon for all picker errors"). It was New Task's too, until New Task left (2026-12-07).
+    static let errorSymbol = "exclamationmark.triangle"
+
     let load: @MainActor () async throws -> AgentCatalog
     let start: @MainActor (AgentChatStart) -> Void
-    let macID: String
-    let cache: AgentCatalogCache
     @Environment(\.dismiss) private var dismiss
 
     @State private var phase: Phase = .loading
@@ -24,16 +26,6 @@ struct AgentChooser: View {
         case loading
         case loaded(AgentCatalog)
         case failed(String)
-    }
-
-    init(load: @escaping @MainActor () async throws -> AgentCatalog,
-         start: @escaping @MainActor (AgentChatStart) -> Void,
-         macID: String = "", cache: AgentCatalogCache = .shared) {
-        self.load = load
-        self.start = start
-        self.macID = macID
-        self.cache = cache
-        _phase = State(initialValue: cache.load(macID: macID).map(Phase.loaded) ?? .loading)
     }
 
     var body: some View {
@@ -59,13 +51,16 @@ struct AgentChooser: View {
     private var content: some View {
         switch phase {
         case .loading:
-            // placeholder-ok: this Mac has never supplied an agent catalog to this phone.
-            CmuxSpinner(label: Text("Loading agents…"))
+            // The plain spinner at the system's full-page size, no words beside it (Aziz, I37:
+            // "the spinner is too close to the text, just use a normal native spinner"). The shared
+            // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
+            // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
+            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .placeholderBound("agents.loading", .milliseconds(2000))
+                .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: "exclamationmark.circle")
+                Label("Couldn't load the agents", systemImage: AgentChooser.errorSymbol)
             } description: {
                 Text(message)
             } actions: {
@@ -166,23 +161,13 @@ struct AgentChooser: View {
     }
 
     private func reload() async {
-        let cached = cache.load(macID: macID)
-        if let cached {
-            phase = .loaded(cached)
-        } else {
-            phase = .loading
-        }
+        phase = .loading
         do {
             let catalog = try await load()
             harnessID = catalog.defaultChoice?.id
             modelID = nil
             phase = .loaded(catalog)
-            cache.save(catalog, for: macID)
         } catch {
-            if let cached {
-                phase = .loaded(cached)
-                return
-            }
             phase = .failed(UserFacingError.message(error, fallback: "Couldn't load the agents. Try again."))
         }
     }

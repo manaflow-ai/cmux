@@ -82,7 +82,7 @@ fn codex_error(update: &Value) -> Option<(bool, Value)> {
 }
 
 /// Whether `meta` belongs to an Antigravity ACP session (`agy acp` / `agy_acp_server`).
-fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
+pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
     meta.family.as_deref() == Some("antigravity")
         || meta.harness.eq_ignore_ascii_case("antigravity")
         || meta
@@ -273,6 +273,15 @@ impl Hub {
         params: Option<&Value>,
     ) -> Option<String> {
         let update = params.and_then(|p| p.get("update"))?;
+        // A subagent's update (`<chat>/<child>`) is never the chat's own: its tool call does not cut
+        // the chat's reply, and its text is not the chat's (`crate::subagents::is_child_session`).
+        if params
+            .and_then(|p| p.get("sessionId"))
+            .and_then(Value::as_str)
+            .is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+        {
+            return None;
+        }
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
         // The first token or tool result: the person no longer waits on a silent turn
         // (`cpu_pressure.rs`).

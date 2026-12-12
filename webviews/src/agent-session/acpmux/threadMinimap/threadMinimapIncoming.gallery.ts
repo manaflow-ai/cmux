@@ -6,7 +6,7 @@ import { incomingPrompt } from "../conversation/incomingMessage";
 import { RAIL_SHOW_KEY } from "./railShow";
 
 // Messages from other sessions on the compact rail: each keeps its row and the person's tick (one
-// column at rest, Leo 2026-11-02: "WTF ARE THESE" about #31681's set-in ticks), and its card names the
+// column at rest, Leo 2026-11-02: "What are these" about #31681's set-in ticks), and its card names the
 // sender above the words. Synthetic prompts only.
 // Leo 2026-10-27: "Messages sent from other sessions, like do they really need to be forming a part
 // of the side area? Like shouldn't they be designated as like a special sort of thing?"

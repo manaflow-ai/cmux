@@ -366,12 +366,42 @@ async fn session_hook_callbacks_use_the_control_stream() {
     }
 }
 
+/// TaskStop on a daemon task (`bg-…`, a task acpmux runs) reaches the session-tool hook, which
+/// turns it away with the call that does stop it, `acpmux bg stop`: Claude Code's TaskStop knows
+/// only its own tasks, and a Chief subagent (the lead of its chat, no `agent_id`) with no
+/// `bg_stop` tool left its CI waiters running (2026-12-03). Claude Code's own task ids run as
+/// asked.
+#[tokio::test]
+async fn task_stop_on_a_daemon_task_names_the_call_that_stops_it() {
+    let home = tempfile::tempdir().unwrap();
+    let t = Translator::new("acp-1".into(), "default", "sonnet", "default");
+    t.plugin_hook_home.set(home.path().into()).unwrap();
+    #[cfg(unix)]
+    let pre_tool = hook_callback::SYNC_CALLBACK;
+    #[cfg(not(unix))]
+    let pre_tool = hook_callback::TOOL_CALLBACK;
+    let mut call = callback("stop-task", pre_tool, "PreToolUse");
+    call["request"]["input"]["cwd"] = json!(home.path());
+    call["request"]["input"]["tool_name"] = json!("TaskStop");
+    call["request"]["input"]["tool_input"] = json!({"task_id": "bg-c7f82946738c"});
+    t.inbound(&call).await;
+    let reply = answer_to(&t, "stop-task").await;
+    let out = &reply["response"]["response"]["hookSpecificOutput"];
+    assert_eq!(out["permissionDecision"], "deny", "{reply}");
+    let why = out["permissionDecisionReason"].as_str().unwrap_or_default();
+    assert!(why.contains("`acpmux bg stop bg-c7f82946738c`"), "{why}");
+    // Claude Code's own background shell: TaskStop stops it as asked.
+    call["request"]["input"]["tool_input"] = json!({"task_id": "b7x2k1q"});
+    t.inbound(&call).await;
+    assert_eq!(answer_to(&t, "stop-task").await["response"]["response"], json!({}));
+}
+
 /// Harness magic `continue` on: a goal chat's later stop goes to the check again while its folder
 /// changes, and ends the turn once a stop finds nothing changed; the turn's counts ride on the
 /// prompt result's `_meta.harnessMagic.continue`.
 #[tokio::test]
 async fn continue_sends_a_goal_on_while_its_folder_changes() {
-    crate::hub::stop_condition::CONTINUE_FOR_TEST.with(|on| on.set(true));
+    crate::stop_continue::CONTINUE_FOR_TEST.with(|on| on.set(true));
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -407,5 +437,83 @@ async fn continue_sends_a_goal_on_while_its_folder_changes() {
     assert_eq!(ended["continue"], false, "nothing changed: the turn ends: {ended}");
     let counts = t.stop_continue.lock().await.turn_ended();
     assert_eq!((counts.continued, counts.spin_stopped), (1, 1));
-    crate::hub::stop_condition::CONTINUE_FOR_TEST.with(|on| on.set(false));
+    crate::stop_continue::CONTINUE_FOR_TEST.with(|on| on.set(false));
+}
+
+/// RFD 0206 (Leo, 2026-11-25: "it can go partial and resume whenever"): the first tool call in a
+/// partial folder reads one line saying so, once per folder per session; a whole folder never
+/// does, and one a whole sync completed stops getting it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partial_folder_is_said_once_and_a_whole_one_never() {
+    use cmux_git::sync_barrier::Sync;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (partial, whole) = (base.join("partial"), base.join("whole"));
+    for (repo, short) in [(&partial, true), (&whole, false)] {
+        let mut sync = Sync::begin(repo).unwrap();
+        sync.head_ready();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        if short {
+            sync.complete_partial("source_missing").unwrap()
+        } else {
+            sync.complete().unwrap()
+        }
+    }
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let context = |reply: &Value| {
+        reply
+            .pointer("/response/response/hookSpecificOutput/additionalContext")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let ask = |rid: &str, cwd: &std::path::Path, file: &str| {
+        let mut call = sync_call(rid, cwd);
+        call["request"]["input"]["tool_name"] = json!("Read");
+        call["request"]["input"]["tool_input"] = json!({"file_path": file});
+        call
+    };
+
+    t.inbound(&ask("p1", &partial, "src/a.rs")).await;
+    let first = context(&answer_to(&t, "p1").await).expect("the first call reads the note");
+    assert!(first.starts_with("this folder is partial: its source was deleted ("), "{first}");
+    assert!(!first.contains("files missing"), "no count is known: {first}");
+    assert!(first.contains(&partial.display().to_string()));
+    t.inbound(&ask("p2", &partial, "src/b.rs")).await;
+    assert_eq!(context(&answer_to(&t, "p2").await), None, "said once per folder");
+
+    for rid in ["w1", "w2"] {
+        t.inbound(&ask(rid, &whole, "src/a.rs")).await;
+        assert_eq!(context(&answer_to(&t, rid).await), None, "a whole folder is never partial");
+    }
+
+    // The resume completes it: a new session there is told nothing.
+    let mut again = Sync::begin(&partial).unwrap();
+    again.head_ready();
+    again.complete().unwrap();
+    let fresh = Translator::new("acp-2".into(), "default", "haiku", "default");
+    fresh.inbound(&ask("c1", &partial, "src/a.rs")).await;
+    assert_eq!(context(&answer_to(&fresh, "c1").await), None, "a whole sync took the note away");
+}
+
+/// The note joins an answer's own context, and a denied call says nothing (it never ran).
+#[cfg(unix)]
+#[test]
+fn the_partial_note_joins_context_and_skips_a_denial() {
+    let out = hook_callback::with_context(
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "a"}}),
+        "b",
+    );
+    assert_eq!(out["hookSpecificOutput"]["additionalContext"], "a\n\nb");
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().canonicalize().unwrap().join("repo");
+    let mut sync = cmux_git::sync_barrier::Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    std::fs::create_dir_all(&repo).unwrap();
+    sync.complete_partial("source_missing").unwrap();
+    let said = std::sync::Mutex::new(std::collections::HashSet::new());
+    let input = json!({"cwd": repo, "hook_event_name": "PreToolUse", "tool_name": "Bash"});
+    let denied = cmux_git::native_hook::denial("x");
+    assert_eq!(hook_callback::partial_note(&said, &input, &denied), None);
+    assert!(hook_callback::partial_note(&said, &input, &json!({})).is_some(), "still due");
 }

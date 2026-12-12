@@ -159,7 +159,7 @@ test("the run the agent works in keeps its call in flight out, on the live line"
   expect(rows.find((entry) => entry.doing)?.doing).toContain("Running tests");
 });
 
-// Leo, 2026-10-31: "I FUCKING HATE THESE SPINNERS FOR TOOL CALLS AND SHIT".
+// Leo, 2026-10-31: "I hate these spinners for tool calls and stuff".
 test("a call still running in an earlier run keeps the line's glyph, never a spinner", () => {
   const background = command("bun run dev", { status: "in_progress", background: true });
   const work = shaped([...mixed, background]).find((entry) => entry.id === "work")!;

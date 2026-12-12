@@ -4,7 +4,7 @@ import CmuxTheme
 import Testing
 
 /// Leo 2026-11-06, on an orange group above rows with blue unread dots: "the blue and the red that we have, like
-/// they're clashing"; "these are ugly-ass colors, bro. These are frumpy"; "you can have just... No color group, you
+/// they're clashing"; "these are ugly colors, bro. These are frumpy"; "you can have just... No color group, you
 /// know, just pure glass ... the grayscale thing ... your app theme ... your desktop wallpaper ... vibrant nice
 /// colors"; "and of course, like the automatic group colors". The palettes and the color a new group takes.
 @MainActor struct GroupPaletteTests {

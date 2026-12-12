@@ -198,7 +198,7 @@ async fn a_moved_chat_keeps_its_history_queue_and_draft_and_each_queued_prompt_r
     assert!(draft["draft"].is_null(), "the source keeps no draft: {draft}");
 }
 
-/// A running turn moves with its chat (Leo, 2026-11-21: "you're supposed to be able to move shit
+/// A running turn moves with its chat (Leo, 2026-11-21: "you're supposed to be able to move stuff
 /// while it's running"): `atToolBoundary` refuses while a tool call runs, so its work is never
 /// cut, and once the call's result is in the chat it stops the turn and the turn goes on there.
 #[tokio::test]

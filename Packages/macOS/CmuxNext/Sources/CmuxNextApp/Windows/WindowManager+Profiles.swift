@@ -21,8 +21,6 @@ extension WindowManager {
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
     func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction()) {
         guard profile != state.profileID else { return }
-        // Spaces off (#48355): the window keeps the space it shows, so its sidebar (rows, groups, pins) never swaps out.
-        guard spacesOn else { return services.registry.refuse(RoomStrings.spacesOff, quiet: true) }
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
         if incognitoSpaces[state.id] != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
@@ -30,6 +28,9 @@ extension WindowManager {
             if ActionRunScope.viewChangeAllowed(), let controller = controller(for: owner) { bringToFront(controller) }
             return
         }
+        // A space of another instance shows in a window of its own instance (`SpaceInstances`): this window keeps its view.
+        if spaceInstances.instance(of: profile) != instance(ofWindow: state.id) { return showSpaceOfOtherInstance(profile) }
+        if !spacesShown { state.switchesSpaces = true }
         defer { if let shown = controller(for: state.id) { shown.sidebar.sameTurn.showing(space: state.profileID.rawValue) { shown.showWorkspace(requested: state.workspaceID) } } } // content and sidebar rows in this turn, not on observation hops
         let machines = services.machines
         let members = registry.members(of: state.id)
@@ -60,10 +61,16 @@ extension WindowManager {
         select(remembered ?? visible.first, in: state)
     }
 
-    /// `sidebar.showSpaces` (https://github.com/manaflow-ai/cmux/issues/48355, off by default): no space is made or
-    /// switched to by the person. No settings layer (a headless host) keeps the daemon's spaces reachable.
-    var spacesOn: Bool { services.settings.map { $0.snapshot.sidebarSections.showSpaces } ?? true }
-    /// Pins the workspaces `room` does not show there, as Move to Space does (Spaces off, #48355). One membership read for
+    /// Whether the sidebar shows the space switcher (`sidebar.showSpaces`, off by default since
+    /// https://github.com/manaflow-ai/cmux/issues/48355). Hidden, a space changes only when the person asks for one
+    /// (New Space, Switch to Space, Next Space: the palette, keys, CLI); a workspace of another space reached any
+    /// other way (a palette or notification pick, a drag, Merge All Windows) joins this window's view as a pin, so
+    /// the sidebar never swaps out unasked. No settings layer (a headless host) shows it.
+    var spacesShown: Bool { services.settings.map { $0.snapshot.sidebarSections.showSpaces } ?? true }
+    /// Whether `state`'s window keeps its view when one of its workspaces of another space is picked (a pin into the
+    /// shown space): the switcher is hidden and the person has not changed this window's space with a space action.
+    func keepsView(_ state: WindowState) -> Bool { !spacesShown && !state.switchesSpaces }
+    /// Pins the workspaces `room` does not show there, as Move to Space does (switcher hidden, #48355). One membership read for
     /// the batch. `window` selects the first once its pin lands (`landedPins`), when the move asked to select it.
     func pin(_ ids: [String], to room: ProfileID, selectIn window: String? = nil) {
         let machines = services.machines
@@ -78,7 +85,7 @@ extension WindowManager {
     func landedPins() -> [String: [String]] {
         var landed: [String: [String]] = [:]
         for (id, (window, since)) in pinSelections {
-            guard !spacesOn, let state = states[window], registry.value.owner(of: id) == window, state.workspaceID == since || state.workspaceID == id else {
+            guard !spacesShown, let state = states[window], registry.value.owner(of: id) == window, state.workspaceID == since || state.workspaceID == id else {
                 pinSelections[id] = nil; continue
             }
             if WindowProfiles.visible([id], profile: state.profileID, machines: services.machines) == [id] { landed[window, default: []].append(id); pinSelections[id] = nil }
@@ -86,11 +93,11 @@ extension WindowManager {
         return landed
     }
 
-    /// Next (+1) or previous (-1) profile of the local daemon, clamped at
+    /// Next (+1) or previous (-1) profile of the local daemon that the window lists (its instance's), clamped at
     /// the ends. Returns false when there is none that way.
     @discardableResult
     func stepProfile(by delta: Int, in state: WindowState) -> Bool {
-        let order = services.machines.local.store.profileIDs
+        let order = listedSpaces(for: state.id)
         guard let index = order.firstIndex(of: state.profileID) ?? order.indices.first else { return false }
         let target = min(max(index + delta, 0), order.count - 1)
         guard target != index else { return false }
@@ -113,9 +120,9 @@ extension WindowManager {
 
     /// Selecting a workspace of another room (palette, CLI, a
     /// notification) shows that room in the window first.
-    /// Spaces off (#48355): the window keeps its view, and the workspace joins it (a pin, selected once it lands).
+    /// Switcher hidden (#48355): the window keeps its view, and the workspace joins it (a pin, selected once it lands).
     func enterProfile(of workspaceID: String, in state: WindowState) {
-        guard spacesOn else { return pin([workspaceID], to: state.profileID, selectIn: state.id) }
+        guard !keepsView(state) else { return pin([workspaceID], to: state.profileID, selectIn: state.id) }
         guard let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) else { return }
         state.enterProfile(room)
     }
@@ -145,7 +152,7 @@ extension WindowManager {
         let incognito = value.isIncognito(state.id) || incognitoSpaces[state.id] != nil || incognitoSpaces.values.contains(profile)
         if incognito { throw ActionFailure.invalidTarget(RefusalStrings.incognitoMismatch) }
         let machines = services.machines
-        let sources = value.windows.filter { $0.id != state.id && !value.isIncognito($0.id) && incognitoSpaces[$0.id] == nil }
+        let sources = value.windows.filter { $0.id != state.id && !value.isIncognito($0.id) && incognitoSpaces[$0.id] == nil && sameInstance($0.id, state.id) }
         // Only a window's own workspaces (never its guests, another window's) whose space is known move (one no session reports yet shows in every space); any Home stays.
         let moving = sources.flatMap { WindowProfiles.visible($0.ownedIDs, profile: profile, machines: machines) }.filter { WindowProfiles.qualified($0, machines: machines) != nil && !isAnyHome($0) }
         let givers = sources.filter { !Set($0.ownedIDs).isDisjoint(with: moving) }.map(\.id) // left owning nothing they close; open, they stop viewing shared spaces until they enter one (`gatherSources`)
@@ -174,14 +181,14 @@ extension WindowManager {
         let value = registry.value
         guard value.window(state.id) != nil else { throw ActionFailure.invalidTarget(RefusalStrings.windowNotReady) }
         if value.isIncognito(state.id) || incognitoSpaces[state.id] != nil { throw ActionFailure.invalidTarget(RefusalStrings.incognitoMismatch) }
-        let sources = value.openWindows.filter { $0.id != state.id && !value.isIncognito($0.id) && incognitoSpaces[$0.id] == nil }
+        let sources = value.openWindows.filter { $0.id != state.id && !value.isIncognito($0.id) && incognitoSpaces[$0.id] == nil && sameInstance($0.id, state.id) }
         // Only reported workspaces of the sources' own move (a guest is another window's); a Home and one not reported yet stay in their window, which closes.
         let moving = sources.flatMap(\.ownedIDs).filter { services.workspace(id: $0).map { !$0.isAnyHome } == true }
         guard !sources.isEmpty else { return }
         try refuseClosingCreating(sources.map(\.id))
         try refuseLocalTabs((moving.isEmpty ? [] : [state.id]) + sources.map(\.id))
-        // Spaces off (#48355): this window keeps its view, and the merged workspaces join it (a pin, as Move to Space).
-        if !spacesOn { pin(moving, to: state.profileID) }
+        // Switcher hidden (#48355): this window keeps its view, and the merged workspaces join it (a pin, as Move to Space).
+        if keepsView(state) { pin(moving, to: state.profileID) }
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         for source in sources.sorted(by: { order[$0.id, default: .max] < order[$1.id, default: .max] }) {
             guard let other = states[source.id] else { continue }
@@ -268,7 +275,9 @@ enum WindowOwnSpace {
         guard shares(id, in: windows), let state = windows.states[id], let connection = windows.services.machines.local.connection else { return }
         let machines = windows.services.machines, store = machines.local.store, logger = windows.services.daemon.logger, connected = store.connectionState, ids = WindowProfiles.visible(windows.registry.value.window(id)?.ownedIDs ?? [], profile: state.profileID, machines: machines)
         windows.registry.holdOwnSpace(id); windows.spaceDidChange() // it lists only what moved, and falls back to its space once pinned (#45984)
-        let space = ProfileID.generate(), name = RoomStrings.defaultName(store.profileIDs.count + 1), browser = store.profile(state.profileID)?.browserProfileID, color = GroupColor.automatic(after: store.profiles.compactMap(\.color))
+        let instance = windows.instance(ofWindow: id), siblings = Set(windows.spaceInstances.listed(store.profileIDs, for: instance).map(\.rawValue)) // its instance's (`SpaceInstances`)
+        let space = ProfileID.generate(), name = RoomStrings.defaultName(siblings.count + 1), browser = store.profile(state.profileID)?.browserProfileID, color = GroupColor.automatic(after: store.profiles.filter { siblings.contains($0.id.rawValue) }.compactMap(\.color))
+        windows.spaceInstances.assign(space, to: instance)
         Task { do {
                 _ = try await connection.createProfile(name: name, id: space, color: color.rawValue, browserProfileID: browser)
                 let reported = { ids.compactMap { WindowProfiles.qualified($0, machines: machines) } } // one made for the move may not be yet

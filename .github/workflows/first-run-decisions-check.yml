@@ -53,6 +53,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: first-run-decisions-check
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   app-fleet:
     name: first run decisions app (build fleet)
@@ -60,7 +67,11 @@ jobs:
     # The fleet controller is tailnet-only, so the job that reads the fleet's app runs on the gateway runner; the
     # Blacksmith VM below is not on the tailnet and takes the app as an Actions artifact.
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The scheme-debug read waits up to 10 min for the head's app; the fetch is then about a minute.
     timeout-minutes: 20
     outputs:
@@ -71,6 +82,7 @@ jobs:
     env:
       SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || inputs.pr || '' }}
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -82,7 +94,14 @@ jobs:
             .gitmodules
             scripts/ci/fleet_client_fetch.py
             .github/actions/fleet-client
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Read the head's app from the build fleet
         id: app
         run: |
@@ -124,7 +143,7 @@ jobs:
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app/app.zip
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           if-no-files-found: error
 
@@ -133,7 +152,7 @@ jobs:
     needs: app-fleet
     if: ${{ needs.app-fleet.outputs.job != '' }}
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cmux-next-pair-e2e-vm.yml: a fresh Mac each run.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 15
     outputs:
       count: ${{ steps.walk.outputs.count }}
@@ -152,12 +171,18 @@ jobs:
             scripts/measure/first-run-setup-walk.swift
             scripts/measure/cu-driver-eval/tcc-grant.sh
             scripts/cmux-next/
+            scripts/select-ci-xcode.sh
+            scripts/ci/xcode-pins.txt
+            .xcode-version
             .gitmodules
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app
+      # The walk compiles its Accessibility reader with `xcrun swiftc` on a VM without CuaDriver: the pool's pinned Xcode.
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       - name: Walk first run to the composer
         id: walk
         run: |
@@ -190,22 +215,25 @@ jobs:
             3) echo "::warning title=first run decisions::the walk could not judge (see the log); not judged"; exit 0 ;;
             *) echo "::error title=first run decisions::the walk failed (exit $status)"; exit "$status" ;;
           esac
+      # The walk's directory (its Accessibility reads, logs and screenshots, a few MB), not report.tgz: the same files
+      # packed again, which the retention guard counts as a large kind by its .tgz (tests/test_ci_upload_artifact_retention.py).
       - name: Keep the walk's report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: first-run-decisions-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            .build/first-run-setup-walk/report.tgz
+            .build/first-run-setup-walk/
+            !.build/first-run-setup-walk/report.tgz
             ${{ runner.temp }}/walk.log
-          retention-days: 14
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   post:
     name: first run decisions post
     needs: [app-fleet, walk]
     if: ${{ !cancelled() && needs.app-fleet.outputs.pr != '' && needs.walk.result == 'success' && needs.walk.outputs.count != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 10
     permissions:
       contents: read
@@ -217,8 +245,16 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/pr_status.py
+            .gitmodules
             scripts/ci/job_deadline.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Put the count in the PR's status comment
         env:
           GH_TOKEN: ${{ github.token }}

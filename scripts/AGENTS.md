@@ -17,7 +17,7 @@ register them: [.github/AGENTS.md](../.github/AGENTS.md). Rules for every sessio
 | `tests/` (about 980 `test_*` files plus helpers) | Python and shell guards for scripts, workflows and repo rules. Most run on Linux with no app. |
 | `tests/test-execution.d/<area>.toml` | The lane registry for Python tests: one fragment per first word of the test name, else `other.toml`. |
 | `scripts/tests/` | Seven more Python tests (PR-scoped lint gates); `test-ios.yml` and `ci-web.yml` run them. |
-| `tests_v2/` | 29 tests that drive a running cmux over the v2 socket (`tests_v2/cmux.py`). They need a tagged build (`CMUX_SOCKET_PATH`); CI runs two, in `test-feed-reply-providers.yml`. |
+| `tests_v2/` | 29 tests that drive a running cmux over the v2 socket (`tests_v2/cmux.py`). They need a tagged build (`CMUX_SOCKET_PATH`); `test-feed-reply-providers.yml`, which ran two of them, was deleted (unrun since 2026-09). |
 
 ## Test one script in five minutes
 
@@ -38,7 +38,8 @@ dir (`cmux-git-hooks/`). The post-merge hook refreshes that copy after a pull to
 
 - pre-commit: normalizes a staged `cmux.xcodeproj/project.pbxproj`, and registers the tests the commit adds
   (`scripts/ci/validate_test_execution_registry.py --write`).
-- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), web lint (warns only), the cmux-next gate
+- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), the profanity check
+  (`scripts/check-profanity.py`, refuses), web lint (warns only), the cmux-next gate
   `scripts/cmux-next/prepush-gate.py` (refuses a new violation), and `scripts/ci/base_merge_warning.py`. Each
   step has a time limit; past it the push goes on. The header of `scripts/git-hooks/pre-push` lists them all.
 

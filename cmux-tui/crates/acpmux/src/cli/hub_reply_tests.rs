@@ -48,6 +48,25 @@ fn the_far_turn_ended_once_its_last_turn_names_the_prompt() {
     assert_eq!(ended_turn(&json!({"status": "running", "lastTurn": null}), p), None);
 }
 
+/// A far turn refused before its agent started (`fail_unstarted_turn`) ends the wait with its
+/// error; a completed one, or another prompt's failure, does not.
+#[test]
+fn a_far_turn_refused_before_its_agent_starts_ends_the_wait_with_its_error() {
+    let p = "msg_f2bda9ad89b674402d7a38ffdc6051e5";
+    let refused = json!({"status": "disconnected", "turn": null, "via": "hub",
+        "lastTurn": {"promptId": p, "status": "failed", "turnSeq": 0, "agentStarted": false,
+            "turnId": "t-refused", "code": -32000,
+            "errorText": "the agent could not start: its sandbox refused the folder"}});
+    assert_eq!(
+        far_turn_failure(&refused, p).as_deref(),
+        Some("the agent could not start: its sandbox refused the folder (code -32000)")
+    );
+    assert_eq!(far_turn_failure(&refused, "msg_other"), None);
+    assert_eq!(far_turn_failure(&info(p), p), None);
+    let bare = json!({"lastTurn": {"promptId": p, "status": "failed", "errorText": " "}});
+    assert_eq!(far_turn_failure(&bare, p).as_deref(), Some("no reason was recorded"));
+}
+
 #[test]
 fn a_failed_delivery_ends_the_wait_and_a_queued_one_does_not() {
     assert_eq!(delivery_failed(&receipt()), None);

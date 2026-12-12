@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-07",
+  "row": "global_mutable_statics",
+  "allow": 1,
+  "why": "Reland of #76489 (reverted by #76652 for a launch crash whose cause this PR fixes): BrowserHistoryLeaveFlush.byCenter, the one didResignActive observer per notification center that replaces one observer per live page. Main-actor confined (the target's default isolation), one entry per center, removed when no writer is armed; writers are held weakly. The writers are made per tab by BrowserTabService with only a NotificationCenter in hand, so the table is keyed by the center until the service owns the flush as an instance.",
+  "author": "claude session for azooz2003-bit (browser host reland)",
+  "owner": "azooz2003-bit (an instance owned by BrowserTabService and injected into each writer)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 8b48f14ed0ebdd9436a9a6dca6369933cd8067c4",
+  "expiry": "2027-03-01"
+}

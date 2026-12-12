@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "text": "{{prompt~reply with exactly:?\\s*([A-Za-z0-9_-]+)}}"
+    }
+  ],
+  "turns": [
+    {
+      "match": "Reply with the single word OK\\.",
+      "steps": [
+        {
+          "text": "OK"
+        }
+      ]
+    },
+    {
+      "match": "Run `sleep 45` in the shell",
+      "steps": [
+        {
+          "shell": "sleep 45"
+        },
+        {
+          "text": "slept"
+        }
+      ]
+    },
+    {
+      "match": "Append the line `cloud side` to README\\.md",
+      "steps": [
+        {
+          "shell": "echo 'cloud side' >> README.md"
+        },
+        {
+          "text": "ok"
+        }
+      ]
+    },
+    {
+      "match": "Run exactly this one shell command in the current folder",
+      "steps": [
+        {
+          "shell": "{{prompt~reply with exactly: done\\s+(.+)$}}"
+        },
+        {
+          "text": "done"
+        }
+      ]
+    },
+    {
+      "match": "Run this exact shell command once and reply with only its output, nothing else:\\n[^\\n]+/cmux-cloud-v2-bridge'? move --session [a-z0-9-]+ --on (?:auto|local) --json",
+      "steps": [
+        {
+          "shell": "{{prompt~nothing else:\\n(env [^\\n]+/cmux-cloud-v2-bridge'? move --session [a-z0-9-]+ --on (?:auto|local) --json)}}"
+        },
+        {
+          "text": "{{result.0}}"
+        }
+      ]
+    },
+    {
+      "match": "\\breply with exactly:\\s*[A-Za-z0-9_-]+(?=[.\\s]|$)",
+      "steps": [
+        {
+          "text": "{{prompt~reply with exactly:?\\s*([A-Za-z0-9_-]+)}}"
+        }
+      ]
+    }
+  ]
+}

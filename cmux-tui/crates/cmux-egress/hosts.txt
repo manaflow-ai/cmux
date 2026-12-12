@@ -19,6 +19,16 @@
 # when: when you upload or open a large chat attachment in cmux Cloud
 # off: don't attach large files in Cloud chats
 *.r2.cloudflarestorage.com
+# cmux account deletion on staging, only in development and staging builds
+# sends: your cmux account token and sign-in session, to check for an App Store subscription and delete the account
+# when: development and staging builds only, when you open Delete Account or delete your account
+# off: release builds use production
+account-api-staging.cmux.dev
+# cmux account deletion: deletes your cmux account, after checking for an App Store subscription that would keep renewing
+# sends: your cmux account token and sign-in session
+# when: only when you open Delete Account or delete your account
+# off: don't delete your account
+account-api.cmux.dev
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -34,9 +44,9 @@ ai-gateway.vercel.sh
 # when: when an agent uses your Vertex key
 # off: remove the Google Cloud key
 aiplatform.googleapis.com
-# the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux)
-# sends: a plain download request, no account data
-# when: when you install Antigravity
+# the Antigravity CLI's release manifest: Google's installer reads it to install `agy`, and cmux reads it to see whether an installed `agy` has an update (as it asks npm for other agent CLIs)
+# sends: a plain download request naming this Mac's platform (`darwin_arm64`), no account data
+# when: when you install Antigravity, and when cmux checks agent CLIs for updates while `agy` is installed from Google's installer
 # off: don't install Antigravity
 antigravity-cli-auto-updater-974169037036.us-central1.run.app
 # the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here
@@ -54,9 +64,9 @@ api-staging.chatmux.dev
 # when: only when the iPhone app's backend override names one
 # off: clear the backend override
 api.*.wdev.cmux.dev
-# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude
-# sends: your prompts, the files and output the agent sends, and your Anthropic key
-# when: when an agent uses your Anthropic key or sign-in
+# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude; and Claude's plan usage read (`/api/oauth/usage`) for a Claude account you signed in
+# sends: your prompts, the files and output the agent sends, and your Anthropic key; for the usage read, only that account's own sign-in token
+# when: when an agent uses your Anthropic key or sign-in; the usage read when Settings shows that account's usage
 # off: remove the Anthropic key or sign-in
 api.anthropic.com
 # museum art for backgrounds, when you search for art
@@ -174,6 +184,11 @@ api.open-meteo.com
 # when: when an agent uses your OpenAI key, or you start a voice call on iPhone
 # off: remove the OpenAI key; don't start voice calls
 api.openai.com
+# the PlanetScale API, only when you run `cmux keys connect planetscale` or `cmux keys mint planetscale`, with `CMUX_KEYS_PLANETSCALE=1` set (off by default)
+# sends: your PlanetScale service token and the branch password requests you run
+# when: only those two commands, with that variable set
+# off: don't run those commands
+api.planetscale.com
 # the sign-in service
 # sends: your sign-in credentials and session token
 # when: when you sign in or the app refreshes your session
@@ -299,6 +314,11 @@ ciscobinary.openh264.org
 # when: when you install or sign in Claude Code
 # off: don't install or sign in Claude Code
 claude.ai
+# the Kiro CLI installer's script (`cli.kiro.dev/install`), which `acpmux harness install kiro` and Install run; a failed install also asks cli.kiro.dev whether the network is back
+# sends: a plain download request, no account data
+# when: when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro`
+# off: don't install Kiro
+cli.kiro.dev
 # the Linear integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -369,10 +389,10 @@ cmux-staging.vercel.app
 # when: when you share a screen between your devices
 # off: don't share a screen
 cmux-vnc-signal.debussy.workers.dev
-# cmux's website and API: sign-in callback, hang reports (when telemetry is on), billing, docs and deep links
-# sends: sign-in callbacks, billing and docs requests; hang reports only with telemetry on
-# when: when you sign in, open billing or docs; hang reports when they happen
-# off: `app.sendAnonymousTelemetry` off (the default) stops hang reports
+# cmux's website and API: sign-in callback, hang reports (when telemetry is on), Help > Send Feedback, billing, docs and deep links
+# sends: sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a Send Feedback report: the email, message and images you entered, with the app's version, build and commit, the macOS version, language, Mac model, chip, memory, architecture and displays
+# when: when you sign in, open billing or docs, or press Send in Send Feedback; hang reports when they happen
+# off: `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback goes only when you press Send
 cmux.com
 # cmux Cloud host name check; machine and preview URLs under it
 # sends: your cmux account token and the Cloud requests you make
@@ -469,6 +489,11 @@ generativelanguage.googleapis.com
 # when: when you search a city in the clock and weather widget
 # off: remove the widget (a customize template you installed)
 geocoding-api.open-meteo.com
+# a video or file attached to a GitHub issue or pull request (github.com/user-attachments), which github.com redirects to this storage host with a short-lived signed address; shown when a reply links it
+# sends: a download request for the file (your IP address and the file's signed address; no GitHub account data)
+# when: when a chat reply you open links a GitHub attachment (a video loads with no click, other files after a click; never when agentPane.images.remote is never)
+# off: set agentPane.images.remote to never
+github-production-user-asset-6210df.s3.amazonaws.com
 # git, the GitHub CLI and the GitHub API for repos, PRs and Cloud machines; release media
 # sends: your GitHub token and the repo, PR and file requests you or an agent make
 # when: when you or an agent use git, gh or the app's GitHub views
@@ -529,10 +554,10 @@ linear.app
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 mail.google.com
-# the iPhone pairing API (production)
-# sends: iPhone pairing requests with your account token
-# when: when you pair an iPhone
-# off: don't pair an iPhone
+# the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry)
+# sends: iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in
+# when: when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on
+# off: don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting)
 mobile-api.cmux.dev
 # the public model list the daemon's live model catalog reads (new models in the model picker)
 # sends: a plain download request, no account data
@@ -569,6 +594,11 @@ openaccess-api.clevelandart.org
 # when: when you search for background art
 # off: don't search for art (`appearance.background`)
 openaccess-cdn.clevelandart.org
+# the OpenClaw installer's script (`openclaw.ai/install.sh`), which Install runs on a Mac without npm (with npm, Install uses the npm registry); a failed install also asks openclaw.ai whether the network is back
+# sends: a plain download request, no account data
+# when: when you install OpenClaw from the agent picker or the Harnesses page
+# off: don't install OpenClaw
+openclaw.ai
 # OpenCode's config schema and installer, when you install OpenCode
 # sends: a download request for the schema and installer
 # when: when you install OpenCode
@@ -594,6 +624,11 @@ preview.chatmux.dev
 # when: when a GitHub page or agent reply you open shows an image
 # off: not a setting: it follows what you open
 private-user-images.githubusercontent.com
+# the Kiro CLI release archive that Kiro's installer downloads to install `kiro-cli`
+# sends: a plain download request naming this machine's platform, no account data
+# when: when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro`
+# off: don't install Kiro
+prod.download.cli.kiro.dev
 # checks for a newer cmux CLI when installed with pip
 # sends: a version lookup for the cmux CLI
 # when: when a pip-installed cmux CLI checks for a newer version

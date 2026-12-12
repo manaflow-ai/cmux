@@ -57,7 +57,7 @@ nonisolated enum HomeInboxSourceRules {
     private struct Adopt: Encodable { var ids: [String]; var base: UInt64 }
     private struct Flag: Encodable { var isCloud: Bool; var rows: [Row]?; var id: String; var on: Bool }
 
-    private static func call<In: Encodable, Out: Decodable>(_ name: String, _ input: In, fallback: Out) -> Out {
+    private static func sourceRule<In: Encodable, Out: Decodable>(_ name: String, _ input: In, fallback: Out) -> Out {
         do {
             return try HomeRules.call("inbox.source_\(name)", input)
         } catch {
@@ -67,37 +67,37 @@ nonisolated enum HomeInboxSourceRules {
     }
 
     static func refreshes(isCloud: Bool, _ event: OwnerEvent) -> Bool {
-        call("refresh_on", Refresh(isCloud: isCloud, event: event), fallback: false)
+        sourceRule("refresh_on", Refresh(isCloud: isCloud, event: event), fallback: false)
     }
 
     /// The reply to keep, or nil while an edit is unanswered.
     static func accept(_ reply: Reply, last: Reply?, pendingWrites: Int) -> Reply? {
-        call("accept", Accept(reply: reply, last: last, pendingWrites: pendingWrites), fallback: Accepted(reply: nil)).reply
+        sourceRule("accept", Accept(reply: reply, last: last, pendingWrites: pendingWrites), fallback: Accepted(reply: nil)).reply
     }
 
     static func pin(rows: [Row]?, _ id: String, on: Bool, now: UInt64) -> Edit {
-        call("pin", Pin(rows: rows, id: id, on: on, now: now), fallback: Edit(rows: rows, ops: []))
+        sourceRule("pin", Pin(rows: rows, id: id, on: on, now: now), fallback: Edit(rows: rows, ops: []))
     }
 
     static func place(rows: [Row]?, _ positions: [(id: String, position: UInt64)]) -> Edit {
-        call("place", Place(rows: rows, positions: positions.map { Position(id: $0.id, position: $0.position) }),
+        sourceRule("place", Place(rows: rows, positions: positions.map { Position(id: $0.id, position: $0.position) }),
              fallback: Edit(rows: rows, ops: []))
     }
 
     static func adopt(_ ids: [String], base: UInt64) -> [(id: String, position: UInt64)] {
-        let positions: [Position] = call("adopt_positions", Adopt(ids: ids, base: base), fallback: [])
+        let positions: [Position] = sourceRule("adopt_positions", Adopt(ids: ids, base: base), fallback: [])
         return positions.map { (id: $0.id, position: $0.position) }
     }
 
     static func markUnread(rows: [Row]?, _ id: String, on: Bool) -> FlagEdit {
-        call("mark_unread", Flag(isCloud: false, rows: rows, id: id, on: on), fallback: FlagEdit(send: false, rows: rows))
+        sourceRule("mark_unread", Flag(isCloud: false, rows: rows, id: id, on: on), fallback: FlagEdit(send: false, rows: rows))
     }
 
     static func mute(isCloud: Bool, rows: [Row]?, _ id: String, on: Bool) -> FlagEdit {
-        call("mute", Flag(isCloud: isCloud, rows: rows, id: id, on: on), fallback: FlagEdit(send: false, rows: rows))
+        sourceRule("mute", Flag(isCloud: isCloud, rows: rows, id: id, on: on), fallback: FlagEdit(send: false, rows: rows))
     }
 
     static func canMute(isCloud: Bool, rows: [Row]?, _ id: String) -> Bool {
-        call("can_mute", Flag(isCloud: isCloud, rows: rows, id: id, on: false), fallback: false)
+        sourceRule("can_mute", Flag(isCloud: isCloud, rows: rows, id: id, on: false), fallback: false)
     }
 }

@@ -50,6 +50,7 @@ on:
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
       - "cmux-tui/crates/cmux-rd-screen/**"
       - "cmux-tui/crates/cmux-relay-snapshot/**"
+      - "cmux-tui/crates/cmux-deadline/**"
       - "schemas/terminal-sizing/**"
       # The generated wire types (cmux-cloud-wire) and their vector gate.
       - "backend/catalog/cloud-operations.json"
@@ -60,6 +61,8 @@ on:
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/ios-sim-runtime-pin.txt"
+      - "scripts/ci/ios_sim_runtime.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "scripts/cmux-next/check-mobile-ffi-pin.sh"
@@ -90,13 +93,21 @@ env:
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-mobile-ffi
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   rust:
     name: rust (fmt, clippy, tests)${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -117,6 +128,12 @@ jobs:
           workspaces: cmux-tui
           key: cmux-mobile-ffi-rust-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -164,6 +181,7 @@ jobs:
       tag: ${{ steps.assemble.outputs.tag }}
       checksum: ${{ steps.assemble.outputs.checksum }}
       source: ${{ steps.assemble.outputs.source }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -178,6 +196,10 @@ jobs:
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          # Installed with the toolchain: a read-only shared toolchain volume without them makes this job use a
+          # private RUSTUP_HOME (run 47560008107), and the target add below then finds them installed.
+          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install Apple targets
         run: |
@@ -378,39 +400,43 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: swift test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Swift fixture tests (iOS simulator slice)
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
           # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
           # device (run 46481369884: "no available iPhone simulator"). Install the
-          # platform as ios-e2e.yml does, and create an iPhone on the newest iOS runtime when
-          # none exists, instead of failing the publish chain on the host it landed on.
+          # platform as ios-e2e.yml does, and create an iPhone when none exists, instead of
+          # failing the publish chain on the host it landed on.
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
-          if ! xcrun simctl list devices available | grep -q 'iPhone'; then
-            read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
-          import json, sys
-          d = json.load(sys.stdin)
-          rts = [r for r in d["runtimes"] if r.get("isAvailable") and r.get("platform", r["name"]).startswith("iOS")]
-          phones = [t for t in d["devicetypes"] if t["name"].startswith("iPhone")]
-          rt = max(rts, key=lambda r: [int(x) for x in r["version"].split(".")])
-          ok = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or {t["identifier"] for t in phones}
-          print(rt["identifier"], [t for t in phones if t["identifier"] in ok][-1]["identifier"])')
-            echo "no iPhone device; creating one: $devtype on $runtime"
-            xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime" >/dev/null
-          fi
-          udid="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
+          # The runtime and iPhone type come from scripts/ci/ios_sim_runtime.py --prefer-pin: the
+          # fleet's pinned runtime when the host has it, else the newest. A host with iOS 27 beside
+          # the pin runs the pin, as ios-e2e.yml and first-user-journey-ios.yml do (tests/test_ios_sim_runtime.py).
+          read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
+            | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
+          # A stock iPhone of that type the host already has on that runtime, else a new one. Never another type (such as
+          # the two-display iPhone Duo the helper skips), and never another job's own simulator (cmux-e2e-*, fuj-*,
+          # cmux-next-ios-sim-*: each deletes its device when its job ends), so the name starts with iPhone too.
+          udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" DEVTYPE="$devtype" python3 -I -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+          print(next((d["udid"] for d in devices
+                      if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"] and d.get("name", "").startswith("iPhone")), ""))
           ')"
+          if [[ -z "$udid" ]]; then
+            echo "no $devtype on $runtime; creating one"
+            udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
+            # The step's own simulator goes when the step ends, as billing.yml's does; a stock one stays.
+            trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
+            trap 'exit 143' TERM
+            trap 'exit 130' INT
+          fi
           if [[ -z "$udid" ]]; then
             echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
@@ -467,7 +493,7 @@ jobs:
   android:
     name: android (cargo-ndk, AAR, Kotlin tests)
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -477,6 +503,7 @@ jobs:
       GRADLE_VERSION: "8.13"
       GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
       ANDROID_PLATFORM: "24"
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -486,6 +513,8 @@ jobs:
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: aarch64-linux-android x86_64-linux-android
 
       - name: Install Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
@@ -518,6 +547,12 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
           add-to-path: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install cargo-ndk and Gradle
         run: |
           set -euo pipefail

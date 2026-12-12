@@ -17,11 +17,15 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+WORKFLOW = nightly_text()
 
 
 def identity_block() -> str:
@@ -37,12 +41,14 @@ def decide(track: str, env: dict[str, str]) -> dict[str, str]:
         f"const track = {json.dumps(track)};\n"
         "const channel = track === 'rc' ? 'rc' : 'nightly';\n"
         "const isNextRef = track === 'nightly-next';\n"
+        # decide.cjs sets it before the identity block: a probe is a nightly-next dispatch without rc_dry, never a dry run.
+        "const isRcDryRun = false;\n"
         + identity_block()
         + "\nconsole.log(JSON.stringify(outputs));\n"
     )
     full_env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                 "NIGHTLY_NEXT_FEED_BASE": "https://files-next.cmux.com/nightly-next/next", **env}
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True, stdin=subprocess.DEVNULL)
     return json.loads(out.stdout)
 
 

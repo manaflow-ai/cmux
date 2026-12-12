@@ -229,7 +229,7 @@ impl Hub {
         let facts = Facts {
             live,
             max: Some(max),
-            held: crate::placement::held(Some(&*registry), &machine),
+            held: crate::placement::registry_held(Some(&*registry), &machine),
             pinned: !matches!(self.place_mode_of(session), crate::place_mode::PlaceMode::Auto),
             person: matches!(cause, Some("person" | "typing" | "click")),
             family: parent || children,

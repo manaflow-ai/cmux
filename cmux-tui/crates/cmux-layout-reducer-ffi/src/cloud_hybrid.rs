@@ -5,6 +5,8 @@
 //! header's `place.start` (cmux-cloud-start-core `hybrid_show`). `cloud_hybrid_keep_count` answers
 //! the keep-running switch's count (cmux-cloud-start-core `keep_count`). `cloud_hybrid_balance`
 //! simulates where a chat's work should sit (cmux-cloud-start-core `balance`).
+//! `cloud_hybrid_reserve_row` answers Session Info's AutoCloud row: the reserve slider's stop and
+//! the agents' live share of this computer against it (cmux-cloud-start-core `reserve_row`).
 //! `cloud_computer_status` folds a
 //! session's facts (that Show, a move, the machine's pause and shape, a refusal, the pins) into the
 //! one `ComputerStatus` the chat header reads (cmux-cloud-start-core `computer_status`, RFD 0080);
@@ -27,6 +29,7 @@ use cmux_cloud_start_core::hybrid::{self, Account, Event, State};
 use cmux_cloud_start_core::hybrid_gui;
 use cmux_cloud_start_core::hybrid_show;
 use cmux_cloud_start_core::keep_count;
+use cmux_cloud_start_core::reserve_row;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -230,6 +233,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_hybrid_balance" => {
             let facts: balance::Facts = read(request)?;
             serde_json::to_value(balance::simulate(&facts)).map_err(|_| ERR_INVALID)?
+        }
+        // Session Info's AutoCloud row (RFD 0072): `{keep, stops, index, limit, used?, over, out?}`
+        // from the person's reserve setting and the daemon's `host_pressure.reserve`.
+        b"cloud_hybrid_reserve_row" => {
+            let facts: reserve_row::Facts = read(request)?;
+            serde_json::to_value(reserve_row::row(&facts)).map_err(|_| ERR_INVALID)?
         }
         _ => return Err(ERR_INVALID),
     };

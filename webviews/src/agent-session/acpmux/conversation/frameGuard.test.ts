@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { FrameGuard } from "./frameGuard";
 
 /// A frame clock and an observer that delivers each new observation at the frame's end.
-function harness(options: { observer?: boolean } = {}) {
+function harness(options: { observer?: boolean; keep?: () => boolean } = {}) {
   let time = 0;
   let next = 1;
   const frames = new Map<number, () => void>();
@@ -15,6 +15,7 @@ function harness(options: { observer?: boolean } = {}) {
     read: () => reads.push(time),
     node: () => present,
     idleMs: 250,
+    keep: options.keep,
     now: () => time,
     requestFrame: (callback) => {
       frames.set(next, callback);
@@ -112,4 +113,18 @@ test("without an observer it reads in its frame callback", () => {
   expect(reads.length).toBe(0);
   frame();
   expect(reads.length).toBe(1);
+});
+
+test("reads on while it is kept, through frames longer than the idle time, and stops once it is let go", () => {
+  let kept = true;
+  const { guard, frame, reads, frames } = harness({ keep: () => kept });
+  guard.arm();
+  frame();
+  // A read that moved nothing, then frames of 300 ms each: the idle time is over at each of them.
+  for (let at = 0; at < 5; at++) frame(300);
+  expect(reads.length).toBe(6);
+  expect(frames.size).toBe(1);
+  kept = false;
+  frame(300);
+  expect(frames.size).toBe(0);
 });

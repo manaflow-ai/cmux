@@ -93,6 +93,10 @@ const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRo
   ...extra,
 });
 
+/// A row's place in the thread: a whole px in `top`, and the rest of the px in `marginTop` (RowFrame.tsx).
+const placedTop = (node: HTMLElement) =>
+  Number.parseFloat(node.style.top) + (Number.parseFloat(node.style.marginTop) || 0);
+
 /// Where each mounted row is drawn in the view: its place in the thread, less the view's offset.
 function drawnTops(): Map<string, number> {
   const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -100,7 +104,7 @@ function drawnTops(): Map<string, number> {
   const threadTop = Number.parseFloat(thread.style.top) || 0;
   const tops = new Map<string, number>();
   for (const node of dom.window.document.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW))
-    tops.set(node.dataset.rowId!, threadTop + Number.parseFloat(node.style.top) - scroller.scrollTop);
+    tops.set(node.dataset.rowId!, threadTop + placedTop(node) - scroller.scrollTop);
   return tops;
 }
 

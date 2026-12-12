@@ -6,10 +6,12 @@ import CmuxMobileRealtime
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import CmuxMobileWorkspaces
+import CmuxTabsKit
 import SwiftUI
 import UIKit
 import Observation
 import OSLog
+import os
 
 private let warmLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 
@@ -17,15 +19,13 @@ private let warmLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// owns the status bar area and the toolbar, the terminal's actions go into
 /// the page menu, and the grid card is a snapshot of the page (no second live
 /// surface). One host (model + controller) per tab. The `warmLimit` most
-/// recently shown tabs keep their surface and parsed grid, so switching
-/// between them needs no new surface; an older one is cooled (session
-/// detached, surface released) and keeps its last frame, which its page
-/// shows at once while it reattaches. A warm tab is a cache, not a live stream:
-/// off screen past its grace its session closes its attach
-/// (`TerminalStreamGate`), and shown again it attaches once to catch up.
+/// recently shown tabs keep their surface and attached session, so switching
+/// between them needs no reattach and no new surface; an older one is cooled
+/// (session detached, surface released) and keeps its last frame, which its
+/// page shows at once, dimmed, while it reattaches.
 @MainActor
 final class GhosttyTerminalTabContent: TerminalTabContent {
-    /// Ghostty surfaces (parsed grids) kept across tab switches.
+    /// Live Ghostty surfaces (and Mac attaches) kept across tab switches.
     static let warmLimit = 4
     private var hosts: [String: TerminalTabHost] = [:]
     private var warm = TerminalWarmSet<String>(limit: GhosttyTerminalTabContent.warmLimit)
@@ -52,6 +52,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Per tab: "Reattaching…" in the title pill after a slow reattach (P5),
     /// fed from the host model's `connectionState` while the tab has a host.
     private var indicators: [String: ReattachIndicator<ContinuousClock>] = [:]
+    /// Per tab: its host's model once built, for the workspace's top toast (``pageNotice(for:)``).
+    /// Made on first read and kept, so a toast that read it before the host existed is told.
+    private var noticeModels: [String: TerminalNoticeModel] = [:]
     /// What each tab's page and card show; a placeholder host is swapped for
     /// the live one in place, so a page already on screen attaches (R1-0).
     private var slots: [String: TerminalTabSlot] = [:]
@@ -68,9 +71,28 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     var accountUserIDProvider: (@MainActor () -> String?)?
     private var backgroundObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
+    private var obscuredObservers: [NSObjectProtocol] = []
     /// The app is in the foreground: only then does a shown terminal size
     /// its Mac terminal (PROTOCOL.md, "Terminal size claims").
     private var appActive = UIApplication.shared.applicationState != .background
+    /// The app resigned active in the foreground (the app switcher, Control
+    /// Center, Notification Center, a system alert, Face ID) and did not
+    /// become active again. Only the notifications set it, so a page built
+    /// during launch (inactive for a moment) claims as before.
+    private var resignedActive = false
+    /// A sheet or alert of the shell is over every page (Share, a team's
+    /// invite or appearance, a machine invite); set by the shell.
+    var shellCovered = false {
+        didSet { if shellCovered != oldValue { updateObscured() } }
+    }
+    /// The person is not looking at the app's terminals: the system's UI, the
+    /// app lock or a shell sheet is over the app (`TerminalModel.setAppObscured`).
+    private var appObscured: Bool { resignedActive || shellCovered || NotificationRouter.shared.appLocked }
+    /// Back from the background since the last resign: a tapped notification's
+    /// route may be about to move the phone off the page it left on.
+    private var returnedFromBackground = false
+    /// Bumped by every resign and activation: a stale route settle stops.
+    private var routeSettle = 0
 
     init() {
         backgroundObserver = NotificationCenter.default.addObserver(
@@ -94,12 +116,112 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.setAppActive(true) }
         }
-        // A cooled tab's frame in memory is only a still for its next page: it can go.
-        MemoryPressure.shared.register(self) { [weak self] in self?.lastFrames = [:] }
+        // The app switcher, Control Center, Notification Center, a system alert or Face ID over
+        // the app (it stays in the foreground) releases after the leave's delay, like a sheet; the
+        // app lock covers it until unlocked. Becoming active (and unlocked) claims again.
+        let center = NotificationCenter.default
+        obscuredObservers = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setResignedActive(true) }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameActive() }
+            },
+            center.addObserver(forName: NotificationRouter.appLockChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateObscured() }
+            },
+        ]
+        // A cooled tab's frame in memory is only a still for its next page: it can go. So can
+        // every attach started ahead of a page, and none starts for a while.
+        MemoryPressure.shared.register(self) { [weak self] in
+            self?.lastFrames = [:]
+            self?.ahead.relieve()
+        }
     }
 
-    private func setAppActive(_ active: Bool) {
+    // MARK: Attach ahead
+
+    /// A tab of a Mac: tab ids repeat across Macs.
+    struct AheadKey: Hashable, Sendable {
+        let macID: String
+        let tabID: String
+    }
+
+    /// Attaches started on touch-down, before the page exists (`attachAhead(for:in:)`):
+    /// app-wide at most 3, each let go after 20 s untaken, none while memory is short or
+    /// for a minute after a memory warning. Not in the warm set: a page that adopts one
+    /// counts it there from then on.
+    let ahead = TerminalAttachAhead<AheadKey>(memoryLow: { GhosttyTerminalTabContent.memoryIsShort() })
+
+    /// Under 200 MB left before the system's limit for this app. Zero means the system does
+    /// not say (the simulator, macOS): not short.
+    nonisolated static func memoryIsShort() -> Bool {
+        let available = os_proc_available_memory()
+        return available > 0 && available < 200 * 1024 * 1024
+    }
+
+    func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {
+        guard tab.kind == .terminal, !tab.hasEndedShell, !tab.isProvisional, let sessionProvider else { return }
+        // A live host already shows it (a warm tab): nothing to start.
+        if hosts[tab.id] != nil, liveTabs.contains(tab.id), hostMacs[tab.id] == workspace.macID { return }
+        ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) { sessionProvider(tab, workspace.macID) }
+    }
+
+    func letGoAttachAhead() {
+        ahead.letGo { _ in true }
+    }
+
+    /// Internal for tests: the resign-active and become-active observers call it.
+    func setResignedActive(_ resigned: Bool) {
+        routeSettle &+= 1
+        resignedActive = resigned
+        updateObscured()
+    }
+
+    /// Active again. Back from the background, a tapped notification's route lands on the main
+    /// actor around now and moves the phone to another page: the page it left on claims nothing
+    /// until no route waits and the turn that opens it has run, or it would resize the Mac's pane
+    /// and give it back a second later (two resizes for nothing). Bounded: 1.5 s at most.
+    func becameActive() {
+        guard returnedFromBackground else { return setResignedActive(false) }
+        returnedFromBackground = false
+        routeSettle &+= 1
+        let generation = routeSettle
+        settleRoute(generation, turns: 2)
+        // An intentional, bounded cap on a route that waits for its Mac (not a synchronization wait).
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, self.routeSettle == generation, self.resignedActive else { return }
+            self.setResignedActive(false)
+        }
+    }
+
+    private func settleRoute(_ generation: Int, turns: Int) {
+        guard routeSettle == generation, resignedActive else { return }
+        if NotificationRouter.shared.pending != nil {
+            // The shell opens it on its change (ShellView); claim after the turn that does.
+            withObservationTracking { _ = NotificationRouter.shared.pending } onChange: { [weak self] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.settleRoute(generation, turns: 1) } }
+            }
+            return
+        }
+        guard turns > 0 else { return setResignedActive(false) }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.settleRoute(generation, turns: turns - 1) }
+        }
+    }
+
+    private func updateObscured() {
+        let obscured = appObscured
+        for host in hosts.values { host.model.setAppObscured(obscured) }
+    }
+
+    /// Internal for tests: the background and foreground observers call it.
+    func setAppActive(_ active: Bool) {
+        if active, !appActive { returnedFromBackground = true }
         appActive = active
+        // In the background no page opens: attaches started ahead go now, not after their grace.
+        if !active { ahead.reset() }
         for host in hosts.values { host.model.setAppActive(active) }
     }
 
@@ -203,9 +325,14 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
     var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
-    /// Live mode: the tab's upload queue (attachments start sending when picked, cancellable at every stage).
-    var attachmentSenderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (any TerminalAttachmentSending)?)?
-    var uploaderDirectoryProvider: (@MainActor (WorkspaceTab, _ macID: String) -> String?)?
+    #if DEBUG
+    /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
+    var demoLastFrame: UIImage?
+    /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
+    var demoConnection: TerminalConnectionState?
+    /// DEBUG (`ws-terminal-tabs`): a tab's own link state, over `demoConnection`.
+    var demoConnections: [String: TerminalConnectionState] = [:]
+    #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
     var mockDataEnabled = false
@@ -216,7 +343,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Opens Connected Devices for a live terminal of a Mac (its session, its Mac).
     var showConnectedDevices: (@MainActor (DaemonTerminalSession, _ macID: String) -> Void)?
 
-    private func host(for tab: WorkspaceTab, in workspace: Workspace, attachLive: Bool = true) -> TerminalTabHost {
+    private func host(for tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabHost {
         let key = frameKey(for: tab, in: workspace)
         // Another Mac's tab with the same id: its host (and its attach) goes, and
         // this tab builds its own on its own Mac.
@@ -244,22 +371,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             slots[id] = nil
             cardViews[id] = nil
         }
-        // Cards only need the saved frame or the Mac's short `read-screen` reply.
-        // Starting a daemon attach for every card makes opening the grid churn
-        // sessions, then immediately stop most of them as they leave the warm set.
-        // A page still asks for its live session, and `liveDataChanged()` upgrades
-        // this placeholder in place when the page becomes live.
-        let live = attachLive ? sessionProvider?(tab, workspace.macID) : nil
-        if let host = hosts[tab.id], live == nil {
-            // A card-only placeholder becomes a page placeholder when the page
-            // opens while the Mac is still unavailable. Re-register it so the
-            // next live-data publish can attach the page in place.
-            if attachLive {
-                upgrade.built(tabID: tab.id, workspaceID: workspace.id, live: false, upgradable: true)
-                placeholderTabs[tab.id] = (tab, workspace)
-            }
-            return host
-        }
+        // A session a touch started ahead (`attachAhead`) is adopted, its replay already here.
+        // A tab opened here before its Mac made it has no terminal on the Mac to attach to yet.
+        let live = tab.isProvisional ? nil
+            : ahead.take(AheadKey(macID: workspace.macID, tabID: tab.id)) ?? sessionProvider?(tab, workspace.macID)
+        if let host = hosts[tab.id], live == nil { return host }
         if live != nil { liveTabs.insert(tab.id) }
         // A placeholder replaced by the live session: its frame carries over,
         // and it stops.
@@ -269,7 +385,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // honest connecting placeholder (TerminalSessionChoice).
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
-                                                    macName: macName?(workspace), programName: tab.title)
+                                                    macName: macName?(workspace), programName: tab.title,
+                                                    buffersInput: tab.isProvisional,
+                                                    hold: (DaemonTerminalSession.inputHoldLimit, DaemonTerminalSession.inputHoldBytes))
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -277,19 +395,38 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             title: tab.title
         )
         model.hostMacID = workspace.macID
+        #if DEBUG
+        if let state = demoConnections[tab.id] ?? demoConnection { model.demoConnection(state) }
+        #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
-            (session?.underlyingSession as? DaemonTerminalSession)?.reconnect()
+            // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
+            (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
-        model.setUploader(live == nil ? nil : uploaderProvider?(tab, workspace.macID),
-                          directory: live == nil ? nil : uploaderDirectoryProvider?(tab, workspace.macID))
-        model.attachmentSender = live == nil ? nil : attachmentSenderProvider?(tab, workspace.macID)
+        // A placeholder's composer sends attachments too: it is the same composer, whole from
+        // the first frame (the upload goes over the Mac's link, as the live page's does).
+        model.uploader = uploaderProvider?(tab, workspace.macID)
         model.voiceSource = voiceSourceProvider?(tab, workspace, model)
         // The page shown already keeps opening links where it did (R1-0 swaps the host in place).
         model.linkOpener = previous?.model.linkOpener
         // The draft survives the rebuild (a reconnect replaces the host) and the app's restart.
         let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id)
+        // What was typed into a tab opened here before its Mac made it (keys, and composer sends,
+        // which a waiting session keeps as keys) goes to the Mac's terminal, sent, not put back.
+        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession {
+            if waiting.buffersInput {
+                model.sendOnceAttached(waiting.takeBuffered())
+                previous.model.forgetHeldSend()
+            } else {
+                // A tab of the Mac's whose page came before its session (a cold launch, the
+                // Mac's tree still coming): its key row and composer took input like a live
+                // page's, and what was typed goes to the Mac's terminal as keys typed while it
+                // attaches do, only within the same hold (never a command long after it was
+                // typed, D5); else the page says "not sent".
+                model.takeOverTyped(from: previous.model)
+            }
+        }
         if let previous { model.adoptComposer(from: previous.model) }
         model.restoreDraft(drafts?.text(for: draftKey))
         model.onDraftChange = { [weak self, weak model] in
@@ -300,6 +437,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // still of its never-attached surface is a blank page (`TerminalFrameKeep`).
         var frame = key.flatMap { lastFrames.removeValue(forKey: $0) ?? framesBeingWritten[$0] } ?? previous?.model.frameToKeep()
         if frame == nil, let key, let data = frameStore?.load(key) { frame = UIImage(data: data) }
+        #if DEBUG
+        // The terminal state demos (`ws-terminal-states`): the page as a cold launch keeps it.
+        if frame == nil { frame = demoLastFrame }
+        #endif
         model.restoreLastFrame(frame)
         if live != nil, let frameStore, let key {
             // The next cold launch shows what was on screen last (R2-5), not
@@ -312,6 +453,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             }
         }
         model.setAppActive(appActive)
+        model.setAppObscured(appObscured)
         let host = TerminalTabHost(model: model)
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
@@ -319,22 +461,92 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         hosts[tab.id] = host
         hostFrameKeys[tab.id] = key
         frameLifecycle.hostBuilt(tabID: tab.id)
-        upgrade.built(tabID: tab.id, workspaceID: workspace.id, live: live != nil, upgradable: attachLive)
+        upgrade.built(tabID: tab.id, workspaceID: workspace.id, live: live != nil)
         placeholderTabs[tab.id] = live == nil ? (tab, workspace) : nil
         if let slot = slots[tab.id] { slot.host = host }
+        noticeModel(tab.id).model = model
         watchReattach(tab.id, model: model)
         workspaceOwner[tab.id] = workspace.id
         hostMacs[tab.id] = workspace.macID
         return host
     }
 
+    /// A tab opened here before its Mac made it is now the Mac's `tab`: everything kept under the
+    /// local id moves to the Mac's id (the same host, so the page and its composer stay as they
+    /// are), then the tab attaches like any placeholder host does: the live session replaces the
+    /// placeholder's in place (`slots`), and what was typed goes to it.
+    func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
+        let id = tab.id
+        // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
+        // the local one stops waiting, and its card is prepared then, on the Mac's session. The
+        // local tab's page is the one on screen, so that host goes and the local host takes the id.
+        // Kept, the local host stood under an id marked live: its "Connecting…" page was never
+        // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
+        // 2026-12-03: "why can't I connect to a terminal from my build rn").
+        if provisionalID != id, hosts[provisionalID] != nil, let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            liveTabs.remove(id)
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
+        }
+        guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        hosts[id] = host
+        if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
+        if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
+        if let owner = workspaceOwner.removeValue(forKey: provisionalID) { workspaceOwner[id] = owner }
+        if let mac = hostMacs.removeValue(forKey: provisionalID) { hostMacs[id] = mac }
+        cardViews[provisionalID] = nil
+        if warm.contains(provisionalID) {
+            warm.remove(provisionalID)
+            for cooled in warm.touch(id) { cool(cooled) }
+        }
+        stopWatching(provisionalID)
+        indicators[provisionalID] = nil
+        noticeModels[provisionalID]?.model = nil
+        noticeModel(id).model = host.model
+        watchReattach(id, model: host.model)
+        placeholderTabs[provisionalID] = nil
+        upgrade.removed(tabID: provisionalID)
+        // The draft is kept under the Mac's tab from now on.
+        let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: id)
+        drafts?.save(host.model.draftToKeep, for: draftKey)
+        drafts?.clear(ComposerDraftStore.key(macID: workspace.macID, tabID: provisionalID))
+        host.model.onDraftChange = { [weak self, weak model = host.model] in
+            guard let model else { return }
+            self?.drafts?.save(model.draftToKeep, for: draftKey)
+        }
+        // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
+        _ = self.host(for: tab, in: workspace)
+    }
+
+    func unsentText(for id: String) -> String? {
+        guard let draft = hosts[id]?.model.draftToKeep, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return draft
+    }
+
+    /// The Mac closed the tab: its host goes at once (its session stops: the size claim is
+    /// released, the attach, liveness and reattach end), with its kept draft.
+    func tabClosed(_ id: String) {
+        if let macID = hostMacs[id] { drafts?.clear(ComposerDraftStore.key(macID: macID, tabID: id)) }
+        release(id)
+        slots[id] = nil
+        cardViews[id] = nil
+    }
+
     /// Drops a tab's host: its Mac attach stops, its frames go.
     private func release(_ id: String) {
         let key = hostFrameKeys.removeValue(forKey: id)
+        let mac = hostMacs[id]
         hosts.removeValue(forKey: id)?.model.session.stop()
         cardViews[id] = nil
         stopWatching(id)
         indicators[id] = nil
+        noticeModels[id]?.model = nil
         workspaceOwner[id] = nil
         hostMacs[id] = nil
         liveTabs.remove(id)
@@ -347,6 +559,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         }
         upgrade.removed(tabID: id)
         placeholderTabs[id] = nil
+        // Only the released host's Mac: another Mac's tab with the same id may have just started one.
+        ahead.letGo { $0.tabID == id && (mac == nil || $0.macID == mac) }
     }
 
     /// Tabs last shown with an ended shell (``page(for:in:context:)``).
@@ -354,15 +568,16 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
 
     /// Drops every host (another account or live data stopped).
     func reset() {
+        ahead.reset()
         endedShells = []
         for id in Array(feeds.keys) { stopWatching(id) }
         indicators = [:]
+        for box in noticeModels.values { box.model = nil }
         // Each session releases its size on the Mac before its channel closes.
         for host in hosts.values { host.model.session.stop() }
         hosts = [:]
         slots = [:]
         cardViews = [:]
-        heldCardText = [:]
         upgrade.reset()
         placeholderTabs = [:]
         workspaceOwner = [:]
@@ -387,14 +602,21 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             scrollPlaces[tab.id] = nil
         }
         let host = host(for: tab, in: workspace)
-        host.model.setUploader(uploaderProvider?(tab, workspace.macID),
-                               directory: uploaderDirectoryProvider?(tab, workspace.macID))
+        // A live host was already here: an attach started ahead for it is not needed.
+        ahead.letGo(AheadKey(macID: workspace.macID, tabID: tab.id))
         for id in warm.touch(tab.id) { cool(id) }
         let slot = slot(for: tab.id, host: host)
         // A web link that opens on the Mac opens beside the terminal, in this workspace (the Mac's
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
-        return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
+        // The Mac says the shell ended: its words in the top toast, no card over the screen.
+        // Set only on a change: a set of an observed property during the body asks for another pass.
+        if host.model.shellEnded != context.shellEnded || (host.model.restartShell == nil) != (context.restartShell == nil) {
+            host.model.restartShell = context.restartShell
+            host.model.shellEnded = context.shellEnded
+        }
+        return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive,
+                                           isCovered: context.isCovered, isNeighbour: context.isNeighbour))
     }
 
     /// Releases a tab that fell out of the warm set: its Mac attach and its
@@ -438,6 +660,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         placeholderTabs[id] = nil
         host.model.session.stop()
         stopWatching(id)
+        noticeModels[id]?.model = nil
         liveTabs.remove(id)
         warmLog.info("terminal tab \(id, privacy: .public) cooled (warm set of \(Self.warmLimit, privacy: .public)), last frame \(frameState, privacy: .public), reader \(placeState, privacy: .public)")
     }
@@ -449,8 +672,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// state itself: making one during a view update notifies nothing.
     private func indicator(_ id: String) -> ReattachIndicator<ContinuousClock> {
         if let indicator = indicators[id] { return indicator }
-        // The pill says "Reattaching…" only once an outage lasted as long as the
-        // composer's quiet line waits (10 s): a blip changes nothing on screen.
+        // The pill says "Reattaching…" only once an outage lasted the shared quiet bound (10 s):
+        // it has nothing to tap, so a blip changes nothing on screen. The page's top toast says
+        // it sooner, after the link's grace, with Retry (`TerminalModel.linkGrace`).
         let indicator = ReattachIndicator(clock: ContinuousClock(), delay: QuietStatusGate.threshold)
         indicators[id] = indicator
         return indicator
@@ -485,6 +709,23 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return indicator.isShown ? "Reattaching…" : nil
     }
 
+    /// A read (no host is created): what the tab's page says in the workspace's top toast.
+    func pageNotice(for tab: WorkspaceTab) -> PageNotice? {
+        noticeModel(tab.id).model?.pageNotice
+    }
+
+    private func noticeModel(_ id: String) -> TerminalNoticeModel {
+        if let box = noticeModels[id] { return box }
+        let box = TerminalNoticeModel()
+        noticeModels[id] = box
+        return box
+    }
+
+    /// A read (no host is created): the open page's own background, else its Mac's theme.
+    func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color? {
+        Color(uiColor: hosts[tab.id]?.model.pageBackground ?? TerminalModel.pageBackground(macID: workspace.macID))
+    }
+
     func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {
         host(for: tab, in: workspace).model.focusComposer()
     }
@@ -503,7 +744,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
            hostMacs[tab.id] == workspace.macID { return cached.view }
         // A card shown before its tab was prepared (or after its slot was
         // cooled): its host and slot are made now, once.
-        let host = host(for: tab, in: workspace, attachLive: false)
+        let host = host(for: tab, in: workspace)
         let slot = slot(for: tab.id, host: host)
         // A new host (first card, or after a cool or a Mac swap) asks for the
         // Mac's screen after this update, as `prepareCard` does.
@@ -515,7 +756,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {
-        let host = host(for: tab, in: workspace, attachLive: false)
+        let host = host(for: tab, in: workspace)
         _ = cardView(tab.id, slot: slot(for: tab.id, host: host))
         refreshScreenText(for: tab, model: host.model)
     }
@@ -559,12 +800,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             // A slower older reply never replaces a newer card text (A6).
             guard self.screenTextRefresh.finished(tab.id, request: request) else { return }
             guard let model, live || !model.pageStarted else { return }
-            // The grid is scrolling: the card keeps what it shows, and the text
-            // lands once the grid stops (`overviewScrollingChanged`).
-            if self.liveRefresh.isScrolling {
-                self.heldCardText[tab.id] = (model, text, live)
-                return
-            }
             // Unchanged text is only re-dated (still the Mac's screen now), so
             // an unchanged card is not redrawn every second (r13 review).
             if model.cardScreenText != text { model.cardScreenText = text } else if live { model.confirmCardScreenText() }
@@ -573,6 +808,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
 
     func overviewWillAppear(active tab: WorkspaceTab) {
         hosts[tab.id]?.prepareCard()
+    }
+
+    func refreshCardStill(for tab: WorkspaceTab) {
+        // Only a page still in a window has a frame to copy; one off screen keeps its still.
+        guard let model = hosts[tab.id]?.model, model.canCaptureCard, model.cardIsBehind else { return }
+        model.refreshCardSnapshot()
     }
 
     func overviewWillAppear(inactive tabs: [WorkspaceTab]) {
@@ -596,35 +837,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         liveRefreshTask?.cancel()
         liveRefreshTask = nil
         gridTabs = visible ? tabs : nil
-        // A grid that hid mid-scroll never reports its stop: nothing shows the
-        // cards now, so what was held lands here instead of staying held.
-        if !visible {
-            liveRefresh.setScrolling(false, now: CACurrentMediaTime())
-            applyHeldCardText()
-        }
         wakeLiveRefresh()
     }
 
     func overviewScrollingChanged(_ scrolling: Bool) {
         liveRefresh.setScrolling(scrolling, now: CACurrentMediaTime())
-        if !scrolling { applyHeldCardText() }
         wakeLiveRefresh()
-    }
-
-    /// Screen reads that came back while the grid scrolled, newest per tab
-    /// (Leo, 2026-11-22: "new updates even are a maybe").
-    private var heldCardText: [String: (model: TerminalModel, text: String, live: Bool)] = [:]
-
-    private func applyHeldCardText() {
-        guard !heldCardText.isEmpty else { return }
-        let held = heldCardText
-        heldCardText = [:]
-        for (id, entry) in held where hosts[id]?.model === entry.model {
-            // The same rule as a read that lands at rest: the grid's own refresh
-            // also fills a started tab's card, and only it re-dates unchanged text.
-            guard entry.live || !entry.model.pageStarted else { continue }
-            if entry.model.cardScreenText != entry.text { entry.model.cardScreenText = entry.text } else if entry.live { entry.model.confirmCardScreenText() }
-        }
     }
 
     func sceneActiveChanged(_ active: Bool) {
@@ -681,11 +899,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let known = tabs.filter { hosts[$0.id] != nil }
         let states = known.compactMap { tab -> TerminalCardLiveRefresh.Tab? in
             guard let model = hosts[tab.id]?.model, !tab.hasEndedShell else { return nil }
-            // A page whose output stream stopped (off screen past its grace) shows its cache:
-            // its card reads the Mac's screen instead of copying the page.
             return TerminalCardLiveRefresh.Tab(id: tab.id, pageStarted: model.pageStarted,
-                                               capturable: model.pageStarted && model.canCaptureCard && model.outputStreaming,
-                                               behind: model.cardIsBehind)
+                                               capturable: model.pageStarted && model.canCaptureCard, behind: model.cardIsBehind)
         }
         for action in liveRefresh.due(states, now: CACurrentMediaTime()) {
             switch action {
@@ -721,25 +936,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // the workspace, so the menu does not repeat them (design/terminal P1).
         var actions: [TerminalTabAction] = []
         // A Mac terminal: who shows it, the size each asks for, and the Mac's sizing policy.
-        if let live = model.session.underlyingSession as? DaemonTerminalSession, let macID = hostMacs[tab.id], let show = showConnectedDevices {
+        if let live = model.session as? DaemonTerminalSession, let macID = hostMacs[tab.id], let show = showConnectedDevices {
             actions.append(TerminalTabAction(title: "Connected Devices…", systemImage: "laptopcomputer.and.iphone") { show(live, macID) })
-        }
-        // Fit to Phone, one tap away and remembered for this program (Leo, 2026-11-21): on,
-        // the Mac's terminal resizes to the phone; off, the Mac keeps its columns.
-        if liveTabs.contains(tab.id) {
-            let program = model.session.programName
-            let fits = fitToPhoneMemory.fitToPhone(for: program)
-            actions.append(TerminalTabAction(title: "Fit to Phone", systemImage: fits ? "checkmark" : "iphone") { [weak self] in
-                self?.setFitToPhone(!fits, program: program, tab: tab, in: workspace)
-            })
-            // The projection's exception undone by hand: typing into a TUI fitted it to the
-            // phone on its own (`TerminalProjectingSession`); this gives the Mac its size back
-            // and forgets the program.
-            if model.session.fitsToPhone == true {
-                actions.append(TerminalTabAction(title: "Keep the Mac's Size", systemImage: "macbook") {
-                    model.session.toggleFitToPhone()
-                })
-            }
         }
         return actions + [
             TerminalTabAction(title: "Files and Links", systemImage: "folder") { model.showFilesAndLinks() },
@@ -764,35 +962,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         ]
     }
 
-    /// Per-program Fit to Phone (the page menu's toggle).
-    var fitToPhoneMemory = TerminalFitToPhoneMemory()
-
-    /// Remembers `program`'s Fit to Phone and applies it now: this tab's host is built
-    /// again on a new session (projected or not, `TerminalSessionChoice`) and swapped
-    /// into the page in place, as a placeholder is for the live session (its frame, draft
-    /// and the reader's place carry over). Other warm tabs of the program cool, so each
-    /// builds in the new mode when it is shown next.
-    private func setFitToPhone(_ fit: Bool, program: String, tab: WorkspaceTab, in workspace: Workspace) {
-        fitToPhoneMemory.set(fit, for: program)
-        for (id, other) in hosts where id != tab.id && other.model.session.programName == program
-            && (other.model.session is TerminalProjectingSession) == fit {
-            cool(id)
-        }
-        guard let old = hosts[tab.id], liveTabs.contains(tab.id) else { return }
-        if let place = old.scrollPlace() { scrollPlaces[tab.id] = place }
-        // Not live for `host(for:in:)`, which then asks for a new session instead of
-        // returning this host.
-        liveTabs.remove(tab.id)
-        if host(for: tab, in: workspace) === old {
-            // No live session now: the tab keeps its host (the next build follows the choice).
-            liveTabs.insert(tab.id)
-            scrollPlaces[tab.id] = nil
-        }
-    }
-
     /// The open terminal tab's model: voice mode reads it in every build, and DEBUG demos
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
+
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
 
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
@@ -831,6 +1006,13 @@ private final class SizeReleaseBackgroundTask {
     }
 }
 
+/// A tab's host model for its page notice, observed: set when the host is built, nil once it goes.
+@MainActor
+@Observable
+final class TerminalNoticeModel {
+    var model: TerminalModel?
+}
+
 /// The host a tab's page shows now. Observed: when a placeholder host is
 /// replaced by the live one, the page on screen swaps to it (R1-0).
 @MainActor
@@ -847,9 +1029,11 @@ struct TerminalTabSlotPage: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
     let isInteractive: Bool
+    var isCovered = false
+    var isNeighbour = false
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
+        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive, isCovered: isCovered, isNeighbour: isNeighbour)
             .id(ObjectIdentifier(slot.host))
     }
 }
@@ -857,9 +1041,12 @@ struct TerminalTabSlotPage: View {
 struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
+    @Environment(\.workspaceTabCardInsets) private var pageInsets
+    @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame, cardAspect: cardAspect)
             .id(ObjectIdentifier(slot.host))
     }
 }

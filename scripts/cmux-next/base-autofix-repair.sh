@@ -39,10 +39,26 @@
 # from the same paths. Until 2026-11-20 only the pull request job ran it, and a base clippy red was
 # fixed by hand in every pull request it blocked (#48173, #48184, #48186).
 #
+# OBJC_PROBE_ANSWERS: the objc-probe job's answers (check-objc-selectors.py --probe --answers-out on a Mac) for the
+# super calls the ObjC selector table had no row for; recorded on REPO for the keys its Sources still need and its
+# table still lacks (--merge-answers). An answer is a fact about a macOS, not about a commit, so a round on a moved
+# tip records it too. A teammate's pull request runs no agent gate (scripts/ci/pr_author.py), so this is where the
+# rows a teammate's super call needs come from; without it feat-cmux-next stayed red 41 h (#58297, #72918).
+#
+# PACKAGE_DUMP_DIR: the package-dump job's result (cmux-next-base-autofix.yml): `--dump`'s package-dump.json and
+# the key of the manifests it was dumped from (manifests.key). The jobs that hold the push token run on
+# cmux-need-secret runners, which have no Docker since the 2026-12-07 runner change ("permission denied while
+# trying to connect to the docker API": the CI target graph red 10 h, run 48203340246), and a Docker runner never
+# holds a secret, so the container runs in a job of its own that holds none. The dump is used while REPO's
+# Package.swift files are the ones it was made from; a moved tip that changed one dumps again here.
+#
 # Usage: scripts/cmux-next/base-autofix-repair.sh REPO
+#        scripts/cmux-next/base-autofix-repair.sh --dump REPO OUT_DIR   (the dump and its key only)
 # CMUX_BASE_AUTOFIX_SCRIPT: the repair (default: base-autofix.sh beside this one).
-# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: the Swift container).
+# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: swift_dump, the pinned Swift 6.2 on the host).
 set -euo pipefail
+dump_only=
+if [[ "${1:-}" == --dump ]]; then dump_only="${3:?usage: $0 --dump REPO OUT_DIR}"; shift; fi
 repo="$(cd "${1:?usage: $0 REPO}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 autofix="${CMUX_BASE_AUTOFIX_SCRIPT:-$here/base-autofix.sh}"
@@ -50,30 +66,46 @@ again="${CMUX_BASE_AUTOFIX_AGAIN:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-swift_image=docker.io/library/swift@sha256:eccc7a97f9b9881d9659e2e788081fd7675f86d39793b51200bfb178398b3784
-# A pull can fail partway through unpacking a layer on the runner's containerd ("failed to Lchown
-# .../usr/lib/liblldb.so.17.0.0 ... no such file or directory"): base autofix run 46298440468 failed
-# that way in both its CI target graph and autofix jobs, on two runners, with nothing wrong in the
-# base. A later pull unpacks the layer again, so the image is pulled first, at most
-# CMUX_BASE_AUTOFIX_PULL_TRIES times (default 3), each bounded at CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S
-# seconds (default 300), before the run that needs it.
-pull_swift_image() {
-  local tries="${CMUX_BASE_AUTOFIX_PULL_TRIES:-3}" timeout_s="${CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S:-300}" try
-  for ((try = 1; try <= tries; try++)); do
-    docker image inspect "$swift_image" >/dev/null 2>&1 && return 0
-    timeout "$timeout_s" docker pull -q "$swift_image" >/dev/null && return 0
-    echo "::warning::docker pull of the Swift 6.2 image failed (try $try of $tries)" >&2
-    ((try < tries)) && sleep $((try * 10))
-  done
-  echo "::error::could not pull the Swift 6.2 image after $tries tries: the CI target graph needs it" >&2
-  return 1
+# dump-package needs the Swift 6.2 tools. They come from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, the
+# runner's tool cache, else the pinned swift.org tarball), not a Swift container: this runs on cmux-need-secret, whose
+# owned runner users hold no docker group on purpose (docker is root beside the box's secrets; cmuxterm-hq
+# docs/handbook/ci-runner-user-on-a-secrets-host.md). base autofix run 48236722929 failed "permission denied while
+# trying to connect to the docker API" three times and left feat-cmux-next red.
+# The build state goes to a scratch path outside the checkout, as the read-only mount kept it out before.
+swift_dump() {
+  local bin
+  bin="$(bash "$here/../ci/ensure-swift.sh" | tail -n 1)" || {
+    echo "::error::could not set up Swift 6.2 (scripts/ci/ensure-swift.sh): the CI target graph needs it" >&2
+    return 1
+  }
+  (cd "$1/Packages/macOS/CmuxNext" && "$bin/swift" package --scratch-path "$work/swift-scratch" dump-package)
 }
 
-swift_dump() { # dump-package needs the Swift 6.2 tools. The checkout is mounted read-only at its
-  # own path: the manifest's local package dependencies resolve outside the package directory.
-  pull_swift_image
-  docker run --rm -v "$1:$1:ro" -w "$1/Packages/macOS/CmuxNext" "$swift_image" swift package dump-package
+manifests_key() { # the tracked Package.swift files' paths and contents: what dump-package reads
+  local files
+  files="$(git -C "$1" ls-files -- '*Package.swift' '*Package@swift-*.swift')" && [[ -n "$files" ]] || return 1
+  (cd "$1" && while IFS= read -r f; do printf '%s\n' "$f"; cat -- "$f"; done < <(printf '%s\n' "$files")) | git hash-object --stdin
 }
+
+package_dump() { # REPO: the package-dump job's dump while its manifests are REPO's, else a dump made here
+  local dir="${PACKAGE_DUMP_DIR:-}" key
+  if [[ -n "$dir" && -s "$dir/package-dump.json" && -s "$dir/manifests.key" ]] && key="$(manifests_key "$1")" \
+    && [[ "$key" == "$(cat "$dir/manifests.key")" ]]; then
+    echo "The package dump from the package-dump job (manifests $key)." >&2
+    cat "$dir/package-dump.json"
+    return 0
+  fi
+  [[ -n "$dir" ]] && echo "The package-dump job's dump is missing or from other manifests; dumping here." >&2
+  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$1"
+}
+
+if [[ -n "$dump_only" ]]; then
+  mkdir -p "$dump_only"
+  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$repo" > "$dump_only/package-dump.json"
+  manifests_key "$repo" > "$dump_only/manifests.key"
+  echo "Dumped the package (manifests $(cat "$dump_only/manifests.key")) into $dump_only."
+  exit 0
+fi
 
 args=(--app-host-committed-exports)
 shortcuts="${SHORTCUTS:-false}" apphost="${APPHOST:-false}"
@@ -100,7 +132,7 @@ else
   [[ -n "${WEBVIEWS_PATCH:-}" && -s "$WEBVIEWS_PATCH" ]] && args+=(--webviews-fmt-patch "$WEBVIEWS_PATCH")
 fi
 if [[ "${GRAPH:-}" == true ]]; then
-  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$repo" > "$work/package-dump.json"
+  package_dump "$repo" > "$work/package-dump.json"
   args+=(--package-dump "$work/package-dump.json")
 fi
 [[ "${STRINGS:-}" == true ]] && args+=(--strings)
@@ -159,6 +191,10 @@ if [[ "$cargo_done" == 1 ]]; then
   done
   args=("${kept[@]}")
   [[ "$ran" == *" --api-compat "* ]] && args+=(--no-api-compat)
+fi
+if [[ -n "${OBJC_PROBE_ANSWERS:-}" && -s "$OBJC_PROBE_ANSWERS" ]]; then
+  python3 -I "${CMUX_BASE_AUTOFIX_OBJC_CHECK:-$here/check-objc-selectors.py}" --root "$repo" --merge-answers "$OBJC_PROBE_ANSWERS" \
+    || echo "left: ${OBJC_PROBE_ANSWERS} could not be recorded in scripts/cmux-next/objc-selector-table.json (see the job log)"
 fi
 # Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \

@@ -48,6 +48,15 @@ extension WindowRootView {
         }
     }
 
+    /// Delivers active sidebar-slide motion to a workspace switched in mid-slide so its panes
+    /// hold costly resizes until the sidebar lands.
+    func notifyContentAreaMotionIfActive(for view: NSView) {
+        guard isContentAreaInMotion, let root = (view as? WorkspaceContentView)?.layoutView as? LayoutRootView else { return }
+        guard !contentAreaMotionRoots.contains(root) else { return }
+        contentAreaMotionRoots.add(root)
+        root.contentAreaMotionDidChange(active: true)
+    }
+
     /// The workspace layouts shown in this window (none in a hidden subtree), for one walk at a motion's start.
     private func shownLayoutRoots() -> [LayoutRootView] {
         var roots: [LayoutRootView] = []

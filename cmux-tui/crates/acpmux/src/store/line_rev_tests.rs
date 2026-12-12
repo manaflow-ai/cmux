@@ -53,7 +53,7 @@ fn start_of_seq_rounds_down_to_a_line_start() {
     std::fs::write(&path, &body).unwrap();
     let mut file = std::fs::File::open(&path).unwrap();
     for from in [0, 1, 2, 49, 50, 51, 200, 449, 450, 451, 599, 600, 601, 10_000] {
-        let off = start_of_seq(&mut file, from).unwrap();
+        let off = log_line::start_of_seq(&mut file, from).unwrap();
         let line = starts.iter().find(|(start, _)| *start == off);
         assert!(off == 0 || line.is_some(), "from {from}: {off} is not a line start");
         let seq_there = line.map_or(1, |(_, seq)| *seq);

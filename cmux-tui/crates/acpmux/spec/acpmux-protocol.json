@@ -785,12 +785,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/review_brief",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/review_verdict",
       "params": true,
       "result": true
@@ -920,14 +914,6 @@
       "name": "_acpmux/agent_home_resolve",
       "params": {
         "$ref": "#/types/AgentHomeResolveParams"
-      },
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/prompt_coach",
-      "params": {
-        "$ref": "#/types/PromptCoachParams"
       },
       "result": true
     },
@@ -1678,6 +1664,12 @@
       "params": {
         "$ref": "#/types/StartModeParams"
       },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/pick/next",
+      "params": true,
       "result": true
     },
     {
@@ -2777,6 +2769,24 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/accounts/state",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/accounts/models",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/chat/select",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/connections",
       "params": true,
       "result": true
@@ -3051,6 +3061,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true
@@ -3189,6 +3205,30 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/read_grants_get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_answer",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_revoke",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_consent_refused",
       "params": true,
       "result": true
@@ -3280,6 +3320,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_signed_in",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_join_apply",
       "params": true,
       "result": true
     },
@@ -3486,6 +3532,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/accounts_changed",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/connections.changed",
       "params": true
     },
@@ -3547,6 +3598,11 @@
     {
       "kind": "notification",
       "name": "_acpmux/admission_waiting",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
       "params": true
     },
     {
@@ -4845,6 +4901,13 @@
             "null"
           ]
         },
+        "includeReplies": {
+          "description": "With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).\n`false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "kinds": {
           "anyOf": [
             {
@@ -4893,6 +4956,13 @@
           "description": "Only this subagent's own records: the updates acpmux tagged with it and those that start\nor change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "turnOpener": {
+          "description": "Whether to include `turnOpener` for a page that opens mid-turn.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -7517,17 +7587,6 @@
           "type": "string"
         }
       ]
-    },
-    "PromptCoachParams": {
-      "additionalProperties": false,
-      "properties": {
-        "_meta": {
-          "$ref": "#/types/RequestMeta"
-        },
-        "coachId": true,
-        "sessionId": true
-      },
-      "type": "object"
     },
     "PromptsDeleteParams": {
       "additionalProperties": false,
@@ -10946,6 +11005,7 @@
           "$ref": "#/types/RequestMeta"
         },
         "cwd": true,
+        "homeConfirmed": true,
         "level": true,
         "peer": true,
         "sessionId": true
@@ -11332,6 +11392,15 @@
               "type": "null"
             }
           ]
+        },
+        "readThrough": {
+          "description": "The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on\nanother of their clients moved it past what this one sent, and a line drawn from this one's\nown cursor goes over replies they read there.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -11456,8 +11525,12 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "endsOwner": true,
+        "endsTerminal": true,
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "stopsWork": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },

@@ -38,6 +38,7 @@ pub(super) fn key(auth: &str) -> PoolKey {
         model: Some("haiku".into()),
         effort: None,
         binding: None,
+        session_rules: None,
     }
 }
 

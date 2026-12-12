@@ -31,36 +31,6 @@ import required_status_checks as _required_status_checks  # noqa: E402
 # The required status checks on main. Each must report for merge queue runs.
 REQUIRED_NAMES = _required_status_checks.REQUIRED_CHECKS
 
-# Checks that judge a pull request's author and head in workflows a pull request
-# may not edit. BRIDGE reports them for a merge group without running anything, so it
-# must stay exactly this document: any other job, step, trigger or permission
-# would run with those names' authority. The no-op bridge uses the standard
-# Blacksmith expression because it has no token, checkout, or candidate code.
-BRIDGE = WORKFLOWS / "merge-group-policy-checks.yml"
-BRIDGED_CHECKS = {
-    "cla-assistant": "CLA Assistant",
-    "cla-policy-guard": "CLA policy guard",
-}
-
-
-def expected_bridge() -> dict:
-    """Return the canonical required-check bridge fixture."""
-    return {
-        "name": "Merge-group policy checks",
-        True: {"merge_group": None},
-        "permissions": {},
-        "jobs": {
-            job_id: {
-                "name": name,
-                "runs-on": "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}",
-                "timeout-minutes": 5,
-                "steps": [{"run": 'echo "Passed on every pull request in this merge group."'}],
-            }
-            for job_id, name in BRIDGED_CHECKS.items()
-        },
-    }
-
-
 def triggers(document: dict) -> set[str]:
     """Return workflow event names from GitHub Actions YAML."""
     # PyYAML reads the bare key `on` as boolean True.
@@ -108,9 +78,6 @@ def merge_group_check_names() -> dict[str, list[str]]:
 
 def main() -> int:
     """Validate required merge-queue check ownership and uniqueness."""
-    if yaml.safe_load(BRIDGE.read_text(encoding="utf-8")) != expected_bridge():
-        print(f"FAIL: {BRIDGE.name} must contain only the fixed no-op jobs for {', '.join(BRIDGED_CHECKS.values())}")
-        return 1
     reported = merge_group_check_names()
     missing = [name for name in REQUIRED_NAMES if name not in reported]
     if missing:

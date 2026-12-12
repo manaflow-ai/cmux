@@ -56,10 +56,6 @@ impl Hub {
             // changed/removed profiles (`model_lists`): their ACP list, read under another
             // profile, is dropped, and their live list turns stale until its probe answers.
             // Listeners, peers, store and policy stay put.
-            self.known_efforts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|name, _| current.harnesses.get(name) == next.harnesses.get(name));
             for name in current.harnesses.keys() {
                 if current.harnesses.get(name) != next.harnesses.get(name) {
                     self.model_lists.profile_changed(name);
@@ -104,6 +100,7 @@ impl Hub {
                 remote_pipe,
                 lane_gh_broker,
                 lane_gh_carrier,
+                lane_gh_fallback,
                 direct_port,
                 iroh_direct,
                 notify_command,
@@ -138,7 +135,9 @@ impl Hub {
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
                 transport: _,   // WireGuard and the hub carrier start with the daemon
-                mesh_relay: _,  // started at start, then owned by join and leave
+                // Started at start, then owned by join and leave; only `controlFrom` follows the file
+                // (below), read per message by `MeshControlHook::current_allowed`.
+                mesh_relay,
                 hub_by_name: _, // each peer's hub slot takes it when the daemon starts
                 // The daemon's default policy is its own setter's (`_acpmux/start_mode`), not
                 // the file's: an agent can write the file.
@@ -157,6 +156,9 @@ impl Hub {
             if let (Some(now), Some(next)) = (current.websocket.as_mut(), websocket) {
                 now.allowed_origins = next.allowed_origins;
                 now.allowed_hosts = next.allowed_hosts;
+            }
+            if let (Some(now), Some(next)) = (current.mesh_relay.as_mut(), mesh_relay) {
+                now.control_from = next.control_from;
             }
             current.harnesses = harnesses;
             // A profile that is new or changed back is served its disk list, if any.
@@ -209,6 +211,8 @@ impl Hub {
             // The daemon starts the carrier forward once, at its start (`server/machine_enroll.rs`);
             // a restart applies a change.
             current.lane_gh_carrier = lane_gh_carrier;
+            // The broker.sock fallback starts with the carrier too; a restart applies a change.
+            current.lane_gh_fallback = lane_gh_fallback;
             // The carrier binds its direct port at its start (`hub_carrier_direct.rs`); a
             // restart applies a change.
             current.direct_port = direct_port;

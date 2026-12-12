@@ -14,7 +14,7 @@ import Testing
 /// Logins done right, first real run (Settings > Accounts in the right pane, GitHub's Add Account): the
 /// provider's sign-in page opened as a second, unselected tab in Settings' own pane, hidden behind it,
 /// while the card said "Enter this code on the sign-in page beside this window". Leo: "theres no reason
-/// for us not only to be able to have shit side by side opened where it's convienient". The page opens
+/// for us not only to be able to have stuff side by side opened where it's convienient". The page opens
 /// beside the pane showing the code (``LinkOpener/openSignInPage(_:beside:)``): a new split on its right,
 /// a second sign-in a tab selected in that same pane (never another split), and the keyboard stays on the code.
 /// Where nothing beside it takes the page (a page source with a pane on its left opens in its own pane, as

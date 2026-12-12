@@ -36,6 +36,7 @@
 # app's commit (CMUXCommit in the app's Info.plist): a tree much newer than the app can call ops the
 # app does not have yet.
 set -euo pipefail
+if [[ $OSTYPE == darwin* ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then BASH_COMPAT=50; fi  # macOS heredoc pipe hang: tests/test_bash_heredoc_pipe_guard.py
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # An inherited `BUN_OPTIONS=--preload PATH` would fail every bun install here; this joins it to --preload=PATH.
@@ -352,7 +353,7 @@ start_local() {
   local stopped
   stopped="$(our_pick)"
   stop_started
-  trap "forget_stopped $(printf '%q %q' "$(sed -n 1p <<<"$stopped")" "$(sed -n 2p <<<"$stopped")") $(printf '%q' "it did not start on port $port")" EXIT
+  trap "forget_stopped $(printf '%q %q' "$(sed -n 1p < <(printf '%s\n' "$stopped"))" "$(sed -n 2p < <(printf '%s\n' "$stopped"))") $(printf '%q' "it did not start on port $port")" EXIT
   answers "$port" && for _ in 1 2 3 4 5; do sleep 1; answers "$port" || break; done
   mkdir -p "$state"
   [[ -d "$tree/webviews/node_modules" ]] || (cd "$tree/webviews" && bun install --frozen-lockfile >/dev/null)
@@ -361,7 +362,7 @@ start_local() {
   # "web-overlay.sh server --local:", 2026-11-22).
   local said
   if ! said="$(cd "$tree/webviews" && bun scripts/pages/gen-strings.mjs --best-effort 2>&1)"; then
-    echo "webviews/scripts/pages/gen-strings.mjs failed in $tree: $(tail -n 20 <<<"$said")" >&2; exit 1
+    echo "webviews/scripts/pages/gen-strings.mjs failed in $tree: $(tail -n 20 < <(printf '%s\n' "$said"))" >&2; exit 1
   fi
   # Each module's React Compiler output, kept across starts (webviews/reactCompiler.mjs keys it by
   # the file's text, path and bun.lock), so a second start serves the agent pane in seconds, not
@@ -376,24 +377,37 @@ start_local() {
     ( cd "$tree/webviews"
       self="$(exec sh -c 'echo $PPID')"
       watch_exit "$self" "$port" &
-      CMUX_WEBVIEWS_DEV_PORT="$port" CMUX_VITE_TRANSFORM_CACHE="$transforms" exec nohup bun run dev
+      # Default to native Oxc JSX + Fast Refresh without the Babel React Compiler in live HMR dev
+      # (100-1500x faster per-save transforms on large chat files). Callers testing memoization can
+      # still set CMUX_REACT_COMPILER=oxc or babel.
+      CMUX_WEBVIEWS_DEV_PORT="$port" \
+        CMUX_NEXT_CONFIG_FILE="$config_file" \
+        CMUX_REACT_COMPILER="${CMUX_REACT_COMPILER:-off}" \
+        CMUX_VITE_TRANSFORM_CACHE="$transforms" \
+        exec nohup bun run dev
     ) </dev/null >"$state/dev-server.log" 2>&1 &
     echo $! >"$state/dev-server.pid" )
   echo "$tree:$port" >"$state/dev-server.tree"
   # A server that another process holds the port for answers too; only ours, still running, counts.
   if ! answers "$port" 60 || ! ours_listens "$port"; then
-    # Its own last words, not only where they are: `cmux app try .` shows this line alone.
-    echo "the dev server did not start: $(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
+    # Its own last words, not only where they are: `cmux app try .` shows this line alone. The line bun
+    # printed just before its first `error: script "..." exited` is what the failing script said, and goes
+    # first: a generator's reason need not say "error" (hot-verify's look of cmux#79690, 2026-12-10, showed
+    # only bun's two exit lines; the log went with the look's side copy, so the cause, a web tree without
+    # cmux-tui/crates/cmux-github-refs, was nowhere).
+    local reason
+    reason="$(awk '/^error: script "/ { if (last != "") print last; exit } NF { last = $0 }' "$state/dev-server.log" 2>/dev/null)"
+    echo "the dev server did not start: ${reason:+$reason | }$(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
   fi
-  # Answering is not ready: it compiles each module on first request, a minute or more cold, and an
-  # app pointed at it now reloads every open chat onto that and shows them loading the whole time.
-  # Point it there only once the pages it opens first are compiled.
+  # Warm the agent chat entry first so the app points at a hot server in seconds; warm Settings and
+  # the Monaco editor in the background right after so they never block chat iteration startup.
   local warmed
-  if warmed="$(cd "$tree/webviews" && bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" 2>&1)"; then
+  if warmed="$(cd "$tree/webviews" && bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" /src/agent-session/acpmux/dev.tsx 2>&1)"; then
     echo "$warmed"
   else
     echo "warning: $warmed; pointing the app at it anyway" >&2
   fi
+  ( cd "$tree/webviews" && nohup bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" /src/pages/settings/main.tsx /src/pages/editor/main.tsx >/dev/null 2>&1 & )
   trap - EXIT
   echo "dev server: http://127.0.0.1:$port/ from $tree (log: $state/dev-server.log)"
 }
@@ -442,7 +456,7 @@ point_at() {
   local token="${2:-}" pick
   if [[ -z "$token" && -n "${reused:-}" ]]; then
     pick="$(our_pick)"
-    [[ "$(sed -n 1p <<<"$pick")" == "http://127.0.0.1:$1/" ]] && token="$(sed -n 2p <<<"$pick")"
+    [[ "$(sed -n 1p < <(printf '%s\n' "$pick"))" == "http://127.0.0.1:$1/" ]] && token="$(sed -n 2p < <(printf '%s\n' "$pick"))"
   fi
   token="$(ensure_token "$token")"
   mkdir -p "$state"
@@ -693,7 +707,7 @@ PY
         url="$mode"
         [[ "$url" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+(/.*)?$ ]] || {
           echo "the server must be http://127.0.0.1:PORT/" >&2; exit 1; }
-        port="$(sed -E 's#^http://[^:]+:([0-9]+).*#\1#' <<<"$url")"
+        port="$(sed -E 's#^http://[^:]+:([0-9]+).*#\1#' < <(printf '%s\n' "$url"))"
         served_tree_preflight "$port"
         if ! curl -fsS -o /dev/null --max-time 5 "${url%/}/agent-pane/index.html"; then
           echo "warning: ${url%/}/agent-pane/index.html does not answer yet; the app uses the bundled pages until it does" >&2
@@ -808,7 +822,7 @@ PY
       abi_preflight "$out/ref-web-abi.json" "$ref"
     fi
     job_json="$(cd "$ROOT" && "$ci" build cmux --builder linux "${args[@]}")"
-    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$job_json")"
+    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < <(printf '%s\n' "$job_json"))"
     echo "fleet job $job" >&2
     "$ci" wait "$job" >&2 || { echo "job $job is not done; \`cmux-ci wait $job\` resumes, then \`web-overlay.sh install-app\`" >&2; exit 1; }
     # The per-file bundle, else the zip (artifact --bundle exits 3 when the store has no bundle).

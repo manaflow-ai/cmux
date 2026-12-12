@@ -51,9 +51,9 @@ test("old Personalization links open Appearance, on the part they named", async 
   expect(shownSection(page.container)).toBe("appearance");
 });
 
-test("the Chief's look sits on the Chief page", async () => {
+test("the Chief's chat look sits on the Chief page", async () => {
   page = await renderPage({ path: "/settings/chief" });
-  expect(page.container.querySelector('.content [data-card="chief-pet"]')).not.toBeNull();
+  expect(page.container.querySelector('.content [data-row-key="home.chiefBubbleStyle"]')).not.toBeNull();
 });
 
 test("the sidebar draws the flat Phase 1 sections with no collapsed More drawer", async () => {

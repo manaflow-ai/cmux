@@ -603,6 +603,14 @@ impl HolderService {
                 }
                 continue;
             }
+            // Its shell died with the old holder (a reboot ends both): a new
+            // holder that is not its parent could only report an unobserved
+            // end, a process end that ends the tab. A host loss respawns it.
+            if shell_gone(terminal.pid) {
+                terminal.sink.forget_adoption();
+                terminal.sink.lose_shell_gone();
+                continue;
+            }
             let adoption =
                 terminal.adoption(link.takes_rings(), super::terminal::ADOPT_PROLOGUE_MAX_BYTES);
             let sink = terminal.sink.clone() as Arc<dyn TerminalSink>;
@@ -804,3 +812,10 @@ fn parse_hex(hex: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+/// Whether the shell `pid` is gone: no such process, or a zombie no new
+/// holder can adopt. A pid reused by another process reads as alive; the
+/// adoption then ends it as before (an unobserved end).
+pub(super) fn shell_gone(pid: i32) -> bool {
+    cmux_process::pid::gone(pid)
+}

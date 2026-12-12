@@ -83,8 +83,7 @@ import Testing
         #expect(box.top == twentyRows)
         #expect(box.height == twentyRows)
         #expect(short.note(owner: "Aziz's Mac") == "50×20 · set by Aziz's Mac")
-        // No named owner: the size alone, never a device it cannot name.
-        #expect(short.note(owner: nil) == "50×20")
+        #expect(short.note(owner: nil) == "50×20 · set by another device")
     }
 
     /// A shorter grid on the primary screen pins to the top: the bottom
@@ -138,33 +137,24 @@ import Testing
         #expect(!fits.isCapped)
     }
 
-    /// Leo, 2026-11-22: "zoming in and out eith the magnifying glass layout
-    /// shifts unnecessarily when resizing". A zoom in takes the page from 50
-    /// to 43 columns while the Mac still holds the phone's old 50 (its claim
-    /// is a settle and a round trip away): the primary screen's mirror is the
-    /// phone's new width at once, not 50 columns of the bigger cells panning
-    /// sideways until the Mac answers.
-    @Test func aZoomOnThePrimaryScreenNeverShowsThePhonesOldClaim() {
-        let zoomed = CGSize(width: 9, height: 18)
-        let columns = TerminalHostGridLayout.followedHostColumns(remoteColumns: 50, gridIsPhonesOwn: true, alternateScreen: false)
-        #expect(columns == nil)
-        let page = TerminalHostGridLayout(viewportWidth: 390, cell: zoomed, scale: 3,
-                                          hostColumns: columns, hostRows: nil, visibleRows: 40)
-        #expect(page.columns == 43)
-        #expect(page.surfaceWidth == 390)
-        #expect(page.maxPanX == 0)
-        #expect(!page.differsFromPhone)
-        // Before the fix: the old claim followed, wider than the page.
-        let followed = TerminalHostGridLayout(viewportWidth: 390, cell: zoomed, scale: 3,
-                                              hostColumns: 50, hostRows: 40, visibleRows: 40)
-        #expect(followed.maxPanX > 0)
-    }
-
-    /// Another device's grid, and any grid under a full-screen app, is
-    /// followed as before (the alternate screen does not rewrap).
-    @Test func anotherDevicesGridAndAFullScreenAppStillFollowTheMac() {
-        #expect(TerminalHostGridLayout.followedHostColumns(remoteColumns: 120, gridIsPhonesOwn: false, alternateScreen: false) == 120)
-        #expect(TerminalHostGridLayout.followedHostColumns(remoteColumns: 50, gridIsPhonesOwn: true, alternateScreen: true) == 50)
-        #expect(TerminalHostGridLayout.followedHostColumns(remoteColumns: nil, gridIsPhonesOwn: false, alternateScreen: false) == nil)
+    /// iPhone Duo's vertical bar arrives as one side's safe-area inset (the closed display is
+    /// 466 pt wide with 84 pt on the trailing side; Split View puts it on the leading side). The
+    /// grid is measured between the insets, so the phone claims only columns a person can see,
+    /// and with no side insets the width is the page less its side padding, as before.
+    @Test func theGridIsMeasuredBetweenTheSideInsets() {
+        let duoCell = CGSize(width: 7.8, height: 16)
+        for (left, right) in [(CGFloat(0), CGFloat(84)), (84, 0)] {
+            let width = TerminalHostGridLayout.viewportWidth(pageWidth: 466, leftInset: left, rightInset: right, sidePadding: 6)
+            #expect(width == CGFloat(466 - 84 - 12))
+            let grid = TerminalHostGridLayout(viewportWidth: width, cell: duoCell, scale: 3, hostColumns: nil, hostRows: nil,
+                                              visibleRows: 30)
+            // 47 columns fit in 370 pt; the full width claimed 58, eleven of them under the bar.
+            #expect(grid.phoneColumns == 47)
+            #expect(left + 6 + CGFloat(grid.phoneColumns) * duoCell.width <= 466 - right)
+        }
+        // No side insets: the page less 6 pt on each side (iPhone 17 Pro: 402 pt, 390 pt of grid).
+        for page in [CGFloat(402), 375] {
+            #expect(TerminalHostGridLayout.viewportWidth(pageWidth: page, leftInset: 0, rightInset: 0, sidePadding: 6) == page - 12)
+        }
     }
 }

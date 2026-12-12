@@ -93,15 +93,15 @@ const POSITION_MOVE_STATEMENTS: u64 = 2;
 /// `workspaces.position`, rows written by table, and column reads by table (diagnostics for a
 /// difference in the SELECT count; not asserted).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Sql {
-    selects: u64,
+pub(super) struct Sql {
+    pub(super) selects: u64,
     position_writes: u64,
-    rows: BTreeMap<String, u64>,
+    pub(super) rows: BTreeMap<String, u64>,
     reads: BTreeMap<String, u64>,
 }
 
 impl Sql {
-    fn rows_written(&self) -> u64 {
+    pub(super) fn rows_written(&self) -> u64 {
         self.rows.values().sum()
     }
 
@@ -159,6 +159,19 @@ pub(super) fn session(workspaces: usize) -> Arc<Mux> {
 /// [`session`] in `mux`, a new session with a registry of the caller's choice (in memory or a
 /// file).
 pub(super) fn session_in(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
+    session_in_impl(mux, workspaces)
+}
+
+/// [`session_in`] with `workspaces` workspaces in a new session whose registry is a file under
+/// `root`, built with the debug cross-check off, for the launch read bench
+/// (`server/launch_read_bench_tests.rs`).
+pub(crate) fn file_session_for_bench(root: &Path, workspaces: usize) -> Arc<Mux> {
+    let mux = open_persistent_test_mux("launch-read-bench", root);
+    assert!(mux.disk_usage_stats(false).is_some(), "the registry of this session is not a file");
+    without_crosscheck(|| session_in_impl(mux, workspaces))
+}
+
+fn session_in_impl(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
     let mut terminals = Vec::with_capacity(workspaces);
     for index in 0..workspaces {
         mux.create_empty_workspace(Some(format!("ws {index}")), Some(workspace_key(index)), None)
@@ -204,7 +217,7 @@ pub(super) fn session_in(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
 /// count proves "no statement is prepared for each workspace"; it does not prove "no statement
 /// runs for each workspace". The batch read of the state fields uses a plain `prepare`
 /// (`state/workspace_extras.rs`), so it is seen here.
-fn counted(mux: &Arc<Mux>, request: impl FnOnce()) -> Sql {
+pub(super) fn counted(mux: &Arc<Mux>, request: impl FnOnce()) -> Sql {
     let log = Arc::new(Mutex::new(Sql::default()));
     let (selects, rows) = (log.clone(), log.clone());
     let caller = std::thread::current().id();

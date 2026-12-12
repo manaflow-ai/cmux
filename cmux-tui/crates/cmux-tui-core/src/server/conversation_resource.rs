@@ -72,8 +72,13 @@ pub(super) fn handle(
             Err(error) => send_resource_response(writer, id, operation, Err(error)),
         };
     }
-    let result = conversation_resource_client(mux, client, operation)
+    let mut result = conversation_resource_client(mux, client, operation)
         .and_then(|()| answer(mux, client, operation, &request));
+    // To a remote device, without a row that names an incognito workspace's object (#31210), as
+    // the `conversation-*` commands' replies are pruned.
+    if let Ok(reply) = &mut result {
+        super::incognito_remote::prune_reply(mux, client, reply);
+    }
     send_resource_response(writer, id, operation, result)
 }
 

@@ -1,0 +1,71 @@
+{
+  "$comment": [
+    "One runner vocabulary as sets (cmuxterm-hq RFD 0185 section 5, amendment 5.12). scripts/ci/runner_vocabulary.py reads it; tests/test_ci_runner_vocabulary.py holds workflows and carriers to it.",
+    "Leo, 2026-12-08: \"ok but why are we so arbitrary with all these / do we have normalized labels etc that jobs expect or at least have good sizing for each\"; \"i mean you know math / we can just have sets/unions/etc\".",
+    "A job asks for a label SET: one platform word, one size word, zero or more trait words. GitHub ANDs runs-on, so a runner takes the job when the job's set is a subset of the runner's.",
+    "A carrier registers the union of what it can serve: sizes are a down-set (an xl slot carries l, m and s too), traits are what it really has.",
+    "Overflow picks, per class, the smallest vendor shape whose set holds the job's set (shape_for), never a hand-picked one. How many jobs a host runs at once is packing, not labels: demand vectors below, admission in cmux-ci owned_elastic_runners.py."
+  ],
+  "schema": "cmux-runner-vocabulary/v1",
+  "platforms": {
+    "cmux-linux": "x86_64 Linux",
+    "cmux-mac": "arm64 macOS (Mac words: RFD 0185 5.1; Mac grants carry s, xl Macs also m)"
+  },
+  "sizes": [
+    {"word": "cmux-s", "key": "s", "cores": 2, "mem_gib": 4, "disk_gib": 20},
+    {"word": "cmux-m", "key": "m", "cores": 4, "mem_gib": 16, "disk_gib": 40},
+    {"word": "cmux-l", "key": "l", "cores": 8, "mem_gib": 32, "disk_gib": 80},
+    {"word": "cmux-xl", "key": "xl", "cores": 16, "mem_gib": 64, "disk_gib": 150},
+    {"word": "cmux-2xl", "key": "2xl", "cores": 32, "mem_gib": 128, "disk_gib": 300}
+  ],
+  "headroom": {
+    "$comment": "A job's need from its measurement (cmux-ci owned_elastic_runners record: memory.peak, mean cores, disk, per run): RAM p95 x mem, mean-cores p95 x cores, disk p95 x disk. Its class is the smallest size holding all three.",
+    "mem": 1.1,
+    "cores": 1.25,
+    "disk": 1.25
+  },
+  "traits": {
+    "cmux-has-docker": "a Docker daemon the job may use",
+    "cmux-has-netem": "tc netem (network shaping) inside a one-job VM",
+    "cmux-gui": "a macOS console session (Mac only)",
+    "cmux-secret": "the job holds a CI test or gate secret: only a fresh VM per job may run it"
+  },
+  "carriers": {
+    "owned": {
+      "fresh_vm_per_job": false,
+      "how": "cmux-ci owned_elastic_runners.py: one JIT runner per job in a systemd unit capped at the class (cores, 4 GiB a core); admission reserves the job's measured need, so a host packs a*s + b*m + c*l while the sum of running needs plus this one fits its cores and RAM after TIER_RESERVE",
+      "sizes": ["s", "m", "l", "xl", "2xl"],
+      "traits": ["cmux-has-docker", "cmux-has-netem"]
+    },
+    "namespace": {
+      "fresh_vm_per_job": true,
+      "traits": ["cmux-has-docker", "cmux-secret"],
+      "shapes": [
+        {"label": "nscloud-ubuntu-24.04-amd64-2x4", "cores": 2, "mem_gib": 4},
+        {"label": "nscloud-ubuntu-24.04-amd64-4x8", "cores": 4, "mem_gib": 8},
+        {"label": "nscloud-ubuntu-24.04-amd64-4x16", "cores": 4, "mem_gib": 16},
+        {"label": "nscloud-ubuntu-24.04-amd64-8x16", "cores": 8, "mem_gib": 16},
+        {"label": "nscloud-ubuntu-24.04-amd64-16x32", "cores": 16, "mem_gib": 32},
+        {"label": "nscloud-ubuntu-24.04-amd64-32x64", "cores": 32, "mem_gib": 64}
+      ],
+      "concurrency": "one account-wide vCPU cap shared by every shape: past it, the pool writer marks the Namespace member starved and the class moves to Blacksmith"
+    },
+    "blacksmith": {
+      "fresh_vm_per_job": false,
+      "fresh_why": "cmuxterm-hq's persistent pool runners also register every blacksmith-*vcpu-ubuntu-2404 label (runner_pool.py POOL_LABELS), so a job on one may land on a reused VM",
+      "traits": ["cmux-has-docker"],
+      "shapes": [
+        {"label": "blacksmith-2vcpu-ubuntu-2404", "cores": 2, "mem_gib": 8},
+        {"label": "blacksmith-4vcpu-ubuntu-2404", "cores": 4, "mem_gib": 16},
+        {"label": "blacksmith-8vcpu-ubuntu-2404", "cores": 8, "mem_gib": 32},
+        {"label": "blacksmith-16vcpu-ubuntu-2404", "cores": 16, "mem_gib": 64},
+        {"label": "blacksmith-32vcpu-ubuntu-2404", "cores": 32, "mem_gib": 128}
+      ]
+    }
+  },
+  "routes": {
+    "$comment": "Leo, 2026-12-08: \"the vast majority of the non-sensitive we should be abel to just slam into ours. others, blacksmith + namespace can just take bc of safety that we haven't finished\". Release, deploy and signing jobs keep their labels (not routed here).",
+    "plain": ["owned", "namespace", "blacksmith"],
+    "secret": ["namespace", "blacksmith"]
+  }
+}

@@ -1,16 +1,19 @@
 name: Tailnet stable node move (real staging VMs)
 
 # The stable tailnet node's move with two real staging Cloud machines as its backends:
-# cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh. A throwaway headscale runs in docker on
-# this runner (reached from the VMs through a bore.pub TCP relay), acpmux built with --features tailnet hosts
-# the front (node `cmux`), scripts/cmux-next/tailnet-move-vms.ts starts cmux-test-<run>-tailnet-move-a and -b
+# cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh. A throwaway headscale runs as a plain
+# process on this runner (reached from the VMs through a public TCP relay, bore.pub or else Pinggy), acpmux built with --features
+# tailnet hosts the front (node `cmux`), scripts/cmux-next/tailnet-move-vms.ts starts cmux-test-<run>-tailnet-move-a and -b
 # and joins each with its own single-use ephemeral key, and the run moves workspace default A -> B under
 # move_probe.py load and prints stable-node-e2e.sh's rows (reach, move numbers, restart identity).
 # Both VMs are logged out and deleted in the script's cleanup and again in the always() step below; leftovers
 # older than 3 h are swept by the next run.
 #
-# Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-chief-start.yml). Same-repo pull
+# Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-journey-pr.yml). Same-repo pull
 # requests only; without the pair the job fails, never skips.
+# No docker: this job runs pull request code with those secrets, so its runner user has no docker, sudo or
+# tun device. Every tailnet node on the runner is an unprivileged userspace tailscaled (runs 47988168440 and
+# before failed "cannot reach docker" on the fleet label, which has none).
 
 on:
   workflow_dispatch:
@@ -19,6 +22,7 @@ on:
     paths:
       - cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh
       - cmux-tui/crates/cmux-tailnet-front/testing/move_probe.py
+      - cmux-tui/crates/cmux-tailnet-front/testing/socks_forward.py
       - scripts/cmux-next/tailnet-move-vms.ts
       - .github/workflows/tailnet-stable-node-move.yml
       - cmux-tui/crates/cmux-tailnet-join/**
@@ -36,9 +40,17 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: tailnet-stable-node-move
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
   self-edit:
+    needs: ci-infra-overlay
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 10 && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
     uses: ./.github/workflows/self-edit-sweep.yml
     with:
@@ -49,7 +61,7 @@ jobs:
   move:
     needs: self-edit
     if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}  # frozen-label: LINUX_RUNNER (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}  # frozen-label: LINUX_RUNNER (#54437)
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -62,6 +74,12 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

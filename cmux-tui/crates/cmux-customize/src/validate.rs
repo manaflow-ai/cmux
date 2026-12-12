@@ -173,7 +173,7 @@ fn settings(path: &str, text: &str, found: &mut Vec<Problem>) {
                     .and_then(|document| written_at(document, &diagnostic.path));
                 (
                     if diagnostic.path == "workspaceColors.indicatorStyle" {
-                        "workspaceColors.indicatorStyle has an unsupported value; use \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
+                        "workspaceColors.indicatorStyle has an unsupported value; use \"glass\", \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
                     } else {
                         format!("{} has a value this setting does not accept", diagnostic.path)
                     },

@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// An authenticated directory entry from the paired Mac's current Cloud registry.
-public struct CloudChatMachine: Codable, Hashable, Identifiable, Sendable {
+public struct CloudChatMachine: Decodable, Hashable, Identifiable, Sendable {
     public let machineID: String
     public let teamID: String
     public let name: String
@@ -83,7 +83,8 @@ public struct CloudChatStartError: Error {
 public final class CloudChatRelay {
     public let machine: CloudChatMachine
     public let macID: String
-    public private(set) var hub = AcpmuxHub()
+    /// Not capped (``AcpmuxHub/capsSessions``): Cloud chats draws its list from every row it holds.
+    public private(set) var hub = CloudChatRelay.uncappedHub()
     public private(set) var error: String?
     public private(set) var isRetired = false
     @ObservationIgnored private var linkID: ObjectIdentifier?
@@ -91,10 +92,15 @@ public final class CloudChatRelay {
     @ObservationIgnored private var binding: Task<Void, Never>?
     @ObservationIgnored private var stores: [String: AgentChatStore] = [:]
 
+    static func uncappedHub() -> AcpmuxHub {
+        let hub = AcpmuxHub()
+        hub.capsSessions = false
+        return hub
+    }
+
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
         self.macID = macID
-        hub.onSubmit = { CloudWakeOnIntent.shared.input(machine: machine.machineID) }
     }
 
     func bind(_ link: any MacLink, force: Bool = false) {
@@ -104,7 +110,6 @@ public final class CloudChatRelay {
         let generation = generation
         linkID = ObjectIdentifier(link)
         error = nil
-        hub.onStall = nil
         binding?.cancel()
         binding = Task { [weak self] in
             guard let self, self.generation == generation, !Task.isCancelled else { return }
@@ -120,11 +125,6 @@ public final class CloudChatRelay {
                 }
                 // Files on this VM must never use the relay Mac's file/upload
                 // services. Leave macLink unset; ACP still carries chat text.
-                hub.onStall = { [weak self] in
-                    guard let self, !self.isRetired, self.generation == generation else { return }
-                    self.bind(link, force: true)
-                    await self.binding?.value
-                }
                 await hub.bind(channel)
                 guard self.generation == generation else { return }
                 if !hub.isReady { error = "Couldn't connect. Try again." }
@@ -140,7 +140,6 @@ public final class CloudChatRelay {
         generation += 1
         let generation = generation
         linkID = nil
-        hub.onStall = nil
         binding?.cancel()
         binding = nil
         hub.cancelWaiters()
@@ -157,7 +156,7 @@ public final class CloudChatRelay {
         disconnect()
         isRetired = true
         stores.removeAll()
-        hub = AcpmuxHub()
+        hub = Self.uncappedHub()
     }
 
     /// How long the phone waits for `session/new`: past hostd's whole start (list, workspace and tab

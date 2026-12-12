@@ -52,6 +52,12 @@ impl LinkFacts {
 }
 
 impl super::Peer {
+    /// The path this peer's link is on now (`ssh`, `hub`, `tailnet`, ...), when one is serving:
+    /// what a relayed open's line names (`server/peer_forward/relayed_open.rs`).
+    pub(crate) fn serving_via(&self) -> Option<&'static str> {
+        self.with_paths(|paths| paths.active()).map(crate::peer_paths::Via::as_str)
+    }
+
     /// The route went down for `why` (`downReason`). A failure with no type keeps the reason
     /// before it: it says nothing new about the route.
     pub(super) fn went_down(&self, why: Option<DialFail>) {

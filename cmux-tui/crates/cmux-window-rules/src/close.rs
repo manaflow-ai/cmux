@@ -212,8 +212,13 @@ pub fn warning(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProgramFacts {
-    /// Its shell reported a running command (OSC 133 C) at this time.
+    /// Its shell reported a running quiet command (OSC 133 C, the daemon's
+    /// `busy`) at this time.
     pub command_since_ms: Option<u64>,
+    /// Its shell reported a running interactive command (alternate screen or
+    /// mouse: htop, vim, less) at this time: the daemon's activity `in_use`,
+    /// which has no `busy`.
+    pub in_use_since_ms: Option<u64>,
     /// Its shell shows a prompt since this time.
     pub prompt_since_ms: Option<u64>,
     /// An agent reports from it (hooks): `Some(true)` once its session ended (`done`).
@@ -223,12 +228,13 @@ pub struct ProgramFacts {
 }
 
 /// A terminal known to run a program in front: its shell reported a running
-/// command, or an agent reports from it (idle between turns too, but not
-/// `done`, its session's end) or it reports a program status, while no prompt
-/// shows. An agent launched as the terminal's program has no shell to report
+/// command (quiet or interactive), or an agent reports from it (idle between
+/// turns too, but not `done`, its session's end) or it reports a program
+/// status, while no prompt shows. An agent launched as the terminal's program has no shell to report
 /// a command; a shell back at its prompt after its agent quit shows the prompt.
 pub fn runs_known_program(tab: &ProgramFacts) -> bool {
     tab.command_since_ms.is_some()
+        || tab.in_use_since_ms.is_some()
         || tab.prompt_since_ms.is_none() && (tab.agent_done == Some(false) || tab.program_status)
 }
 

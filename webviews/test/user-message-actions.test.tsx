@@ -45,6 +45,8 @@ const labels = () =>
       node.querySelector("button")?.getAttribute("aria-label") ??
       node.textContent?.trim(),
   );
+/// What ui/Button draws on a button of its own look; a bare Button carries none of it (ui/Button.tsx `bare`).
+const BUTTON_LOOK = ["data-variant", "data-size", "data-icon", "data-danger"];
 /// The tooltip text an item of the row shows on hover (its `title`, which ui/titleTooltips.ts draws).
 const tooltip = (selector: string) => host.querySelector(`.cv-user__actions ${selector}`)?.getAttribute("title");
 
@@ -114,6 +116,97 @@ test("a read prompt shows age, Copy, Edit and Fork, without receipt checks or st
   expect(forked).toEqual([5]);
   expect(host.querySelector('button[aria-label="Retry"]')).toBeNull();
   expect(sent).toEqual([]);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/74115: while a prompt's turn runs, Edit and Fork are not
+// usable yet. Their places were invisible boxes at the row's end, so the age and Copy stopped two
+// buttons short of the bubble's edge. They are drawn dimmed instead, say why, do nothing on a click,
+// and become the working buttons in the same places when the turn ends.
+test("a prompt of a running turn draws Edit and Fork dimmed in their places, none invisible", async () => {
+  const forked: number[] = [];
+  const row: AcpmuxRow = { id: "user-run", version: 1, at: Date.now(), kind: "user", seq: 6, text: "Ship it" };
+  const actions = (ended: boolean) => ({
+    edit: {
+      seqs: new Map([["earlier", 1], ...(ended ? [["user-run", 5] as [string, number]] : [])]),
+      send: async () => true,
+    },
+    fork: (seq: number) => forked.push(seq),
+    forkAny: true,
+    promptTurns: new Map([["earlier", 2], ...(ended ? [["user-run", 7] as [string, number]] : [])]),
+  });
+  await draw(row, actions(false));
+  const why = "Available when this turn ends";
+  expect(labels()).toEqual(["just now", "Copy", `Edit: ${why}`, `Fork from here: ${why}`]);
+  expect(host.querySelector(".cv-iconbtn--reserved, .cv-user__actions [aria-hidden='true'].cv-iconbtn")).toBeNull();
+  const edit = host.querySelector<HTMLButtonElement>(".cv-message-edit")!;
+  const fork = host.querySelector<HTMLButtonElement>(".cv-fork-button")!;
+  for (const button of [edit, fork]) {
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.querySelector("svg")).not.toBeNull();
+    act(() => button.click());
+  }
+  // Fork says why in its title (ui/titleTooltips.ts draws it); Edit in its ui/Tooltip (the next test hovers it).
+  expect(fork.getAttribute("title")).toBe(why);
+  expect(edit.hasAttribute("title")).toBe(false);
+  // Edit keeps the row's icon-button look on ui/Button: its classes alone, enabled to the browser, said disabled.
+  expect(edit.tagName).toBe("BUTTON");
+  expect(edit.type).toBe("button");
+  expect(edit.className).toBe("cv-iconbtn cv-iconbtn--compact cv-message-edit");
+  for (const look of BUTTON_LOOK) expect(edit.hasAttribute(look), look).toBe(false);
+  expect(edit.disabled).toBe(false);
+  expect(edit.dataset.editState).toBe("unavailable");
+  expect(forked).toEqual([]);
+  expect(host.querySelector(".cv-user__edit")).toBeNull();
+  // The turn ends: the same four places, now the working buttons.
+  await draw(row, actions(true));
+  expect(labels()).toEqual(["just now", "Copy", "Edit", "Fork from here"]);
+});
+
+test("a prompt of a running turn: hovering the dimmed Edit shows why in its tooltip", async () => {
+  const row: AcpmuxRow = { id: "user-run", version: 1, at: Date.now(), kind: "user", seq: 6, text: "Ship it" };
+  const view = host.ownerDocument.defaultView!;
+  // ui/Tooltip positions and fades its popup with the page's styles and frame clock.
+  const extra: Record<string, unknown> = {
+    Element: view.Element,
+    Node: view.Node,
+    getComputedStyle: view.getComputedStyle.bind(view),
+    requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0),
+    cancelAnimationFrame: (handle: number) => clearTimeout(handle),
+  };
+  const before = Object.keys(extra).map((key) => [key, key in scope, scope[key]] as const);
+  Object.assign(scope, extra);
+  try {
+    await draw(row, {
+      edit: { seqs: new Map([["earlier", 1]]), send: async () => true },
+      fork: () => undefined,
+      forkAny: true,
+      promptTurns: new Map([["earlier", 2]]),
+    });
+    const edit = host.querySelector<HTMLButtonElement>(".cv-message-edit")!;
+    expect(host.ownerDocument.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => {
+      for (const type of ["pointerover", "pointerenter", "pointermove"])
+        edit.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+      for (const type of ["mouseover", "mouseenter", "mousemove"])
+        edit.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+      // timeout: a test's wait for the tooltip's open delay; past it the assertion below fails.
+      const deadline = Date.now() + 5000;
+      while (!host.ownerDocument.querySelector('[role="tooltip"]') && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const tip = host.ownerDocument.querySelector('[role="tooltip"]');
+    expect(tip?.textContent).toBe("Available when this turn ends");
+    // The one tooltip look: the glass label, as a title tooltip draws.
+    expect(tip?.classList.contains("ui-tooltip")).toBe(true);
+    expect(tip?.classList.contains("ui-glass")).toBe(true);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    for (const [key, had, value] of before) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
+  }
 });
 
 test("Fork gives same-frame pending feedback and suppresses duplicate activation", async () => {

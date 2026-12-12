@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 240
-// Leo 2026-10-28, on the compact model menu: "AND I THINK IT'S ALL SO STUPIDLY SPACED AND STYLED
-// IT'S FUCKING TONKA TOYS". Real Chromium lays the menu out with the pane's styles and holds it to a
+// Leo 2026-10-28, on the compact model menu: "And I think it's all so stupidly spaced and styled
+// it's tonka toys". Real Chromium lays the menu out with the pane's styles and holds it to a
 // native macOS menu's density: 28px rows, 24px submenu rows, 13px chrome type, a small
 // switch, the check centred on its label's line, and no fade-in when it opens.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";

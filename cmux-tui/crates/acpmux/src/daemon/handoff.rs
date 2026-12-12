@@ -194,6 +194,29 @@ pub(super) fn keep_ws(fd: RawFd) {
     }
 }
 
+/// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
+/// the copy kept for the exec is closed when it is that listener's, and `new` kept in its place
+/// (only with `start`, as [`keep_ws`]). `true` when the kept copy was the one at `bound`.
+pub(crate) fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::BorrowedFd<'_>>) -> bool {
+    let mut kept = kept();
+    let matches = |fd: &OwnedFd| {
+        use std::os::fd::AsFd as _;
+        crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound)
+    };
+    match new {
+        None if kept.ws.as_ref().is_some_and(matches) => {
+            kept.ws = None;
+            true
+        }
+        None => false,
+        Some(fd) if kept.ws.is_none() && enabled() => {
+            kept.ws = dup(fd.as_raw_fd(), "WebSocket listener");
+            true
+        }
+        Some(_) => false,
+    }
+}
+
 /// `_acpmux/shutdown {restart: true}` (`server/requests.rs`), before anything changes: `None`
 /// keeps v1's exit (no `start`, a take-over successor's handover, which is already the next
 /// daemon, a stop under way, or no verdict on the installed build); `Some(Ok)` armed the exec,
@@ -204,11 +227,41 @@ pub(crate) async fn prepare(reason: &str) -> Option<Result<(), String>> {
     if !enabled() || reason.starts_with("handover") || frozen {
         return None;
     }
+    if leaves_this_login().await {
+        tracing::warn!(
+            "restart: this daemon runs outside the login at the screen (its login ended, or an ssh \
+             login started it); an exec in place would stay there, so this restart exits and the \
+             next daemon starts in that login, keeping every session"
+        );
+        return None;
+    }
     match arm().await {
         Ok(true) => Some(Ok(())),
         Ok(false) => None,
         Err(why) => Some(Err(why)),
     }
+}
+
+/// Whether this restart must exit and start again in the login at the screen rather than exec in
+/// place (`login_placement::restart_leaves_login`). macOS only; reads launchd off the runtime.
+#[cfg(target_os = "macos")]
+async fn leaves_this_login() -> bool {
+    tokio::task::spawn_blocking(|| {
+        use super::{login_placement, login_session};
+        let ended = login_session::ended().is_some();
+        let here = login_session::in_login_session();
+        let own = login_placement::own_home(&crate::config::home(), &crate::config::default_home());
+        // One `launchctl print`, only when it decides anything.
+        let gui_login = !ended && here == Some(false) && own && login_session::gui_login_exists();
+        login_placement::restart_leaves_login(ended, here, own, gui_login)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn leaves_this_login() -> bool {
+    false
 }
 
 /// Arm the exec. `Ok(false)` when this daemon cannot say what to exec or got no verdict on it
@@ -625,6 +678,46 @@ fn listening_socket(fd: &OwnedFd) -> Result<(), String> {
     if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
         return Err("not a socket".into());
     }
+    accepts_connections(fd)
+}
+
+/// macOS answers `getsockopt(SO_ACCEPTCONN)` with ENOPROTOOPT for every socket (checked on
+/// macOS 26.6 with the system headers, TCP and unix alike), so every handed listener was refused
+/// and the restart bound again. The kernel's socket info for this process's own descriptor
+/// carries the same `SO_ACCEPTCONN` bit in `soi_options`.
+#[cfg(target_os = "macos")]
+fn accepts_connections(fd: &OwnedFd) -> Result<(), String> {
+    // `struct socket_fdinfo` (<sys/proc_info.h>), which the libc crate does not define: its size
+    // and the offset of `psi.soi_options` (a short), as `offsetof` gives them.
+    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+    const SFI_SIZE: usize = 792;
+    const SFI_OPTIONS: usize = 188;
+    let mut info = vec![0u8; SFI_SIZE];
+    // SAFETY: the buffer is writable for SFI_SIZE bytes, which is passed.
+    let filled = unsafe {
+        libc::proc_pidfdinfo(
+            std::process::id() as libc::c_int,
+            fd.as_raw_fd(),
+            PROC_PIDFDSOCKETINFO,
+            info.as_mut_ptr().cast(),
+            SFI_SIZE as libc::c_int,
+        )
+    };
+    if filled <= 0 {
+        return Err(format!("its socket info: {}", std::io::Error::last_os_error()));
+    }
+    if filled as usize != SFI_SIZE {
+        return Err(format!("socket info of {filled} bytes, not {SFI_SIZE}"));
+    }
+    let options = i16::from_ne_bytes([info[SFI_OPTIONS], info[SFI_OPTIONS + 1]]);
+    if options as libc::c_int & libc::SO_ACCEPTCONN == 0 {
+        return Err("a socket that does not listen".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn accepts_connections(fd: &OwnedFd) -> Result<(), String> {
     let mut on: libc::c_int = 0;
     let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
     // SAFETY: getsockopt writes at most `len` bytes into `on`.
@@ -644,13 +737,22 @@ fn listening_socket(fd: &OwnedFd) -> Result<(), String> {
     Ok(())
 }
 
-/// `fd` when it is a listening unix socket bound to `socket`.
+/// `fd` when it is a listening unix socket bound to `socket`, or to the staging name the daemon
+/// binds it at before it renames it into place: the kernel keeps that name, so comparing only
+/// the path refused every handed listener (`listener_handover::serves_path`).
 fn adopt_unix(fd: OwnedFd, socket: &Path) -> Result<std::os::unix::net::UnixListener, String> {
     listening_socket(&fd)?;
     let listener = std::os::unix::net::UnixListener::from(fd);
     let bound = listener.local_addr().map_err(|e| format!("not a unix socket: {e}"))?;
+    if super::listener_handover::serves_path(&listener, socket) {
+        // As the take-over path does: a listener whose socket file is gone reaches nobody, so
+        // the start binds a new one.
+        if !socket.exists() {
+            return Err(format!("{} is gone", socket.display()));
+        }
+        return Ok(listener);
+    }
     match bound.as_pathname() {
-        Some(path) if super::same_path(path, socket) => Ok(listener),
         Some(path) => Err(format!("bound to {}, not {}", path.display(), socket.display())),
         None => Err(format!("bound to no path, not {}", socket.display())),
     }

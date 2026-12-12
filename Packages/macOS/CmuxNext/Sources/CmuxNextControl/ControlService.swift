@@ -2,6 +2,11 @@ public import CmuxNextActions
 import CmuxNextDaemon
 public import CmuxNextSettings
 public import Foundation
+import os
+
+/// Names an access-mode value that was set but not recognized, so a typo or a
+/// retired mode never silently resolves to a broader one.
+private let accessModeLog = Logger(subsystem: "com.cmuxterm.app.next", category: "control-socket")
 
 /// The App's one-call entry point for the control socket.
 ///
@@ -26,6 +31,7 @@ public final class ControlService {
     public let server: ControlSocketServer
     public let router: ControlRouter
     public let bridge: RegistryControlBridge
+    private var listenerAccessMode: (@MainActor () -> ControlAccessMode)?
 
     init(server: ControlSocketServer, router: ControlRouter, bridge: RegistryControlBridge) {
         self.server = server
@@ -67,9 +73,11 @@ public final class ControlService {
         sessionConsent: SessionConsentResponder? = nil,
         classicMode: String? = ControlService.classicStoredMode(.standard)
     ) throws -> ControlService {
-        let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
-        let mode = resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
-                                     classic: classicMode)
+        let listenerAccessMode: @MainActor () -> ControlAccessMode = {
+            let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
+            return Self.resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
+                                          classic: classicMode)
+        }
         let identity = ControlIdentity(
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
@@ -80,11 +88,11 @@ public final class ControlService {
             appCLIPath: bundle.resourceURL.map { $0.appendingPathComponent("bin/cmux").path }
                 .flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
         )
-        return try start(
+        let service = try start(
             registry: registry,
             settingsStore: settings?.file,
             settingsWriter: settings,
-            configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: mode,
+            configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: listenerAccessMode(),
                                                              protectStateDirectory: protectsStateDirectory(launch),
                                                              trustedExecutables: bundledExecutables(bundle, environment: environment),
                                                              compatibilityLink: launch.compatibilityLink),
@@ -93,6 +101,8 @@ public final class ControlService {
             watchdog: watchdog,
             sessionConsent: sessionConsent
         )
+        service.listenerAccessMode = listenerAccessMode
+        return service
     }
 
     /// Starts with an explicit configuration (tests, demos).
@@ -122,10 +132,14 @@ public final class ControlService {
         bridge.detach()
     }
 
-    /// Binds the control socket again (Restart CLI Listener): open
-    /// connections close; the router and its methods stay.
+    /// Closes open connections and applies the loaded access mode to the listener.
+    /// The router and its methods stay registered.
     public func restartListener() throws {
-        try server.restart()
+        if let listenerAccessMode {
+            try server.restart(accessMode: listenerAccessMode())
+        } else {
+            try server.restart()
+        }
     }
 
     /// The mode when nothing chooses one. The socket file is 0600 in a
@@ -149,11 +163,24 @@ public final class ControlService {
         configured: String?,
         classic: String? = nil
     ) -> ControlAccessMode {
-        explicit
-            ?? environment["CMUX_NEXT_SOCKET_MODE"].flatMap(parseAccessMode)
-            ?? configured.flatMap(parseAccessMode)
-            ?? classic.flatMap(parseAccessMode)
+        if let explicit { return explicit }
+        var ignored: [(raw: String, source: String)] = []
+        func recognized(_ raw: String?, source: String) -> ControlAccessMode? {
+            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            if let mode = parseAccessMode(raw) { return mode }
+            ignored.append((raw, source))
+            return nil
+        }
+        let mode = recognized(environment["CMUX_NEXT_SOCKET_MODE"], source: "CMUX_NEXT_SOCKET_MODE")
+            ?? recognized(configured, source: "cmux.json automation.socketControlMode")
+            ?? recognized(classic, source: "classic cmux socketControlMode")
             ?? defaultAccessMode
+        for entry in ignored {
+            accessModeLog.error(
+                "ignoring unrecognized \(entry.source, privacy: .public) value \(entry.raw, privacy: .public); using \(mode.rawValue, privacy: .public)"
+            )
+        }
+        return mode
     }
 
     /// The socket mode classic cmux stored in `defaults` (same bundle id, same
@@ -166,11 +193,13 @@ public final class ControlService {
     }
 
     /// Maps cmux.json / environment mode strings, including the old app's
-    /// legacy aliases.
+    /// legacy aliases. `disabled` is `off`, `restricted` is cmux-only, and
+    /// `password` stays `off`; an unrecognized value returns nil so
+    /// ``resolveAccessMode`` can report it instead of widening silently.
     public nonisolated static func parseAccessMode(_ raw: String) -> ControlAccessMode? {
         switch raw.lowercased().filter({ $0.isLetter }) {
-        case "off": .off
-        case "cmuxonly": .cmuxOnly
+        case "off", "disabled": .off
+        case "cmuxonly", "restricted": .cmuxOnly
         case "automation", "notifications": .automation
         case "password": .off
         case "allowall", "openaccess", "fullopenaccess", "full": .automation

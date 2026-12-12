@@ -5,10 +5,10 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, guardPassed, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -99,9 +99,18 @@ describe("G1 with --candidate (exact SHA)", () => {
     const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES + 100)]
     expect(pickCandidate(candidateRuns(runs, A), now)?.sha).toBe(A)
   })
-  it("an unsoaked wanted commit holds; it never falls back to another commit", () => {
-    const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES - 1)]
-    expect(pickCandidate(candidateRuns(runs, A), now)).toBeUndefined()
+  it("an unsoaked wanted commit promotes at once (exact SHA, no soak); it never falls back to another commit", () => {
+    const runs = [run(B, SOAK_MINUTES + 10), run(A, 1)]
+    expect(pickCandidate(candidateRuns(runs, A), now, false)?.sha).toBe(A)
+    expect(pickCandidate(candidateRuns(runs, C), now, false)).toBeUndefined()
+  })
+  it("the automatic promote still waits SOAK_MINUTES", () => {
+    const runs = [run(A, SOAK_MINUTES - 1)]
+    expect(pickCandidate(candidateRuns(runs, undefined), now)).toBeUndefined()
+  })
+  it("an exact-SHA promote is still held by a red deploy after it", () => {
+    const runs = [run(C, 2, false), run(A, 5)]
+    expect(pickCandidate(candidateRuns(runs, A), now, false)).toBeUndefined()
   })
   it("a wanted commit with no green run holds", () => {
     const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES + 100, false)]
@@ -614,7 +623,7 @@ describe("G1 excludes a source-fenced staging skip", () => {
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = new URL(String(input))
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, head_sha: "stale" }, { id: 2, head_sha: "red" }, { id: 1, head_sha: "green" }] })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, event: "push", head_sha: "stale" }, { id: 2, event: "push", head_sha: "red" }, { id: 1, event: "push", head_sha: "green" }] })
       const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
       if (!id) throw new Error(`unexpected GitHub path ${url.pathname}`)
       return Response.json({ jobs: jobs(id === "3" ? "superseded" : id === "2" ? "red" : "green") })
@@ -632,11 +641,122 @@ describe("G1 excludes a source-fenced staging skip", () => {
   })
 })
 
+describe("G1 excludes a staging deploy that never got a runner", () => {
+  // 2026-12-06 00:33Z to 02:26Z: the sweep shed every backend.yml push run while its first jobs waited about 9 min for
+  // a runner. Each left a deploy-staging job cancelled with no step, which read as a red deploy in every soak window.
+  it("cancelled with no step is no evidence; cancelled after a step ran is still red", async () => {
+    expect(neverRan("cancelled", [])).toBe(true)
+    expect(neverRan("CANCELLED", undefined)).toBe(true)
+    expect(neverRan("cancelled", [{ name: "Set up job" }])).toBe(false)
+    expect(neverRan("failure", [])).toBe(false)
+    const savedFetch = globalThis.fetch
+    const savedToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = "test-token"
+    const jobs = (kind: "green" | "shed" | "cut") => [
+      { name: "test", conclusion: kind === "green" ? "success" : "cancelled" },
+      { name: "migrations-push-guard", conclusion: kind === "green" ? "success" : "cancelled" },
+      { name: "deploy-staging", conclusion: kind === "green" ? "success" : "cancelled", completed_at: "2026-12-06T02:35:18Z",
+        steps: kind === "shed" ? [] : [{ name: "Smoke the API Worker; roll back on red", conclusion: kind === "green" ? "success" : "cancelled" }] },
+    ]
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, event: "push", head_sha: "shed" }, { id: 2, event: "push", head_sha: "cut" }, { id: 1, event: "push", head_sha: "green" }] })
+      const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
+      if (!id) throw new Error(`unexpected GitHub path ${url.pathname}`)
+      return Response.json({ jobs: jobs(id === "3" ? "shed" : id === "2" ? "cut" : "green") })
+    }) as typeof fetch
+    try {
+      expect(await stagingRuns()).toEqual([
+        { sha: "cut", at: Date.parse("2026-12-06T02:35:18Z"), green: false },
+        { sha: "green", at: Date.parse("2026-12-06T02:35:18Z"), green: true },
+      ])
+    } finally {
+      globalThis.fetch = savedFetch
+      if (savedToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = savedToken
+    }
+  })
+})
+
+describe("G1 counts a target=staging dispatch as staging evidence", () => {
+  // 2026-12-06: every feat-cmux-next push run for 12 h was shed or source-fenced before its staging deploy, while a
+  // target=staging dispatch of 13dfc1dd deployed and smoked staging green. G1 read pushes only, so production
+  // (cmux-api 403d4ffac21e) held without the /v1/cloud/v2 forward that staging already served.
+  it("a dispatch needs no push guard; a push still does; a dispatch whose guard ran red is still red", () => {
+    expect(guardPassed("workflow_dispatch", "skipped")).toBe(true)
+    expect(guardPassed("workflow_dispatch", undefined)).toBe(true)
+    expect(guardPassed("workflow_dispatch", "failure")).toBe(false)
+    expect(guardPassed("push", "skipped")).toBe(false)
+    expect(guardPassed("push", undefined)).toBe(false)
+    expect(guardPassed("push", "success")).toBe(true)
+    expect(guardPassed("pull_request", "skipped")).toBe(false)
+  })
+
+  it("REST: a green dispatch proves its commit, a red one counts against soaks, other events and promote dispatches are not read, newest deploy first", async () => {
+    const savedFetch = globalThis.fetch
+    const savedToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = "test-token"
+    const listCalls: Array<string> = []
+    const jobs = (id: string) => {
+      const at = { "5": "2026-12-06T06:17:18Z", "4": "2026-12-06T05:00:00Z", "3": "2026-12-06T04:00:00Z", "1": "2026-12-05T17:38:25Z" }[id]
+      if (id === "2") return [{ name: "test", conclusion: "success" }, { name: "deploy-staging", conclusion: "skipped", completed_at: null, steps: [] }]
+      const red = id === "4"
+      const push = id === "1"
+      return [
+        { name: "test", conclusion: "success" },
+        { name: "migrations-push-guard", conclusion: push ? "success" : "skipped" },
+        { name: "deploy-staging", conclusion: red ? "failure" : "success", completed_at: at, steps: [
+          { name: "Newer deployment inputs already queued; skip", conclusion: "skipped" },
+          { name: "Smoke the API Worker; roll back on red", conclusion: red ? "failure" : "success" },
+        ] },
+      ]
+    }
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/backend.yml/runs")) {
+        listCalls.push(url.search)
+        return Response.json({ workflow_runs: [
+          { id: 6, event: "schedule", head_sha: "sched" },
+          { id: 5, event: "workflow_dispatch", head_sha: "dispatched" },
+          { id: 4, event: "workflow_dispatch", head_sha: "dispatched-red" },
+          { id: 3, event: "pull_request", head_sha: "pr" },
+          { id: 2, event: "workflow_dispatch", head_sha: "promote" },
+          { id: 1, event: "push", head_sha: "pushed" },
+        ] })
+      }
+      const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
+      if (!id || id === "6" || id === "3") throw new Error(`unexpected GitHub path ${url.pathname}`)
+      return Response.json({ jobs: jobs(id) })
+    }) as typeof fetch
+    try {
+      const runs = await stagingRuns()
+      expect(runs).toEqual([
+        { sha: "dispatched", at: Date.parse("2026-12-06T06:17:18Z"), green: true },
+        { sha: "dispatched-red", at: Date.parse("2026-12-06T05:00:00Z"), green: false },
+        { sha: "pushed", at: Date.parse("2026-12-05T17:38:25Z"), green: true },
+      ])
+      expect(listCalls).toEqual(["?branch=feat-cmux-next&status=completed&per_page=30"])
+      // The dispatched commit passes G1 (exact SHA or the newest pick) once it has soaked 60 min, not before.
+      const later = Date.parse("2026-12-06T07:18:00Z")
+      expect(pickCandidate(candidateRuns(runs, "dispatched"), later)?.sha).toBe("dispatched")
+      expect(pickCandidate(candidateRuns(runs, undefined), later)?.sha).toBe("dispatched")
+      expect(pickCandidate(candidateRuns(runs, "dispatched"), Date.parse("2026-12-06T07:00:00Z"))).toBeUndefined()
+      // A red dispatch inside a green deploy's soak window voids it, as a red push does.
+      const voided = [{ sha: "dispatched-red", at: later - 10 * 60_000, green: false }, { sha: "soaking", at: later - 61 * 60_000, green: true }]
+      expect(pickCandidate(candidateRuns(voided, "soaking"), later)).toBeUndefined()
+    } finally {
+      globalThis.fetch = savedFetch
+      if (savedToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = savedToken
+    }
+  })
+})
+
 describe("G1 reads staging runs over GraphQL when the REST hour is spent", () => {
   // 2026-11-21 16:22Z: the repository token's REST hour ran out 29 minutes before its 16:51Z reset, too far to wait
   // for. GraphQL has its own hour (about 550 of 5,000 used at 16:23Z), and one query answers the run list and every
   // run's three jobs, so G1 still decides.
-  it("a REST refusal with a far reset answers from one GraphQL read: pushes to feat-cmux-next only, latest attempt", async () => {
+  it("a REST refusal with a far reset answers from one GraphQL read: pushes and dispatches on feat-cmux-next only, latest attempt", async () => {
     const savedFetch = globalThis.fetch
     const savedToken = process.env.GITHUB_TOKEN
     process.env.GITHUB_TOKEN = "test-token"
@@ -661,11 +781,17 @@ describe("G1 reads staging runs over GraphQL when the REST hour is spent", () =>
         run(6, "other", "push", "main", "SUCCESS", "SUCCESS"),
         run(5, "red", "push", "feat-cmux-next", "FAILURE", "FAILURE"),
         run(4, "skipped", "push", "feat-cmux-next", "SKIPPED", "SKIPPED"),
+        { ...run(10, "dispatched", "workflow_dispatch", "feat-cmux-next", "SUCCESS", "SUCCESS"), checkSuite: { ...run(10, "dispatched", "workflow_dispatch", "feat-cmux-next", "SUCCESS", "SUCCESS").checkSuite,
+          deploy: { nodes: [{ name: "deploy-staging", conclusion: "SUCCESS", completedAt: "2026-11-21T15:30:00Z", steps: { nodes: [{ name: "Smoke the API Worker; roll back on red", conclusion: "SUCCESS" }] } }] },
+          guard: { nodes: [] } } },
+        { databaseId: 3, event: "push", checkSuite: { status: "COMPLETED", branch: { name: "feat-cmux-next" }, commit: { oid: "shed" },
+          deploy: check("deploy-staging", "CANCELLED"), test: check("test", "CANCELLED"), guard: check("migrations-push-guard", "CANCELLED") } },
       ] } } } })
       throw new Error(`unexpected GitHub path ${url.pathname}`)
     }) as typeof fetch
     try {
       expect(await stagingRuns()).toEqual([
+        { sha: "dispatched", at: Date.parse("2026-11-21T15:30:00Z"), green: true },
         { sha: "green", at: Date.parse("2026-11-21T15:00:00Z"), green: true },
         { sha: "red", at: Date.parse("2026-11-21T15:00:00Z"), green: false },
       ])
@@ -792,7 +918,7 @@ describe("gates after a rollback (no person needed to move forward)", () => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
       if (url.host === "api.cloudflare.com") return fakeFetch(input)
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 1, head_sha: greenSha }] })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 1, event: "push", head_sha: greenSha }] })
       if (url.pathname.endsWith("/runs/1/jobs")) return Response.json({ jobs: greenJobs })
       if (url.pathname.endsWith("/issues")) return Response.json(url.searchParams.get("labels")?.endsWith("P0") ? [{ number: 7 }] : [])
       throw new Error(`unexpected GitHub path ${url.pathname}`)
@@ -850,6 +976,70 @@ describe("gates after a rollback (no person needed to move forward)", () => {
   })
 })
 
+describe("recheck: a candidate production already has is nothing to do, not a hold", () => {
+  // The promote jobs queue one at a time; each carries the candidate its gates picked. The first deploys it and every
+  // later job with the same commit used to end red with exit 3 (runs 48332245910, 48411558271, 2026-12-09/10).
+  const recheck = async (cand: string) => {
+    const outFile = join(tmpRoot, `recheck-${Math.random().toString(36).slice(2)}.out`)
+    writeFileSync(outFile, "")
+    const saved = process.env.CMUX_NEXT_PRODUCTION_HOLD
+    delete process.env.CMUX_NEXT_PRODUCTION_HOLD
+    const lines: Array<string> = []
+    const [log, error] = [console.log, console.error]
+    console.log = (...a: Array<unknown>) => void lines.push(a.join(" "))
+    console.error = (...a: Array<unknown>) => void lines.push(a.join(" "))
+    try {
+      const code = await main(["recheck", "--candidate", cand, "--github-output", outFile])
+      return { code, out: lines.join("\n"), gh: readFileSync(outFile, "utf8") }
+    } finally {
+      ;[console.log, console.error] = [log, error]
+      if (saved !== undefined) process.env.CMUX_NEXT_PRODUCTION_HOLD = saved
+    }
+  }
+  it("the commit production serves exits 0 with deploy=false", async () => {
+    versions = { v1: code(repo.B) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.B)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("nothing to do")
+    expect(r.gh).toBe("deploy=false\n")
+  })
+  it("an older commit than production also skips, never downgrades", async () => {
+    versions = { v1: code(repo.C) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.A)
+    expect(r.code).toBe(0)
+    expect(r.gh).toBe("deploy=false\n")
+  })
+  it("a strictly newer commit deploys (deploy=true)", async () => {
+    versions = { v1: code(repo.A) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.B)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`ok, ${repo.A.slice(0, 12)} -> ${repo.B.slice(0, 12)}`)
+    expect(r.gh).toBe("deploy=true\n")
+  })
+  it("a live hold a person set still fails the job", async () => {
+    versions = { v1: code(repo.A) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    process.env.CMUX_NEXT_PRODUCTION_HOLD = "on: launch freeze until:2099-01-01T00:00:00Z"
+    try {
+      const outFile = join(tmpRoot, "recheck-hold.out")
+      writeFileSync(outFile, "")
+      const [log] = [console.log]
+      console.log = () => {}
+      try {
+        expect(await main(["recheck", "--candidate", repo.B, "--github-output", outFile])).toBe(3)
+      } finally {
+        console.log = log
+      }
+      expect(readFileSync(outFile, "utf8")).toBe("")
+    } finally {
+      delete process.env.CMUX_NEXT_PRODUCTION_HOLD
+    }
+  })
+})
+
 describe("one promote job reads each finished staging run's jobs once (the shared GITHUB_TOKEN hour)", () => {
   // stale then gates, as backend.yml's promote-gates job runs them, each a fresh process sharing --runs-cache.
   // Before: both read the run list and every listed run's jobs (2 x (1 + 30) calls); the 403 that held promotes
@@ -869,7 +1059,7 @@ describe("one promote job reads each finished staging run's jobs once (the share
       if (url.host === "api.cloudflare.com") return fakeFetch(input)
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
       calls.push(url.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, ""))
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: listed })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: listed.map((r) => ({ event: "push", ...r })) })
       if (/\/runs\/\d+\/jobs$/.test(url.pathname)) return Response.json({ jobs: greenJobs("2026-10-19T00:00:00Z") })
       if (url.pathname.endsWith("/issues")) return Response.json([])
       throw new Error(`unexpected GitHub path ${url.pathname}`)

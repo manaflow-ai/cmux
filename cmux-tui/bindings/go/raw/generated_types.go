@@ -2094,6 +2094,42 @@ func (value *CloseReason) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type CloseSizingPolicy struct {
+	// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+	Even *bool `json:"even,omitempty"`
+	// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+	FitColumns *bool `json:"fit_columns,omitempty"`
+}
+
+func (value *CloseSizingPolicy) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode CloseSizingPolicy: expected object")
+	}
+	var fields struct {
+		Even       optionalNonNullJSON[bool] `json:"even"`
+		FitColumns optionalNonNullJSON[bool] `json:"fit_columns"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode CloseSizingPolicy: %w", err)
+	}
+	type wire CloseSizingPolicy
+	var decoded wire
+	if fields.Even.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field even is null")
+	}
+	if fields.Even.set {
+		decoded.Even = &fields.Even.value
+	}
+	if fields.FitColumns.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field fit_columns is null")
+	}
+	if fields.FitColumns.set {
+		decoded.FitColumns = &fields.FitColumns.value
+	}
+	*value = CloseSizingPolicy(decoded)
+	return nil
+}
+
 type CloseTerminalResult struct {
 	AlreadyClosed       bool                     `json:"already_closed"`
 	Closed              bool                     `json:"closed"`
@@ -3423,6 +3459,8 @@ type ConversationTabSplit struct {
 	Direction string `json:"direction"`
 	// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
 	PaneID Presence[string] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing Presence[SplitSizingPolicy] `json:"-"`
 	// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
 	SplitID Presence[string] `json:"-"`
 }
@@ -3461,6 +3499,18 @@ func (value ConversationTabSplit) MarshalJSON() ([]byte, error) {
 		}
 		object["pane_id"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ConversationTabSplit.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.SplitID.IsAbsent() {
 		delete(object, "split_id")
 	} else if value.SplitID.IsNull() {
@@ -3481,10 +3531,11 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ConversationTabSplit: expected object")
 	}
 	var fields struct {
-		Around    Presence[ID]     `json:"around"`
-		Direction *string          `json:"direction"`
-		PaneID    Presence[string] `json:"pane_id"`
-		SplitID   Presence[string] `json:"split_id"`
+		Around    Presence[ID]                `json:"around"`
+		Direction *string                     `json:"direction"`
+		PaneID    Presence[string]            `json:"pane_id"`
+		Sizing    Presence[SplitSizingPolicy] `json:"sizing"`
+		SplitID   Presence[string]            `json:"split_id"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ConversationTabSplit: %w", err)
@@ -3497,6 +3548,7 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Direction = *fields.Direction
 	decoded.PaneID = fields.PaneID
+	decoded.Sizing = fields.Sizing
 	decoded.SplitID = fields.SplitID
 	*value = ConversationTabSplit(decoded)
 	return nil
@@ -7622,6 +7674,8 @@ func (value *ListWorkspacesSince) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ListWorkspacesSnapshot = json.RawMessage
+
 type LivePane struct {
 	ActiveTab uint64                   `json:"active_tab"`
 	FocusedAt *uint64                  `json:"focused_at,omitempty"`
@@ -9060,6 +9114,135 @@ func (value *ProcessInfoResult) UnmarshalJSON(data []byte) error {
 	}
 	decoded.PID = fields.PID
 	*value = ProcessInfoResult(decoded)
+	return nil
+}
+
+type ProgramResumeRecord struct {
+	AcceptedAtMs uint64                   `json:"accepted_at_ms"`
+	Argv         []string                 `json:"argv"`
+	Cwd          RequiredNullable[string] `json:"-"`
+	CwdFromKey   bool                     `json:"cwd_from_key"`
+	ExitedAtMs   RequiredNullable[uint64] `json:"-"`
+	OwnerPID     uint32                   `json:"owner_pid"`
+	State        string                   `json:"state"`
+	TerminalID   string                   `json:"terminal_id"`
+}
+
+func (value ProgramResumeRecord) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecord
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Cwd.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field cwd is missing")
+	}
+	if value.Cwd.IsNull() {
+		object["cwd"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Cwd.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.Cwd: %w", err)
+		}
+		object["cwd"] = encodedField
+	}
+	if !value.ExitedAtMs.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field exited_at_ms is missing")
+	}
+	if value.ExitedAtMs.IsNull() {
+		object["exited_at_ms"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExitedAtMs.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.ExitedAtMs: %w", err)
+		}
+		object["exited_at_ms"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecord) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecord: expected object")
+	}
+	var fields struct {
+		AcceptedAtMs *uint64                  `json:"accepted_at_ms"`
+		Argv         *[]string                `json:"argv"`
+		Cwd          RequiredNullable[string] `json:"cwd"`
+		CwdFromKey   *bool                    `json:"cwd_from_key"`
+		ExitedAtMs   RequiredNullable[uint64] `json:"exited_at_ms"`
+		OwnerPID     *uint32                  `json:"owner_pid"`
+		State        *string                  `json:"state"`
+		TerminalID   *string                  `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecord: %w", err)
+	}
+	type wire ProgramResumeRecord
+	var decoded wire
+	if fields.AcceptedAtMs == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field accepted_at_ms is missing or null")
+	}
+	decoded.AcceptedAtMs = *fields.AcceptedAtMs
+	if fields.Argv == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field argv is missing or null")
+	}
+	decoded.Argv = *fields.Argv
+	if !fields.Cwd.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd is missing")
+	}
+	decoded.Cwd = fields.Cwd
+	if fields.CwdFromKey == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd_from_key is missing or null")
+	}
+	decoded.CwdFromKey = *fields.CwdFromKey
+	if !fields.ExitedAtMs.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field exited_at_ms is missing")
+	}
+	decoded.ExitedAtMs = fields.ExitedAtMs
+	if fields.OwnerPID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field owner_pid is missing or null")
+	}
+	decoded.OwnerPID = *fields.OwnerPID
+	if fields.State == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field state is missing or null")
+	}
+	decoded.State = *fields.State
+	if fields.TerminalID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field terminal_id is missing or null")
+	}
+	decoded.TerminalID = *fields.TerminalID
+	*value = ProgramResumeRecord(decoded)
+	return nil
+}
+
+type ProgramResumeRecordsResult struct {
+	Records []ProgramResumeRecord `json:"records"`
+}
+
+func (value *ProgramResumeRecordsResult) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: expected object")
+	}
+	var fields struct {
+		Records *[]ProgramResumeRecord `json:"records"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: %w", err)
+	}
+	type wire ProgramResumeRecordsResult
+	var decoded wire
+	if fields.Records == nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: required field records is missing or null")
+	}
+	decoded.Records = *fields.Records
+	*value = ProgramResumeRecordsResult(decoded)
 	return nil
 }
 
@@ -11031,11 +11214,13 @@ type Screen struct {
 	// split-divider-visibility-v1: splits whose divider is hidden.
 	HiddenDividers *[]ID `json:"hidden_dividers,omitempty"`
 	// The screen icon.
-	Icon   Presence[string]         `json:"-"`
-	ID     ID                       `json:"id"`
-	Layout Layout                   `json:"layout"`
-	Name   RequiredNullable[string] `json:"-"`
-	Panes  []Pane                   `json:"panes"`
+	Icon   Presence[string] `json:"-"`
+	ID     ID               `json:"id"`
+	Layout Layout           `json:"layout"`
+	// Monotonic layout revision incremented on structural or ratio changes to this screen.
+	LayoutRevision *uint64                  `json:"layout_revision,omitempty"`
+	Name           RequiredNullable[string] `json:"-"`
+	Panes          []Pane                   `json:"panes"`
 	// The screen is pinned.
 	Pinned *bool `json:"pinned,omitempty"`
 	// quick-terminal-v1: the screen's quick terminal.
@@ -11152,6 +11337,7 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		Icon              Presence[string]                          `json:"icon"`
 		ID                *ID                                       `json:"id"`
 		Layout            *Layout                                   `json:"layout"`
+		LayoutRevision    optionalNonNullJSON[uint64]               `json:"layout_revision"`
 		Name              RequiredNullable[string]                  `json:"name"`
 		Panes             *[]Pane                                   `json:"panes"`
 		Pinned            optionalNonNullJSON[bool]                 `json:"pinned"`
@@ -11204,6 +11390,12 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode Screen: required field layout is missing or null")
 	}
 	decoded.Layout = *fields.Layout
+	if fields.LayoutRevision.null {
+		return fmt.Errorf("decode Screen: non-nullable field layout_revision is null")
+	}
+	if fields.LayoutRevision.set {
+		decoded.LayoutRevision = &fields.LayoutRevision.value
+	}
 	if !fields.Name.IsSet() {
 		return fmt.Errorf("decode Screen: required field name is missing")
 	}
@@ -14927,6 +15119,42 @@ func (value *SplitRespawn) UnmarshalJSON(data []byte) error {
 	decoded.TerminalID = fields.TerminalID
 	decoded.URL = fields.URL
 	*value = SplitRespawn(decoded)
+	return nil
+}
+
+type SplitSizingPolicy string
+
+const (
+	SplitSizingPolicyEven  SplitSizingPolicy = "even"
+	SplitSizingPolicyHalve SplitSizingPolicy = "halve"
+)
+
+func (value SplitSizingPolicy) valid() bool {
+	switch value {
+	case SplitSizingPolicyEven, SplitSizingPolicyHalve:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value SplitSizingPolicy) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *SplitSizingPolicy) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := SplitSizingPolicy(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", decoded)
+	}
+	*value = candidate
 	return nil
 }
 
@@ -19119,11 +19347,16 @@ type Tree struct {
 	LinesWrittenBeforeRead *uint64     `json:"lines_written_before_read,omitempty"`
 	Next                   *uint64     `json:"next,omitempty"`
 	Order                  *[]ID       `json:"order,omitempty"`
+	PageTreeRevision       *string     `json:"page_tree_revision,omitempty"`
 	PaneRevision           *uint64     `json:"pane_revision,omitempty"`
 	RegistryID             *string     `json:"registry_id,omitempty"`
 	Removed                *[]ID       `json:"removed,omitempty"`
 	Seq                    *uint64     `json:"seq,omitempty"`
+	SinceStale             *bool       `json:"since_stale,omitempty"`
+	Snapshot               *string     `json:"snapshot,omitempty"`
+	SnapshotExpired        *bool       `json:"snapshot_expired,omitempty"`
 	TerminalRevision       *uint64     `json:"terminal_revision,omitempty"`
+	TooLarge               *bool       `json:"too_large,omitempty"`
 	Total                  *uint64     `json:"total,omitempty"`
 	TreeRevision           *string     `json:"tree_revision,omitempty"`
 	Unchanged              *bool       `json:"unchanged,omitempty"`
@@ -19144,11 +19377,16 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 		LinesWrittenBeforeRead optionalNonNullJSON[uint64]           `json:"lines_written_before_read"`
 		Next                   optionalNonNullJSON[uint64]           `json:"next"`
 		Order                  optionalNonNullJSON[[]ID]             `json:"order"`
+		PageTreeRevision       optionalNonNullJSON[string]           `json:"page_tree_revision"`
 		PaneRevision           optionalNonNullJSON[uint64]           `json:"pane_revision"`
 		RegistryID             optionalNonNullJSON[string]           `json:"registry_id"`
 		Removed                optionalNonNullJSON[[]ID]             `json:"removed"`
 		Seq                    optionalNonNullJSON[uint64]           `json:"seq"`
+		SinceStale             optionalNonNullJSON[bool]             `json:"since_stale"`
+		Snapshot               optionalNonNullJSON[string]           `json:"snapshot"`
+		SnapshotExpired        optionalNonNullJSON[bool]             `json:"snapshot_expired"`
 		TerminalRevision       optionalNonNullJSON[uint64]           `json:"terminal_revision"`
+		TooLarge               optionalNonNullJSON[bool]             `json:"too_large"`
 		Total                  optionalNonNullJSON[uint64]           `json:"total"`
 		TreeRevision           optionalNonNullJSON[string]           `json:"tree_revision"`
 		Unchanged              optionalNonNullJSON[bool]             `json:"unchanged"`
@@ -19208,6 +19446,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	if fields.Order.set {
 		decoded.Order = &fields.Order.value
 	}
+	if fields.PageTreeRevision.null {
+		return fmt.Errorf("decode Tree: non-nullable field page_tree_revision is null")
+	}
+	if fields.PageTreeRevision.set {
+		decoded.PageTreeRevision = &fields.PageTreeRevision.value
+	}
 	if fields.PaneRevision.null {
 		return fmt.Errorf("decode Tree: non-nullable field pane_revision is null")
 	}
@@ -19232,11 +19476,35 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	if fields.Seq.set {
 		decoded.Seq = &fields.Seq.value
 	}
+	if fields.SinceStale.null {
+		return fmt.Errorf("decode Tree: non-nullable field since_stale is null")
+	}
+	if fields.SinceStale.set {
+		decoded.SinceStale = &fields.SinceStale.value
+	}
+	if fields.Snapshot.null {
+		return fmt.Errorf("decode Tree: non-nullable field snapshot is null")
+	}
+	if fields.Snapshot.set {
+		decoded.Snapshot = &fields.Snapshot.value
+	}
+	if fields.SnapshotExpired.null {
+		return fmt.Errorf("decode Tree: non-nullable field snapshot_expired is null")
+	}
+	if fields.SnapshotExpired.set {
+		decoded.SnapshotExpired = &fields.SnapshotExpired.value
+	}
 	if fields.TerminalRevision.null {
 		return fmt.Errorf("decode Tree: non-nullable field terminal_revision is null")
 	}
 	if fields.TerminalRevision.set {
 		decoded.TerminalRevision = &fields.TerminalRevision.value
+	}
+	if fields.TooLarge.null {
+		return fmt.Errorf("decode Tree: non-nullable field too_large is null")
+	}
+	if fields.TooLarge.set {
+		decoded.TooLarge = &fields.TooLarge.value
 	}
 	if fields.Total.null {
 		return fmt.Errorf("decode Tree: non-nullable field total is null")

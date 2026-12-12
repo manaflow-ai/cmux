@@ -4,10 +4,13 @@
   cloud-mvp-nightly-readback.py prepare --app APP --config DIR --out DIR
   cloud-mvp-nightly-readback.py run --app APP --pid-file F --config DIR --folder DIR --out DIR [--control-socket S]
 
-prepare, before the copy's first launch: experiments.cloudToggle and cloud.autoCloud on in the copy's own
-cmux-next.json, and the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file
-(stage-signin.py's way); the token is in no argv, environment, stdout or artifact.
-run, once the copy is up: every step read through the accessibility tree CuaDriver reports (a NIGHTLY has no debug.*
+Prepare stages the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file before launch
+(stage-signin.py's way). The token is in no argv, environment, stdout or artifact. Legacy MVP mode also enables
+experiments.cloudToggle, labs.autoCloud and cloud.autoCloud in the copy's own cmux-next.json.
+The cloud-start-timing proof uses the signed-in Cloud v2 New Tab picker and measures Cmd-N to picker, Cloud selection,
+folder-ready setup, and Return to the first visible matching reply. It verifies that reply on the Cloud machine.
+
+The legacy MVP mode reads every step through the accessibility tree CuaDriver reports (a NIGHTLY has no debug.*
 methods), as a person sees it:
   1 sign-in   the copy traded the step's refresh token for an access token (its token store file)
   2 settings  both keys read back on in the copy (settings.get)
@@ -25,12 +28,15 @@ Tab page whose composer is not in the tree, is the rig's (exit 3): a control can
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib.util
 import json
 import os
 import plistlib
 import pwd
 import re
+import secrets
+import signal
 import sys
 import time
 from pathlib import Path
@@ -41,7 +47,9 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
+# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
+# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 
@@ -54,25 +62,42 @@ def set_dotted(root: dict, key: str, value) -> None:
     node[leaf] = value
 
 
-def prepare(app: Path, config: Path, out: Path) -> int:
+def nightly_commit(info: dict, build: str, source: str) -> str | None:
+    commit = info.get("CMUXCommit") or info.get("CMUXGitSHA") or ""
+    if (str(info.get("CFBundleVersion")) == build and re.fullmatch(r"[0-9a-f]{40}", source)
+            and re.fullmatch(r"[0-9a-f]{7,40}", commit) and source.startswith(commit)):
+        return commit
+    return None
+
+
+def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: str = "", source: str = "") -> int:
+    with open(app / "Contents" / "Info.plist", "rb") as handle:
+        info = plistlib.load(handle)
+    bundle = info["CFBundleIdentifier"]
+    if proof == "first-send-reconnect" and nightly_commit(info, build, source) is None:
+        print("CMR FAIL rig: the app did not identify the requested NIGHTLY build and source")
+        return 3
     config.mkdir(parents=True, exist_ok=True)
-    settings = config / "cmux-next.json"
-    root = json.loads(settings.read_text()) if settings.is_file() and settings.read_text().strip() else {}
-    for key, value in SETTINGS.items():
-        set_dotted(root, key, value)
-    settings.write_text(json.dumps(root, indent=2) + "\n")
-    print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
+    if proof == "mvp":
+        settings = config / "cmux-next.json"
+        root = json.loads(settings.read_text()) if settings.is_file() and settings.read_text().strip() else {}
+        for key, value in SETTINGS.items():
+            set_dotted(root, key, value)
+        settings.write_text(json.dumps(root, indent=2) + "\n")
+        print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
-    with open(app / "Contents" / "Info.plist", "rb") as handle:
-        bundle = plistlib.load(handle)["CFBundleIdentifier"]
     # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
     # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
     # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
     # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
     # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
     # account's keychains, as before.
-    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+    isolated_home = Path.home().resolve() != Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    if proof != "mvp" and (not isolated_home or not re.search(r"\.side[-.]", bundle)):
+        print(f"CMR FAIL rig: {proof} needs a side copy in the step's own HOME")
+        return 3
+    if isolated_home:
         try:
             print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
         except SystemExit as stop:
@@ -81,15 +106,21 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     try:
         session = e2e.signin_session()
         if session is None:
+            if proof != "mvp":
+                print("CMR FAIL rig: the display step did not deliver an agent session")
+                return 3
             print("CMR sign-in: none (no CMUX_CI_SIGNIN_FILE); the copy runs signed out")
             return 0
-        with open(app / "Contents" / "Info.plist", "rb") as handle:
-            info = plistlib.load(handle)
-        bundle, exe = info["CFBundleIdentifier"], info["CFBundleExecutable"]
+        exe = info["CFBundleExecutable"]
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
+        # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
+            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+        )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
-                                    pwd.getpwuid(os.getuid()).pw_dir)
+                                    home)
         e2e.write_mac_session(store, session["refresh_token"])
     except SystemExit as stop:
         print(f"CMR FAIL rig: sign-in: {stop.code}")
@@ -147,6 +178,14 @@ WALK_TIMEOUT_MS = 8000
 # them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
 MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
 LAST_READ: dict = {}
+CUA_DRIVER = None
+
+
+def cua(tool: str, args: dict, timeout: float = 90) -> dict:
+    if CUA_DRIVER is None:
+        return lkr.cua(tool, args, timeout=timeout)
+    CUA_DRIVER.timeout = timeout
+    return CUA_DRIVER.call(tool, args)
 
 
 def markdown_nodes(markdown: str, window_id) -> list:
@@ -165,7 +204,7 @@ def markdown_nodes(markdown: str, window_id) -> list:
     return found
 
 
-def nodes(pid: int) -> list:
+def nodes(pid: int, window_id=None) -> list:
     """Every AX node of the copy's windows that names something (role plus any text), clickable or not, in tree order.
     What the read got (windows, nodes, CuaDriver's errors, a cut walk) is kept in LAST_READ for the outline."""
     found: list = []
@@ -182,16 +221,16 @@ def nodes(pid: int) -> list:
             for value in node:
                 visit(value, window_id)
 
-    listed = lkr.cua("list_windows", {"pid": pid})
+    listed = cua("list_windows", {"pid": pid}) if window_id is None else {"windows": [{"window_id": window_id}]}
     if listed.get("error"):
         read["errors"].append(f"list_windows: {str(listed['error'])[:200]}")
     for window in listed.get("windows") or []:
         if not (isinstance(window, dict) and window.get("window_id") is not None):
             continue
         read["windows"] += 1
-        state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"], "include_screenshot": False,
-                                             "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
-                                             "max_depth": 120, "max_elements": 12000}, timeout=60)
+        state = cua("get_window_state", {"pid": pid, "window_id": window["window_id"], "include_screenshot": False,
+                                         "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
+                                         "max_depth": 120, "max_elements": 12000}, timeout=60)
         if isinstance(state.get("structuredContent"), dict):
             state = state["structuredContent"]
         if state.get("error"):
@@ -203,12 +242,16 @@ def nodes(pid: int) -> list:
         visit(state.get("elements") or [], window["window_id"])
         read["elements"] += len(found) - before
         indexed = {(str(e.get("role")), text_of(e)) for e in found[before:]}
-        markdown = state.get("tree_markdown")
+        markdown = state.get("tree_markdown") or state.get("markdown")
         if isinstance(markdown, str):
             extra = [n for n in markdown_nodes(markdown, window["window_id"])
                      if (n["role"], n["label"]) not in indexed]
             found.extend(extra)
             read["markdown"] += len(extra)
+        if window_id is not None and (snapshot_id := state.get("snapshot_id")):
+            for row in found[before:]:
+                if "element_token" not in row and "element_index" in row:
+                    row["element_token"] = f"{snapshot_id}:{row['element_index']}"
     read["nodes"] = len(found)
     LAST_READ.clear()
     LAST_READ.update(read)
@@ -252,11 +295,17 @@ def find(seen: list, match, role_has: str = "") -> dict | None:
 
 def press(pid: int, element: dict) -> dict:
     token = {"element_token": element["element_token"]} if "element_token" in element else {"element_index": element["element_index"]}
-    return lkr.cua("click", {"pid": pid, "window_id": element["_window"], **token})
+    return cua("click", {"pid": pid, "window_id": element["_window"], **token})
 
 
 def window_id(pid: int):
-    return lkr.window_of(pid)
+    window = lkr.pick_window(windows_of(pid))
+    return window.get("window_id") if window else None
+
+
+def windows_of(pid: int) -> list:
+    windows = cua("list_windows", {"pid": pid}).get("windows") or []
+    return [w for w in windows if isinstance(w, dict) and w.get("window_id") is not None]
 
 
 def dump(pid: int, folder: Path, name: str, seen: list | None = None) -> dict:
@@ -297,15 +346,17 @@ def composer(seen: list) -> dict | None:
 
 def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
+    started = time.monotonic()
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
-    windows = [window_brief(w) for w in lkr.windows_of(pid)]
+    windows = [window_brief(w) for w in windows_of(pid)]
     wid = window_id(pid)
-    key = lkr.cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
+    key = cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
+    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows,
+            "new_tab_s": round(time.monotonic() - started, 1), "seen": page or nodes(pid)}
 
 
 def window_brief(window: dict) -> dict:
@@ -326,22 +377,24 @@ def send_prompt(pid: int, seen: list, text: str) -> dict:
         raise ProductFailure("no composer field on the New Tab page")
     clicked = press(pid, field)
     time.sleep(0.5)
-    typed = lkr.cua("type_text", {"text": text, "scope": "desktop"})
+    typed = cua("type_text", {"text": text, "scope": "desktop"})
     time.sleep(0.3)
     sent_at = time.monotonic()
-    key = lkr.cua("press_key", {"pid": pid, "key": "return"})
+    key = cua("press_key", {"pid": pid, "key": "return"})
     return {"field": text_of(field)[:80], "click": clicked, "type": typed, "return": key, "sent_at": sent_at}
 
 
-def first_reply(pid: int, answer: str, sent_at: float, seconds: float, starts: dict | None = None) -> dict:
+def first_reply(pid: int, answer: str, sent_at: float, seconds: float, starts: dict | None = None, *,
+                window_id=None) -> dict:
     """Polls the tree until ANSWER shows (the prompt never contains it); records start states seen meanwhile."""
     last: list = []
     while time.monotonic() - sent_at < seconds:
-        last = nodes(pid)
+        last = nodes(pid, window_id)
         if starts is not None:
             note_starts(last, starts, sent_at)
         if has_text(last, answer):
-            return {"reply_s": round(time.monotonic() - sent_at, 1), "seen": last}
+            observed_at = time.monotonic()
+            return {"reply_s": round(observed_at - sent_at, 1), "seen": last, "observed_at": observed_at}
         blocked = blocked_label(last)
         if blocked:
             return {"reply_s": None, "blocked": blocked, "seen": last}
@@ -590,6 +643,7 @@ def trust_text(trust: dict) -> str:
 
 
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
+    setup_started = time.monotonic()
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
     step: dict = {"step": name, "runs_on": runs_on, **{k: v for k, v in page.items()}, **dump(pid, out / name, "01-new-tab", seen)}
@@ -620,7 +674,10 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
                              f"{gate['cause']}; {read_note()}")
+    pick_started = time.monotonic()
     step["pick"] = pick_runs_on(pid, seen, runs_on)
+    step["runs_on_s"] = round(time.monotonic() - pick_started, 1)
+    step["setup_s"] = round(time.monotonic() - setup_started, 1)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
     blocked = blocked_label(seen)
@@ -633,6 +690,7 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
     step["_t0"] = t0
     reply = first_reply(pid, answer, t0, 300, starts)
     seen = reply.pop("seen")
+    reply.pop("observed_at", None)
     step.update(reply)
     step["after_reply"] = dump(pid, out / name, "03-reply", seen)
     step["face_after_reply"] = has_text(seen, "Runs On: ") or has_text(seen, "Auto · ") or has_text(seen, "Where this chat runs")
@@ -700,7 +758,7 @@ def pick_place(pid: int, out: Path, name: str, label: str, on: bool) -> dict:
         or find(seen, lambda t: t == label or t.startswith(label + " "))
     step.update(dump(pid, out / "toggle", f"{name}-menu", seen))
     if not item:
-        lkr.cua("press_key", {"pid": pid, "key": "escape"})
+        cua("press_key", {"pid": pid, "key": "escape"})
         raise ProductFailure(f"toggle {name}: no '{label}' row in the Place menu")
     t0 = time.monotonic()
     step["pick"] = press(pid, item)
@@ -732,7 +790,236 @@ def verdict(name: str, ok: bool, detail: str) -> None:
     print(f"CMR {'PASS' if ok else 'FAIL'} {name}: {detail}", flush=True)
 
 
+def click_control(pid: int, window_id, label: str, role: str = "") -> None:
+    def control():
+        return find(nodes(pid, window_id), lambda text: text == label, role)
+    item = lkr.wait_for(control, 30, step=0.5)
+    if item is None:
+        require_tree(nodes(pid, window_id), label)
+        raise ProductFailure(f"the composer never showed {label}")
+    result = press(pid, item)
+    if result.get("error") or result.get("isError"):
+        raise RigFailure(f"the driver could not click {label}")
+
+
+def process_executable(pid: int) -> Path | None:
+    # macOS libproc reads one PID. Do not enumerate or signal a worker's other daemons.
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    executable = ctypes.create_string_buffer(4096)
+    if libproc.proc_pidpath(pid, executable, len(executable)) <= 0:
+        return None
+    return Path(os.fsdecode(executable.value)).resolve()
+
+
+def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
+    """Use the Cloud v2 New Tab picker and verify one send on the signed-in copy."""
+    reconnect = args.proof == "first-send-reconnect"
+    spec = importlib.util.spec_from_file_location("chat_move_readback", HERE / "chat-move-nightly-readback.py")
+    move = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(move)
+    app = Path(args.app).resolve()
+    cli, env = move.cli_of(app, sock)
+    bridge, bridge_env = move.bridge_of(cli, env)
+
+    def cloud(*words, timeout=45):
+        code, answer, raw = move.call(bridge, bridge_env, ["cloud", *words, "--json"], timeout=timeout)
+        if code:
+            error_code = move.error_of(answer, raw).get("code")
+            raise RigFailure(f"Cloud {words[0]} failed (exit {code}, code {error_code})")
+        return answer
+
+    def cloud_rows(verb, field):
+        answer = cloud(*verb)
+        rows = answer.get(field)
+        if not isinstance(rows, list):
+            raise RigFailure(f"Cloud {verb[0]} did not return {field}")
+        return rows
+
+    folder = Path(args.folder).resolve()
+    run_id = secrets.token_hex(8)
+    target = folder / f"cloud-folder-{run_id}"
+    target.mkdir()
+    prefix = f"CMUX-FOLDER-{run_id}:"
+    if reconnect:
+        marker = secrets.token_hex(16)
+        (target / "readback.txt").write_text(marker + "\n")
+        prompt = ("In your current working folder, read readback.txt. "
+                  f"Reply with {prefix} immediately followed by the file contents, on one line.")
+        expected = prefix + marker
+    else:
+        prompt = f"Reply with {prefix} immediately followed by OCEAN spelled backwards, on one line."
+        expected = prefix + "NAECO"
+
+    before = {row["thread_id"] for row in cloud_rows(("chats",), "chats")}
+    proof = {"step": args.proof, "folder": target.name, "cleanup": "no send"}
+    receipt["steps"].append(proof)
+    # Seed a different starting folder so finding the target cannot pass on inheritance.
+    made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": str(folder), "focus": True}, timeout=15)
+    wid = lkr.wait_for(lambda: window_id(pid), 20) if not made.get("error") else None
+    if wid is None:
+        raise RigFailure("the driver could not open a terminal in the isolated copy")
+    setup_started = time.monotonic()
+    key = cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]}, timeout=15)
+    if key.get("error") or key.get("isError"):
+        raise RigFailure("the driver could not open New Tab")
+    run_labels = ("Where should this chat run?:", "Computer:")
+    cloud_labels = {label + " Cloud" for label in run_labels}
+
+    def run_picker():
+        return find(nodes(pid, wid), lambda text: text.startswith(run_labels), "button")
+
+    current = lkr.wait_for(run_picker, 35)
+    if current is None:
+        require_tree(nodes(pid, wid), "New Tab")
+        raise ProductFailure("New Tab did not show the run picker")
+    if not reconnect:
+        proof["new_tab_s"] = round(time.monotonic() - setup_started, 1)
+        proof["initial_run_picker"] = text_of(current)
+    pick_started = time.monotonic()
+    if not cloud_labels.intersection(texts(current)):
+        selected = press(pid, current)
+        if selected.get("error") or selected.get("isError"):
+            raise RigFailure("the driver could not open the run picker")
+        click_control(pid, wid, "Cloud")
+    if not reconnect:
+        confirmed = lkr.wait_for(lambda: cloud_labels.intersection(texts(run_picker() or {})), 25)
+        if not confirmed:
+            raise ProductFailure("the New Tab run picker did not switch to Cloud")
+        cloud_confirmed_at = time.monotonic()
+        proof["runs_on_s"] = round(cloud_confirmed_at - pick_started, 1)
+        proof["runs_on"] = "Cloud"
+    click_control(pid, wid, "Folder", "button")
+    click_control(pid, wid, "Search folders or type a path")
+    typed = cua("type_text", {"text": str(target), "scope": "desktop"}, timeout=15)
+    if typed.get("error") or typed.get("isError"):
+        raise RigFailure("the driver could not type the folder path")
+    click_control(pid, wid, f"Use {target}")
+
+    def folder_is_visible(seen):
+        return any(text in (target.name, f"Folder: {target.name}") for item in seen for text in texts(item))
+
+    def picked():
+        seen = nodes(pid, wid)
+        if has_text(seen, "Search folders or type a path", exact=True):
+            return None
+        if folder_is_visible(seen) and any(has_text(seen, label, exact=True) for label in cloud_labels):
+            return seen
+        return None
+
+    seen = lkr.wait_for(picked, 25, step=0.5)
+    if not seen:
+        raise ProductFailure("the Cloud composer did not show the explicitly selected folder")
+    if reconnect:
+        proof["folder_before_disconnect"] = True
+    else:
+        proof["setup_s"] = round(time.monotonic() - setup_started, 1)
+        proof["folder_before_send"] = True
+    field = composer(seen)
+    if not field:
+        raise ProductFailure("the New Tab composer disappeared after picking the folder")
+    focus = press(pid, field)
+    if focus.get("error") or focus.get("isError"):
+        raise RigFailure("the driver could not focus the composer")
+    typed = cua("type_text", {"text": prompt, "scope": "desktop"}, timeout=15)
+    if typed.get("error") or typed.get("isError"):
+        raise RigFailure("the driver could not type the first prompt")
+
+    acpmux = app / "Contents/Resources/bin/acpmux"
+    daemon_bins = {(acpmux.parent / name).resolve() for name in ("acpmux", "cmux")}
+
+    def owned_daemon(status):
+        candidate = status.get("pid")
+        if type(candidate) is not int or candidate <= 1 or status.get("home") != bridge_env["ACPMUX_HOME"]:
+            return None
+        return candidate if process_executable(candidate) in daemon_bins else None
+
+    if reconnect:
+        code, status, _ = move.call(str(acpmux), bridge_env, ["--json", "daemon", "status"], timeout=10)
+        daemon_pid = owned_daemon(status) if not code else None
+        if daemon_pid is None:
+            raise RigFailure("the New Tab daemon could not be verified as a process of the isolated app")
+        os.kill(daemon_pid, signal.SIGKILL)
+        if not lkr.wait_for(lambda: process_executable(daemon_pid) is None, 10, step=0.05):
+            raise RigFailure("the isolated app's agent socket owner did not exit")
+        disconnected_at = time.monotonic()
+        proof["disconnected_daemon_pid"] = daemon_pid
+
+    def started_chats():
+        matches = []
+        for row in cloud_rows(("chats",), "chats"):
+            thread = row["thread_id"]
+            if thread in before:
+                continue
+            events = cloud_rows(("events", thread), "events")
+            sends = sum(event.get("t") == "user" and event.get("text") == prompt for event in events)
+            if sends:
+                matches.append((row, sends))
+        return matches
+
+    matches = None
+    try:
+        sent_at = time.monotonic()
+        if reconnect:
+            proof["disconnect_to_send_ms"] = round((sent_at - disconnected_at) * 1000)
+        else:
+            proof["cloud_selection_to_send_s"] = round(sent_at - cloud_confirmed_at, 1)
+        proof["cleanup"] = "no matching Cloud chat found"
+        sent = cua("press_key", {"pid": pid, "key": "return"}, timeout=15)
+        if sent.get("error") or sent.get("isError"):
+            raise RigFailure("the driver could not press Return on the New Tab composer")
+        proof["ui_send_count"] = 1
+        result = first_reply(pid, expected, sent_at, 480, window_id=wid)
+        proof["reply_s"] = result["reply_s"]
+        if result.get("blocked"):
+            raise ProductFailure(f"the first Cloud chat shows {result['blocked']}")
+        if not reconnect and "observed_at" in result:
+            proof["new_tab_to_reply_s"] = round(result["observed_at"] - setup_started, 1)
+        matches = started_chats()
+        proof["cloud_prompt_count"] = sum(sends for _, sends in matches)
+        if proof["cloud_prompt_count"] != 1:
+            raise ProductFailure("Cloud did not record exactly one copy of the first prompt")
+        chat, _ = matches[0]
+        thread = chat["thread_id"]
+        state = cloud("status", thread, "--wait", "30", timeout=45)
+        proof.update({"thread_id": thread, "machine_id": chat.get("machine_id"),
+                      "cloud_turn": state.get("state"), "cloud_reply_matches": state.get("reply", "").strip() == expected})
+        if proof["reply_s"] is None or not proof["cloud_reply_matches"] or not proof["machine_id"]:
+            raise ProductFailure("the first Cloud reply did not match in the composer and the Cloud chat")
+        if reconnect:
+            proof["folder_readback"] = True
+        if not lkr.wait_for(lambda: folder_is_visible(nodes(pid, wid)), 20, step=0.5):
+            raise ProductFailure("the selected folder disappeared from the composer after the Cloud reply")
+        proof["folder_after_reply"] = True
+        if reconnect:
+            code, reconnected, _ = move.call(str(acpmux), bridge_env, ["--json", "daemon", "status"], timeout=10)
+            new_pid = owned_daemon(reconnected) if not code else None
+            if new_pid is None or new_pid == daemon_pid:
+                raise ProductFailure("the isolated app's agent socket did not recover")
+            proof["reconnected_daemon_pid"] = new_pid
+    finally:
+        try:
+            if matches is None:
+                matches = started_chats()
+            for chat, _ in matches:
+                # The unique prompt identifies this run's chat. The Cloud machine can be
+                # reused by other chats on the automation account.
+                deleted = cloud("chats", "delete", chat["thread_id"])
+                if deleted.get("deleted") != [chat["thread_id"]] or deleted.get("failed"):
+                    raise RigFailure("Cloud did not confirm removal of the proof chat")
+            if matches:
+                proof["cleanup"] = "proof chat deleted"
+        except RigFailure as error:
+            proof["cleanup"] = str(error)
+    if proof["cleanup"] != "proof chat deleted":
+        raise RigFailure("could not remove the proof chat")
+    if not reconnect:
+        verdict("Cloud start", True,
+                f"setup {proof['setup_s']} s (New Tab {proof['new_tab_s']} s, Cloud selection {proof['runs_on_s']} s), "
+                f"Return to visible reply {proof['reply_s']} s, New Tab to visible reply {proof['new_tab_to_reply_s']} s")
+
+
 def run(args) -> int:
+    global CUA_DRIVER
     app, out = Path(args.app), Path(args.out)
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
@@ -742,24 +1029,47 @@ def run(args) -> int:
                      "app_short_version": info.get("CFBundleShortVersionString"), "app_commit": info.get("CMUXCommit"),
                      "steps": []}
     status = 0
+    cloud_v2 = args.proof != "mvp"
     try:
-        sock = lkr.wait_for(lambda: lkr.control_socket(pid, args.control_socket), 120, step=0.5) if pid else None
+        if cloud_v2:
+            receipt["proof"] = args.proof
+            commit = info.get("CMUXCommit") or info.get("CMUXGitSHA") or ""
+            if not re.fullmatch(r"[0-9a-f]{7,40}", commit) or (
+                args.build and str(info.get("CFBundleVersion")) != args.build
+            ):
+                raise RigFailure("the app did not identify the requested NIGHTLY")
+            if args.source:
+                if nightly_commit(info, args.build, args.source) is None:
+                    raise RigFailure("the app did not identify the requested NIGHTLY build and source")
+                receipt["expected_source"] = args.source
+            receipt["app_commit"] = commit
+        if cloud_v2:
+            named = args.control_socket
+            sock = lkr.wait_for(lambda: named if lkr.rpc(named, "system.identify", timeout=5).get("pid") == pid else None,
+                                120, step=0.5) if pid and named else None
+            if not sock:
+                raise RigFailure("the isolated copy's control socket did not identify its app")
+        else:
+            sock = lkr.wait_for(lambda: lkr.control_socket(pid, args.control_socket), 120, step=0.5) if pid else None
         if not sock:
             print("CMR FAIL rig: the copy's control socket never answered")
             receipt["error"] = "no control socket"
             return 3
         time.sleep(4)  # the first window settles
-        launch = {"step": "launch", **dump(pid, out / "launch", "00-start")}
-        receipt["steps"].append(launch)
-        print(f"CMR launch: {read_note()}", flush=True)
-        if not launch["rows"]:  # a window drawn a little late reads on the next try; still nothing is the rig's
-            time.sleep(6)
-            launch.update(dump(pid, out / "launch", "00-start"))
-            require_tree(nodes(pid), "launch")
+        if not cloud_v2:
+            launch = {"step": "launch", **dump(pid, out / "launch", "00-start")}
+            receipt["steps"].append(launch)
+            print(f"CMR launch: {read_note()}", flush=True)
+            if not launch["rows"]:
+                time.sleep(6)
+                launch.update(dump(pid, out / "launch", "00-start"))
+                require_tree(nodes(pid), "launch")
 
         global UNSIGNED
         path_file = out / "token-store-path"
         if not path_file.is_file():
+            if cloud_v2:
+                raise RigFailure("the worker did not deliver the automation session")
             UNSIGNED = True
             receipt["signed_in"] = False
             receipt["steps"].append({"step": "sign-in", "ok": None, "skipped": "no CMUX_CI_SIGNIN_FILE"})
@@ -772,6 +1082,22 @@ def run(args) -> int:
                     if refreshed else "no access token in the copy's token store after 60 s")
             if not refreshed:
                 raise ProductFailure("sign-in: the copy did not trade the refresh token")
+
+        if cloud_v2:
+            receipt["signed_in"] = True
+            binary = lkr.cua_binary()
+            if not binary:
+                raise RigFailure("the display worker has no CuaDriver")
+            # Keep the accessibility snapshot and the indexed click in one driver process.
+            spec = importlib.util.spec_from_file_location("tab_readback", HERE / "tab-readback.py")
+            tab_readback = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(tab_readback)
+            try:
+                CUA_DRIVER = tab_readback.McpSession(binary)
+            except (OSError, RuntimeError) as error:
+                raise RigFailure("could not start the persistent CuaDriver session") from error
+            cloud_first_send(args, pid, sock, receipt)
+            return 0
 
         read = {key: lkr.read_key(sock, key) for key in SETTINGS}
         ok = all(lkr.same(read[k], v) for k, v in SETTINGS.items())
@@ -792,7 +1118,9 @@ def run(args) -> int:
         auto.pop("_t0", None)
         receipt["steps"].append(auto)
         ok = auto.get("reply_s") is not None
-        verdict("auto chat", ok, f"submit-to-first-reply {auto.get('reply_s')} s; control after reply: {auto.get('face_after_reply')}"
+        verdict("auto chat", ok,
+                f"setup {auto.get('setup_s')} s (new tab {auto.get('new_tab_s')} s, Runs On {auto.get('runs_on_s')} s); "
+                f"submit-to-first-reply {auto.get('reply_s')} s; control after reply: {auto.get('face_after_reply')}"
                 f"; folder shown: {bool(auto.get('folder_shown'))}; agent: {auto.get('agent_shown')}")
         if not ok:
             raise ProductFailure("auto chat: no reply in 300 s")
@@ -827,7 +1155,9 @@ def run(args) -> int:
         cloud["states"] = starts
         cloud["after_states"] = dump(pid, out / "cloud", "04-states")
         receipt["steps"].append(cloud)
-        verdict("cloud chat", cloud.get("reply_s") is not None, f"submit-to-first-reply {cloud.get('reply_s')} s")
+        verdict("cloud chat", cloud.get("reply_s") is not None,
+                f"setup {cloud.get('setup_s')} s (new tab {cloud.get('new_tab_s')} s, Runs On {cloud.get('runs_on_s')} s); "
+                f"submit-to-first-reply {cloud.get('reply_s')} s")
         order = [s for s in STARTS if s in starts]
         verdict("cloud states", order == STARTS, (" -> ".join(f"{s} @{starts[s]} s" for s in order) or "none seen")
                 + f"; faces {starts.get('_faces')}")
@@ -850,7 +1180,8 @@ def run(args) -> int:
         print(f"CMR FAIL product: {failure}", flush=True)
         receipt["product_failure"] = str(failure)
         try:
-            receipt["steps"].append({"step": "failure", **dump(pid, out / "failure", "00-failure")})
+            if not cloud_v2:
+                receipt["steps"].append({"step": "failure", **dump(pid, out / "failure", "00-failure")})
         except Exception as error:  # the failure stands; the shot is a bonus
             receipt["failure_dump_error"] = str(error)
         status = 1
@@ -858,15 +1189,20 @@ def run(args) -> int:
         print(f"CMR FAIL rig: {failure}", flush=True)
         receipt["rig_error"] = str(failure)
         try:
-            receipt["steps"].append({"step": "rig-failure", **dump(pid, out / "failure", "00-rig")})
+            if not cloud_v2:
+                receipt["steps"].append({"step": "rig-failure", **dump(pid, out / "failure", "00-rig")})
         except Exception as error:
             receipt["failure_dump_error"] = str(error)
         status = 3
     except Exception as error:
-        print(f"CMR FAIL rig: {type(error).__name__}: {error}", flush=True)
-        receipt["rig_error"] = f"{type(error).__name__}: {error}"
+        detail = type(error).__name__ if cloud_v2 else f"{type(error).__name__}: {error}"
+        print(f"CMR FAIL rig: {detail}", flush=True)
+        receipt["rig_error"] = detail
         status = 3
     finally:
+        if CUA_DRIVER is not None:
+            CUA_DRIVER.close()
+            CUA_DRIVER = None
         receipt["status"] = status
         (out / "result.json").write_text(json.dumps(receipt, indent=2, default=str))
         print("CLOUD_MVP_READBACK " + json.dumps({k: v for k, v in receipt.items() if k != "steps"}
@@ -884,11 +1220,14 @@ def main() -> int:
     parser.add_argument("--control-socket")
     parser.add_argument("--folder")
     parser.add_argument("--dmg", default="")
+    parser.add_argument("--build", default="")
+    parser.add_argument("--source", default="")
+    parser.add_argument("--proof", choices=["mvp", "first-send-reconnect", "cloud-start-timing"], default="mvp")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
-        return prepare(Path(args.app), Path(args.config), out)
+        return prepare(Path(args.app), Path(args.config), out, proof=args.proof, build=args.build, source=args.source)
     if args.mode == "keychain-end":
         return keychain_end(Path(args.app))
     return run(args)

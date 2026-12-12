@@ -72,6 +72,13 @@ package struct OpenFileLimit {
         package var childEnvironment: [String: String] {
             after > before ? [OpenFileLimit.originalSoftLimitKey: String(before)] : [:]
         }
+
+        /// The app's log line for a raise that changed the limit (`cmux: open-file limit 256 -> 61440`), else nil.
+        /// ``OpenFileLimit/raise()`` runs while the process has one thread, so it writes nothing itself: the app
+        /// hands the line to ``OutputLines``, whose writer is a thread, once its environment is frozen.
+        package var line: String? {
+            after > before ? "cmux: open-file limit \(before) -> \(after)" : nil
+        }
     }
 
     /// Raises the soft limit to `min(hard, ceiling, kern.maxfilesperproc)`, falling back to
@@ -84,9 +91,6 @@ package struct OpenFileLimit {
         guard target > soft else { return Change(before: soft, after: soft) }
         let openMax: rlim_t = 10_240
         let after = write(target, hard) ? target : target > openMax && openMax > soft && write(openMax, hard) ? openMax : soft
-        if after > soft {
-            FileHandle.standardError.write(Data("cmux: open-file limit \(soft) -> \(after)\n".utf8))
-        }
         return Change(before: soft, after: after)
     }
 }

@@ -15,8 +15,8 @@
 //! - `--compact` prints the body as `gh api` does (one line of compact JSON);
 //! - `--log FILE --caller NAME` appends one JSON line per answered read, naming who asked.
 
-use crate::cli::output::print_json;
 use crate::daemon::connect;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -31,7 +31,15 @@ const DEFAULT_FRESH_SECS: u64 = 30;
 /// A marks file past this is not read (it is one small object).
 const MARKS_MAX_BYTES: u64 = 1 << 20;
 /// How long an append waits for the log's lock before the line is dropped (never the read).
+// timeout: a caller-log append only; past it the line is dropped, never the read (`append_log`).
 const LOG_LOCK_WAIT: Duration = Duration::from_millis(250);
+/// The whole read's deadline: connect, the daemon's answer, printing. A kept answer takes
+/// milliseconds and a fresh one a GitHub round trip; callers give up
+/// at 10 s, so past this nobody is waiting for the answer (RFD 0278: the call carries
+/// its bound). Hundreds of gh-reads whose callers had been stopped once sat for hours with no
+/// bound of their own.
+// timeout: one gh-read, end to end; past it the read refuses (`--strict`: exit 3) and exits.
+pub(crate) const READ_DEADLINE: Duration = Duration::from_secs(20);
 /// The longest caller, id or cwd a log line keeps.
 const LOG_FIELD_MAX: usize = 300;
 
@@ -64,21 +72,35 @@ pub struct GhReadArgs {
 }
 
 pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
+    // A read nobody waits for is no read: once the caller is gone (stopped by PID, so this
+    // process is reparented), exit, instead of holding a daemon slot and a process for hours.
+    crate::parent_watch::exit_with_parent();
     let strict = args.strict;
-    let refused = match answer(args, json_out).await {
+    let refused = match within(READ_DEADLINE, answer(args, json_out)).await {
         Ok(None) => return Ok(()),
         Ok(Some(why)) => why,
         Err(e) if strict => e.to_string(),
         Err(e) => return Err(e),
     };
     // The CLI's exit path for a status of its own: the reason on stderr, stdout empty.
-    let refusal = crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Timeout,
+    let refusal = crate::errors::AppError::new(
+        crate::errors::Code::Timeout,
         "gh_read_not_an_answer",
         format!("gh-read: {refused}"),
     )
     .with_exit(NOT_AN_ANSWER);
-    crate::cli::errors::exit_with(&refusal.into(), json_out)
+    crate::errors::exit_with(&refusal.into(), json_out)
+}
+
+/// FUT's result, or an error once DEADLINE passes; FUT is dropped there, so whatever it waits on
+/// (the daemon's socket, a child it spawned with `kill_on_drop`) is let go with it.
+pub(crate) async fn within<T>(
+    deadline: Duration,
+    fut: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(deadline, fut)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer within {}s", deadline.as_secs_f32())))
 }
 
 /// Prints and logs the answer; `Some(why)` is `--strict`'s refusal, with nothing printed.

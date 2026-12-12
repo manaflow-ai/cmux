@@ -85,7 +85,7 @@ public extension TerminalSessionDelegate {
             NSWorkspace.shared.revealInBackground([safeURL])
             return true
         }
-        NSWorkspace.shared.open(safeURL, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openInBackground(safeURL)
         return true
     }
     func terminalSession(_ session: TerminalSession, openLink text: String) -> Bool {
@@ -95,7 +95,7 @@ public extension TerminalSessionDelegate {
     func terminalSessionLinkCheck(_ session: TerminalSession) -> TerminalLinkCheck? { nil }
     /// Ghostty's `bell-features` decide (no system beep by default).
     func terminalSessionDidRingBell(_ session: TerminalSession) {
-        GhosttyRuntime.shared.bellSettings.ring()
+        GhosttyRuntime.shared.bellSettings.ring(on: GhosttyRuntime.shared.bellSounds)
     }
     func terminalSessionDidRequestClose(_ session: TerminalSession) {}
 }

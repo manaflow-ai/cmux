@@ -2,6 +2,7 @@ import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
+import CmuxNextFirstPartyPages
 public import Foundation
 import os
 
@@ -105,7 +106,7 @@ extension DaemonService {
     /// packages in `AppPlatform/store` (`CMUX_APPS_DIRS`). The daemon puts cmux's own store apps
     /// (`cmux/` ids: the clock, weather, calendar and to-do widgets) on Discover and the SDK samples
     /// on the developers-only Examples shelf (apps/store.rs `Shelf`; Leo, 2026-11-16: "stop shipping
-    /// these into the app store if they're f***ing busted").
+    /// these into the app store if they're busted").
     /// Also the page bundle the daemon serves on its loopback listener (`CMUX_TUI_PAGES_DIR`,
     /// cmux-tui spec/transports.md "App listener and page files").
     /// Plus the app's diagnostic launch knobs under the daemon's names (``DaemonDiagnosticKnobs``).

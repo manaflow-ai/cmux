@@ -24,7 +24,7 @@ Usage (repo root):
   python3 scripts/ci/react_doctor_gate.py --from-json-dir DIR   # reuse reports (DIR/<name>.json)
 
 React Doctor findings are lint, so by default they never fail (Leo, 2026-11-20: "WHY IS
-LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"): an added error is a `::warning`
+lint even stopping stuff instead of just being oops"): an added error is a `::warning`
 annotation at its file and line plus a step-summary row, and it is fixed forward. A scan
 that could not run is a warning too: React Doctor does not type-check or build, and the
 projects' own type-check and build jobs catch a broken tree. Exit 0 then. --strict

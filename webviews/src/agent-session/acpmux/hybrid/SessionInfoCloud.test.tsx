@@ -9,9 +9,25 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
-import { machinePlaceOpen } from "./machinePlace";
+import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
+import { setChatDisplay } from "../chatDisplay";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
+
+test("with AutoCloud's feature flag off, the machine row offers Local and Cloud only", () => {
+  setChatDisplay({});
+  try {
+    expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "cloud"]);
+    // Only Local left: nothing to pick.
+    expect(machinePlaceModes(["local", "auto"])).toEqual([]);
+  } finally {
+    setChatDisplay({ "labs.autoCloud": true });
+  }
+  expect(machinePlaceModes(["cloud", "auto", "local"])).toEqual(["local", "auto", "cloud"]);
+});
 
 function runsOn(pin: HybridPin): HTMLElement {
   const html = renderToStaticMarkup(
@@ -55,6 +71,7 @@ function machineRow(
   const picks: HybridPin[] = [];
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
       machineName="Studio Mac"
       cloud={{
@@ -106,10 +123,16 @@ test("AutoCloud off (no modes): the machine row and Runs On are as before", () =
 
 // Leo, 2026-12-01: "this is not an experiment. dont do off by default"; "cuz this area could also have the move to
 // cloud/local we just have to make sure we have the state".
-function machineArea(extra: Partial<SessionInfoCloudControl>, remote = true) {
+function machineArea(
+  extra: Partial<SessionInfoCloudControl>,
+  remote = true,
+  look: "menu" | "segmented" | "stacked" = "menu",
+) {
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+      machinePlaceLook={look}
       machineName="Studio Mac"
       cloud={{
         view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
@@ -141,16 +164,28 @@ test("signed out: the line offers Sign In", () => {
   expect(gate?.querySelector("button")?.textContent).toBe(translate("hybrid.blocked.signed-out"));
 });
 
-test("a failed move shows the plain failure, where the chat still runs, and Retry under the machine row", () => {
-  const doc = machineArea({ move: MOVES.failed, retry: () => undefined, cancel: () => undefined });
+// Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only".
+test("a move draws no progress line under the menu row: the row's menu says it, with Cancel and Retry", () => {
+  for (const move of [MOVES.moving, MOVES.failed]) {
+    const doc = machineArea({ move, retry: () => undefined, cancel: () => undefined });
+    expect(doc.querySelector('[data-menu="Machine"]')).not.toBeNull();
+    expect(doc.querySelector(".acpmux-machine-place-move")).toBeNull();
+    expect(doc.querySelector('[data-testid="move-cancel"], [data-testid="move-retry"]')).toBeNull();
+  }
+});
+
+test("the gallery's stacked look still shows a failed move's plain failure and Retry under the row", () => {
+  const doc = machineArea({ move: MOVES.failed, retry: () => undefined, cancel: () => undefined }, true, "stacked");
   const move = doc.querySelector<HTMLElement>(".acpmux-machine-place-move");
   expect(move?.dataset.move).toBe("failed");
   expect(move?.textContent).toContain(translate("place.move.failed"));
   expect(move?.querySelector('[data-testid="move-retry"]')).not.toBeNull();
 });
 
-test("a move under way shows its step and Cancel", () => {
-  const move = machineArea({ move: MOVES.moving }).querySelector<HTMLElement>(".acpmux-machine-place-move");
+test("the gallery's stacked look still shows a move under way's step and Cancel", () => {
+  const move = machineArea({ move: MOVES.moving }, true, "stacked").querySelector<HTMLElement>(
+    ".acpmux-machine-place-move",
+  );
   expect(move?.dataset.move).toBe("moving");
   expect(move?.querySelector('[data-testid="move-cancel"]')).not.toBeNull();
 });
@@ -177,6 +212,7 @@ test("a Cloud machine whose name is a raw id reads as its record's name, else it
 test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id only in its tooltip", () => {
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "cloud", host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }}
       machineName="Studio Mac"
     />,
@@ -188,7 +224,8 @@ test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id 
   expect(trigger?.textContent).not.toContain("chat-9e1847ba4db343bc");
 });
 
-test("the native row's menu is the chip's: Move to Cloud, then the place choices, Cloud and AutoCloud greyed without a plan", () => {
+// Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+test("the native row's menu is one choice list: Cloud is the move, so no separate Move to Cloud; Cloud and AutoCloud greyed without a plan", () => {
   const ran: string[] = [];
   const entries = machineMenuEntries(
     {
@@ -211,10 +248,9 @@ test("the native row's menu is the chip's: Move to Cloud, then the place choices
     },
     translate,
   );
-  expect(entries.map((entry) => entry.id)).toEqual(["move", "place:local", "place:auto", "place:cloud"]);
+  expect(entries.map((entry) => entry.id)).toEqual(["place:local", "place:auto", "place:cloud"]);
   expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
-  entries[0]?.run();
-  expect(ran).toEqual(["move"]);
+  expect(ran).toEqual([]);
 });
 
 test("the native row's menu names a move's destination and says why the last move failed above Retry", () => {
@@ -282,4 +318,39 @@ test("the native row's menu names a move's destination and says why the last mov
   expect(failed.map((entry) => entry.id)).toEqual(["failed", "retry"]);
   expect(failed[0]?.label).toBe(translate("machineChip.lastFailed", { reason: "the folder did not copy" }));
   expect(failed[0]?.disabled).toBe(true);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: for now Session Info's machine row moves nothing. It names the
+// machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
+test("the shipped machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
+  const local = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+        cloud={{
+          view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+          setPin: () => undefined,
+          modes: ["local", "cloud", "auto"],
+          blocked: { why: "no-plan" },
+        }}
+      />,
+    ),
+  ).window.document;
+  expect(local.querySelector('[data-menu="Machine"], [data-menu="MachinePlace"], [aria-haspopup="menu"]')).toBeNull();
+  expect(local.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
+  expect(local.querySelector(".acpmux-machine-place-gate")).toBeNull();
+  expect(local.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+  expect(local.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+  const onCloud = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(onCloud.querySelector('[data-menu="Machine"]')).toBeNull();
+  expect(onCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
+  expect(onCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
 });

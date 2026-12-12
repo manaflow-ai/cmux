@@ -37,7 +37,7 @@ nonisolated enum AcpmuxPermissionPrompt {
 
     /// A short, scrubbed summary of a tool's input besides its command: field names with their
     /// values, `cwd` first whenever present. `env` is never shown, and its presence marks the
-    /// summary truncated (the phone then never allows). A failed call reads as truncated.
+    /// summary truncated (the phone shows it shortened). A failed call reads as truncated.
     static func inputSummary(_ input: [String: Any]) -> (fields: [String: String], truncated: Bool)? {
         guard let reply = call("prompt_input_summary", ["input": input]) else { return ([:], true) }
         guard let summary = reply["summary"] as? [String: Any] else { return nil }

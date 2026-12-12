@@ -73,7 +73,7 @@ fn ids(list: &Value) -> Vec<String> {
 
 #[test]
 fn the_person_makes_edits_and_deletes_chiefs_with_the_cli() {
-    let server = HeadlessServer::start("chief-registry-cli");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-registry-cli");
     let dir = unique_temp_dir("chief-registry-cli-files");
     fs::create_dir_all(&dir).unwrap();
     let picture = dir.join("ops.png");
@@ -164,7 +164,7 @@ fn the_person_makes_edits_and_deletes_chiefs_with_the_cli() {
 
 #[test]
 fn a_chief_changes_its_own_picture_and_only_the_fields_the_person_allowed() {
-    let server = HeadlessServer::start("chief-registry-self");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-registry-self");
     let mut home = Conn::open(&server.socket);
     let made = ok(&v2(
         &mut home,
@@ -331,7 +331,7 @@ fn a_chief_changes_its_own_picture_and_only_the_fields_the_person_allowed() {
 /// ACP session actor instead of collapsing the change into `user_local`.
 #[test]
 fn an_agent_caller_can_write_unlocked_chiefs_and_history_names_the_agent() {
-    let server = HeadlessServer::start("chief-registry-agent");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-registry-agent");
     let made = stdout_json(&chief_cli_as(
         &server,
         &["new", "--name", "Ops", "--role", "Ops lead", "--json"],
@@ -433,7 +433,7 @@ fn cmux_at(socket: &std::path::Path, args: &[&str], env: &[(&str, &str)]) -> Out
 /// `chief.profile.list|get|avatar.get`) stay open.
 #[test]
 fn an_agent_caller_cannot_control_or_raw_write_a_chief() {
-    let server = HeadlessServer::start("chief-registry-agent-raw");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-registry-agent-raw");
     let made = stdout_json(&chief_cli(&server, &["new", "--name", "Ops", "--json"], ""));
     let id = made["id"].as_str().unwrap().to_owned();
     let mut home = Conn::open(&server.socket);
@@ -597,7 +597,8 @@ fn every_chief_change_reaches_the_subscribers_that_asked() {
     // cx-ebm.60.4: Home and the Channels page redraw their Chiefs on an
     // event, not by polling chief.profile.list.
     let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
-    let server = HeadlessServer::start_with_config("chief-changed", Some(&config));
+    let server =
+        HeadlessServer::start_with_config_and_multiple_chiefs("chief-changed", Some(&config));
     let mut page = Ws::open(&ws_addr(&server));
     let identity = page.request("identify", json!({}));
     assert!(

@@ -1,0 +1,126 @@
+// A mounted chat row measured again after the size cache is cleared (a width, look or session change,
+// TanStackTranscript.tsx `remeasureMounted`) takes its drawn height also while the list scrolls. TanStack's
+// `measureElement` skips the resize then, and a row whose box does not change gets no ResizeObserver
+// entry after it, so it kept its estimate: right after a send, an image prompt kept a far too short
+// estimate and the rows after it drew over the image until the chat was opened again.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
+import { act, useImperativeHandle, useRef, type Ref } from "react";
+import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
+import { useChatVirtualizer, type ChatVirtualizerHandle } from "../src/ui/useChatVirtualizer";
+
+const scope = globalThis as Record<string, unknown>;
+const keys = [
+  "window",
+  "document",
+  "navigator",
+  "IS_REACT_ACT_ENVIRONMENT",
+  "HTMLElement",
+  "Element",
+  "Node",
+  "Event",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+] as const;
+const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
+let dom: JSDOM;
+let root: Root | undefined;
+
+beforeAll(() => {
+  dom = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true, url: "https://cmux.test/" });
+  Object.assign(scope, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    Event: dom.window.Event,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  });
+});
+
+afterAll(async () => {
+  act(() => root?.unmount());
+  root = undefined;
+  await teardownDom(saved, { window: dom.window });
+});
+
+const ESTIMATE = 60;
+/// What the page drew: the image prompt is much taller than its estimate.
+const DRAWN = [420, 48];
+
+type Probe = { handle: ChatVirtualizerHandle; scroller: HTMLDivElement | null; rows: HTMLElement[] };
+
+function Harness({ probe }: { probe: Ref<Probe> }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLElement[]>([]);
+  const handle = useChatVirtualizer({
+    count: DRAWN.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => ESTIMATE,
+    getItemKey: (index) => `row-${index}`,
+    measureElement: (element) => DRAWN[Number(element.getAttribute("data-index"))] ?? ESTIMATE,
+    followOnAppend: false,
+    scrollEndThreshold: -1,
+    overscan: 2,
+    paddingStart: 0,
+    paddingEnd: 0,
+    initialRect: { width: 600, height: 400 },
+  });
+  useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
+  return (
+    <div ref={scroller} style={{ height: 400, overflow: "auto" }}>
+      {DRAWN.map((_, index) => (
+        <article
+          key={index}
+          data-index={index}
+          ref={(node) => {
+            if (node) rows.current[index] = node;
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+test("a re-measure after the size cache is cleared takes the drawn height while the list scrolls", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const probe: { current: Probe | null } = { current: null };
+  root = createRoot(document.getElementById("root")!);
+  act(() => root!.render(<Harness probe={probe} />));
+  const { handle, scroller, rows } = probe.current!;
+  const api = handle.api;
+
+  act(() => {
+    for (const row of rows) api.measureElement(row);
+  });
+  expect(api.getMeasurements()[0]!.size).toBe(420);
+
+  // The send's scroll: TanStack counts the list as scrolling until its scroll settles.
+  act(() => {
+    scroller!.scrollTop = 10;
+    scroller!.dispatchEvent(new window.Event("scroll"));
+  });
+
+  // What the transcript did before: measureElement alone, mid-scroll, leaves the cleared row at its estimate.
+  act(() => {
+    api.measure();
+    for (const row of rows) api.measureElement(row);
+  });
+  expect(api.getMeasurements()[0]!.size).toBe(ESTIMATE);
+
+  act(() => {
+    api.measure();
+    for (const row of rows) api.remeasureElement(row);
+  });
+  const placed = api.getMeasurements();
+  expect(placed[0]!.size).toBe(420);
+  // The row after it starts under the whole image prompt, not inside it.
+  expect(placed[1]!.start).toBe(placed[0]!.end);
+});

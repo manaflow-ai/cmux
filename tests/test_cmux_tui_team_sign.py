@@ -21,6 +21,13 @@ from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_team_sign.py"
@@ -190,7 +197,29 @@ class TeamSignScript(unittest.TestCase):
         steps = [step.get("name", "") for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
         self.assertLess(steps.index("Check the signed set"), steps.index("Pack the signed set (zstd copies)"))
         self.assertLess(steps.index("Pack the signed set (zstd copies)"),
+                        steps.index("Sign the Team-signed completion envelope"))
+        self.assertLess(steps.index("Sign the Team-signed completion envelope"),
                         steps.index("Upload the signed set, completion.json last"))
+
+    def test_signed_completion_carries_purpose_and_uploads_before_legacy_completion(self):
+        publish_tree(self.served)
+        self.run_main("fetch", KEY, str(self.out))
+        self.sign()
+        self.assertEqual(
+            self.run_main("manifest", KEY, str(self.out), "--team", "7WLXT3NR37", "--commit", OWNER)[0], 0
+        )
+        completion = json.loads((self.out / "completion.json").read_text())
+        self.assertEqual(completion["purpose"], "cmux-team-signed-set")
+        (self.out / "completion.signed.json").write_text('{"schema":1,"payload":"","signatures":[]}\n')
+        lines = self.run_main("objects", str(self.out))[1].splitlines()
+        self.assertEqual(
+            lines[-2],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.signed.json {self.out / 'completion.signed.json'}",
+        )
+        self.assertEqual(
+            lines[-1],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.json {self.out / 'completion.json'}",
+        )
 
 
 class TeamSignedWorkflow(unittest.TestCase):

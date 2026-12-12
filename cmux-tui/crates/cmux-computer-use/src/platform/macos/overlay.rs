@@ -29,7 +29,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
-use crate::cursor_draw::{Draw, LINGER, Track, codex_glide};
+use crate::cursor_draw::{Draw, LINGER, Track, codex_glide, first_show};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
@@ -427,14 +427,26 @@ fn glide_loop(rx: Receiver<Msg>) {
                             })
                         };
                         match tip {
-                            // First show: appear at the point, no glide from nowhere.
+                            // First show: from the person's real pointer, z-ordered with the
+                            // target window from the first frame, then a glide to the point
+                            // (#74466). The spotlight shows where the cursor was, at once.
                             None => {
-                                tip = Some(at);
+                                let pointer = if active_spotlight {
+                                    None
+                                } else {
+                                    super::idle::pointer_location()
+                                };
+                                let (start, to) = first_show(at, pointer);
+                                tip = Some(start);
                                 on_main(Op::Show {
-                                    tip: at,
+                                    tip: start,
                                     window_id: active_window,
                                     spotlight: active_spotlight,
                                 });
+                                if let Some(to) = to {
+                                    glide_from = start;
+                                    glide_to = Some((to, Instant::now()));
+                                }
                             }
                             Some(now) => {
                                 glide_from = now;

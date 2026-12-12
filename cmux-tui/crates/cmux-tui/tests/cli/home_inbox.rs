@@ -253,7 +253,10 @@ fn home_inbox_rows_show_kinds_names_unread_chief_state_and_my_pins_in_list_order
 #[test]
 fn a_deleted_chief_leaves_every_devices_home_list_including_one_offline_then() {
     let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
-    let server = HeadlessServer::start_with_config("home-inbox-deleted-chief", Some(&config));
+    let server = HeadlessServer::start_with_config_and_multiple_chiefs(
+        "home-inbox-deleted-chief",
+        Some(&config),
+    );
     let mut home = Unix::open(&server.socket);
     let made = home.v2("chief.profile.create", json!({"display_name": "Codex Chief"}), "make");
     let id = made["value"]["id"].as_str().unwrap().to_owned();

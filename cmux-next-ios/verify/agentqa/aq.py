@@ -74,8 +74,8 @@ def prepare_acpmux(harnesses=None, default="fake"):
     """The stress agent as acpmux's default harness, asking for every tool."""
     os.makedirs(ACPMUX_HOME, mode=0o700, exist_ok=True)
     os.makedirs(WORK, exist_ok=True)
-    # FAKE_ASK_MODE=1: the agent's one mode is "ask", a mode the Mac's mobile host lets a
-    # phone drive (`acpmux_policy.rs` PHONE_MODES), as a real Claude or Codex chat's is.
+    # FAKE_ASK_MODE=1: the agent's one mode is "ask", so every tool asks and its card reaches
+    # the phone. Since T45 a phone drives a chat in any mode; asking is what this rig tests.
     cfg = {"harnesses": {"fake": {"argv": ["/usr/bin/env", f"FAKE_AGENT={FAKE}", "FAKE_ASK_MODE=1", "python3", AGENT]}},
            "defaultHarness": default, "permissionPolicy": "ask", "webAskingModes": {"fake": ["ask"]}}
     if harnesses:

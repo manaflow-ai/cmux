@@ -28,6 +28,16 @@ import Testing
         }
         #expect(BrowserOpenPlan.make(url: "https://a.test/x", engine: "webkit", origin: .user)
             == .open(BrowserOpenPlan(url: URL(string: "https://a.test/x"), engine: "webkit")))
+        #expect(BrowserOpenPlan.make(url: "view-source:https://a.test/x", engine: nil, origin: .user)
+            == .open(BrowserOpenPlan(url: URL(string: "view-source:https://a.test/x"), engine: "cef")))
+        guard case .refuse = BrowserOpenPlan.make(url: "view-source:https://a.test/x", engine: nil, origin: .cli) else {
+            Issue.record("agent opened view-source")
+            return
+        }
+        guard case .refuse = BrowserOpenPlan.make(url: "view-source:https://a.test/x", engine: "webkit", origin: .user) else {
+            Issue.record("webkit opened view-source")
+            return
+        }
         #expect(BrowserOpenPlan.make(url: nil, engine: nil, origin: .cli) == .open(BrowserOpenPlan(url: nil, engine: nil)))
     }
 

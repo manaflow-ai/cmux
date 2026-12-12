@@ -231,7 +231,9 @@ def main() -> int:
 
     # Exercise the actual decision script: manual cache seeding must not
     # start app builds or publish, even when other dispatch flags are set.
-    nightly = load_workflow("nightly.yml")
+    # decide's script lives in scripts/ci/nightly-steps/decide.cjs; nightly_text() puts it back inline.
+    from nightly_workflow_text import nightly_text
+    nightly = yaml.load(nightly_text(), Loader=_LOADER)
     decision = next(
         step for step in nightly["jobs"]["decide"]["steps"] if step.get("id") == "decide"
     )["with"]["script"]
@@ -245,7 +247,7 @@ def main() -> int:
     """.replace("SCRIPT", decision)
     result = subprocess.run(["node", "-e", harness], env={**os.environ,
         "SEED_ONLY": "true", "FORCE_BUILD": "true", "BUILD_ONLY": "true", "FAST_BUILD": "true"},
-        text=True, capture_output=True, check=True)
+        text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL)
     outputs = json.loads(result.stdout)
     if outputs.get("should_build") != "false" or outputs.get("should_publish") != "false":
         failures.append("manual cache-only dispatch must neither build nor publish an app")

@@ -5,9 +5,9 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// cx-bun: New Agent Chat and Add Harness… over a top page (the window's workspace is parked and
-/// shows no pane) open a new workspace with the chat. Before, both waited for a pane the parked
-/// workspace never shows and were refused ("No pane is focused").
+/// cx-bun: New Agent Chat over a top page (the window's workspace is parked and shows no pane)
+/// opens a new workspace with the chat. Before, it waited for a pane the parked workspace never
+/// shows and was refused ("No pane is focused").
 ///
 /// Since the docked Home (cx-ebm.59.5) Home is no longer a top page: it is the store's home
 /// workspace, hq-ec's page in a left chat dock and a normal workspace on its right. So the chat
@@ -19,7 +19,6 @@ struct AgentChatFromHomeTests {
         ("palette.newAgentChat", ActionOrigin.user, true),
         ("palette.newAgentChat", ActionOrigin.cli, true),
         ("palette.newAgentChat", ActionOrigin.cli, false),
-        ("palette.addHarness", ActionOrigin.user, true),
     ])
     func overATopPageTheActionOpensANewWorkspace(_ action: String, _ origin: ActionOrigin, _ focus: Bool) async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in

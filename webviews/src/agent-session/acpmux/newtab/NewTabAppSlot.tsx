@@ -1,6 +1,6 @@
 // An extension's part of the New Tab page (`cmux.newtab/1`, picked in `tabs.newTabApp`): a slot
 // over cmux's own composer, never in its place (Leo, 2026-11-16, of an extension that replaced the
-// page: "it's also unusable, and it also fucks up the app ... the fundamental integration is just so
+// page: "it's also unusable, and it also messes up the app ... the fundamental integration is just so
 // stupid"). The composer, its focus and its input-ready report stay cmux's whatever the extension
 // does: a refused mount, a render that throws, a host that never answers or a scene that never
 // comes only empty this slot, and nothing else on the page or in the pane waits on it.

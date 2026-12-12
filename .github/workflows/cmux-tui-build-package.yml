@@ -70,10 +70,10 @@ on:
         default: true
         type: boolean
       # The nightly tree's caller (cmux-tui-artifacts.yml) sets it: plan-build and package take the nightly's
-      # reserved cmux-gcp-nightly-x64 on attempt 1, so no pull request job queues ahead of them (RFD 0021,
-      # route by need). Every other caller leaves it false and keeps cmux-linux.
+      # reserved cmux-need-xl (or vars.CMUX_TUI_NIGHTLY_RUNNER) on every attempt, so no pull request job
+      # queues ahead of them (RFD 0021, route by need). Every other caller leaves it false and keeps cmux-linux.
       nightly_runner:
-        description: "Run plan-build and package on the nightly's reserved Linux label (attempt 1)"
+        description: "Run plan-build and package on the nightly's reserved Linux label"
         required: false
         default: false
         type: boolean
@@ -126,10 +126,25 @@ on:
         default: ""
         type: string
       linux_fat_runner:
-        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-gcp-build-jit-x64)"
+        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-need-build-l)"
         required: false
         default: ""
         type: string
+      # COLD_DARWIN_REROUTE, RFD 0021 (what a NEXT nightly waits on; Option 4 falls back on a tree miss): an owned
+      # aarch64 macOS-on-Linux leg with neither a kept warm tree nor an R2 cargo entry built cold for 57 min
+      # (cmux-tui-artifacts run 48157395094) against about 7 on the warm route. True: such a leg stops before its
+      # build, and the caller's fallback rebuilds it on the warm route (cmux-tui-artifacts.yml darwin-fallback-plan).
+      # Detector: tests/test_ci_tui_cold_darwin_reroute.py.
+      cold_darwin_reroute:
+        description: "Stop an owned aarch64 macOS-on-Linux leg with no warm tree and no R2 cargo entry before its build (attempt 1), so the caller's fallback rebuilds it on the warm route"
+        required: false
+        default: false
+        type: boolean
+      cold_linux_x64_reroute:
+        description: "Retry a cold owned x86_64 Linux leg on the configured warm runner"
+        required: false
+        default: false
+        type: boolean
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -142,6 +157,14 @@ on:
         type: string
       attest_packages:
         description: "Attest native npm package binaries after package verification"
+        required: false
+        default: false
+        type: boolean
+      reuse_by_tree:
+        description: >-
+          A test, check or tree-addressed caller (the machine channel): a leg may reuse the stored result of
+          another commit with the same cmux-tui source tree (scripts/ci/build_result.py); the binary keeps its
+          build commit as its identity. Off for npm, PyPI, attestations and the nightly and release builds.
         required: false
         default: false
         type: boolean
@@ -173,7 +196,7 @@ on:
       # codegen units each, thin LTO kept, so the acpmux lib is no longer one rustc thread for 12 of its
       # build's 13 minutes (867 s -> 288 s cold on a 128-thread host; the stripped x86_64 acpmux grows
       # 79 -> 99 MB, its turn overhead bench does not move). Leo, 2026-12-01: "cant we get builds faster
-      # too?"; "ok well idrc dev build or nightly build we just have to unfuck the situation".
+      # too?"; "ok well idrc dev build or nightly build we just have to fix the situation".
       # cmux-tui-artifacts.yml passes `nightly` everywhere but main and rc/**
       # (scripts/cmux-next/cmux-tui-build-profiles.json). lto: thin legs ignore it.
       release_profile:
@@ -242,7 +265,7 @@ jobs:
     # Skipped when the caller passes targets_matrix: cmux-machine-channel.yml's plan job computes it with the same
     # script, so this 6-second job's pool-queue wait (p50 3.2 min, max 10.7, 2026-11-29) is off the channel's path.
     if: inputs.targets_matrix == ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
@@ -256,6 +279,12 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Select binary targets
         id: targets
         env:
@@ -267,7 +296,12 @@ jobs:
           MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
           # linux_runners() in scripts/ci/cmux_tui_select_targets.py repeats these two for a caller's targets_matrix;
           # tests/test_cmux_tui_select_targets.py fails when they drift.
-          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+          # Owned first; once the overflow switch is on (ci_overflow_watchdog.py sets CI_OVERFLOW_LINUX after a job waited
+          # its after_s with no owned runner), a build leg takes the switch's 16 vCPU label (CI_OVERFLOW_LINUX_L), cold.
+          # The NIGHTLY's own tree (nightly-next) keeps its owned labels: a feed job never moves with the switch
+          # (tests/test_ci_linux_overflow_switch_read.py).
+          # Leo, 2026-12-10, paraphrased: "why isn't it overflowing to namespace or ... any of our like 7 + ... servers".
+          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
           # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
           # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
           # memory.max 14 GiB (hq#36694, 2026-11-28 11:58Z) the acpmux lib's rustc alone was SIGKILLed by the
@@ -281,21 +315,21 @@ jobs:
           # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
           # 2026-12-01: the thin and fat legs take cmux-owned-build-x64, a slot on our own boxes whose slot memory is 24G or
           # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
-          # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
+          # The tree legs had waited about 40 min for one of the 4 cmux-need-build-l VMs (cmux-tui-artifacts run
           # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
-          # FUCKING CONSTANLY ROUTING TO FUCKINGGCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
-          # Before: the thin legs took cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
-          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # constanly routing to GCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
+          # Before: the thin legs took cmux-need-build-l (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-need-secret-nightly the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
           # The fat legs (both musl targets and the macOS cross legs, on the nightly path) take it too, for the same
-          # reason: as one-shots on cmux-gcp-nightly-jit-x64 cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
+          # reason: as one-shots on cmux-need-secret-nightly cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
           # 2026-11-29) built x86_64 musl's cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for
           # aarch64 musl on its own nj VM, and the aarch64-apple-darwin cross leg was still building 70 min in on
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-owned-build-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -328,7 +362,7 @@ jobs:
         (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
          inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
       }}
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    runs-on: ${{ endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -355,6 +389,62 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
     steps:
+      # A shipped fat-LTO musl leg needs a slot of 24 GiB or more (LINUX_FAT_RUNNER above). On a smaller one its acpmux
+      # rustc is OOM-killed in cargo group 1 and the leg builds the group again alone: 2026-12-06, under memory.max
+      # 16 GiB on a 125 GiB owned host, x86_64 musl job 145960809986 ran 05:03-06:37Z (group 1's rerun at
+      # CARGO_BUILD_JOBS=1 took 4136 s) and aarch64 musl job 145974142354 ran 05:55-06:50Z, against group 1 in
+      # 422-972 s on a 32 GiB+ runner the next day. Fail in seconds instead, before the checkout, naming the runner
+      # and what it gave: a failed setup step is a lost leg to cmux-tui-artifacts' linux-retry-plan
+      # (scripts/ci/cmux_tui_linux_retry_plan.py), so build-linux-retry builds it again in the same run.
+      # Detector: tests/test_ci_tui_fat_leg_memory_floor.py.
+      - name: Check runner memory for a fat musl leg
+        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && endsWith(matrix.target, '-unknown-linux-musl')
+        shell: bash
+        env:
+          FAT_LEG_MIN_GIB: "24"
+          FAT_LEG_TARGET: ${{ matrix.target }}
+          # An owned elastic unit started from the warm pool has a small memory.max until its controller reads the job
+          # from the runner's Worker log and resizes the unit, one pass later (2026-12-08 20:48Z: an owned unit
+          # started with 8 GiB at 20:48:16 and this check failed at 20:48:27, before the resize; its aarch64 sibling
+          # was resized to 56 GiB 22 s after its start and built). While the smallest cap is such a unit's own
+          # (cmux-el-*.service), measure again for up to FAT_LEG_RESIZE_WAIT_S; any other small runner fails at once.
+          FAT_LEG_RESIZE_WAIT_S: "120"
+          CGROUP_ROOT: /sys/fs/cgroup
+          PROC_ROOT: /proc
+        run: |
+          set -euo pipefail
+          # The least of MemTotal and every memory.max from this job's cgroup up to the root: what it can use.
+          measure() {
+            limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
+            where="MemTotal"
+            rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
+            dir="$CGROUP_ROOT${rel%/}"
+            while :; do
+              if [[ -r "$dir/memory.max" ]]; then
+                value="$(<"$dir/memory.max")"
+                if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
+                  limit=$value
+                  where="memory.max of ${dir#"$CGROUP_ROOT"}"
+                fi
+              fi
+              [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
+              dir="${dir%/*}"
+            done
+          }
+          measure
+          deadline=$(( SECONDS + ${FAT_LEG_RESIZE_WAIT_S:-0} ))
+          while (( limit < FAT_LEG_MIN_GIB * 1073741824 )) && [[ "$where" == "memory.max of "*/cmux-el-*.service ]] \
+              && (( SECONDS < deadline )); do
+            sleep 5
+            measure
+          done
+          gib="$(awk -v b="$limit" 'BEGIN { printf "%.1f", b / 1073741824 }')"
+          if (( limit < FAT_LEG_MIN_GIB * 1073741824 )); then
+            echo "::error title=Fat musl leg on a small runner::${RUNNER_NAME:-this runner} gives this job ${gib} GiB (${where:-memory.max}); the fat-LTO ${FAT_LEG_TARGET} leg needs ${FAT_LEG_MIN_GIB} GiB, or its acpmux rustc is OOM-killed and cargo group 1 builds again alone for over an hour. Failing before the checkout so the leg is built again on another runner; LINUX_FAT_RUNNER (vars.CMUX_TUI_FAT_RUNNER) should name a runner with ${FAT_LEG_MIN_GIB} GiB or more."
+            exit 1
+          fi
+          echo "${RUNNER_NAME:-this runner}: ${gib} GiB for this job (${where}), at least ${FAT_LEG_MIN_GIB} GiB"
+
       - name: Checkout caller or requested ref
         id: checkout
         continue-on-error: true
@@ -380,6 +470,63 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # A green leg of the same source tree (cmux_tui_tree_key.py v1, the key cmux-tui-artifacts publishes
+      # under), inputs, matrix leg and runner kind already built these exact bytes, maybe at another commit with
+      # that tree: scripts/ci/build_result.py keys it, checks every stored file's sha256 against the stored manifest,
+      # and puts them back. Every build step below is skipped on a hit; the upload steps publish the restored
+      # bytes. Any miss, unreadable or mismatched entry builds as before.
+      - name: Key the stored build result
+        id: stored-key
+        continue-on-error: true
+        env:
+          BUILD_RESULT_JOB: ${{ github.job }}
+          BUILD_RESULT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          BUILD_RESULT_INPUTS: ${{ toJSON(inputs) }}
+          BUILD_RESULT_MATRIX: ${{ toJSON(matrix) }}
+          BUILD_RESULT_VARS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
+        shell: bash
+        run: |
+          # No tree key (a script error): the commit keys the leg, as before.
+          BUILD_RESULT_TREE_KEY="$(python3 scripts/ci/cmux_tui_tree_key.py key --version v1 HEAD 2>/dev/null || true)"
+          echo "tree=$BUILD_RESULT_TREE_KEY" >> "$GITHUB_OUTPUT"
+          BUILD_RESULT_TREE_KEY="$BUILD_RESULT_TREE_KEY" BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" \
+            python3 scripts/ci/build_result.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the stored build result
+        id: stored-restore
+        if: ${{ steps.stored-key.outputs.key != '' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
+
+      - name: Check the stored build result
+        id: stored
+        if: ${{ steps.stored-restore.outputs.cache-hit == 'true' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+
+      # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
+      - name: Reuse the stored build result
+        if: ${{ steps.stored.outputs.hit == 'true' }}
+        shell: bash
+        run: ls -la dist
+
       # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
       # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
       # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
@@ -387,6 +534,7 @@ jobs:
       # scripts/ci/init-submodule.sh, no .github/actions/zig-global-cache). Writing every tracked
       # file of HEAD again repairs it; an ephemeral runner starts clean and skips this.
       - name: Init ghostty submodule
+        if: steps.stored.outputs.hit != 'true'
         shell: bash
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ "$RUNNER_OS" = Linux ]; then
@@ -399,7 +547,7 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+        if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/apt-ensure.sh binutils clang libclang-dev musl-tools pkg-config
 
@@ -408,7 +556,7 @@ jobs:
       # device" in the runner's own _diag log). Ask the VM's disk-floor hook for this leg's need before
       # anything restores into this runner's caches. Never fails the leg. Why: scripts/ci/pool-disk-need.sh
       - name: Make room for this leg on a pool runner
-        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+        if: ${{ (runner.os == 'Linux' && runner.environment == 'self-hosted') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -428,7 +576,7 @@ jobs:
       # job timeout. Free the preinstalled toolchains this job never uses, add
       # swap on the scratch disk, and print what is left.
       - name: Make room on a GitHub-hosted Linux runner
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: ${{ (runner.os == 'Linux' && runner.environment == 'github-hosted') && steps.stored.outputs.hit != 'true' }}
         shell: bash
         run: |
           set -uo pipefail
@@ -450,6 +598,7 @@ jobs:
           free -h
 
       - name: Resolve Ghostty Zig version
+        if: steps.stored.outputs.hit != 'true'
         id: ghostty-zig-version
         shell: bash
         run: |
@@ -457,12 +606,14 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
+        if: steps.stored.outputs.hit != 'true'
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           # Its own cache saves a new entry per run; zig-global-cache keys it stably.
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
+        if: steps.stored.outputs.hit != 'true'
         uses: ./.github/actions/zig-global-cache
         with:
           # One leg per target shares an OS and architecture with another.
@@ -471,6 +622,7 @@ jobs:
       # A transient DNS or mirror failure while build.rs fetches the Ghostty
       # packages failed a macOS build (run 37401272899); fetch them first, retried.
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        if: steps.stored.outputs.hit != 'true'
         uses: ./.github/actions/ghostty-zig-packages
         # On a cmux-tui.yml dispatch, save only on an owned mini (GitHub store): a Blacksmith
         # save was not restored by later dispatch runs.
@@ -480,10 +632,12 @@ jobs:
       # The tree's own pin (the checkout above may be an older ref), as web-bundle-key.py keys it: a
       # second checkout of the pins would be a third actions/checkout on this tree path, outside its retry.
       - name: Read the build tree's Node pin
+        if: steps.stored.outputs.hit != 'true'
         id: node-pin
         run: if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
 
       - name: Restore pinned Node from the CI cache bucket
+        if: steps.stored.outputs.hit != 'true'
         shell: bash
         continue-on-error: true
         env:
@@ -491,12 +645,50 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.node-pin.outputs.node_version }}" || true
 
       - name: Set up Node for the shipped browser pane
+        if: steps.stored.outputs.hit != 'true'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: ${{ steps.node-pin.outputs.node_version }}
 
       - name: Give the pane builder its pinned Bun
+        if: steps.stored.outputs.hit != 'true'
         run: scripts/cmux-next/private-bun.sh
+
+      # The pane builds cmux-github-refs as Wasm during dependency installation.
+      - name: Set up pinned Rust and build targets
+        if: steps.stored.outputs.hit != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown ${{ matrix.target }}
+
+      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
+      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
+      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
+      - name: Check the local pinned Go toolchain
+        id: tailnet-go-local
+        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(tr -d '\r\n' < cmux-tui/crates/cmux-tailnet/go-version)"
+          case "$RUNNER_OS" in Linux) host_os=linux ;; macOS) host_os=darwin ;; *) exit 0 ;; esac
+          case "$RUNNER_ARCH" in X64) host_arch=amd64 ;; ARM64) host_arch=arm64 ;; *) exit 0 ;; esac
+          # Prevent the probe itself from auto-downloading a toolchain.
+          if version="$(GOTOOLCHAIN=local go version 2>/dev/null)" &&
+             [[ "$version" == "go version go$pin $host_os/$host_arch" ]] &&
+             compiler="$(GOTOOLCHAIN=local go tool compile -V 2>/dev/null)" &&
+             [[ "$compiler" == "compile version go$pin" ]]; then
+            echo 'hit=true' >> "$GITHUB_OUTPUT"
+            echo 'GOTOOLCHAIN=local' >> "$GITHUB_ENV"
+            echo "Using pinned Go $pin from the runner"
+          fi
+
+      - name: Install Go for the embedded tailnet archive
+        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' && steps.tailnet-go-local.outputs.hit != 'true' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
 
       # The React Compiler's output for the pane bundle (CMUX_VITE_TRANSFORM_CACHE,
       # scripts/agent-pane/reactCompilerPlugin.mjs). The Babel pass was 51 of the 60 s this step took
@@ -505,6 +697,7 @@ jobs:
       # used. A 6-hour bucket: a feat-cmux-next push saves at most one copy a bucket, and every run
       # restores the newest one for its lockfile. Best effort: a miss is the cold build every run had.
       - name: Key the pane's React Compiler cache
+        if: steps.stored.outputs.hit != 'true'
         id: pane-compiler-cache
         continue-on-error: true
         shell: bash
@@ -518,7 +711,7 @@ jobs:
 
       - name: Restore the pane's React Compiler cache
         id: pane-compiler-cache-restore
-        if: ${{ steps.pane-compiler-cache.outputs.key != '' }}
+        if: ${{ (steps.pane-compiler-cache.outputs.key != '') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/cache-restore
@@ -531,6 +724,7 @@ jobs:
           restore-keys: ${{ steps.pane-compiler-cache.outputs.prefix }}
 
       - name: Build the production pane into the daemon package
+        if: steps.stored.outputs.hit != 'true'
         shell: bash
         env:
           CMUX_VITE_TRANSFORM_CACHE: ${{ steps.pane-compiler-cache.outputs.dir }}
@@ -543,7 +737,7 @@ jobs:
           echo "ACPMUX_BUNDLED_APP_ASSETS_DIR=$pane" >> "$GITHUB_ENV"
 
       - name: Save the pane's React Compiler cache
-        if: ${{ steps.pane-compiler-cache.outputs.key != '' && steps.pane-compiler-cache-restore.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ (steps.pane-compiler-cache.outputs.key != '' && steps.pane-compiler-cache-restore.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: ./.github/actions/cache-save
         env:
@@ -556,30 +750,15 @@ jobs:
           path: ${{ steps.pane-compiler-cache.outputs.dir }}
           key: ${{ steps.pane-compiler-cache.outputs.key }}
 
-      - name: Set up pinned Rust
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
-      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
-      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
-      - name: Install Go for the embedded tailnet archive
-        if: runner.os == 'macOS' || matrix.darwin_on_linux
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
-          cache: false
-
-      - name: Install Rust target
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
-
       - name: Test the cargo groups runner
-        if: runner.os == 'Linux'
+        if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
         shell: bash
-        run: bash tests/test_cargo_groups.sh
+        run: |
+          bash tests/test_cargo_groups.sh
+          python3 -m unittest tests/test_r2_cargo_key_cargo_home.py
 
       - name: Install cargo-zigbuild
-        if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
+        if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
         shell: bash
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
@@ -592,7 +771,7 @@ jobs:
       # last successful native build on that Mac kept ("Keep the warm Mac target" below);
       # scripts/ci/cmux-tui-mac-warm-target.sh prints "mac warm target: hit, ..." or "miss (...)".
       - name: Start from this Mac's warm target
-        if: matrix.cross == false && runner.os == 'macOS'
+        if: ${{ (matrix.cross == false && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           LTO: ${{ inputs.lto }}
         shell: bash
@@ -601,7 +780,7 @@ jobs:
             || echo "warning: mac warm target restore failed; building as is" >&2
 
       - name: Build cmux-tui (native)
-        if: matrix.cross == false
+        if: ${{ (matrix.cross == false) && steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -636,7 +815,7 @@ jobs:
       # reusing objects built by the old one. A miss is a cold build, as before.
       - name: Install the macOS cross toolchain
         id: darwin-cross
-        if: matrix.darwin_on_linux
+        if: ${{ (matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
         env:
           # The SDK version recorded in LC_BUILD_VERSION. The Mac legs record
           # their runner's Xcode SDK (15.5 or 26.5 in October 2026); no SDK
@@ -649,8 +828,8 @@ jobs:
           key="$({ clang-19 --version | head -1; ld.lld-19 --version; zig version; echo "sdk $XC_SDK_VERSION"; } | sha256sum | cut -c1-16)"
           { echo "sdk=$XC_SDK_VERSION"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
 
-      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes (both musl targets and
-      # the macOS targets built on Linux): the previous build's whole target dir and cargo
+      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes and queued dispatches
+      # (both musl targets and the macOS targets built on Linux): the previous build's whole target dir and cargo
       # registry on a Blacksmith sticky disk, one per target, as the machine channel's thin legs
       # below, under keys of their own so fat and thin objects never mix. The rust-cache entry
       # these legs restored held dependency builds only: every build recompiled 98-138 workspace
@@ -664,7 +843,7 @@ jobs:
       # Keys are literal (tests/test_ci_testbox_broker_guard.py): one step per target.
       - name: Mount the warm shipped target (feat-cmux-next, fat, x86_64 musl)
         id: fat-warm-x86_64
-        if: inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -674,7 +853,7 @@ jobs:
 
       - name: Mount the warm shipped target (feat-cmux-next, fat, aarch64 musl)
         id: fat-warm-aarch64
-        if: inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -684,7 +863,9 @@ jobs:
 
       - name: Mount the warm shipped target (feat-cmux-next, fat, aarch64 macOS on Linux)
         id: fat-warm-darwin-aarch64
-        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        # Dispatched runs too (as the pool warm target below): the cold reroute (COLD_DARWIN_REROUTE) lands here from
+        # cmux-next's dispatched feat-cmux-next builds.
+        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -699,7 +880,7 @@ jobs:
       # start, 15.1 GiB at the build). This runs the pool's beside-a-job prune in line with the leg's own
       # need, the warm script's pool floor (40 GiB), bounded at 120 s; it never fails the job.
       - name: Make room on the pool host (aarch64 macOS on Linux)
-        if: matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin'
+        if: ${{ (matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
@@ -713,9 +894,16 @@ jobs:
       # toolchain stamp skips the R2 restore below; an unrecorded one is seeded from it.
       # Dispatched runs too: cmux-next dispatches each feat-cmux-next tree and its pushes skip this
       # leg, so a push-only step never ran (jobs 139880980337, 139885468132: skipped, 1462 s and 1534 s cold).
-      - name: Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)
+      # Any ref and any slot that keeps HOME (pool-dir decides: cmux-runner-pool-*, or our own boxes'
+      # slots, which carry CMUX_RUNNER_HOME). Why: #71130 moved this leg to cmux-owned-build-x64 slots,
+      # whose names the old runner.name check refused, and a chip build
+      # (`cmux app try` of a lane branch) is a dispatch on that branch, which the old feat-cmux-next
+      # check refused: both built cold, 66 min for the build step (job 142573412669, run 46627521622),
+      # 61 and 64 min (runs 46621536689, 46631549516). A slot's tree is correct on any ref: restore
+      # gives back recorded mtimes only to files whose content matches, so a changed file rebuilds.
+      - name: Locate the slot warm target (fat, aarch64 macOS on Linux)
         id: pool-warm-darwin
-        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'
+        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
@@ -724,10 +912,41 @@ jobs:
         run: |
           set -euo pipefail
           disk="$(scripts/ci/machine-channel-warm-target.sh pool-dir "$WARM_TARGET")"
-          [[ -n "$disk" ]] || exit 0
+          [[ -n "$disk" ]] || { echo "pool warm target: none on $RUNNER_NAME (no slot that keeps HOME): cold build"; exit 0; }
           hit="$(scripts/ci/machine-channel-warm-target.sh probe "$disk" "$WARM_TARGET")"
           echo "pool warm target: $hit at $disk"
           { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
+
+      # Keep complete Cargo targets between source trees, isolated by target and build mode.
+      # The helper admits persistent runners and bounds their disk use; other runners keep
+      # their existing restore path. Only trusted branch builds can read or write this state.
+      - name: Locate the persistent Linux target
+        id: pool-warm-linux
+        if: ${{ (matrix.cross == true && !matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        continue-on-error: true
+        env:
+          WARM_TARGET: ${{ matrix.build_target }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          warm_target=scripts/ci/machine-channel-warm-target.sh
+          if [[ "$MACHINE_CHANNEL_WARM_POOL_NAMESPACE" == thin ]]; then
+            # The checkout copy may predate namespace support if the overlay was unavailable.
+            # A non-elastic runner name makes these lookups read-only before the real slot claims a tree.
+            thin_path="$(RUNNER_NAME=cmux-runner-pool-namespace-check "$warm_target" pool-dir "$WARM_TARGET")"
+            fat_path="$(RUNNER_NAME=cmux-runner-pool-namespace-check MACHINE_CHANNEL_WARM_POOL_NAMESPACE=fat "$warm_target" pool-dir "$WARM_TARGET")"
+            if [[ -z "$thin_path" || -z "$fat_path" || "$thin_path" == "$fat_path" ]]; then
+              echo "thin persistent target unavailable: the helper did not isolate its path"
+              exit 0
+            fi
+          fi
+          disk="$("$warm_target" pool-dir "$WARM_TARGET")"
+          [[ -n "$disk" ]] || exit 0
+          hit="$("$warm_target" probe "$disk" "$WARM_TARGET")"
+          echo "persistent Linux target: $hit"
+          { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; echo "toolchain=$MACHINE_CHANNEL_WARM_TOOLCHAIN"; } >> "$GITHUB_OUTPUT"
 
       # Warm start for the Linux musl legs (.github/warm-sources.json: actions-cache):
       # dependency builds keyed by the toolchain and Cargo.lock, so a new commit
@@ -735,7 +954,7 @@ jobs:
       # run 42381345286). Only feat-cmux-next pushes write it, and only when the
       # key changes; a miss or a failed restore is a cold build, never a failure.
       - name: Restore the Linux cargo cache
-        if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && inputs.lto != 'thin' && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')
+        if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && inputs.lto != 'thin' && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -754,7 +973,7 @@ jobs:
       # of a 22.6 min aarch64 leg in run 45443556021 (2026-11-24), which the channel point waits for.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' }}
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-linux.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           LEG: ${{ matrix.target }}-${{ inputs.lto }}
@@ -765,8 +984,17 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' 'first-party-apps/cloud/server/Cargo.lock' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; printf '%s\n' "$TOOLCHAIN"; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
+          # The checkout and CARGO_HOME: cargo's fingerprint of a third-party crate hashes its source's absolute
+          # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
+          # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
+          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          # The dependency entry is keyed on CARGO_HOME alone, not the checkout: the owned elastic runners give
+          # every slot its own checkout path (/data/work/elastic/wN/work/...), so a checkout-keyed entry hit only
+          # when a leg landed on the slot that saved it. The darwin tree leg missed cold (1958 crates, 26 min) in
+          # run 48373238450 (2026-12-09), the nightly's critical path. The workspace's own output is stripped before
+          # the save, and the per-commit delta below stays checkout-keyed. Cargo rebuilds what it cannot reuse.
+          cargo_home="$(printf '%s' "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          prefix="cmux-tui-cargo-v2-$LEG-$cargo_home-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -781,7 +1009,7 @@ jobs:
 
       - name: Restore the cargo build from R2
         id: r2-cargo-target
-        if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
+        if: ${{ (steps.r2-cargo-key.outputs.target-key != '') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -797,7 +1025,7 @@ jobs:
       # this leg's own inputs. Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
       - name: Key the workspace delta to the restored dependency entry
         id: r2-cargo-ws-base
-        if: ${{ steps.r2-cargo-target.outputs.cache-matched-key != '' }}
+        if: ${{ (steps.r2-cargo-target.outputs.cache-matched-key != '') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           MATCHED: ${{ steps.r2-cargo-target.outputs.cache-matched-key }}
@@ -808,7 +1036,7 @@ jobs:
 
       - name: Restore the cargo registry from R2
         id: r2-cargo-registry
-        if: ${{ steps.r2-cargo-key.outputs.registry-key != '' }}
+        if: ${{ (steps.r2-cargo-key.outputs.registry-key != '') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -829,7 +1057,7 @@ jobs:
       # groups share it (zig locks its cache entries).
       - name: Key the Zig local cache in R2
         id: r2-zig-local-key
-        if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
+        if: ${{ (steps.r2-cargo-key.outputs.target-key != '') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           LEG: ${{ matrix.target }}-${{ inputs.lto }}
@@ -851,7 +1079,7 @@ jobs:
 
       - name: Restore the Zig local cache from R2
         id: r2-zig-local
-        if: ${{ steps.r2-zig-local-key.outputs.key != '' }}
+        if: ${{ (steps.r2-zig-local-key.outputs.key != '') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -868,9 +1096,30 @@ jobs:
       # path. The newest commit's workspace delta goes on top; sources whose bytes are unchanged get
       # its build's mtimes back, so only what this commit changed rebuilds.
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # The delta is one R2 object of several GB that unpacks to ~3x its size beside the restored target. Run
+      # 48855745452 (2026-12-11): a thin leg's declared 20 GiB passed with a warning on ~17 GiB free, the restore
+      # fetched a 5.36 GB delta and the job died "No space left on device", read as a red build. Measure the need
+      # from the object itself; a VM still short after its in-line clean ends the job now as the VM's failure
+      # (pool-disk-short, rerun on another VM), never as the commit's. Exit 2 is a scripts/ci without --r2: pass.
+      - name: Check this VM has room for the workspace delta
+        if: ${{ (runner.os == 'Linux' && runner.environment == 'self-hosted') && (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          HEADROOM_GIB: ${{ inputs.lto == 'thin' && '4' || '10' }}
+          WS_KEY: ${{ steps.r2-cargo-key.outputs.ws-key }}
+          WS_BASE_PREFIX: ${{ steps.r2-cargo-ws-base.outputs.prefix }}
+          WS_PREFIX: ${{ steps.r2-cargo-key.outputs.ws-prefix }}
+        shell: bash
+        run: |
+          rc=0
+          bash scripts/ci/pool-disk-need.sh --r2 "$HEADROOM_GIB" "$WS_KEY" $WS_BASE_PREFIX $WS_PREFIX || rc=$?
+          if [[ $rc == 2 ]]; then exit 0; fi
+          exit $rc
+
       - name: Restore the workspace delta from R2
         id: r2-cargo-ws
-        if: ${{ steps.r2-cargo-key.outputs.ws-key != '' }}
+        if: ${{ (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -886,7 +1135,7 @@ jobs:
 
       - name: Apply the workspace delta
         id: r2-cargo-ws-apply
-        if: ${{ steps.r2-cargo-key.outputs.ws-key != '' }}
+        if: ${{ (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         shell: bash
         run: |
@@ -912,7 +1161,7 @@ jobs:
       # disks. A failed mount is a cold build, never a failure. The build step's log says which:
       # "warm target: hit, built from <sha>" or "warm target: miss (...)".
       - name: Mount the warm machine-channel target (feat-cmux-next, x86_64)
-        if: inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        if: ${{ (inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -921,7 +1170,7 @@ jobs:
           commit: on-change
 
       - name: Mount the warm machine-channel target (feat-cmux-next, aarch64)
-        if: inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        if: ${{ (inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -930,7 +1179,7 @@ jobs:
           commit: on-change
 
       - name: Mount the warm machine-channel target (other refs, x86_64)
-        if: inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')
+        if: ${{ (inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -939,7 +1188,7 @@ jobs:
           commit: on-change
 
       - name: Mount the warm machine-channel target (other refs, aarch64)
-        if: inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')
+        if: ${{ (inputs.lto == 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -947,15 +1196,28 @@ jobs:
           path: /home/runner/machine-channel-warm
           commit: on-change
 
+      # COLD_LINUX_X64_REROUTE: linux-retry-plan retries a pre-compile failure. Only the primary caller
+      # enables this, so the retry builds normally even if its warm disk cannot be mounted.
+      - name: Hand a cold owned Linux x86_64 leg to the warm route
+        if: ${{ inputs.cold_linux_x64_reroute && github.run_attempt == 1 && matrix.own_vm && matrix.cross && !matrix.darwin_on_linux && matrix.target == 'x86_64-unknown-linux-musl' && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && inputs.lto != 'thin' && steps.stored.outputs.hit != 'true' && steps.r2-cargo-target.outcome == 'success' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        shell: bash
+        run: |
+          echo "::notice title=Cold Linux x86_64 leg sent to the warm route::no exact artifact or R2 cargo target on the owned runner; build-linux-retry can reuse the configured runner's warm target"
+          exit 1
+
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
-        if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
+        if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
           LTO: ${{ inputs.lto }}
           RELEASE_PROFILE: ${{ inputs.release_profile }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
+          POOL_DISK: ${{ steps.pool-warm-linux.outputs.disk }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
+          MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
         working-directory: cmux-tui
         shell: bash
         run: |
@@ -1020,12 +1282,13 @@ jobs:
           # then write) when they are missing: each group gets its own copy.
           zb() { echo "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-$1 cargo zigbuild$profile --release --locked --target $t"; }
           # Start from the mounted warm target (thin: the machine channel's disk; fat: the shipped
-          # legs' disk, mounted on feat-cmux-next pushes only). "Record the warm target", after
+          # legs' disk, mounted on feat-cmux-next pushes and queued dispatches). "Record the warm target", after
           # "Stage binary", prunes and records it, never this step: run on exit here, the prune
           # removed target/<triple> before staging read it. Without a mounted disk restore does
           # nothing.
           disk=/home/runner/cmux-tui-fat-warm
           [[ "$LTO" != thin ]] || disk=/home/runner/machine-channel-warm
+          disk=${POOL_DISK:-$disk}
           ../scripts/ci/machine-channel-warm-target.sh restore "$disk" "$t" \
             || echo "warning: warm target restore failed; building as is" >&2
           # With build_cmux_rd, cmux-rd (its own Cargo workspace) is one more group: a glibc
@@ -1090,8 +1353,8 @@ jobs:
       - name: Hand a cargo compile error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: >-
-          ${{ failure() && steps.linux-cross.outcome == 'failure' && github.event_name == 'push' &&
-              github.ref == 'refs/heads/feat-cmux-next' && (vars.FIXIT_HANDOFF || '1') != '0' }}
+          ${{ ( failure() && steps.linux-cross.outcome == 'failure' && github.event_name == 'push' &&
+              github.ref == 'refs/heads/feat-cmux-next' && (vars.FIXIT_HANDOFF || '1') != '0') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 25
         working-directory: cmux-tui
@@ -1108,7 +1371,7 @@ jobs:
           python3 -I ../scripts/ci/oops/fixit_handoff.py signal | { grep -x 'nofix=true' || true; } >> "$GITHUB_OUTPUT"
 
       - name: Build cmux-tui (macOS cross)
-        if: matrix.cross == true && runner.os == 'macOS'
+        if: ${{ (matrix.cross == true && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -1141,7 +1404,7 @@ jobs:
         # workspace with the same toolchain. The app supervisor runs it from
         # beside cmux-app-host. macOS only for now (the Mac app bundles it);
         # Linux targets are a follow-up with the CI lead.
-        if: runner.os == 'macOS'
+        if: ${{ (runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           CLOUD_SERVER_CROSS: ${{ matrix.cross }}
           CLOUD_SERVER_TARGET: ${{ matrix.build_target }}
@@ -1164,7 +1427,7 @@ jobs:
         # daemon, which finds it as the sibling of its own executable. The Mac
         # app bundles it as Contents/Resources/bin/cmux-browser-host, so macOS
         # only for now, like cmux-cloud.
-        if: runner.os == 'macOS'
+        if: ${{ (runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           BROWSER_HOST_TARGET: ${{ matrix.build_target }}
         working-directory: cmux-tui
@@ -1189,7 +1452,7 @@ jobs:
         # "Build cmux-tui (Linux cross)". Required: a failure fails the build, and the
         # cmux-tui manifest checks (cmux-tui-artifacts.yml) and package_npm.py
         # refuse a macOS or Linux musl target without it.
-        if: runner.os == 'macOS'
+        if: ${{ (runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
         working-directory: cmux-tui
@@ -1209,7 +1472,7 @@ jobs:
       # push-only save-if never wrote an entry and every leg, base and pull request, built cold
       # ("No cache found", cargo 18-22 min; jobs 136816451772, 137080163013, 2026-11-21/22).
       - name: Restore the macOS-on-Linux cargo cache
-        if: matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')
+        if: ${{ (matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1221,13 +1484,37 @@ jobs:
           key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'first-party-apps/cloud/server/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
 
+      # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
+      # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
+      # 42-54 min of cargo on packed owned slots (load 0.6-3.1 per core) against 6-7 min on the warm route (2026-12-09).
+      - name: Hand a cold owned macOS leg to the warm route
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          COLD: ${{ steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+          # 1-minute load per core at or above which the owned host counts as crowded; 0 turns the spill off.
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
+        run: |
+          if [[ "$COLD" == true ]]; then
+            echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
+            exit 1
+          fi
+          # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
+
       - name: Build the macOS binaries on Linux (no Apple SDK)
         # Every binary the macOS legs below build (cmux-tui, cmux-tui-hook, cmux-tui-host,
         # cmux-holder, cmux-app-host, cmux-relay, chatmux-relay, acpmux, cmux-cloud,
         # cmux-browser-host, cmux-agent-screen-detection), with the same stamps, into the same target
         # directory, so "Stage binary" is unchanged. scripts/ci/macos-cross.sh
         # says how; the cmux-tui-artifacts shadow job proves parity.
-        if: matrix.darwin_on_linux
+        if: ${{ (matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -1246,10 +1533,34 @@ jobs:
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
           DEV_PROFILE: ${{ inputs.dev_profile }}
           RELEASE_PROFILE: ${{ inputs.release_profile }}
+          RC_INTEL_OWNED_CROSS: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && github.repository == 'manaflow-ai/cmux' && matrix.target == 'x86_64-apple-darwin' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          # The runner may have a 7 GiB XFS slot while df / shows 140+ GiB free (RC job 149895349505).
+          # This is a last-resort check before Cargo, not the allocator's full cold-build reservation.
+          # Keep it inside the cross-build step so its existing native fallback handles this refusal.
+          if [[ "$RC_INTEL_OWNED_CROSS" == "true" ]]; then
+            check_rc_cross_disk() {
+              local label="$1" path="$2" need_gib="$3" row free_kib free_inodes
+              if ! row="$(LC_ALL=C df -k --output=avail,iavail -- "$path" | tail -n 1)"; then
+                echo "::error title=Intel RC disk preflight::Could not measure $label at $path" >&2
+                return 1
+              fi
+              read -r free_kib free_inodes <<< "$row"
+              if [[ ! "$free_kib" =~ ^[0-9]+$ || ! "$free_inodes" =~ ^[0-9]+$ ]] ||
+                 (( free_kib < need_gib * 1024 * 1024 || free_inodes == 0 )); then
+                echo "::error title=Intel RC disk preflight::$label at $path has ${free_kib:-unknown} KiB and ${free_inodes:-unknown} free inodes; need at least $need_gib GiB and available inodes" >&2
+                return 1
+              fi
+              echo "Intel RC disk preflight: $label at $path has $free_kib KiB and $free_inodes free inodes"
+            }
+            cargo_disk="$XC_CARGO_TARGET_DIR"
+            [[ -d "$cargo_disk" ]] || cargo_disk="$(dirname "$cargo_disk")"
+            check_rc_cross_disk "Cargo target" "$cargo_disk" 10
+            check_rc_cross_disk "compiler temp" "${TMPDIR:-/tmp}" 3
+          fi
           unset CMUX_GHOSTTY_SRC
           # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
           if [[ "$DEV_PROFILE" == "true" ]]; then
@@ -1288,7 +1599,7 @@ jobs:
 
       - name: Build agent screen-detection plugin
         # A macOS leg built on Linux already built it into the target directory (macos-cross.sh all).
-        if: inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux
+        if: ${{ (inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
         env:
           AGENT_PLUGIN_CROSS: ${{ matrix.cross }}
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
@@ -1314,6 +1625,7 @@ jobs:
           fi
 
       - name: Stage binary
+        if: steps.stored.outputs.hit != 'true'
         env:
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
@@ -1405,28 +1717,8 @@ jobs:
             cp "cmux-tui/target/${{ matrix.target }}/release/cmux-agent-screen-detection${{ matrix.ext }}" \
               "dist/cmux-agent-screen-detection-${{ matrix.target }}${{ matrix.ext }}"
           fi
-          if [[ -n "${{ matrix.compatibility_target }}" ]]; then
-            cp "$binary" "dist/cmux-tui-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$hook_binary" "dist/cmux-tui-hook-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$acpmux_binary" "dist/cmux-tui-acpmux-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$app_host_binary" "dist/cmux-tui-app-host-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            if [[ -n "$cloud_server_binary" ]]; then
-              cp "$cloud_server_binary" "dist/cmux-tui-cloud-server-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$browser_host_binary" ]]; then
-              cp "$browser_host_binary" "dist/cmux-tui-browser-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$terminal_host_binary" ]]; then
-              cp "$terminal_host_binary" "dist/cmux-tui-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$holder_binary" ]]; then
-              cp "$holder_binary" "dist/cmux-tui-holder-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$agent_detector_binary" ]]; then
-              cp "$agent_detector_binary" "dist/cmux-tui-agent-screen-detection-${{ matrix.compatibility_target }}"
-            fi
-            cp "$relay_binary" "dist/cmux-relay-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-          fi
+          # The -unknown-linux-gnu names are the same bytes as the musl ones: the artifact carries each
+          # binary once and every publisher recreates the gnu copies (scripts/ci/restore-linux-gnu-copies.sh).
           ls -la dist
 
       # Prune and record the warm target only after "Stage binary" has copied every binary out
@@ -1437,20 +1729,28 @@ jobs:
       # describe built content. Without a mounted disk (cmux-tui/target not linked to one) the
       # script does nothing. tests/test_ci_cmux_tui_fat_warm_target.py checks the order.
       - name: Record the warm target
-        if: always() && runner.os == 'Linux'
+        if: ${{ (always() && runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
         env:
           WARM_TARGET: ${{ matrix.build_target }}
           LTO: ${{ inputs.lto }}
           DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
           # The stamp "Build the macOS binaries on Linux" restored against.
           DARWIN_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
-          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk }}
+          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
+          LINUX_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
+          LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          disk=${POOL_DISK:-/home/runner/cmux-tui-fat-warm}
+          disk=/home/runner/cmux-tui-fat-warm
           [[ "$LTO" != thin || "$DARWIN_ON_LINUX" == true ]] || disk=/home/runner/machine-channel-warm
-          [[ "$DARWIN_ON_LINUX" != true ]] || export MACHINE_CHANNEL_WARM_TOOLCHAIN="$DARWIN_TOOLCHAIN"
+          disk=${POOL_DISK:-$disk}
+          if [[ "$DARWIN_ON_LINUX" == true ]]; then
+            export MACHINE_CHANNEL_WARM_TOOLCHAIN="$DARWIN_TOOLCHAIN"
+          elif [[ -n "$LINUX_POOL_NAMESPACE" ]]; then
+            export MACHINE_CHANNEL_WARM_TOOLCHAIN="$LINUX_TOOLCHAIN"
+            export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
+          fi
           scripts/ci/machine-channel-warm-target.sh record "$disk" "$WARM_TARGET" \
             || echo "warning: warm target record failed" >&2
 
@@ -1461,7 +1761,7 @@ jobs:
       # (bounded by scripts/ci/cmux-tui-mac-cargo-builds.sh), and warm after.
       # scripts/ci/cmux-tui-mac-warm-target.sh.
       - name: Keep the warm Mac target
-        if: success() && matrix.cross == false && runner.os == 'macOS' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: ${{ (success() && matrix.cross == false && runner.os == 'macOS' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.stored.outputs.hit != 'true' }}
         env:
           LTO: ${{ inputs.lto }}
         shell: bash
@@ -1471,10 +1771,14 @@ jobs:
 
       - name: Verify non-npm binaries disable SSH auto-install
         if: runner.os == 'Linux' && matrix.target == 'x86_64-unknown-linux-musl' && inputs.package_npm == false
+        env:
+          STORED_BUILD_COMMIT: ${{ steps.stored.outputs.hit == 'true' && steps.stored.outputs.commit || '' }}
         shell: bash
         run: |
           CMUX_TUI_PROBE="$(dist/cmux-tui-${{ matrix.target }} remote-probe --json)"
-          CMUX_TUI_EXPECTED_BUILD_IDENTITY="$(git rev-parse HEAD)"
+          # A reused binary was built at the commit its stored manifest names, one with this same source tree
+          # (scripts/ci/build_result.py): its identity is that commit's.
+          CMUX_TUI_EXPECTED_BUILD_IDENTITY="${STORED_BUILD_COMMIT:-$(git rev-parse HEAD)}"
           export CMUX_TUI_PROBE CMUX_TUI_EXPECTED_BUILD_IDENTITY
           python3 - <<'PY'
           import json
@@ -1495,7 +1799,7 @@ jobs:
           PY
 
       - name: Smoke-test release remote sessions
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+        if: ${{ (matrix.target == 'x86_64-unknown-linux-musl') && steps.stored.outputs.hit != 'true' }}
         shell: bash
         run: cmux-tui/scripts/smoke-remote-release.sh "dist/cmux-tui-${{ matrix.target }}"
 
@@ -1547,7 +1851,7 @@ jobs:
           if-no-files-found: error
 
       # What this leg built on top of the dependency entry, packed before the strip below removes it;
-      # every run prints its size, feat-cmux-next pushes save it. Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # Only jobs that can save to R2 pack it. Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
       # On an exact dependency hit nothing after the pack reads cmux-tui/target (the strip and the
       # dependency save run only on a miss), so the build tree goes once the pack has hard-linked what
       # it keeps: the leg holds the delta, not the delta plus every group's unpacked output, while the
@@ -1556,7 +1860,7 @@ jobs:
       # without room for its archive.
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
-        if: ${{ success() && steps.r2-cargo-ws-apply.outcome == 'success' }}
+        if: ${{ (success() && steps.r2-cargo-ws-apply.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           TARGET_HIT: ${{ steps.r2-cargo-target.outputs.cache-hit }}
@@ -1574,7 +1878,7 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the workspace delta to R2
-        if: ${{ success() && steps.r2-cargo-ws-pack.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+        if: ${{ (success() && steps.r2-cargo-ws-pack.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1583,6 +1887,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          # A newer run already saved this leg's delta: its upload would be minutes on the publish path
+          # for an archive no prefix restore reads (scripts/ci/r2-cache.sh).
+          CI_CACHE_R2_SKIP_SUPERSEDED: "1"
         with:
           backend: r2
           path: ${{ runner.temp }}/cargo-delta-out
@@ -1593,24 +1900,38 @@ jobs:
       # uploads have read target/. Why: docs/ci/cmux-next-workflow-notes.md#note-210c
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
+        if: ${{ (success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
         shell: bash
         run: |
           set -euo pipefail
+          cache_target=cmux-tui/target
+          if [[ -L "$cache_target" ]]; then
+            # Stripping only unlinks workspace outputs. A hardlinked snapshot keeps
+            # the complete persistent tree for either Linux cross-build route.
+            cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
+            # Record ownership before copying: cleanup also runs after a failed copy or strip.
+            echo "snapshot-path=$cache_target" >> "$GITHUB_OUTPUT"
+            if [[ "$(stat -c %d cmux-tui/target/.)" == "$(stat -c %d "$cache_target")" ]]; then
+              cp -al cmux-tui/target/. "$cache_target/"
+            else
+              cp -a --reflink=auto cmux-tui/target/. "$cache_target/"
+            fi
+          fi
+          echo "target-path=$cache_target" >> "$GITHUB_OUTPUT"
           # --cargo-metadata, not every target name as --workspace-crates: tests/http.rs and tests/digest.rs
           # are named like the third-party http and digest, so that deleted them and a restore rebuilt 27 crates.
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
-          python3 -I scripts/ci/cargo_target_strip.py cmux-tui/target --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
+          python3 -I scripts/ci/cargo_target_strip.py "$cache_target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
           # registry/src stays in the entry: re-extracted sources get fresh mtimes, so build scripts that
           # watch them rerun and the restored third-party build rebuilt (job 141306839246: 77 min in cargo).
           # v2 of the registry key: v1 entries were saved without src.
-          du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$cache_target" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
-        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && steps.r2-cargo-strip.outcome == 'success' }}
+        if: ${{ (success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && steps.r2-cargo-strip.outcome == 'success') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1621,11 +1942,24 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         with:
           backend: r2
-          path: cmux-tui/target
+          path: ${{ steps.r2-cargo-strip.outputs.target-path }}
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
+      - name: Remove the temporary Cargo dependency snapshot
+        if: ${{ always() && steps.stored.outputs.hit != 'true' && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SNAPSHOT_PATH: ${{ steps.r2-cargo-strip.outputs.snapshot-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never delete the checkout target or the persistent target, even on failure.
+          [[ -n "${RUNNER_TEMP:-}" && "$SNAPSHOT_PATH" == "$RUNNER_TEMP"/cmux-tui-r2-target.* && "${SNAPSHOT_PATH%/*}" == "$RUNNER_TEMP" && ! -L "$SNAPSHOT_PATH" ]] || exit 1
+          rm -rf -- "$SNAPSHOT_PATH"
+
       - name: Save the Zig local cache to R2
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && steps.r2-zig-local-key.outputs.key != '' && steps.r2-zig-local.outputs.cache-hit != 'true' }}
+        if: ${{ (success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && steps.r2-zig-local-key.outputs.key != '' && steps.r2-zig-local.outputs.cache-hit != 'true') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1640,7 +1974,7 @@ jobs:
           key: ${{ steps.r2-zig-local-key.outputs.key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ (success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true') && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1654,18 +1988,56 @@ jobs:
           path: ${{ steps.r2-cargo-key.outputs.registry }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
 
+      # A green leg on feat-cmux-next stores what it uploaded, keyed as above, for the next leg with the same key.
+      - name: Pack the build result for the store
+        id: stored-pack
+        if: ${{ success() && steps.stored-key.outputs.key != '' && steps.stored.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+          STORE_TARGET: ${{ matrix.target }}
+          BUILD_RESULT_TREE_KEY: ${{ steps.stored-key.outputs.tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)"
+          export BUILD_RESULT_COMMIT
+          paths=(dist)
+          shopt -s nullglob
+          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do paths+=("$dsym"); done
+          python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" "${paths[@]}"
+
+      - name: Save the build result to the store
+        if: ${{ success() && steps.stored-pack.outcome == 'success' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
+
       # Last in the job: a pool host short of disk drops the darwin leg's pool tree only after every
       # step that reads cmux-tui/target through its link (the workspace delta's pack, the strip, the
       # R2 dependency save). Dropped in "Record the warm target", the darwin leg saved neither
       # (job 140189679068). scripts/ci/machine-channel-warm-target.sh release.
       - name: Release the pool warm target
-        if: ${{ always() && steps.pool-warm-darwin.outputs.disk != '' }}
+        if: ${{ (always() && (steps.pool-warm-darwin.outputs.disk != '' || steps.pool-warm-linux.outputs.disk != '')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
-          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk }}
+          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
+          LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
         shell: bash
-        run: scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" "$WARM_TARGET"
+        run: |
+          [[ -z "$LINUX_POOL_NAMESPACE" ]] || export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
+          scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" "$WARM_TARGET"
 
   # The Windows daemon is built on Linux (scripts/ci/windows-gnu-cross-build.sh): the
   # same reviewed MinGW-Builds runtime (package-notices.json windows_gnu, sha256-checked),
@@ -1678,7 +2050,7 @@ jobs:
     # Only trusted NEXT pushes receive this bucket's write credentials.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -1717,36 +2089,100 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # The same stored result as the build job's (scripts/ci/build_result.py): a green run of the same commit,
+      # workflow, inputs and runner kind already cross-built these exact bytes. A verified hit skips every build
+      # step; the upload steps publish the restored bytes. Any miss builds as before. It passes no tree key, so the
+      # commit keys it (build_result.py): these binaries ship with no stored-commit check.
+      - name: Key the stored build result
+        id: stored-key
+        continue-on-error: true
+        env:
+          BUILD_RESULT_JOB: ${{ github.job }}
+          BUILD_RESULT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          BUILD_RESULT_INPUTS: ${{ toJSON(inputs) }}
+          BUILD_RESULT_VARS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
+        shell: bash
+        run: |
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the stored build result
+        id: stored-restore
+        if: ${{ steps.stored-key.outputs.key != '' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
+
+      - name: Check the stored build result
+        id: stored
+        if: ${{ steps.stored-restore.outputs.cache-hit == 'true' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+
+      # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
+      - name: Reuse the stored build result
+        if: ${{ steps.stored.outputs.hit == 'true' }}
+        shell: bash
+        run: ls -la dist dist-tests
+
       - name: Init ghostty submodule
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install clang, lld, llvm and 7-Zip
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
 
       - name: Resolve Ghostty Zig version
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         id: ghostty-zig-version
-        run: echo "version=$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # An assignment, not echo's argument: a failed version helper fails the step instead of writing an empty version.
+        run: |
+          version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/zig-global-cache
 
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/ghostty-zig-packages
 
       - name: Set up pinned Rust
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Install Rust target
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: rustup target add x86_64-pc-windows-gnu
 
       # Published binaries must not read GitHub's PR-writable cache scope.
       # Only trusted branch pushes save this toolchain in the R2 store below.
       - name: Restore the reviewed MinGW-Builds sysroot
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/cache-restore
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
@@ -1759,6 +2195,7 @@ jobs:
       # 15.2.0's runtime (package_notices.py check-windows-sysroot), and every binary may name
       # no GCC build but the reviewed one (check-windows-binary); the script runs both.
       - name: Build libghostty-vt + cmux-tui (Windows GNU, on Linux)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -1774,7 +2211,7 @@ jobs:
           bash scripts/ci/windows-gnu-cross-build.sh build dist
 
       - name: Save the reviewed MinGW-Builds sysroot from trusted pushes
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}
+        if: ${{ steps.stored.outputs.hit != 'true' && (success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push') }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1790,6 +2227,7 @@ jobs:
 
       # The cmux-tui-core unit tests that must run on Windows, built here, run by build-windows.
       - name: Build the Windows long-path test binary
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         env:
           # Release optimization without fat LTO in one codegen unit (13 of 33 min, run 38259768770).
           CARGO_PROFILE_RELEASE_LTO: "off"
@@ -1833,6 +2271,40 @@ jobs:
             dist-tests/cmux-tui-platform-tests.exe
           if-no-files-found: error
 
+      # A green run on feat-cmux-next stores what it uploaded, keyed as above, for the next run with the same key.
+      - name: Pack the build result for the store
+        id: stored-pack
+        if: ${{ success() && steps.stored-key.outputs.key != '' && steps.stored.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)"
+          export BUILD_RESULT_COMMIT
+          python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" \
+            dist/cmux-tui-x86_64-pc-windows-gnu.exe dist/cmux-tui-hook-x86_64-pc-windows-gnu.exe \
+            dist/cmux-tui-host-x86_64-pc-windows-gnu.exe dist/cmux-relay-x86_64-pc-windows-gnu.exe \
+            dist/chatmux-relay-x86_64-pc-windows-gnu.exe \
+            dist-tests/cmux-tui-core-tests.exe dist-tests/cmux-tui-platform-tests.exe
+
+      - name: Save the build result to the store
+        if: ${{ success() && steps.stored-pack.outcome == 'success' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
+
   # The same binaries under Wine on Linux, one job per binary (scripts/ci/wine-smoke.sh;
   # docs/windows-wine-smoke.md says what Wine can and cannot verify). It adds to build-windows
   # and replaces none of it: ConPTY, PowerShell and the install-key handoff stay on Windows.
@@ -1841,7 +2313,7 @@ jobs:
     needs: cross-build-windows
     if: inputs.include_windows && needs.cross-build-windows.result == 'success'
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -1873,6 +2345,12 @@ jobs:
           name: cmux-tui-core-tests-x86_64-pc-windows-gnu
           path: dist-tests
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Wine prefix, Windows Python and pywinpty (pinned)
         run: bash scripts/ci/wine-smoke.sh setup
 
@@ -1892,7 +2370,7 @@ jobs:
     needs: cross-build-windows
     if: inputs.include_windows && needs.cross-build-windows.result == 'success'
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1902,7 +2380,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            scripts/cmux-next
+            cmux-tui/crates/cmux-server/src/pairing
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -1911,6 +2392,12 @@ jobs:
           name: cmux-tui-x86_64-pc-windows-gnu
           path: dist
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install wixl, msitools, osslsigncode and Wine
         run: bash scripts/ci/apt-ensure.sh wixl msitools osslsigncode wine64 wine
 
@@ -1919,6 +2406,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          python3 scripts/ci/tests/test_windows_security_parity.py
           mkdir -p msi
           python3 scripts/ci/windows-msi.py build --dist dist --version "$VERSION" \
             --out "msi/cmux-x86_64-pc-windows-gnu.msi" --test-sign
@@ -1958,7 +2446,7 @@ jobs:
     # cmux-tui-artifacts.yml: a Windows failure must not block the macOS and
     # Linux tree; its publish jobs go on without the Windows daemon.
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
+    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 20
     outputs:
       built: ${{ steps.built.outputs.built }}
@@ -2056,7 +2544,7 @@ jobs:
     continue-on-error: true
     # Only trusted NEXT pushes receive this bucket's write credentials.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 60
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
@@ -2088,6 +2576,12 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install clang, lld, llvm and 7-Zip
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
 
@@ -2155,7 +2649,7 @@ jobs:
         needs.build.result == 'success' &&
         (!inputs.include_windows || needs.build-windows.result == 'success')
       }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -2431,7 +2925,9 @@ jobs:
           chmod +x dist/binaries/cmux-tui-x86_64-unknown-linux-musl
           dist/binaries/cmux-tui-x86_64-unknown-linux-musl --version >/tmp/cmux-tui-version.txt 2>&1 || \
             dist/binaries/cmux-tui-x86_64-unknown-linux-musl --help >/tmp/cmux-tui-version.txt 2>&1
-          python3 -m venv /tmp/cmux-tui-wheel-smoke
+          # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+          venv_python="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")"
+          "$venv_python" -m venv /tmp/cmux-tui-wheel-smoke
           /tmp/cmux-tui-wheel-smoke/bin/python -m pip install --no-index --find-links dist/pypi-wheels cmux=="$PYPI_VERSION"
           /tmp/cmux-tui-wheel-smoke/bin/cmux --help >/tmp/cmux-help.txt
           grep -i usage /tmp/cmux-help.txt
@@ -2530,6 +3026,13 @@ jobs:
           name: pypi-wheels
           path: dist/pypi-wheels
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.architecture == 'arm64' && runner.arch != 'ARM64'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
       # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".
       - name: Register arm64 emulation on an x64 runner

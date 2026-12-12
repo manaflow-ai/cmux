@@ -13,7 +13,7 @@
  *   and NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD.
  *
  * A machine minute is one vCPU for one awake minute, so a plan's hours on the
- * standard machine are its minutes / (vCPUs x 60): 90,000 / 240 = 375.
+ * standard machine are its minutes / (vCPUs x 60): 9,000 / 240 = 37.5.
  */
 
 export const NEXT_PLAN_IDS = ["next_plus", "next_pro", "next_max"] as const;
@@ -21,14 +21,14 @@ export type NextPlanId = (typeof NEXT_PLAN_IDS)[number];
 
 /** Plan.ts NEXT_PLUS/PRO/MAX_INCLUDED_MACHINE_MINUTES. */
 export const NEXT_INCLUDED_MACHINE_MINUTES: Readonly<Record<NextPlanId, number>> = {
-  next_plus: 90_000,
+  next_plus: 9_000,
   next_pro: 225_000,
   next_max: 900_000,
 };
 
 /** Margin.ts NEXT_PLAN_PRICES[id].month_usd. */
 export const NEXT_PLAN_MONTH_USD: Readonly<Record<NextPlanId, number>> = {
-  next_plus: 20,
+  next_plus: 10,
   next_pro: 50,
   next_max: 200,
 };

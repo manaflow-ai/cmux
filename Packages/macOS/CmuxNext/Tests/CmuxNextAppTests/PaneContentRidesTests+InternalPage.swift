@@ -30,16 +30,16 @@ extension PaneContentRidesTests {
         let content = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         let area = PaneContentAreaView(frame: content.bounds)
         content.addSubview(area)
-        #expect(!content.paneRidesCommitMotion, "SETUP: a pane content whose area shows no view rides")
+        #expect(content.paneRidesCommitMotion && content.paneCommitMotionHolder == nil, "SETUP: a non-degenerate empty area rides by default with no holder")
         let page = InternalPageView(key: "pane-rides-\(name)", page: Self.internalPage(name), content: NSView())
         page.frame = area.bounds
         area.addSubview(page)
         #expect(content.paneRidesCommitMotion, "a pane that shows \(name) does not ride: an act that changes its pane shows in one frame, for each pane of the act")
         #expect(content.paneCommitMotionHolder === page, "\(name) is not the view that keeps its pane's old picture in a move")
         #expect(page.paneCommitMotionHoldKind == .ownPicture, "\(name) does not keep its own picture: its host does not hold it while its pane gets smaller")
-        // A page that does not show (a parked tab) stops no ride and gives none.
+        // A page that does not show (a parked tab) gives no hold; the non-degenerate area keeps default-on riding.
         page.isHidden = true
-        #expect(!content.paneRidesCommitMotion && content.paneCommitMotionHolder == nil, "a hidden \(name) rides or holds")
+        #expect(content.paneRidesCommitMotion && content.paneCommitMotionHolder == nil, "a hidden \(name) should release its hold while keeping default-on riding")
     }
 }
 

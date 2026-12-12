@@ -22,13 +22,13 @@ extension AgentPaneView {
             shown.value = true
             clear()
         }
-        return { [weak self] in self.map { $0.model.hasPainted && shown.value } ?? true }
+        return { [weak self] in self.map { ($0.model.hasPainted || ($0.model.newTab != nil && $0.model.hasBootPainted)) && shown.value } ?? true }
     }
 
     /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
     /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
-        model.whenPainted { [weak self] in
+        (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
             whenPageDrawsInPlace(limit: limit, body)
         }

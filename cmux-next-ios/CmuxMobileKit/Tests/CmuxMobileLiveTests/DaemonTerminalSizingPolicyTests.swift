@@ -112,13 +112,6 @@ import Testing
     }
 
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
     }
 }

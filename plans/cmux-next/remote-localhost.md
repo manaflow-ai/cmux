@@ -49,6 +49,97 @@ by the remote machine. The in-process proxy (section 5) connects direct
 destinations itself and refuses a connection whose peer is a loopback or
 unspecified address.
 
+### 2.1 The Cloud's browser and its egress switch
+
+A browser tab opened for a Cloud chat (the tab with the cloud mark) is the
+Cloud's browser. Where each page loads from — and which Chromium store holds
+its cookies — is decided by the egress switch
+(https://github.com/manaflow-ai/cmux/issues/76303,
+https://github.com/manaflow-ai/cmux/issues/77330, `CloudBrowserEgress`). The
+switch sits in the omnibar right before Annotate Page and shows the cloud while
+the page on screen loads from the machine, the Mac while it loads from this
+Mac. A click sends every site the other way; its menu (right click) offers all
+three choices:
+
+| Choice | Loopback names | Every other host |
+| --- | --- | --- |
+| Automatic (default) | the Cloud machine (derived store, `.loopbackOnly`) | this Mac (local profile store, `.noLoopback`) |
+| Every site from the machine | the Cloud machine (derived store, `.none`) | the Cloud machine (derived store, `.none`) |
+| Every site from this Mac | this Mac's loopback (local profile store, `.exceptCloudDesktop`) | this Mac (local profile store, `.exceptCloudDesktop`) |
+
+Local cookies are never copied or synced to the Cloud VM or its derived store.
+Instead, isolation is enforced by Chromium `CefRequestContext` store separation
+on this Mac (`RemoteLocalhostStorePlan.plan(cloudEgress:url:)`):
+
+- **Local-egress pages** (`.automatic` non-loopback and `.local`) run directly
+  in the user's local cmux browser profile store (`machineStore == nil`), so
+  sites like `github.com` use the user's local cmux browser cookies directly
+  from this Mac with zero traffic touching the Cloud VM.
+- **Cloud-egress pages** (`.automatic` loopback and `.cloud`) run strictly in
+  the Cloud machine's derived store (`Profile-<uuid>-m-<hash(cloud-v2:id)>`)
+  behind `RemoteLocalhostProxy`. That store has none of the user's local
+  profile cookies, localStorage, caches or Service Workers, so even a
+  compromised Cloud VM or `.cloud`-egressed MITM cannot read or abuse local
+  session cookies.
+- **Boundary enforcement:** In `.automatic` mode, `navigationGuard`
+  (`.loopbackOnly` vs `.noLoopback`) cancels cross-boundary main-frame
+  navigations and HTTP redirects in CEF's `OnBeforeBrowse` and recreates the
+  page in a fresh renderer in the target store (`TabContentCache.reroute`, no
+  `window.opener`, no shared JS heap/DOM, no POST body forwarding). Subresource
+  requests from a Cloud `localhost` page stay in the derived store (no local
+  cookies, `reachesPrivateNetworks: false`, pre-connect DNS filtering). Child
+  tabs and popups (`window.open`, `target=_blank`, Command-click) synchronously
+  inherit their opener's navigation guard in the CEF shim (`NavigationGuardTable`
+  / `InheritNavigationGuard`) before their first `OnBeforeBrowse` runs, closing
+  the cross-store race window; cross-store sized popups stay cancelled (fail
+  closed), while cross-store tabs reroute cleanly on mount.
+
+The choice is the machine's, not one tab's. Every egress switch change updates
+or closes (`RemoteLocalhostProxy.closeListener` when switching to `.local`) the
+Cloud machine's derived proxy listener, ends connections opened on the old
+route (`dropConnections`), and recreates the machine's open tabs
+(`TabContentCache.reroute`) in their new store and guard so the Cloud machine's
+`localhost` and this Mac's never share cookies, caches or Service Workers. It is
+kept in UserDefaults (`cmux.next.browser.cloudEgress`) across relaunches;
+`debug.remote-localhost` reports it as `cloud_egress`. A restored Cloud browser
+tab stays blank (`.blank`) until its proxy machine registers again, never
+falling back into the person's main Mac browser profile.
+
+What keeps the rebinding and proxy-bypass protection of this section:
+
+- Every remote/Cloud browser Chromium request context sets
+  `webrtc.ip_handling_policy = "disable_non_proxied_udp"` (`ContextProxyFor`),
+  so WebRTC UDP cannot bypass the proxy or leak this Mac's IP/LAN.
+- Automatic and "this Mac" resolve names up front (`getaddrinfo`) and check
+  every candidate IP before opening a TCP socket (failing closed on unresolved
+  names, with no TCP handshake to refused addresses so there is no port-scan
+  oracle and no pollution of `CmuxEgress.allowNamed`). Automatic refuses this
+  Mac's loopback and private/special networks (RFC 1918, link-local,
+  100.64.0.0/10, 198.18.0.0/15, fc00::/7, fe80::/10, fec0::/10, NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16`, IPv4-mapped/translated forms, multicast):
+  its localhost pages are served by the Cloud machine and must not reach the
+  person's LAN or tailnet through this Mac. "This Mac" is the person's choice
+  to browse as this Mac, so it may. "This Mac" reaches this Mac's loopback only
+  when the page named it outright (`localhost`, `127.x`, `::1`), and never the
+  proxy's own listeners.
+- "Every site from the machine" resolves nothing here: the app's proxy hands
+  every target to the Cloud v2 bridge's proxy as the name the page used. The
+  machine resolves the name itself and checks the raw IPv4/IPv6 bytes before
+  connecting (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget` /
+  `egressAllowed`, catching hex IPv4-mapped `::ffff:a9fe:a9fe`, non-compressed
+  `0::1`, NAT64, IPv4-translated and 6to4 forms): a public name that resolves
+  to the machine's loopback is refused, as are link-local and metadata
+  addresses (169.254.0.0/16, fe80::/10, fc00::/7), the unspecified address and
+  multicast. Where the control plane or the machine does not carry public
+  hosts (capability `netEgress`), the bridge's proxy refuses them (`403`,
+  `X-Cmux-Reason: unsupported`) and the tab shows that error, never a silent
+  load from this Mac.
+- The tunnel stays its owner's: the control plane checks the machine is the
+  caller's before it passes the request on.
+
+The table above still holds for SSH and remote Mac machines, which have no
+switch.
+
 ## 3. Storage
 
 The browser profile stays the only storage key (data-model.md 5), with one

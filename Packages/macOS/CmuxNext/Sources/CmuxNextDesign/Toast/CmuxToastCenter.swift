@@ -17,19 +17,24 @@ public final class CmuxToastCenter {
     public static let shared = CmuxToastCenter(neverShow: CmuxToastNeverShowStore(defaults: .standard), tunables: .shared,
                                                styles: CmuxToastStyleStore(defaults: .standard))
 
-    private struct Entry {
+    struct Entry {
         let handle: CmuxToastHandle
         weak var window: NSWindow?
         let timer: DemandTimer
         /// Details is on: the whole message and its detail show.
         var showsDetails = false
+        /// The pointer is on it, as the host last reported: its time does not end it.
+        var hovered = false
+        /// Counts the toast's timer starts: a time-up from a start since replaced (a pointer exit that restarted
+        /// it while the fire hopped to the main actor) does nothing.
+        var timerStart = 0
     }
 
     /// Draws the toasts. The app sets its native host once at startup (its composition root), before
     /// any toast shows; until then toasts are kept and timed but drawn nowhere.
     public var host: any CmuxToastHosting
     private let clock: any Clock<Duration>
-    private var entries: [Int: Entry] = [:]
+    var entries: [Int: Entry] = [:]  // `+Hover` reads it
     private var stacks: [ObjectIdentifier: CmuxToastStack] = [:]
     /// The window of each stack that shows toasts, so the host hears when its last toast goes.
     private var windows: [ObjectIdentifier: WeakWindow] = [:]
@@ -250,18 +255,6 @@ public final class CmuxToastCenter {
         responder?.undoManager?.canUndo == true
     }
 
-    // MARK: Hover
-
-    /// The pointer on a toast holds it; leaving starts its full time again.
-    public func setHovered(_ hovered: Bool, _ handle: CmuxToastHandle) {
-        guard entries[handle.serial] != nil else { return }
-        if hovered {
-            entries[handle.serial]?.timer.cancel()
-        } else if entries[handle.serial]?.timer.isScheduled == false {
-            startTimer(handle.serial)
-        }
-    }
-
     // MARK: Quiet after close
 
     /// Whether `toast` is a notice the person closed less than
@@ -382,13 +375,6 @@ public final class CmuxToastCenter {
             }
         }
         host.show(shown, in: window, center: self)
-    }
-
-    private func startTimer(_ serial: Int) {
-        guard let entry = entries[serial], entry.handle.toast.duration != CmuxToast.untilClosed else { return }
-        entry.timer.schedule(after: tuning.shownDuration(of: entry.handle.toast)) { @MainActor [weak self] in
-            self?.end(serial, .timeout)
-        }
     }
 }
 

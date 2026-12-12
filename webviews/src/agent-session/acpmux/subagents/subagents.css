@@ -605,9 +605,9 @@ button.cv-subagent > :last-child {
   margin-inline-start: auto;
 }
 /* Nothing runs. A lone ended line sits over the composer quietly, with no card around it (Leo,
-   2026-10-31, on one finished line in a bordered card: "why is this still so ass in latest
+   2026-10-31, on one finished line in a bordered card: "why is this still so bad in latest
    nightly"). A headed tray keeps a surface of its own, see-through but never the chat's own glass
-   (Leo, 2026-11-01: "you fucking glassed way too hard now there's no difference at all", "you can't
+   (Leo, 2026-11-01: "you glassed way too hard now there's no difference at all", "you can't
    just have it be the exact same glass as the background"); traySurface.experiment.ts holds the
    arms, `tint` shipped. */
 .acpmux-running-tray[data-settled]:not([data-card]) {
@@ -1142,11 +1142,15 @@ button.cv-subagent > :last-child {
 /* Open in terminal shows while the open row is hovered or has focus, never at rest (Leo, 2026-11-24). */
 .acpmux-running-tray__tail-foot .acpmux-running-tray__terminal {
   opacity: 0;
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
 }
 .acpmux-running-tray__tail:hover .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:has([data-popup-open]) .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-running-tray__terminal {
   opacity: 1;
+}
+.acpmux-running-tray__tail:hover .acpmux-running-tray__terminal {
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
 }
 .acpmux-running-tray__tail-foot a:hover,
 .acpmux-running-tray__tail-foot a:focus-visible,

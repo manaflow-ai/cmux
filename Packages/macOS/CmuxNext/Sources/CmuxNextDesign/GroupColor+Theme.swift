@@ -44,7 +44,7 @@ extension GroupColor {
     /// A selected workspace row's color bar stands at most this far from the sidebar: stronger than at rest.
     nonisolated public static let railEmphasizedContrast = 3.0
 
-    /// A workspace row's color bar (`workspaceColors.indicatorStyle` `leftRail`, the default) in `tokens`.
+    /// A workspace row's color bar (`workspaceColors.indicatorStyle` `leftRail`) in `tokens`.
     ///
     /// The swatch is taken toward the sidebar until it stands at most ``railRestContrast`` from it
     /// (``railEmphasizedContrast`` when `emphasized`, a selected row), so a picked color reads as a quiet mark

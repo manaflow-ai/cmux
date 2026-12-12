@@ -19,6 +19,7 @@ ActionEntrypoint.swift
 ActionExports.swift
 ActionFeature.swift
 ActionID+NewPlacement.swift
+ActionID+PaletteOnly.swift
 ActionInvocation+OpeningBehind.swift
 ActionInvocation.swift
 ActionKeyTier.swift
@@ -61,7 +62,6 @@ Shortcut+Display.swift
 ShortcutChord.swift
 ShortcutEdit.swift
 ShortcutEditEnvironment.swift
-SpacesGate.swift
 TaskLocal+InTask.swift
 WhenClause+Overlap.swift
 WhenClause+Text.swift

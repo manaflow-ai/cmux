@@ -9,10 +9,10 @@ name: cmux-next degenerate lab build seed
 # cold release build at two cargo jobs; eight SIGKILLs the cell's 32 GB VM (50 GB of rustc), so more jobs is no fix.
 #
 # Cost: a run only on a feat-cmux-next push that changes the cache key's inputs (Cargo.lock, the toolchain, the cargo
-# config) or this seed, and then at most one seed build per 12 h window (`due`, an Actions-cache marker on a pool
-# slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the newest entry, and
-# cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes it (the
-# next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
+# config), this seed or the scripts it runs, and then at most one seed build per 12 h window (`due`, an Actions-cache
+# marker on a pool slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the
+# newest entry, and cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes
+# it (the next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
 
 on:
   push:
@@ -24,6 +24,8 @@ on:
       - .cargo/config.toml
       - scripts/cmux-next/degenerate-lab/lab.py
       - .github/actions/cargo-build-r2/action.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/cargo_target_strip.py
       - .github/workflows/cmux-next-degenerate-lab-seed.yml
 
 permissions: {}
@@ -35,12 +37,14 @@ concurrency:
 env:
   SEED_WINDOW_HOURS: "12"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   due:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: is a lab build seed due
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -78,7 +82,7 @@ jobs:
     if: ${{ needs.due.outputs.due == 'true' }}
     # The lab's own label: cargo-build-r2 keys on the checkout path and cargo's fingerprints hold absolute paths
     # (the target dir and CARGO_HOME), so a seed built on another runner type would rebuild every unit there.
-    runs-on: cmux-gcp-perf-jit-x64 # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the lab reads this build on the same VM type
+    runs-on: cmux-need-quiet-m # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the lab reads this build on the same VM type
     timeout-minutes: 80
     permissions:
       contents: read
@@ -110,8 +114,10 @@ jobs:
 
       - name: Build the daemon and chat parts' tests
         run: |
+          # The acpmux test build reaches the seed runner's memory cap with concurrent Cargo jobs.
           python3 -I scripts/cmux-next/degenerate-lab/lab.py build --out "$RUNNER_TEMP/degenerate-lab-seed" \
-            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target"
+            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" \
+            --build-jobs 1
 
       - name: Save the lab's cargo build to R2
         continue-on-error: true

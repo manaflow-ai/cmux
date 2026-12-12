@@ -1,5 +1,5 @@
-// Leo, 2026-11-16 (ask-52957039cb): "idk we've measured tons of shit already you guys should all be
-// trying to optimize the f*** out of things". His NIGHTLY under load scrolled the agent chat at about
+// Leo, 2026-11-16 (ask-52957039cb): "idk we've measured tons of stuff already you guys should all be
+// trying to really optimize things". His NIGHTLY under load scrolled the agent chat at about
 // 4 fps: every scroll frame rendered the whole transcript synchronously (scrollPacer's flushSync),
 // even a frame that mounted no other row and moved nothing React draws. A reader's slow scroll in
 // the middle of a chat, a pixel a frame, now renders the transcript only when what it draws changes.

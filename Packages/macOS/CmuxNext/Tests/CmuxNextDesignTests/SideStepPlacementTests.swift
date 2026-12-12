@@ -4,7 +4,7 @@ import Testing
 
 /// Logins done right: a sign-in page opened from the onboarding tool window shows in the main window's pane
 /// beside it, and the tool window slides sideways off that pane (`WindowPlacement.sideStep`). Leo: "theres no
-/// reason for us not only to be able to have shit side by side opened where it's convienient". AppKit points.
+/// reason for us not only to be able to have stuff side by side opened where it's convienient". AppKit points.
 @Suite struct SideStepPlacementTests {
     /// A 1440x875 visible frame and a 600x500 tool window.
     static let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)

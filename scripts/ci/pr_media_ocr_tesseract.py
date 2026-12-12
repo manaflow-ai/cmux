@@ -38,6 +38,56 @@ RETRY_TIMEOUT = float(os.environ.get("PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS", "600"
 # from the publishing step; one thread each, since frames already run in parallel.
 TOOL_ENV = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "LANG", "TMPDIR"}}
 TOOL_ENV["OMP_THREAD_LIMIT"] = "1"
+# Frames read at once. Not os.cpu_count(): a runner slot sees every thread of its host (96-192 on an owned
+# elastic Linux runner) while its unit gets a few cores, so that many tesseracts each ran past TIMEOUT and
+# RETRY_TIMEOUT, and the nightly reel was held as unreadable after 22 min of reading on every run
+# (publish-nightly-reel, runs 47465865523, 47521015337, 47578022882, 2026-12-05: "could not read reel.mp4
+# (TimeoutExpired)"). The count is the cores this process may use, its cgroup's CPU quota, and MAX_WORKERS,
+# whichever is least; $PR_MEDIA_OCR_WORKERS overrides.
+MAX_WORKERS = 8
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def usable_cores() -> int:
+    """The cores this process may run on: its CPU affinity, or the machine's count without one."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def cgroup_cpu_limit(root: Path = CGROUP_ROOT, self_cgroup: Path = Path("/proc/self/cgroup")) -> float | None:
+    """The tightest cgroup v2 cpu.max quota (in cores) on this process's cgroup or any parent; None without one."""
+    try:
+        relative = next((line.split("::", 1)[1].strip() for line in self_cgroup.read_text().splitlines()
+                         if line.startswith("0::")), "/")
+    except OSError:
+        relative = "/"
+    folder = root / relative.lstrip("/")
+    limits = []
+    while True:
+        try:
+            quota, period = (folder / "cpu.max").read_text().split()[:2]
+            if quota != "max" and float(period) > 0:
+                limits.append(float(quota) / float(period))
+        except (OSError, ValueError):
+            pass
+        if folder == root or root not in folder.parents:
+            break
+        folder = folder.parent
+    return min(limits) if limits else None
+
+
+def worker_count(env=os.environ) -> int:
+    """How many frames to read at once (see MAX_WORKERS)."""
+    override = env.get("PR_MEDIA_OCR_WORKERS", "").strip()
+    if override:
+        return max(1, int(override))
+    count = min(usable_cores(), MAX_WORKERS)
+    limit = cgroup_cpu_limit()
+    if limit is not None:
+        count = min(count, max(1, int(limit)))
+    return max(1, count)
 
 
 def fail(message: str) -> int:
@@ -105,7 +155,7 @@ def main(argv: list[str]) -> int:
             pictures = frames(media, Path(scratch))
             if not pictures:
                 return fail(f"no readable frames in {media.name}")
-            with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as pool:
+            with ThreadPoolExecutor(max_workers=worker_count()) as pool:
                 for index, lines in enumerate(pool.map(read_picture, pictures)):
                     print(f"@@frame {index}")
                     if lines:

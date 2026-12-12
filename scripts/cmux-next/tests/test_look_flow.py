@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""The look's flow (look_flow.py, look-flows/*.json): picked from what a change touches, never from a flag.
+
+    python3 -I scripts/cmux-next/tests/test_look_flow.py
+
+The manifests' steps are also run through the capture kit's validator (cmuxterm-hq build-fleet/pr_capture/
+nightly_steps.py) when a kit is on this Mac (CMUX_CAPTURE_KIT, else a cmuxterm-hq checkout beside the projects);
+without one that test says so and skips.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+import unittest.mock
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NEXT = HERE.parent
+
+
+def load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+lf = load("look_flow", NEXT / "look_flow.py")
+hv = load("hot_verify", NEXT / "hot-verify.py")
+
+
+def kit_dir() -> Path | None:
+    for candidate in (os.environ.get("CMUX_CAPTURE_KIT"),
+                      Path.home() / "Projects/cmuxterm-hq-main/build-fleet/pr_capture"):
+        if candidate and (Path(candidate) / "nightly_steps.py").is_file():
+            return Path(candidate)
+    return None
+
+
+COMPOSER = ["webviews/src/agent-session/acpmux/composer/ComposerView.tsx"]
+
+
+class Manifests(unittest.TestCase):
+    def test_every_shipped_manifest_is_a_flow(self):
+        flows = lf.load_flows()
+        self.assertTrue(flows)
+        self.assertIn("composer-attachment", [flow["name"] for flow in flows])
+
+    def test_schema_refuses_what_is_not_a_flow(self):
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        self.assertEqual(lf.problems(good), [])
+        for broken, why in (({**good, "extra": 1}, "unknown key"), ({**good, "name": "Bad Name"}, "name"),
+                            ({**good, "why": " "}, "why"), ({**good, "paths": []}, "paths"),
+                            ({**good, "paths": ["/abs"]}, "paths"), ({**good, "steps": []}, "steps"),
+                            ({**good, "steps": [{"wait": 1}]}, "shot"), ({**good, "engine": "gecko"}, "engine"),
+                            ({**good, "cleanup": "x"}, "cleanup"), ([], "object")):
+            with self.subTest(why=why):
+                self.assertTrue(any(why in p for p in lf.problems(broken)), lf.problems(broken))
+
+    def test_a_click_is_read_back_before_the_next_shot(self):
+        """A click step's "ok" says the click was sent, not that it landed: cmux#77990's look clicked the
+        composer chip's Remove, every step said ok, and composer-removed still showed the picture. So a flow
+        reads a click's effect back with a `look` step before its next shot, and an element click waits for
+        its target with a `look` first (the before copy's first read had 45 nodes, none of the page's)."""
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        self.assertEqual(lf.problems(good), [])
+        target = {"element": {"role": "AXButton", "labelContains": "Remove"}}
+        wait = {"look": {**target, "timeout": 10}}
+        gone = {"look": {**target, "absent": True, "timeout": 5}}
+        for steps, why in (([wait, {"click": target}, {"shot": "x"}], "read back"),
+                           ([wait, {"click": target}], "read back"),
+                           ([{"click": target}, gone, {"shot": "x"}], "waits for"),
+                           ([{"look": {"element": {"role": "AXButton", "label": "Other"}}}, {"click": target}, gone,
+                             {"shot": "x"}], "waits for")):
+            with self.subTest(why=why, steps=steps):
+                self.assertTrue(any(why in p for p in lf.problems({**good, "steps": steps})),
+                                lf.problems({**good, "steps": steps}))
+        self.assertEqual(lf.problems({**good, "steps": [wait, {"click": target}, gone, {"shot": "x"}]}), [])
+        self.assertEqual(lf.problems({**good, "steps": [{"click": {"x": 3, "y": 4}}, {"look": target},
+                                                        {"shot": "x"}]}), [])
+
+    def test_a_broken_file_or_a_name_that_is_not_its_stem_raises_naming_the_file(self):
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "other.json").write_text(json.dumps(good))
+            with self.assertRaisesRegex(lf.FlowError, "other.json"):
+                lf.load_flows(Path(tmp))
+            Path(tmp, "other.json").write_text("{")
+            with self.assertRaisesRegex(lf.FlowError, "other.json"):
+                lf.load_flows(Path(tmp))
+
+    def test_the_steps_pass_the_capture_kits_validator(self):
+        kit = kit_dir()
+        if kit is None:
+            self.skipTest("no capture kit on this Mac (CMUX_CAPTURE_KIT)")
+        steps = load("nightly_steps_for_flows", kit / "nightly_steps.py")
+        for flow in lf.load_flows():
+            with self.subTest(flow=flow["name"]):
+                fixture = Path("/tmp/look-fixture.png")
+                steps.validate({"steps": lf.materialize(flow["steps"], fixture)})
+                if flow.get("cleanup"):
+                    steps.validate({"steps": flow["cleanup"]})
+
+
+class Selection(unittest.TestCase):
+    def test_globs(self):
+        self.assertTrue(lf.glob_re("a/**").fullmatch("a/b/c.ts"))
+        self.assertTrue(lf.glob_re("a/*.ts").fullmatch("a/c.ts"))
+        self.assertFalse(lf.glob_re("a/*.ts").fullmatch("a/b/c.ts"))
+        self.assertTrue(lf.glob_re("**/x.ts").fullmatch("x.ts"))
+
+    def test_the_composer_change_picks_the_composer_flow(self):
+        flow, paths = lf.select(lf.load_flows(), ["README.md", *COMPOSER])
+        self.assertEqual(flow["name"], "composer-attachment")
+        self.assertEqual(paths, COMPOSER)
+
+    def test_no_match_is_no_flow(self):
+        self.assertEqual(lf.select(lf.load_flows(), ["README.md", "rust/x.rs"]), (None, []))
+        self.assertEqual(lf.select(lf.load_flows(), []), (None, []))
+
+    def test_most_matching_paths_wins_and_a_tie_goes_to_the_first_name(self):
+        def flow(name, glob):
+            return {"name": name, "paths": [glob]}
+        flows = [flow("aa", "a/*"), flow("bb", "b/*"), flow("cc", "b/**")]
+        self.assertEqual(lf.select(flows, ["a/1", "b/1", "b/2"])[0]["name"], "bb")
+        self.assertEqual(lf.select(flows, ["a/1", "b/1"])[0]["name"], "aa")
+
+    def test_the_fixture_is_deterministic_and_a_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one = lf.fixture_png(Path(tmp, "a.png")).read_bytes()
+            two = lf.fixture_png(Path(tmp, "b.png")).read_bytes()
+        self.assertEqual(one, two)
+        self.assertEqual(one[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(lf.materialize({"a": ["${look:fixture}"]}, Path("/x.png")), {"a": ["/x.png"]})
+
+
+class Choosing(unittest.TestCase):
+    """hot-verify.py choose_flow: from the plan's changed paths, with --state winning and the walk as the fallback."""
+
+    def args(self, state=None):
+        return types.SimpleNamespace(state=state)
+
+    def choose(self, changed, state=None, kit=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            return hv.choose_flow(self.args(state), {"changed": changed}, kit, Path(tmp))
+
+    def validating_kit(self):
+        return types.SimpleNamespace(validate=lambda data: data["steps"])
+
+    def test_a_composer_change_with_the_kit_runs_the_flow(self):
+        flow, steps, info = self.choose(COMPOSER, kit=self.validating_kit())
+        self.assertEqual(flow["name"], "composer-attachment")
+        self.assertEqual(info["steps_source"], "look-flows/composer-attachment.json")
+        self.assertEqual(info["matched_paths"], COMPOSER)
+        self.assertEqual(info["errors"], [])
+        self.assertNotIn(lf.FIXTURE_TOKEN, json.dumps(steps))
+
+    def test_no_match_is_the_generic_walk(self):
+        flow, steps, info = self.choose(["README.md"], kit=self.validating_kit())
+        self.assertIsNone(flow)
+        self.assertEqual(steps, hv.DEFAULT_WALK)
+        self.assertEqual(info["steps_source"], "generic walk")
+        self.assertIsNone(info["name"])
+
+    def test_state_overrides_the_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp, "s.json")
+            state.write_text(json.dumps({"steps": [{"wait": 1}, {"shot": "x"}]}))
+            flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, None, Path(tmp))
+        self.assertIsNone(flow)
+        self.assertEqual(info["steps_source"], "--state")
+        self.assertEqual([next(iter(s)) for s in steps], ["wait", "shot"])
+
+    def test_a_compare_state_runs_before_and_after(self):
+        # cmux#81320: a motion-only fix (a bounce gone) has the same settled frames before and after; its --state ran
+        # only with the change in, so its look could not show it. "compare": true runs the state as a flow.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp, "s.json")
+            state.write_text(json.dumps({"compare": True, "cleanup": [{"key": "cmd+a"}],
+                                         "steps": [{"shot": "before"}, {"recording": "start"},
+                                                   {"type": {"text": "one\ntwo"}},
+                                                   {"recording": "stop", "clip": "newlines"}, {"shot": "grown"}]}))
+            flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER},
+                                               self.validating_kit(), Path(tmp))
+            self.assertEqual(flow["name"], "state")
+            self.assertEqual(flow["cleanup"], [{"key": "cmd+a"}])
+            self.assertEqual([next(iter(s)) for s in steps], ["shot", "type", "shot"])
+            self.assertEqual(steps, flow["steps"])
+            self.assertEqual(info["steps_source"], "--state, before and after")
+            self.assertIsNone(hv.video_refusal(flow, False))
+            # Without the kit (no Recorder for the passes), or without compare, the state runs once, after.
+            for kit, compare in ((None, True), (self.validating_kit(), False)):
+                state.write_text(json.dumps({"compare": compare, "steps": [{"wait": 1}, {"shot": "x"}]}))
+                flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, kit, Path(tmp))
+                self.assertIsNone(flow)
+                self.assertEqual(info["steps_source"], "--state")
+            # Only recording steps: nothing to compare, said before the copy launches (not an empty pass).
+            state.write_text(json.dumps({"compare": True, "steps": [{"recording": "start"},
+                                                                     {"recording": "stop", "clip": "c"}]}))
+            with self.assertRaisesRegex(hv.Usage, "every step is a recording step"):
+                hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, self.validating_kit(), Path(tmp))
+
+    def test_without_a_kit_a_flow_that_needs_one_falls_back_and_says_so(self):
+        flow, steps, info = self.choose(COMPOSER)
+        self.assertIsNone(flow)
+        self.assertEqual(steps, hv.DEFAULT_WALK)
+        self.assertEqual(info["name"], "composer-attachment")
+        self.assertIn("needs the capture kit", info["steps_source"])
+
+    def test_a_flow_the_kit_refuses_is_an_error_not_a_quiet_walk(self):
+        def refuse(data):
+            raise ValueError("no such step")
+        flow, steps, info = self.choose(COMPOSER, kit=types.SimpleNamespace(validate=refuse))
+        self.assertIsNone(flow)
+        self.assertEqual(steps, hv.DEFAULT_WALK)
+        self.assertTrue(any("refused" in error for error in info["errors"]))
+
+    def test_a_broken_manifest_is_an_error(self):
+        with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
+            flow, steps, info = self.choose(COMPOSER, kit=self.validating_kit())
+        self.assertIsNone(flow)
+        self.assertTrue(any("x.json" in error for error in info["errors"]))
+
+    def test_plan_exposes_the_changed_paths(self):
+        self.assertIn('out["changed"]', (NEXT / "hot-verify.py").read_text())
+
+
+class PressAndVideo(unittest.TestCase):
+    """The composer flow presses Remove by accessibility, and a flow look with no video is refused before it starts."""
+
+    def test_the_composer_flow_presses_remove_by_accessibility_not_a_pixel(self):
+        # cmux#77990's look (2026-12-11): a pixel click on the chip's 16x17 Remove button (opacity 0 until hovered)
+        # removed nothing, and "The picture is gone" still matched the button. The kit's "press": true is its AXPress.
+        flow = next(f for f in lf.load_flows() if f["name"] == "composer-attachment")
+        removes = [s for s in flow["steps"] if "click" in s and "Remove" in json.dumps(s["click"])]
+        self.assertEqual([s["click"].get("press") for s in removes], [True])
+
+    def test_the_plan_names_the_flow_the_look_will_run(self):
+        # The hot-verify client reads it to refuse a recorded flow look without --video before queueing anything.
+        self.assertEqual(hv.planned_flow(COMPOSER), "composer-attachment")
+        self.assertIsNone(hv.planned_flow(["README.md"]))
+        with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
+            self.assertIsNone(hv.planned_flow(COMPOSER))
+
+    def test_a_flow_look_with_no_video_is_refused_before_the_copy_launches(self):
+        # cmux#77990 (2026-12-11): with --no-video the look ran every step and only then failed "flow before: no
+        # video and no GIF (--no-video)". It is refused before the side copy is touched.
+        side = unittest.mock.Mock()
+        kit = types.SimpleNamespace(validate=lambda data: data["steps"])
+        args = types.SimpleNamespace(kit="k", state=None, no_video=True)
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hv, "load_kit", return_value=kit):
+            with self.assertRaisesRegex(hv.Usage, "--no-video"):
+                hv.look(args, Path(tmp), {"changed": COMPOSER}, side, Path(tmp), Path(tmp), {"app": {}},
+                        None, 0.0)
+        self.assertEqual(side.mock_calls, [])
+        self.assertIsNone(hv.video_refusal(None, True))
+        self.assertIsNone(hv.video_refusal({"name": "f"}, False))
+
+
+class FlowPass(unittest.TestCase):
+    """flow_pass with a fake kit runner: clips, GIF, shots and failures land where the receipt says."""
+
+    def run_pass(self, results, video_ok=True, gif_why=None, no_video=False):
+        flow = {"name": "f", "cleanup": [{"wait": 0}]}
+        steps = [{"wait": 0}, {"shot": "a"}]
+        info = {"name": "f", "matched_paths": [], "steps_source": "x", "gif": False, "errors": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            out, scratch = Path(tmp, "out"), Path(tmp, "scratch")
+            out.mkdir()
+
+            def run(kit, steps_, pid, sock, app, work, env=None, prepared=None):
+                (work / "steps").mkdir(parents=True, exist_ok=True)
+                (work / "steps" / "a.png").write_bytes(b"png")
+                return results
+
+            class FakeVideo:
+                running = False
+
+                def __init__(self, folder, kit, stage):
+                    self.folder, self.stage, self.facts = folder, stage, {"window": video_ok, "display": "why"}
+
+                def start(self, pid):
+                    return 1
+
+                def stop(self):
+                    mp4 = self.folder / f"{self.stage}.mp4"
+                    mp4.write_bytes(b"mp4")
+                    return mp4
+
+            def gif(mp4, dest):
+                if gif_why is None:
+                    dest.write_bytes(b"gif")
+                return gif_why
+
+            kit = types.SimpleNamespace(validate=lambda data: data["steps"])
+            ctx = {"out": out, "kit": kit, "pid": 1, "sock": "s", "app": Path("/app"), "env": {}, "prepared": None,
+                   "scratch": scratch, "no_video": no_video}
+            with unittest.mock.patch.object(hv, "run_kit_steps", run), unittest.mock.patch.object(hv, "Video", FakeVideo), \
+                    unittest.mock.patch.object(hv, "make_flow_gif", gif):
+                got = hv.flow_pass("after", flow, steps, info, ctx)
+            files = sorted(p.name for p in (out / "flow").iterdir())
+        return got, info, files
+
+    def test_a_good_pass_leaves_the_agreed_files(self):
+        got, info, files = self.run_pass([{"ok": True, "name": "w"}, {"ok": True, "name": "a", "shot": "steps/a.png"}])
+        self.assertEqual(files, ["after-a.png", "after.gif", "after.mp4"])
+        self.assertEqual(info["errors"], [])
+        self.assertTrue(info["gif"])
+        self.assertEqual(got[1]["shot"], "flow/after-a.png")
+
+    def test_a_failed_step_and_a_short_run_are_errors(self):
+        _, info, _ = self.run_pass([{"ok": False, "name": "Remove it", "answer": "no such button"}])
+        self.assertTrue(any("Remove it" in error for error in info["errors"]))
+        self.assertTrue(any("1 of 2 steps ran" in error for error in info["errors"]))
+
+    def test_a_clip_that_is_the_whole_display_is_withheld(self):
+        _, info, files = self.run_pass([{"ok": True}, {"ok": True}], video_ok=False)
+        self.assertNotIn("after.mp4", files)
+        self.assertNotIn("after.gif", files)
+        self.assertTrue(any("withheld" in error for error in info["errors"]))
+
+    def test_a_gif_that_could_not_be_made_is_said_in_the_errors(self):
+        _, info, files = self.run_pass([{"ok": True}, {"ok": True}], gif_why="no ffmpeg here to make a GIF")
+        self.assertFalse(info["gif"])
+        self.assertTrue(any("no ffmpeg" in error for error in info["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The first-user journey on iPhone: what a new person sees and taps, from a
-/// fresh install through sign-in, setup, pairing, Home and its tabs, a chat,
+/// fresh install through sign-in, setup, pairing, Chief and the other tabs, a chat,
 /// Settings and every Settings page, the Face ID lock, and the app's error
 /// states, at the default, the smallest and the largest text size.
 ///
@@ -97,16 +97,25 @@ final class FirstUserJourneyUITests: XCTestCase {
         begin(cell)
         let app = launch(setupComplete: false)
         var seen: [String] = []
-        for _ in 0..<8 {
+        for _ in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
-            if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
+            if app.buttons["setup.intro.continue"].exists {
+                seen.append("intro")
+                judge(cell, where: "onboarding/intro", step: "how cmux works page", app: app)
+                app.leaveIntro()
+                // The tapped page's controls stay in the tree while it slides out: wait for them
+                // to leave, so the next pass never taps the same page again mid-push.
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
+            } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 judge(cell, where: "onboarding/team", step: "team page", app: app)
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 judge(cell, where: "onboarding/pair-mac", step: "Connect your Mac page", app: app)
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Turn on notifications"].exists {
                 seen.append("notifications")
                 judge(cell, where: "onboarding/notifications", step: "notifications page", app: app)
@@ -118,21 +127,26 @@ final class FirstUserJourneyUITests: XCTestCase {
                 seen.append("not-now")
                 judge(cell, where: "onboarding/other", step: "setup page with Not now", app: app)
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
-                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"]], timeout: 10)
+                // The team page's button, not its scroll view: the page can show before its
+                // teams load, and waiting on the page alone would spend a pass.
+                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
+                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
             stepCount += 1
         }
         if !app.tabBars.firstMatch.waitForExistence(timeout: 10) {
             red(cell, "error-without-next-step", where: "onboarding", step: "finish setup",
-                detail: "setup did not end on Home (pages seen: \(seen.joined(separator: ",")))", app: app)
+                detail: "setup did not end on Chief (pages seen: \(seen.joined(separator: ",")))", app: app)
         }
         note(cell, "pages seen: \(seen.joined(separator: ","))")
         app.terminate()
         walk(cell, where: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            _ = self.waitForAny([app.scrollViews["setup.teams.choose"], app.buttons["setup.pair-mac.cta"]], timeout: 20)
+            _ = self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+                                 app.buttons["setup.pair-mac.cta"]], timeout: 20)
             return app
         }, skip: ["setup.sign-out", "Sign out", "Sign Out"])
         finish(cell)
@@ -173,15 +187,16 @@ final class FirstUserJourneyUITests: XCTestCase {
         finish(cell)
     }
 
-    /// Home and the tab bar's other tabs, each walked control by control.
+    /// Chief (the first tab, the main Chief's conversation) and the tab bar's other tabs, each
+    /// walked control by control. Chief's messages and message box are walked by testE_Chat.
     @MainActor
-    func testD_HomeAndTabs() throws {
-        for tab in ["home", "workspaces", "feed"] {
+    func testD_ChiefAndTabs() throws {
+        for tab in ["chief", "workspaces", "feed"] {
             // Three cells share this test: each gets a third of its budget.
             testDeadline = min(Date().addingTimeInterval(Self.testBudget / 3 + 20), Self.journeyDeadline ?? .distantFuture)
             let cell = "ios/\(tab)"
             begin(cell)
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+            let app = launch(arguments: Self.tabArguments(tab))
             guard app.tabBars.firstMatch.waitForExistence(timeout: 30) else {
                 red(cell, "crash", where: tab, step: "open \(tab)", detail: "the shell never showed: \(onScreen(app))", app: app)
                 app.terminate()
@@ -192,11 +207,11 @@ final class FirstUserJourneyUITests: XCTestCase {
             judge(cell, where: tab, step: "open \(tab)", app: app)
             app.terminate()
             walk(cell, where: tab, reach: {
-                let app = self.launch(arguments: ["-cmux-mobile-tab", tab])
+                let app = self.launch(arguments: Self.tabArguments(tab))
                 _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
                 self.settle(app)
                 return app
-            }, skip: ["home.row.delete"], skipPrefixes: ["home.row.swipe."])
+            }, skipPrefixes: ["conversation.message.", "conversation.composer."])
             finish(cell)
         }
     }
@@ -259,8 +274,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             return app
         }, skip: destructive)
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "screenSharing", "accentColor", "cloudMachines", "automations",
-                     "longPressMenus"]
+                     "acknowledgements", "accentColor"]  // Chief Calls, Long-Press Menus: hidden for v1
         for page in pages where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
             settle(app)
@@ -344,8 +358,8 @@ final class FirstUserJourneyUITests: XCTestCase {
         let cell = "ios/ssh-host"
         begin(cell)
         var found = false
-        for tab in ["settings", "workspaces", "home"] {
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+        for tab in ["settings", "workspaces", "chief"] {
+            let app = launch(arguments: Self.tabArguments(tab))
             _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
             let ssh = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS[c] 'SSH' OR label CONTAINS[c] 'Add host' OR label CONTAINS[c] 'Remote host'"))
@@ -360,27 +374,27 @@ final class FirstUserJourneyUITests: XCTestCase {
             app.terminate()
         }
         if !found {
-            skipCell(cell, "no SSH or remote-host screen in the NEXT iPhone app's Settings, Workspaces or Home")
+            skipCell(cell, "no SSH or remote-host screen in the NEXT iPhone app's Settings, Workspaces or Chief")
         }
         finish(cell)
     }
 
     /// The error states a new person meets: offline first launch, a failed
-    /// first load, a failed refresh, Workspaces, Feed, a terminal and Home
-    /// with the Mac gone, a message sent offline, and the recovery screens.
+    /// first load, a failed refresh, Workspaces, Feed and a terminal with the Mac gone, Chief with
+    /// no Mac or not started on it, a message sent offline, and the recovery screens.
     @MainActor
     func testI_ErrorStates() throws {
         let cell = "ios/errors"
         begin(cell)
         let demos = ["retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-workspaces",
-                     "retry-feed", "retry-terminal", "retry-home-offline", "offline-send"]
+                     "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "offline-send"]
         for demo in demos where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-demo", demo])
             settle(app, timeout: 8)
             judge(cell, where: "errors/\(demo)", step: "open \(demo)", app: app, spinner: false)
             app.terminate()
         }
-        for scene in ["states", "card", "cloud", "home", "chiefoff", "signedout", "terminal"] where !outOfTime {
+        for scene in ["states", "card", "cloud", "home", "signedout", "terminal"] where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-recovery-gallery", scene])
             settle(app, timeout: 5)
             judge(cell, where: "errors/recovery-\(scene)", step: "recovery gallery \(scene)", app: app, spinner: false)
@@ -401,7 +415,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             let screens: [(String, Bool, Bool, [String])] = [
                 ("sign-in", false, true, []),
                 ("onboarding", true, false, []),
-                ("home", true, true, ["-cmux-mobile-tab", "home"]),
+                ("chief", true, true, ["-cmux-mobile-tab", "chief"]),
                 ("workspaces", true, true, ["-cmux-mobile-tab", "workspaces"]),
                 ("settings", true, true, ["-cmux-mobile-tab", "settings"]),
                 ("chat", true, true, ["-cmux-mobile-demo", "chief-open"]),
@@ -724,6 +738,11 @@ final class FirstUserJourneyUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Opens on `tab`; the Feed is hidden unless its DEV switch is on (FeedGate), so it turns it on.
+    static func tabArguments(_ tab: String) -> [String] {
+        ["-cmux-mobile-tab", tab] + (tab == "feed" ? ["-devswitch.features.feed", "on"] : [])
+    }
 
     /// The mock account (DEBUG builds only), signed in past setup or signed
     /// out on sign-in, in English, never restoring the last tab.
