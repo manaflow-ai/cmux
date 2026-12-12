@@ -51,6 +51,7 @@ async function open(mock?: MockOptions) {
 test("Settings > Customize lists the schema's experiments and Labs, each with a switch and a count", async () => {
   await open();
   expect(card()).not.toBeNull();
+  expect(card().dataset.checklistLayout).toBe("menu");
   expect(ids("labs")).toContain("labs.liveTree");
   expect(ids("labs")).toContain("customize.fromTheApp");
   expect(ids("experiments")!.every((id) => id!.startsWith("experiments."))).toBe(true);
