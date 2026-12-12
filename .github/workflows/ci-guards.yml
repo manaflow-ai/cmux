@@ -1222,6 +1222,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
 
+      - name: Validate workflow wakes gate credentialed no-op jobs
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_noop_gate.py
+
       - name: Validate tailscale steps skip fleet hosts
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_tailscale_action_skips_fleet_hosts.py
