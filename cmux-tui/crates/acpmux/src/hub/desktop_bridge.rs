@@ -176,7 +176,7 @@ impl Hub {
         let mut watch = desktop_watch::DesktopWatch::new(signal);
         let mut was_on = false;
         let mut retry = SCAN;
-        let mut since_revive = 0;
+        let mut since_revive: u32 = 0;
         loop {
             let Some(h) = hub.upgrade() else { return };
             if h.shutting_down() {
