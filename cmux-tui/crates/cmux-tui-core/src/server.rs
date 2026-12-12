@@ -1626,25 +1626,7 @@ enum Command {
         rows: Option<u16>,
     },
     /// Create a registry entry without implicitly spawning a terminal.
-    CreateWorkspace {
-        #[serde(default)]
-        name: Option<String>,
-        /// Optional frontend-generated stable key. When absent, the mux
-        /// generates a UUIDv4 key and returns it.
-        #[serde(default)]
-        key: Option<String>,
-        /// `workspace-first-tab-v1`: the workspace's first tab, made in the
-        /// same request (`{kind: "browser", url, engine, ...}`).
-        #[serde(default)]
-        first_tab: Option<frontend_browser_history::FirstTabParams>,
-        /// `user`: `name` is exactly what the caller asked for (`agents chat
-        /// new --name`), pinned like a rename (#56422). Absent or `auto`: a
-        /// starting name the automatic namer may replace.
-        #[serde(default)]
-        name_source: Option<crate::resource_name::NameSource>,
-        #[serde(flatten)]
-        mutation: MutationRequest,
-    },
+    CreateWorkspace(cmd_workspaces::CreateWorkspaceParams),
     /// Create a terminal inside an existing workspace selected by stable key or legacy numeric id.
     CreateTerminal {
         #[serde(default)]
@@ -1687,6 +1669,9 @@ enum Command {
         /// The name of the workspace `create_workspace` makes.
         #[serde(default)]
         workspace_name: Option<String>,
+        /// `workspace-create-place-v1`: where `create_workspace` puts it.
+        #[serde(default)]
+        place: Option<crate::state::create_place::CreatePlace>,
         #[serde(flatten)]
         mutation: MutationRequest,
     },

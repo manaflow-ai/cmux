@@ -1506,6 +1506,17 @@ pub struct NewRowResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NewWorkspacePlacement {
+    #[serde(rename = "top")]
+    Top,
+    #[serde(rename = "after_current")]
+    AfterCurrent,
+    #[serde(rename = "bottom")]
+    Bottom,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NoteSizeActivityResult {
     pub changed: bool,
@@ -3755,6 +3766,17 @@ pub struct Workspace {
     /// Tabs with an unread notification.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub unread_count: Option<u64>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct WorkspaceCreatePlace {
+    /// The workspace the client's window shows at the press, by key. Absent or null: none (a top page). One that is not a live workspace of this daemon (closed since, another machine's) is no current workspace: the setting's top-level place, never a refusal.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub current: Optional<String>,
+    /// The person's workspaces.newPlacement as the client reads it. Absent or null: the daemon's own setting.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub placement: Optional<NewWorkspacePlacement>,
 }
 
 #[rustfmt::skip]

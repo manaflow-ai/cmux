@@ -12216,10 +12216,12 @@ type CreateTerminalRequest struct {
 	MutationID         Presence[string]            `json:"-"`
 	Name               Presence[string]            `json:"-"`
 	Origin             Presence[string]            `json:"-"`
-	Rows               Presence[uint16]            `json:"-"`
-	ShellArgs          Presence[[]string]          `json:"-"`
-	TerminalID         Presence[string]            `json:"-"`
-	Workspace          Presence[ID]                `json:"-"`
+	// With create_workspace: where the workspace it makes goes, as create-workspace's place.
+	Place      Presence[WorkspaceCreatePlace] `json:"-"`
+	Rows       Presence[uint16]               `json:"-"`
+	ShellArgs  Presence[[]string]             `json:"-"`
+	TerminalID Presence[string]               `json:"-"`
+	Workspace  Presence[ID]                   `json:"-"`
 	// The name of the workspace create_workspace makes.
 	WorkspaceName Presence[string] `json:"-"`
 }
@@ -12366,6 +12368,18 @@ func (value CreateTerminalRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Place.IsAbsent() {
+		delete(object, "place")
+	} else if value.Place.IsNull() {
+		object["place"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Place.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateTerminalRequest.Place: %w", err)
+		}
+		object["place"] = encodedField
+	}
 	if value.Rows.IsAbsent() {
 		delete(object, "rows")
 	} else if value.Rows.IsNull() {
@@ -12434,25 +12448,26 @@ func (value *CreateTerminalRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateTerminalRequest: expected object")
 	}
 	var fields struct {
-		Argv               Presence[[]string]          `json:"argv"`
-		Cols               Presence[uint16]            `json:"cols"`
-		Command            Presence[string]            `json:"command"`
-		CreateWorkspace    optionalNonNullJSON[bool]   `json:"create_workspace"`
-		Cwd                Presence[string]            `json:"cwd"`
-		Detached           optionalNonNullJSON[bool]   `json:"detached"`
-		Env                Presence[map[string]string] `json:"env"`
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		Keep               optionalNonNullJSON[bool]   `json:"keep"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		Origin             Presence[string]            `json:"origin"`
-		Rows               Presence[uint16]            `json:"rows"`
-		ShellArgs          Presence[[]string]          `json:"shell_args"`
-		TerminalID         Presence[string]            `json:"terminal_id"`
-		Workspace          Presence[ID]                `json:"workspace"`
-		WorkspaceName      Presence[string]            `json:"workspace_name"`
+		Argv               Presence[[]string]             `json:"argv"`
+		Cols               Presence[uint16]               `json:"cols"`
+		Command            Presence[string]               `json:"command"`
+		CreateWorkspace    optionalNonNullJSON[bool]      `json:"create_workspace"`
+		Cwd                Presence[string]               `json:"cwd"`
+		Detached           optionalNonNullJSON[bool]      `json:"detached"`
+		Env                Presence[map[string]string]    `json:"env"`
+		ExpectedGeneration Presence[string]               `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]               `json:"expected_revision"`
+		Keep               optionalNonNullJSON[bool]      `json:"keep"`
+		Key                Presence[string]               `json:"key"`
+		MutationID         Presence[string]               `json:"mutation_id"`
+		Name               Presence[string]               `json:"name"`
+		Origin             Presence[string]               `json:"origin"`
+		Place              Presence[WorkspaceCreatePlace] `json:"place"`
+		Rows               Presence[uint16]               `json:"rows"`
+		ShellArgs          Presence[[]string]             `json:"shell_args"`
+		TerminalID         Presence[string]               `json:"terminal_id"`
+		Workspace          Presence[ID]                   `json:"workspace"`
+		WorkspaceName      Presence[string]               `json:"workspace_name"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateTerminalRequest: %w", err)
@@ -12488,6 +12503,7 @@ func (value *CreateTerminalRequest) UnmarshalJSON(data []byte) error {
 	decoded.MutationID = fields.MutationID
 	decoded.Name = fields.Name
 	decoded.Origin = fields.Origin
+	decoded.Place = fields.Place
 	decoded.Rows = fields.Rows
 	decoded.ShellArgs = fields.ShellArgs
 	decoded.TerminalID = fields.TerminalID
@@ -12515,10 +12531,12 @@ type CreateTerminalOptions struct {
 	MutationID         Presence[string]            `json:"-"`
 	Name               Presence[string]            `json:"-"`
 	Origin             Presence[string]            `json:"-"`
-	Rows               Presence[uint16]            `json:"-"`
-	ShellArgs          Presence[[]string]          `json:"-"`
-	TerminalID         Presence[string]            `json:"-"`
-	Workspace          Presence[ID]                `json:"-"`
+	// With create_workspace: where the workspace it makes goes, as create-workspace's place.
+	Place      Presence[WorkspaceCreatePlace] `json:"-"`
+	Rows       Presence[uint16]               `json:"-"`
+	ShellArgs  Presence[[]string]             `json:"-"`
+	TerminalID Presence[string]               `json:"-"`
+	Workspace  Presence[ID]                   `json:"-"`
 	// The name of the workspace create_workspace makes.
 	WorkspaceName Presence[string] `json:"-"`
 }
@@ -12665,6 +12683,18 @@ func (value CreateTerminalOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Place.IsAbsent() {
+		delete(object, "place")
+	} else if value.Place.IsNull() {
+		object["place"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Place.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateTerminalOptions.Place: %w", err)
+		}
+		object["place"] = encodedField
+	}
 	if value.Rows.IsAbsent() {
 		delete(object, "rows")
 	} else if value.Rows.IsNull() {
@@ -12733,25 +12763,26 @@ func (value *CreateTerminalOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateTerminalOptions: expected object")
 	}
 	var fields struct {
-		Argv               Presence[[]string]          `json:"argv"`
-		Cols               Presence[uint16]            `json:"cols"`
-		Command            Presence[string]            `json:"command"`
-		CreateWorkspace    optionalNonNullJSON[bool]   `json:"create_workspace"`
-		Cwd                Presence[string]            `json:"cwd"`
-		Detached           optionalNonNullJSON[bool]   `json:"detached"`
-		Env                Presence[map[string]string] `json:"env"`
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		Keep               optionalNonNullJSON[bool]   `json:"keep"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		Origin             Presence[string]            `json:"origin"`
-		Rows               Presence[uint16]            `json:"rows"`
-		ShellArgs          Presence[[]string]          `json:"shell_args"`
-		TerminalID         Presence[string]            `json:"terminal_id"`
-		Workspace          Presence[ID]                `json:"workspace"`
-		WorkspaceName      Presence[string]            `json:"workspace_name"`
+		Argv               Presence[[]string]             `json:"argv"`
+		Cols               Presence[uint16]               `json:"cols"`
+		Command            Presence[string]               `json:"command"`
+		CreateWorkspace    optionalNonNullJSON[bool]      `json:"create_workspace"`
+		Cwd                Presence[string]               `json:"cwd"`
+		Detached           optionalNonNullJSON[bool]      `json:"detached"`
+		Env                Presence[map[string]string]    `json:"env"`
+		ExpectedGeneration Presence[string]               `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]               `json:"expected_revision"`
+		Keep               optionalNonNullJSON[bool]      `json:"keep"`
+		Key                Presence[string]               `json:"key"`
+		MutationID         Presence[string]               `json:"mutation_id"`
+		Name               Presence[string]               `json:"name"`
+		Origin             Presence[string]               `json:"origin"`
+		Place              Presence[WorkspaceCreatePlace] `json:"place"`
+		Rows               Presence[uint16]               `json:"rows"`
+		ShellArgs          Presence[[]string]             `json:"shell_args"`
+		TerminalID         Presence[string]               `json:"terminal_id"`
+		Workspace          Presence[ID]                   `json:"workspace"`
+		WorkspaceName      Presence[string]               `json:"workspace_name"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateTerminalOptions: %w", err)
@@ -12787,6 +12818,7 @@ func (value *CreateTerminalOptions) UnmarshalJSON(data []byte) error {
 	decoded.MutationID = fields.MutationID
 	decoded.Name = fields.Name
 	decoded.Origin = fields.Origin
+	decoded.Place = fields.Place
 	decoded.Rows = fields.Rows
 	decoded.ShellArgs = fields.ShellArgs
 	decoded.TerminalID = fields.TerminalID
@@ -12808,6 +12840,8 @@ type CreateWorkspaceRequest struct {
 	// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
 	NameSource Presence[NameSource] `json:"-"`
 	Origin     Presence[string]     `json:"-"`
+	// Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create.
+	Place Presence[WorkspaceCreatePlace] `json:"-"`
 }
 
 func (value CreateWorkspaceRequest) MarshalJSON() ([]byte, error) {
@@ -12916,6 +12950,18 @@ func (value CreateWorkspaceRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Place.IsAbsent() {
+		delete(object, "place")
+	} else if value.Place.IsNull() {
+		object["place"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Place.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateWorkspaceRequest.Place: %w", err)
+		}
+		object["place"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -12924,14 +12970,15 @@ func (value *CreateWorkspaceRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateWorkspaceRequest: expected object")
 	}
 	var fields struct {
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		FirstTab           Presence[WorkspaceFirstTab] `json:"first_tab"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		NameSource         Presence[NameSource]        `json:"name_source"`
-		Origin             Presence[string]            `json:"origin"`
+		ExpectedGeneration Presence[string]               `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]               `json:"expected_revision"`
+		FirstTab           Presence[WorkspaceFirstTab]    `json:"first_tab"`
+		Key                Presence[string]               `json:"key"`
+		MutationID         Presence[string]               `json:"mutation_id"`
+		Name               Presence[string]               `json:"name"`
+		NameSource         Presence[NameSource]           `json:"name_source"`
+		Origin             Presence[string]               `json:"origin"`
+		Place              Presence[WorkspaceCreatePlace] `json:"place"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateWorkspaceRequest: %w", err)
@@ -12946,6 +12993,7 @@ func (value *CreateWorkspaceRequest) UnmarshalJSON(data []byte) error {
 	decoded.Name = fields.Name
 	decoded.NameSource = fields.NameSource
 	decoded.Origin = fields.Origin
+	decoded.Place = fields.Place
 	*value = CreateWorkspaceRequest(decoded)
 	return nil
 }
@@ -12963,6 +13011,8 @@ type CreateWorkspaceOptions struct {
 	// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
 	NameSource Presence[NameSource] `json:"-"`
 	Origin     Presence[string]     `json:"-"`
+	// Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create.
+	Place Presence[WorkspaceCreatePlace] `json:"-"`
 }
 
 func (value CreateWorkspaceOptions) MarshalJSON() ([]byte, error) {
@@ -13071,6 +13121,18 @@ func (value CreateWorkspaceOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Place.IsAbsent() {
+		delete(object, "place")
+	} else if value.Place.IsNull() {
+		object["place"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Place.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateWorkspaceOptions.Place: %w", err)
+		}
+		object["place"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -13079,14 +13141,15 @@ func (value *CreateWorkspaceOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateWorkspaceOptions: expected object")
 	}
 	var fields struct {
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		FirstTab           Presence[WorkspaceFirstTab] `json:"first_tab"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		NameSource         Presence[NameSource]        `json:"name_source"`
-		Origin             Presence[string]            `json:"origin"`
+		ExpectedGeneration Presence[string]               `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]               `json:"expected_revision"`
+		FirstTab           Presence[WorkspaceFirstTab]    `json:"first_tab"`
+		Key                Presence[string]               `json:"key"`
+		MutationID         Presence[string]               `json:"mutation_id"`
+		Name               Presence[string]               `json:"name"`
+		NameSource         Presence[NameSource]           `json:"name_source"`
+		Origin             Presence[string]               `json:"origin"`
+		Place              Presence[WorkspaceCreatePlace] `json:"place"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateWorkspaceOptions: %w", err)
@@ -13101,6 +13164,7 @@ func (value *CreateWorkspaceOptions) UnmarshalJSON(data []byte) error {
 	decoded.Name = fields.Name
 	decoded.NameSource = fields.NameSource
 	decoded.Origin = fields.Origin
+	decoded.Place = fields.Place
 	*value = CreateWorkspaceOptions(decoded)
 	return nil
 }

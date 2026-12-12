@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
-      "size": 89714
+      "sha256": "52e3b4ccf545b745ca43f4520ebdb21deda8e3395e3ad08bb63e01af831432f9",
+      "size": 89867
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1272,8 +1272,8 @@
     },
     {
       "path": "CreateTerminalRequest.java",
-      "sha256": "5a9eab2c993465529a108aeacc18a69584ef35bb97798949845773a06baa6632",
-      "size": 14713
+      "sha256": "01a387072a08ef3b3df06c30ab1e54071908ff8a7eb1ca8680651f673e40a6c3",
+      "size": 15467
     },
     {
       "path": "CreateWorkspaceGroupRequest.java",
@@ -1282,8 +1282,8 @@
     },
     {
       "path": "CreateWorkspaceRequest.java",
-      "sha256": "1009ee55b99e76ff412c85739bab7ea5b4f4052a05ef738788588bfc25283f9b",
-      "size": 7634
+      "sha256": "3d12bca3151d67e7daf7230411c8c0d57c79cb19fae4be0d122456b0ab815524",
+      "size": 8898
     },
     {
       "path": "CursorStyle.java",
@@ -2181,6 +2181,11 @@
       "size": 8024
     },
     {
+      "path": "NewWorkspacePlacement.java",
+      "sha256": "3ceeb9d20c6f5171435951bb1e01cc369505e69e968e170ea7126e67970ff388",
+      "size": 959
+    },
+    {
       "path": "NewWorkspaceRequest.java",
       "sha256": "2649675bdac7781dd2ec8ce1289e63cc4a3e36542e08ae947993c9972326b141",
       "size": 3129
@@ -2392,7 +2397,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
+      "sha256": "6f009b7a542b981e41b9c168f43389aa1ba754de26ea7780ac0dd651b76a4ce6",
       "size": 8753
     },
     {
@@ -3941,6 +3946,11 @@
       "size": 7454
     },
     {
+      "path": "WorkspaceCreatePlace.java",
+      "sha256": "e08a47a500ba74bcad33f0f6967272850f966a1c9f977ec73449178b27b477af",
+      "size": 3049
+    },
+    {
       "path": "WorkspaceFirstTab.java",
       "sha256": "1643662637dc96d07e48a8fc05c6c0d8320179016e62b9f3628b4806e23526ba",
       "size": 609
@@ -4002,7 +4012,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

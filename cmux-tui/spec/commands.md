@@ -3333,6 +3333,7 @@ Params:
 | `key` | `string` | default generated UUID | Must be a lowercase canonical UUID and never previously used |
 | `first_tab` | object | optional | `{kind:"browser", ...}` with the params of `new-frontend-browser-tab` except `pane`, `workspace`, `split` and `after`: the workspace's first tab, made by this request; capability `workspace-first-tab-v1` |
 | `name_source` | `"user"` \| `"auto"` | default null | `user`: `name` is exactly what the caller asked for (`agents chat new --name`), pinned like a rename (`name_source` user, `name_revision` 1), so no automatic name or chat title replaces it. Absent or `auto`: a starting name the automatic namer may replace |
+| `place` | object | optional | `{current?: string, placement?: "top" \| "after_current" \| "bottom"}`: the workspace the client's window shows at the press (by key; absent: none) and the person's `workspaces.newPlacement`. The daemon places the new workspace once by them and does not read its own active workspace; a `current` that is not a live workspace is none. Absent: the daemon's active workspace and setting. A client that sends it sends no move after the create; capability `workspace-create-place-v1` |
 | mutation fields | see [common envelope](#durable-workspace-mutation-envelope) | optional | Exactly-once retry and CAS |
 
 Result:
@@ -3400,6 +3401,7 @@ Params:
 | `detached` | `boolean` | default false | `detached-terminals-v1`; create a kept terminal with no workspace, pane, screen, or tab |
 | `create_workspace` | `boolean` | default false | `create-terminal-workspace-v1`; make the workspace first when no workspace has `key` (a workspace and its first terminal in one request). Needs `key` and `mutation_id`; forbids `workspace` and `detached`. The workspace is made once under `mutation_id` with `:workspace` appended. A terminal that fails to start leaves the workspace: send the same request again |
 | `workspace_name` | `string` | default null | The name of the workspace `create_workspace` makes |
+| `place` | object | optional | With `create_workspace`: where the workspace it makes goes, as `create-workspace`'s `place`; capability `workspace-create-place-v1` |
 
 Result:
 

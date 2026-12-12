@@ -7050,6 +7050,22 @@ Result<NewRowResult> Codec<NewRowResult>::decode(const Json& value) {
     return result;
 }
 
+Result<Json> Codec<NewWorkspacePlacement>::encode(const NewWorkspacePlacement& value) {
+    switch (value) {
+        case NewWorkspacePlacement::top: return Json(std::string("top"));
+        case NewWorkspacePlacement::after_current: return Json(std::string("after_current"));
+        case NewWorkspacePlacement::bottom: return Json(std::string("bottom"));
+    }
+    return make_error(ErrorCode::invalid_argument, "invalid enum value");
+}
+
+Result<NewWorkspacePlacement> Codec<NewWorkspacePlacement>::decode(const Json& value) {
+    if (value == Json(std::string("top"))) return NewWorkspacePlacement::top;
+    if (value == Json(std::string("after_current"))) return NewWorkspacePlacement::after_current;
+    if (value == Json(std::string("bottom"))) return NewWorkspacePlacement::bottom;
+    return make_error(ErrorCode::decode, "unknown NewWorkspacePlacement value");
+}
+
 Result<Json> Codec<NoteSizeActivityResult>::encode(const NoteSizeActivityResult& value) {
     (void)value;
     Json::Object object;
@@ -19078,6 +19094,49 @@ Result<Workspace> Codec<Workspace>::decode(const Json& value) {
     return result;
 }
 
+Result<Json> Codec<WorkspaceCreatePlace>::encode(const WorkspaceCreatePlace& value) {
+    (void)value;
+    Json::Object object;
+    if (!value.current.is_absent()) {
+        auto encoded = encode_value(value.current);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("current", std::move(encoded).value());
+    }
+    if (!value.placement.is_absent()) {
+        auto encoded = encode_value(value.placement);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("placement", std::move(encoded).value());
+    }
+    return Json(std::move(object));
+}
+
+Result<WorkspaceCreatePlace> Codec<WorkspaceCreatePlace>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    WorkspaceCreatePlace result{};
+    const Json* field_current = value.find("current");
+    if (field_current) {
+        if (field_current->is_null()) {
+            result.current = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_current);
+            if (!decoded) return std::move(decoded).error();
+            result.current = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_placement = value.find("placement");
+    if (field_placement) {
+        if (field_placement->is_null()) {
+            result.placement = Field<NewWorkspacePlacement>::null();
+        } else {
+            auto decoded = decode_value<NewWorkspacePlacement>(*field_placement);
+            if (!decoded) return std::move(decoded).error();
+            result.placement = Field<NewWorkspacePlacement>(std::move(decoded).value());
+        }
+    }
+    return result;
+}
+
 Result<Json> Codec<WorkspaceFirstTab>::encode(const WorkspaceFirstTab& value) {
     return encode_value(value.value);
 }
@@ -27121,6 +27180,11 @@ Result<Json> Codec<CreateTerminalRequest>::encode(const CreateTerminalRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("origin", std::move(encoded).value());
     }
+    if (!value.place.is_absent()) {
+        auto encoded = encode_value(value.place);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("place", std::move(encoded).value());
+    }
     if (!value.rows.is_absent()) {
         auto encoded = encode_value(value.rows);
         if (!encoded) return std::move(encoded).error();
@@ -27284,6 +27348,16 @@ Result<CreateTerminalRequest> Codec<CreateTerminalRequest>::decode(const Json& v
             result.origin = Field<std::string>(std::move(decoded).value());
         }
     }
+    const Json* field_place = value.find("place");
+    if (field_place) {
+        if (field_place->is_null()) {
+            result.place = Field<WorkspaceCreatePlace>::null();
+        } else {
+            auto decoded = decode_value<WorkspaceCreatePlace>(*field_place);
+            if (!decoded) return std::move(decoded).error();
+            result.place = Field<WorkspaceCreatePlace>(std::move(decoded).value());
+        }
+    }
     const Json* field_rows = value.find("rows");
     if (field_rows) {
         if (field_rows->is_null()) {
@@ -27380,6 +27454,11 @@ Result<Json> Codec<CreateWorkspaceRequest>::encode(const CreateWorkspaceRequest&
         if (!encoded) return std::move(encoded).error();
         object.emplace("origin", std::move(encoded).value());
     }
+    if (!value.place.is_absent()) {
+        auto encoded = encode_value(value.place);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("place", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -27468,6 +27547,16 @@ Result<CreateWorkspaceRequest> Codec<CreateWorkspaceRequest>::decode(const Json&
             auto decoded = decode_value<std::string>(*field_origin);
             if (!decoded) return std::move(decoded).error();
             result.origin = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_place = value.find("place");
+    if (field_place) {
+        if (field_place->is_null()) {
+            result.place = Field<WorkspaceCreatePlace>::null();
+        } else {
+            auto decoded = decode_value<WorkspaceCreatePlace>(*field_place);
+            if (!decoded) return std::move(decoded).error();
+            result.place = Field<WorkspaceCreatePlace>(std::move(decoded).value());
         }
     }
     return result;
@@ -50999,17 +51088,19 @@ constexpr std::array<CommandFieldRequirement, 1> kCommand86FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand99FieldRequirements{{
     {"idempotency_key", 0U, "creation-attempt-keys-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 7> kCommand101FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 8> kCommand101FieldRequirements{{
     {"create_workspace", 12U, "create-terminal-workspace-v1"},
     {"detached", 12U, "detached-terminals-v1"},
     {"env", 12U, "terminal-env-v1"},
     {"keep", 12U, "terminal-reap-v1"},
+    {"place", 12U, "workspace-create-place-v1"},
     {"shell_args", 12U, "terminal-shell-args-v1"},
     {"terminal_id", 9U, ""},
     {"workspace_name", 12U, "create-terminal-workspace-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand102FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand102FieldRequirements{{
     {"first_tab", 0U, "workspace-first-tab-v1"},
+    {"place", 12U, "workspace-create-place-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand112FieldRequirements{{
     {"view", 12U, "shared-sizing-v1"},

@@ -307,7 +307,7 @@ pub(super) fn create_terminal(
     env: Option<BTreeMap<String, String>>,
     keep: bool,
     detached: bool,
-    new_workspace: Option<Option<String>>,
+    new_workspace: Option<(Option<String>, Option<crate::state::create_place::CreatePlace>)>,
     mutation: MutationRequest,
 ) -> anyhow::Result<Value> {
     let mut env =
@@ -352,8 +352,10 @@ pub(super) fn create_terminal(
         );
         return super::detached_terminals::create(mux, client, request, terminal_id, mutation);
     }
-    if let Some(workspace_name) = new_workspace {
-        ensure_workspace(mux, client, workspace, key.as_deref(), workspace_name, &mutation)?;
+    if let Some((workspace_name, place)) = new_workspace {
+        crate::state::create_place::scoped(place, || {
+            ensure_workspace(mux, client, workspace, key.as_deref(), workspace_name, &mutation)
+        })?;
     }
     let resolved = resolve_workspace(mux, workspace, key.as_deref());
     let (registry_id, generation) = mux.registry_identity();

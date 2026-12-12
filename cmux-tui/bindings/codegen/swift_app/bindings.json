@@ -15,6 +15,7 @@
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
     "NameSource": "WorkspaceNameSource",
+    "WorkspaceCreatePlace": "WorkspaceCreatePlace",
     "SplitDirection": "SplitDirection",
     "ViewAttachmentOutcome": "LeaseOutcome"
   },
@@ -3479,6 +3480,7 @@
             "key",
             "first_tab",
             "name_source",
+            "place",
             "mutation"
           ],
           "initializer": {
@@ -3489,6 +3491,13 @@
           "fields": {
             "key": {
               "type": "WorkspaceKey"
+            },
+            "place": {
+              "doc": [
+                "`workspace-create-place-v1`: the workspace the window shows at the press and the person's",
+                "`workspaces.newPlacement`; the daemon places the new workspace once by them, and the app sends no move",
+                "(``WorkspaceCreatePlace/carried``). Nil for a daemon that does not serve it: its own place, then the app's move."
+              ]
             },
             "first_tab": {
               "type": "WorkspaceFirstBrowserTab",
@@ -5994,6 +6003,12 @@
               "doc": [
                 "Extra environment for the child only (`terminal-env-v1`); stored on disk with the receipt, so never pass secrets."
               ]
+            },
+            "place": {
+              "doc": [
+                "`workspace-create-place-v1`, with `createWorkspace`: where the workspace it makes goes, as",
+                "``CreateWorkspaceRequest/place``."
+              ]
             }
           },
           "initializer": {
@@ -6003,7 +6018,8 @@
             "post_init": [
               "shellArgs",
               "createWorkspace",
-              "workspaceName"
+              "workspaceName",
+              "place"
             ]
           }
         },

@@ -45,6 +45,9 @@ pub(crate) struct Anchors<'a> {
     pub(crate) creator: Option<&'a str>,
     /// An agent or script create: `afterCurrent` means after `creator`.
     pub(crate) by_creator: bool,
+    /// `current` is the row the creating client's window shows
+    /// (`workspace-create-place-v1`), not the session's active workspace.
+    pub(crate) carried: bool,
 }
 
 /// Adopt the new workspaces `placed` (keys, in creation order; each has its
@@ -60,8 +63,10 @@ pub(crate) fn place(
     anchors: &Anchors<'_>,
 ) -> anyhow::Result<bool> {
     // `bottom` stays with the old order: its end is before the trailing
-    // groups, which the document's end of section is not.
-    if matches!(placement, NewWorkspacePlacement::Bottom) {
+    // groups, which the document's end of section is not. Only a create that
+    // carries its window's row can end that row's group (`group_end`).
+    let bottom = matches!(placement, NewWorkspacePlacement::Bottom);
+    if bottom && !anchors.carried {
         return Ok(false);
     }
     let mut refs = Vec::with_capacity(placed.len());
@@ -79,7 +84,14 @@ pub(crate) fn place(
         if placed.iter().any(|key| doc.placement_item(local, key).is_some()) {
             return Ok(false);
         }
-        let to = target(transaction, doc, local, placed, placement, anchors)?;
+        let to = if bottom {
+            match group_end(transaction, doc, local, placed, anchors)? {
+                Some(end) => Some(end),
+                None => return Ok(false),
+            }
+        } else {
+            target(transaction, doc, local, placed, placement, anchors)?
+        };
         let previous_revision = doc.revision;
         let mut batch = Batch::new(doc);
         sync::try_apply(&mut batch, Op::Adopt { refs, to });
@@ -133,6 +145,23 @@ pub(crate) fn place_group_at_top(transaction: &Transaction<'_>, group: &str) -> 
         sync::write_back(transaction, doc, &applied)?;
         Ok(())
     })
+}
+
+/// `bottom` for a create that carries its window's row: the end of that row's
+/// group, as the app's own second write put it (the reducer keeps a live row
+/// before the group's archived ones). `None` when the row is in no group: the
+/// old order's end stands.
+fn group_end(
+    transaction: &Transaction<'_>,
+    doc: &Doc,
+    local: &str,
+    placed: &[String],
+    anchors: &Anchors<'_>,
+) -> anyhow::Result<Option<Target>> {
+    let Some(current) = anchors.current else { return Ok(None) };
+    Ok(after_anchor(transaction, doc, local, placed, current, false)?
+        .filter(|to| to.parent.is_some())
+        .map(|to| Target { section: to.section, parent: to.parent, ..Target::default() }))
 }
 
 /// The document place of a new workspace; `None`: the end of this machine's

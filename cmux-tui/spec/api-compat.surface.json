@@ -15430,6 +15430,23 @@
         "ty": "string",
         "nullable": true
       },
+      "/place": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/place/current": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/place/placement": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "after_current",
+          "bottom",
+          "top"
+        ]
+      },
       "/rows": {
         "ty": "uint16",
         "nullable": true
@@ -15539,6 +15556,23 @@
       "/origin": {
         "ty": "string",
         "nullable": true
+      },
+      "/place": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/place/current": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/place/placement": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "after_current",
+          "bottom",
+          "top"
+        ]
       }
     },
     "request:create-workspace-group": {

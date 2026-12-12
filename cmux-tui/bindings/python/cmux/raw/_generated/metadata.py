@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
+IR_SHA256 = '9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82'
 
 
 @dataclass(frozen=True)
@@ -1422,6 +1422,7 @@ COMMANDS = {
             'mutation_id': CommandFieldMetadata(None, None),
             'name': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
+            'place': CommandFieldMetadata(12, 'workspace-create-place-v1'),
             'rows': CommandFieldMetadata(None, None),
             'shell_args': CommandFieldMetadata(12, 'terminal-shell-args-v1'),
             'terminal_id': CommandFieldMetadata(9, None),
@@ -1445,6 +1446,7 @@ COMMANDS = {
             'name': CommandFieldMetadata(None, None),
             'name_source': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
+            'place': CommandFieldMetadata(12, 'workspace-create-place-v1'),
         },
     ),
     'create-workspace-group': CommandMetadata(

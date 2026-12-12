@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b" as const;
+export const SDK_IR_SHA256 = "9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1291,6 +1291,10 @@ export const COMMAND_METADATA = {
         "since": 12,
         "capability": "terminal-reap-v1"
       },
+      "place": {
+        "since": 12,
+        "capability": "workspace-create-place-v1"
+      },
       "shell_args": {
         "since": 12,
         "capability": "terminal-shell-args-v1"
@@ -1318,6 +1322,10 @@ export const COMMAND_METADATA = {
       "first_tab": {
         "since": null,
         "capability": "workspace-first-tab-v1"
+      },
+      "place": {
+        "since": 12,
+        "capability": "workspace-create-place-v1"
       }
     },
     "stream": null,
@@ -10076,6 +10084,14 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "NewWorkspacePlacement": {
+    "kind": "enum",
+    "values": [
+      "top",
+      "after_current",
+      "bottom"
+    ]
+  },
   "NoteSizeActivityResult": {
     "additional_properties": false,
     "fields": {
@@ -17907,6 +17923,32 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "WorkspaceCreatePlace": {
+    "additional_properties": false,
+    "fields": {
+      "current": {
+        "default": null,
+        "description": "The workspace the client's window shows at the press, by key. Absent or null: none (a top page). One that is not a live workspace of this daemon (closed since, another machine's) is no current workspace: the setting's top-level place, never a refusal.",
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "placement": {
+        "default": null,
+        "description": "The person's workspaces.newPlacement as the client reads it. Absent or null: the daemon's own setting.",
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "ref",
+          "name": "NewWorkspacePlacement"
+        }
+      }
+    },
+    "kind": "object"
+  },
   "WorkspaceFirstTab": {
     "kind": "tagged_union",
     "tag": "kind",
@@ -23728,6 +23770,18 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "string"
           }
         },
+        "place": {
+          "capability": "workspace-create-place-v1",
+          "default": null,
+          "description": "With create_workspace: where the workspace it makes goes, as create-workspace's place.",
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceCreatePlace"
+          }
+        },
         "rows": {
           "default": null,
           "nullable": true,
@@ -23890,6 +23944,18 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "string"
+          }
+        },
+        "place": {
+          "capability": "workspace-create-place-v1",
+          "default": null,
+          "description": "Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create.",
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceCreatePlace"
           }
         }
       },

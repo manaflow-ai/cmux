@@ -18,7 +18,7 @@ extension DaemonConnection {
 
     @discardableResult
     public func createWorkspace(name: String? = nil, key: WorkspaceKey = .generate()) async throws -> WorkspaceMutationResult {
-        try await request(CreateWorkspaceRequest(name: name, key: key, mutation: mutation()))
+        try await request(CreateWorkspaceRequest(name: name, key: key, place: WorkspaceCreatePlace.carried(for: key), mutation: mutation()))
     }
 
     @discardableResult

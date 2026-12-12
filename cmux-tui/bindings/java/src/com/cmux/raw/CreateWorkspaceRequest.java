@@ -22,6 +22,8 @@ public final class CreateWorkspaceRequest implements WireValue {
     /** user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace. */
     private final Field<NameSource> nameSource;
     private final Field<String> origin;
+    /** Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create. */
+    private final Field<WorkspaceCreatePlace> place;
 
     private CreateWorkspaceRequest(Builder builder) {
         this.expectedGeneration = builder.expectedGeneration;
@@ -32,6 +34,7 @@ public final class CreateWorkspaceRequest implements WireValue {
         this.name = builder.name;
         this.nameSource = builder.nameSource;
         this.origin = builder.origin;
+        this.place = builder.place;
     }
 
     public static Builder builder() { return new Builder(); }
@@ -44,6 +47,7 @@ public final class CreateWorkspaceRequest implements WireValue {
     public Field<String> name() { return name; }
     public Field<NameSource> nameSource() { return nameSource; }
     public Field<String> origin() { return origin; }
+    public Field<WorkspaceCreatePlace> place() { return place; }
 
     public static CreateWorkspaceRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "CreateWorkspaceRequest");
@@ -80,6 +84,10 @@ public final class CreateWorkspaceRequest implements WireValue {
         if (!Wire.isMissing(rawOrigin)) {
             builder.origin(rawOrigin == null ? null : Wire.string(rawOrigin, "CreateWorkspaceRequest.origin"));
         }
+        Object rawPlace = Wire.optional(object, "place");
+        if (!Wire.isMissing(rawPlace)) {
+            builder.place(rawPlace == null ? null : WorkspaceCreatePlace.fromWire(rawPlace));
+        }
         return builder.build();
     }
 
@@ -94,17 +102,18 @@ public final class CreateWorkspaceRequest implements WireValue {
         Wire.put(object, "name", name);
         Wire.put(object, "name_source", nameSource);
         Wire.put(object, "origin", origin);
+        Wire.put(object, "place", place);
         return Collections.unmodifiableMap(object);
     }
 
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof CreateWorkspaceRequest that)) return false;
-        return Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(firstTab, that.firstTab) && Objects.equals(key, that.key) && Objects.equals(mutationId, that.mutationId) && Objects.equals(name, that.name) && Objects.equals(nameSource, that.nameSource) && Objects.equals(origin, that.origin);
+        return Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(firstTab, that.firstTab) && Objects.equals(key, that.key) && Objects.equals(mutationId, that.mutationId) && Objects.equals(name, that.name) && Objects.equals(nameSource, that.nameSource) && Objects.equals(origin, that.origin) && Objects.equals(place, that.place);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(expectedGeneration, expectedRevision, firstTab, key, mutationId, name, nameSource, origin); }
+    public int hashCode() { return Objects.hash(expectedGeneration, expectedRevision, firstTab, key, mutationId, name, nameSource, origin, place); }
 
     @Override
     public String toString() { return "CreateWorkspaceRequest" + toWire(); }
@@ -118,6 +127,7 @@ public final class CreateWorkspaceRequest implements WireValue {
         private Field<String> name = Field.omitted();
         private Field<NameSource> nameSource = Field.omitted();
         private Field<String> origin = Field.omitted();
+        private Field<WorkspaceCreatePlace> place = Field.omitted();
 
         public Builder expectedGeneration(String value) {
             this.expectedGeneration = Field.ofNullable(value);
@@ -149,6 +159,10 @@ public final class CreateWorkspaceRequest implements WireValue {
         }
         public Builder origin(String value) {
             this.origin = Field.ofNullable(value);
+            return this;
+        }
+        public Builder place(WorkspaceCreatePlace value) {
+            this.place = Field.ofNullable(value);
             return this;
         }
         public CreateWorkspaceRequest build() { return new CreateWorkspaceRequest(this); }

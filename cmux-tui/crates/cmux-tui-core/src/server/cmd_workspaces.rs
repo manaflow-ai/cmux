@@ -194,15 +194,39 @@ pub(super) fn new_workspace(
     Ok(json!({ "surface": surface.id }))
 }
 
+/// `create-workspace`.
+#[derive(serde::Deserialize)]
+pub(super) struct CreateWorkspaceParams {
+    #[serde(default)]
+    name: Option<String>,
+    /// Optional frontend-generated stable key. When absent, the mux
+    /// generates a UUIDv4 key and returns it.
+    #[serde(default)]
+    key: Option<String>,
+    /// `workspace-first-tab-v1`: the workspace's first tab, made in the
+    /// same request (`{kind: "browser", url, engine, ...}`).
+    #[serde(default)]
+    first_tab: Option<frontend_browser_history::FirstTabParams>,
+    /// `user`: `name` is exactly what the caller asked for (`agents chat
+    /// new --name`), pinned like a rename (#56422). Absent or `auto`: a
+    /// starting name the automatic namer may replace.
+    #[serde(default)]
+    name_source: Option<crate::resource_name::NameSource>,
+    /// `workspace-create-place-v1`: the row the client's window shows and the
+    /// setting the person has; the workspace is placed by them, once.
+    #[serde(default)]
+    place: Option<crate::state::create_place::CreatePlace>,
+    #[serde(flatten)]
+    mutation: MutationRequest,
+}
+
 pub(super) fn create_workspace(
     mux: &Arc<Mux>,
     client: u64,
-    name: Option<String>,
-    key: Option<String>,
-    first_tab: Option<frontend_browser_history::FirstTabParams>,
-    explicit_name: bool,
-    mutation: MutationRequest,
+    params: CreateWorkspaceParams,
 ) -> anyhow::Result<Value> {
+    let CreateWorkspaceParams { name, key, first_tab, name_source, place, mutation } = params;
+    let explicit_name = name_source == Some(crate::resource_name::NameSource::User);
     if let Some(key) = key.as_deref()
         && !crate::workspace_registry::is_canonical_workspace_key(key)
     {
@@ -212,14 +236,16 @@ pub(super) fn create_workspace(
         first_tab.validate()?;
     }
     let workspace_mutation = workspace_mutation(mux, client, &mutation)?;
-    let placement = mux.create_empty_workspace_with_mutation(
-        name,
-        key,
-        mutation.expected_generation.as_deref(),
-        mutation.expected_revision,
-        &workspace_mutation,
-        explicit_name,
-    )?;
+    let placement = crate::state::create_place::scoped(place, || {
+        mux.create_empty_workspace_with_mutation(
+            name,
+            key,
+            mutation.expected_generation.as_deref(),
+            mutation.expected_revision,
+            &workspace_mutation,
+            explicit_name,
+        )
+    })?;
     // `workspace-first-tab-v1`: the first tab in the same request. A replayed
     // create replays a keyed tab and makes no second unkeyed one; a tab that
     // cannot be made takes the workspace this request made back.
@@ -646,3 +672,7 @@ fn with_provider_workspace_authority<T>(
     zeroize_string(&mut authority);
     result
 }
+
+#[cfg(test)]
+#[path = "create_place_tests.rs"]
+mod create_place_tests;
