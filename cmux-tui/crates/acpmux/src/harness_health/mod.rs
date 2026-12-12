@@ -241,6 +241,9 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
     let program = Path::new(&s.program).file_name()?.to_string_lossy().to_lowercase();
     let home_named = |key: &str| !s.unresolved.iter().any(|k| k == key);
     if s.copilot_cli {
+        if !home_named("COPILOT_HOME") || !home_named("HOME") {
+            return None;
+        }
         let env = crate::login_env::effective_for(Some("copilot"), &s.env);
         return agent_files::file_auth("copilot", "copilot", &env);
     }
