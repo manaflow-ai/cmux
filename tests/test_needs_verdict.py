@@ -90,6 +90,7 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "prepare-nightly-variant"): "nightly, not a merge gate",
     ("nightly.yml", "publish-nightly"): "nightly, not a merge gate",
     ("nightly.yml", "report-nightly-failure"): "nightly report, not a merge gate",
+    ("nightly.yml", "nightly-shipping-summary"): "an advisory report explaining publication evidence for one run attempt",
     ("stable-next.yml", "report"): "stable release report, not a merge gate",
     ("billing-nightly.yml", "alert"): "a nightly's issue, not a merge gate",
     ("cloudflare-relay.yml", "deploy-staging"): "a deploy: the migration approval's result picks a flag, after the merge",
