@@ -140,7 +140,11 @@ def run_wait(owner, script=None, **fake):
                            (os.path.join(tmp, "scripts", "ci", "cmux_tui_publisher_testing.py"),
                             open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_publisher_testing.py")).read()),
                            (os.path.join(tmp, "scripts", "ci", "cmux_tui_owner_feed.py"),
-                            open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_owner_feed.py")).read())):
+                            open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_owner_feed.py")).read()),
+                           # The ci-stable copies of the two scripts above import run_bounded from this sibling
+                           # (RFD 0284), and the ci-stable overlay lays it beside them in the job.
+                           (os.path.join(tmp, "scripts", "ci", "ci_process_tree.py"),
+                            open(os.path.join(ROOT, "scripts", "ci", "ci_process_tree.py")).read())):
             with open(path, "w") as handle:
                 handle.write(body)
             os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
