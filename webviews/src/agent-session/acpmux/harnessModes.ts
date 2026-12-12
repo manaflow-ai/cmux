@@ -195,13 +195,21 @@ export function harnessFamilyMenu(
   return familyMenu(family, harness);
 }
 
-/** Native label for a reported mode id, with a safe Full access fallback for older adapters. */
-export function harnessModeName(family: string | undefined, harness: string | undefined, modeId: string): string {
+/** The harness's own label for a mode id: its family menu's row, else the name the harness reported for it, else the id itself. Never a cmux-level label: a Claude chat's mode is never called "Full access" (2026-12-04: "the permission options must come only from whatever harness the composer was launched with"). */
+export function harnessModeName(
+  family: string | undefined,
+  harness: string | undefined,
+  modeId: string,
+  reported?: readonly { id: string; name?: string }[],
+): string {
   const row = familyMenu(family, harness)?.rows.find((candidate) => candidate.id === modeId);
   if (row) return row.name;
-  if (modeId === "bypassPermissions") return "Bypass permissions";
-  if (modeId === "agent-full-access") return "Full access";
-  return "Full access";
+  const own = reported?.find((mode) => mode.id === modeId)?.name?.trim();
+  if (own) return own;
+  // Each family's own name for its full-access id, for a chat whose family is not known here.
+  if (modeId === "bypassPermissions") return CLAUDE.rows.find((r) => r.id === modeId)?.name ?? modeId;
+  if (modeId === "agent-full-access") return CODEX.rows.find((r) => r.id === modeId)?.name ?? modeId;
+  return modeId;
 }
 
 function familyMenu(family: string | undefined, harness: string | undefined): HarnessModeMenu | undefined {

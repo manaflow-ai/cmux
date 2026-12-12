@@ -39,6 +39,9 @@ type Props = {
   /// starts it on High and reports `start.effortUnfit`. `picked`: the person then picked High for
   /// it; `cloud`: Cloud is picked, whose chip names Cloud's own level.
   effortUnfit?: "here" | "picked" | "cloud";
+  /// A claude-sr2 chat in Auto whose acpmux policy approves every request (approve-all, a chat Chief
+  /// started): perm-full-access.png, whose chip read "Full access" with Auto checked.
+  approveAll?: boolean;
   /// Settings > Model Picker Style set to Menu (#58140): the model button opens the compact menu.
   /// The default, List, opens the one shared columns picker every composer opens (#55848).
   menu?: boolean;
@@ -482,14 +485,14 @@ function GalleryNewChatPickers({ start, cloud }: NonNullable<Props["newChat"]>) 
   );
 }
 
-function GalleryStartedPickers({ claude, accounts, managed, unlisted, codexRelease }: Props) {
+function GalleryStartedPickers({ claude, accounts, managed, unlisted, codexRelease, approveAll }: Props) {
   // As an acpmux answer would set it; cleared again when the variant goes.
   useEffect(() => {
     rememberFullAccess(managed ? "managed" : undefined);
     return () => rememberFullAccess(undefined);
   }, [managed]);
   const [release, setRelease] = useState(codexRelease);
-  const initialSnapshot = claude ? claudeSnapshot : codexSnapshot;
+  const initialSnapshot = approveAll ? approveAllSnapshot : claude ? claudeSnapshot : codexSnapshot;
   const [model, setModel] = useState(initialSnapshot.summary!.model!);
   const [mode, setMode] = useState(initialSnapshot.summary!.modes!.currentModeId!);
   const [effort, setEffort] = useState("medium");
@@ -843,6 +846,37 @@ const planToggle: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.find({ role: "button", name: "Plan" }).getAttribute("aria-pressed") === "true");
 };
 
+/// The screenshot's chat: Claude Code's five modes, Auto current, acpmux answering every prompt.
+const approveAllSnapshot: AcpmuxSnapshot = {
+  ...claudeSnapshot,
+  summary: {
+    ...claudeSnapshot.summary!,
+    modes: {
+      currentModeId: "auto",
+      availableModes: [
+        { id: "auto", name: "Auto" },
+        { id: "default", name: "Default" },
+        { id: "acceptEdits", name: "Accept edits" },
+        { id: "plan", name: "Plan" },
+        { id: "bypassPermissions", name: "Bypass permissions" },
+      ],
+    },
+    enforcement: { policy: "approve-all", label: "native_policy", isolation: "unverified", detail: null },
+  },
+};
+
+/// The chip names the mode the menu checks, Claude Code's Auto, never a cmux "Full access".
+const approveAllMode: Play = async (ctx) => {
+  await expectModeChip(ctx, "Auto");
+  await ctx.click({ role: "button", name: "Mode" });
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menuitemradio"][aria-checked="true"]') !== null);
+  const label = (item: Element | null) => item?.querySelector(".acpmux-menu-label")?.textContent?.trim();
+  const checked = label(ctx.document.querySelector('[role="menuitemradio"][aria-checked="true"]'));
+  if (checked !== "Auto") throw new Error(`the Mode menu checks ${checked}, not Auto`);
+  const chip = ctx.document.querySelector(".acpmux-mode .acpmux-mode-text")?.textContent?.trim();
+  if (chip !== checked) throw new Error(`the chip reads ${chip} while the menu checks ${checked}`);
+};
+
 export default componentEntry<Props>({
   id: "agent-pane.composer-pickers",
   title: "Composer picker rail",
@@ -1018,6 +1052,11 @@ export default componentEntry<Props>({
       },
     },
     "permission-menu": { props: {}, play: openMode },
+    "permission-approve-all-auto": {
+      note: 'A claude-sr2 chat in Auto whose acpmux policy approves every request (a chat Chief started): the chip says Auto, the mode the menu checks and the agent runs, never a cmux "Full access" (perm-full-access.png). Its tooltip and warning ink say cmux approves every request.',
+      props: { claude: true, approveAll: true },
+      play: approveAllMode,
+    },
     "permission-managed": {
       note: "MDM keeps full access off (#23322): Full access is disabled and says Managed by your organization; the other rows are unchanged.",
       props: { managed: true },

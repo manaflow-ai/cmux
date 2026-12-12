@@ -10311,7 +10311,12 @@ export class AcpmuxDirectClient {
     if (!this.askedPermissions.has(permission.permissionId)) return;
     if (this.markApproved(permission.toolCallId)) return;
     this.closeSegment();
-    const mode = harnessModeName(this.summary?.family, this.summary?.harness, msg.fullAccess);
+    const mode = harnessModeName(
+      this.summary?.family,
+      this.summary?.harness,
+      String(msg.fullAccess ?? ""),
+      this.summary?.modes?.availableModes,
+    );
     this.rows.set(rowId, {
       id: rowId,
       version: 1,

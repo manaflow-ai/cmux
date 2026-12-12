@@ -2199,13 +2199,13 @@ function AccessMenu({
   const value = optimisticMode ?? current ?? "";
   const valueIndex = modes.findIndex((choice) => choice.id === value);
   const reportedMode: ModeChoice | undefined = modes[valueIndex] ?? (offMenu?.id === value ? offMenu : undefined);
-  // A harness mode that asks, under an approve-all policy, acts without asking: the chip says full
-  // access, not Manual (cmux#27847). The menu still marks the harness's own mode, which a pick
-  // changes. Plan stops edits in the harness itself, so it keeps its name.
+  // A harness mode that asks, under an approve-all policy, acts without asking (cmux#27847). The chip
+  // still names the harness's own mode, the one its menu checks and the agent runs: a cmux-level
+  // label such as "Full access" is never a Claude mode (2026-12-04: "the permission options must
+  // come only from whatever harness the composer was launched with"). The warning ink and the
+  // tooltip say cmux approves every request. Plan stops edits in the harness itself.
   const answeredForYou = approvesAll && reportedMode !== undefined && !unrestricted(value) && !isPlan(value);
-  const currentMode: ModeChoice | undefined = answeredForYou
-    ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
-    : reportedMode;
+  const currentMode: ModeChoice | undefined = reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
   // The row's fit counts the room of the longest name a pick can show (`.acpmux-mode-room`,
   // composerRowFit.ts), so picking another mode never changes the row's forms: the model chip stays
