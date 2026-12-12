@@ -440,7 +440,7 @@ extension ConversationViewController {
                 offset = bottom
             } else if oldHeight > 0, !content.isTracking {
                 // The frame's bottom edge is the composer's top: it moved by the height's change.
-                offset = ChatBottomPin.offset(content.contentOffset.y, insetDelta: oldHeight - available, minOffset: -inset, maxOffset: bottom)
+                offset = content.contentOffset.y.chatBottomPinOffset(insetDelta: oldHeight - available, minOffset: -inset, maxOffset: bottom)
             } else {
                 offset = min(max(-inset, content.contentOffset.y), bottom)
             }

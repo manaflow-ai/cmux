@@ -17,20 +17,20 @@ import Testing
     }
 
     @Test func eachAnnotationNamesItsOwnFile() {
-        let text = PaneSendText.annotations([
+        let text = [
             annotation("let a = 1", comment: "rename", path: "/repo/a.swift", start: 3, end: 4),
             annotation("b()", path: "/repo/b.swift", start: 9),
-        ])
+        ].paneSendAnnotations
         #expect(text.contains("/repo/a.swift:3-4"))
         #expect(text.contains("/repo/b.swift:9"))
         #expect(!text.contains("/repo/a.swift:9"))
     }
 
     @Test func aTerminalGetsOneLineWithNoControlCharacters() {
-        let text = PaneSendText.annotations([
+        let text = [
             annotation("x\n; rm -rf ~", comment: "fix\u{1B}[201~ this", path: "/repo/evil\nname.md", start: 1),
-        ])
-        let line = PaneSendText.terminalLine(text)
+        ].paneSendAnnotations
+        let line = text.paneSendTerminalLine
         #expect(!line.contains("\n"))
         #expect(!line.contains("\r"))
         #expect(!line.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
@@ -39,7 +39,7 @@ import Testing
     }
 
     @Test func aTerminalLineIsCapped() {
-        let line = PaneSendText.terminalLine(String(repeating: "word ", count: 10_000))
-        #expect(line.count <= PaneSendText.maximumTerminalLine)
+        let line = String(repeating: "word ", count: 10_000).paneSendTerminalLine
+        #expect(line.count <= String.paneSendMaximumTerminalLine)
     }
 }

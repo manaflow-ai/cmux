@@ -733,7 +733,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
                 && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
             if !bouncing {
-                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                y = y.chatBottomPinOffset(insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
             }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)

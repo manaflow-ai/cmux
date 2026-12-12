@@ -739,8 +739,8 @@ public final class ConversationViewController: UIViewController {
                 // Inside the keyboard's (or the composer's) animation too, so
                 // the content rides the composer's top edge frame by frame.
                 var offset = collectionView.contentOffset
-                offset.y = ChatBottomPin.offset(offset.y, insetDelta: bottom - old.bottom,
-                                                minOffset: -top, maxOffset: bottomOffset.y)
+                offset.y = offset.y.chatBottomPinOffset(insetDelta: bottom - old.bottom,
+                                                                minOffset: -top, maxOffset: bottomOffset.y)
                 if let id = revealRowID, let index = rowIndex[id], let frame = layout.frame(at: index) {
                     offset.y = min(max(offset.y, frame.maxY + bottom - collectionView.bounds.height), bottomOffset.y)
                 }

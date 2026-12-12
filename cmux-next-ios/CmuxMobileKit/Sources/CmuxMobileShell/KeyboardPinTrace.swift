@@ -233,7 +233,7 @@ final class KeyboardPinTrace: NSObject {
             let transcript = found.transcript
             let frame = MobileKeyboardProbe().onScreen(transcript, in: window)
             let offset = (transcript.layer.presentation() ?? transcript.layer).bounds.minY
-            let contentY = ChatBottomPin.contentY(composerTop: composerTop, scrollTop: frame.minY, offset: offset)
+            let contentY = offset.chatBottomPinContentY(composerTop: composerTop, scrollTop: frame.minY)
             pinnedContentY = contentY
             // The reader's own scroll: the finger, and the momentum it left.
             pin.add(composerTop: composerTop, contentY: contentY, fingerDriving: transcript.isTracking || transcript.isDecelerating)
