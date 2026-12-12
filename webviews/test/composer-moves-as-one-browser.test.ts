@@ -147,7 +147,15 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       // Mutations under the list and the dock each frame: a frame that renders the transcript shows here.
       let mutations = 0;
-      new MutationObserver((records) => (mutations += records.length)).observe(scroller.parentElement ?? scroller, {
+      const who = ((window as unknown as { __who: Record<string, number> }).__who = {});
+      new MutationObserver((records) => {
+        mutations += records.length;
+        for (const record of records) {
+          const node = record.target as Element;
+          const key = `${record.type}:${record.attributeName ?? ""}:${node.nodeType === 1 ? `${node.tagName}.${String(node.className).split(" ")[0]}` : node.parentElement?.className}`;
+          who[key] = (who[key] ?? 0) + 1;
+        }
+      }).observe(scroller.parentElement ?? scroller, {
         subtree: true,
         childList: true,
         attributes: true,
@@ -235,6 +243,15 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     const verdict = judgeOneMotion(judged as Map<string, number[]>);
     // Each split's account: its track and the field's and list's numbers around the frame it split at.
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
+    const who = await page.evaluate(() => (window as unknown as { __who?: Record<string, number> }).__who ?? {});
+    console.log(
+      `MOVES_AS_ONE_WHO ${JSON.stringify({
+        label,
+        who: Object.entries(who)
+          .sort((x, y) => y[1] - x[1])
+          .slice(0, 10),
+      })}`,
+    );
     // The page's pace while it moved: long frames, and the most DOM changes one frame drew (dbg).
     const times = tracks.get("dbg.t") ?? [];
     const gaps = times.slice(1).map((time, index) => (time ?? 0) - (times[index] ?? 0));
