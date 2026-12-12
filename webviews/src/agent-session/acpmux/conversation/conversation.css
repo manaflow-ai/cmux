@@ -4524,7 +4524,7 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .acpmux-row .cv-rotor:not(.is-open):dir(rtl) {
   transform: scaleX(-1);
 }
-/* A row's chevron right after its words, never at the line's end: one glyph size, its ink
+/* Message and chip controls keep their chevron right after their words: one glyph size, its ink
    --cv-chevron-gap after the last visible word (the row's flex gap and the glyph's own inset taken
    back). A cut label keeps it after the ellipsis: the chevron is the label's sibling and never
    shrinks, the label does. test/transcript-chevron-after-label.test.ts. */
@@ -4538,6 +4538,13 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   height: var(--cv-chevron-glyph);
   justify-content: flex-start;
   margin-inline-start: calc(var(--cv-chevron-gap) - var(--grid-gap) - var(--cv-chevron-ink));
+}
+/* A top-level tool call keeps its disclosure at the trailing edge, after status and duration
+   metadata. Nested step rows stay inline with their labels, and message rows keep the chip grammar
+   above. The direct `.cv-tools > .cv-tool` relationship is the top-level row boundary. */
+.acpmux-row .cv-tools > .cv-tool > .cv-disclosure-chevron.cv-tool__chevron {
+  order: 6;
+  margin-inline-start: auto;
 }
 /* A message line (SentMessageLine.tsx, AgentMessageRow.tsx; the whole line still toggles): the
    sentence takes its words' width, the chevron follows it,
