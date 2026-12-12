@@ -205,6 +205,7 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /.gitmodules
             scripts/ci/deadline_http.py
+            scripts/ci/tip-test-compile.sh
           sparse-checkout-cone-mode: false
 
       - uses: ./.fleet-client-src/.github/actions/fleet-client
