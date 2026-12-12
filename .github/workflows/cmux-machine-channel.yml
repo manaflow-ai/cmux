@@ -28,7 +28,8 @@ name: cmux machine channel
 # the channel back. Cost: up to two thin builds per target at a time instead of one.
 #
 # FREE_LANE: three lanes, and the plan picks one (scripts/ci/cmux_machine_channel_lane.py): a lane with no x86_64
-# build, else the one whose build started first. By parity a push waited for its own lane's build, half a leg
+# build (preferring one also free for aarch64), else the one whose x86_64 build started first. By parity a push
+# waited for its own lane's build, half a leg
 # (about 7.5 min of 15) on average, even with the other lane idle; the sooner of three staggered lanes is about
 # a sixth of a leg. Cost: up to three thin builds per target at a time.
 #
@@ -359,8 +360,7 @@ jobs:
             fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          # FREE_LANE (see the header): a free build lane, else the one that frees first; run_number % 3 when
-          # the read fails.
+          # FREE_LANE (see the header): a free x86_64 lane, preferring one also free for aarch64.
           lane="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
           [[ "$lane" =~ ^[0-2]$ ]] || lane=$(( GITHUB_RUN_NUMBER % 3 ))
           echo "lane=$lane" >> "$GITHUB_OUTPUT"

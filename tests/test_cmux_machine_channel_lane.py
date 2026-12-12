@@ -18,8 +18,8 @@ spec.loader.exec_module(lane)
 OWN = 999
 
 
-def job(n, status, started="", target="x86_64", callee="build x86_64-unknown-linux-musl"):
-    return {"name": f"build-machine-channel {target} lane {n} / {callee}", "status": status,
+def job(n, status, started="", target="x86_64"):
+    return {"name": f"build-machine-channel {target} lane {n} / build {target}-unknown-linux-musl", "status": status,
             "started_at": started or None, "created_at": "2026-11-27T13:00:00Z"}
 
 
@@ -66,17 +66,27 @@ class Pick(unittest.TestCase):
         runs = {1: [job(0, "queued")], 2: [job(1, "in_progress", "2026-11-27T13:01:00Z")]}
         self.assertEqual(self.pick(runs), 2)
 
-    def test_aarch64_finished_jobs_and_own_run_do_not_hold(self):
-        runs = {1: [job(0, "in_progress", "2026-11-27T13:00:00Z", target="aarch64",
-                        callee="build aarch64-unknown-linux-musl")],
-                2: [job(0, "completed", "2026-11-27T12:40:00Z")],
+    def test_aarch64_breaks_ties_between_idle_x86_lanes(self):
+        runs = {1: [job(0, "completed"), job(0, "in_progress", target="aarch64")]}
+        api = Fake(runs)
+        self.assertEqual(lane.pick(api, "feat-cmux-next", OWN, 7), 1)
+        self.assertEqual(len(api.calls), 2)
+
+    def test_first_x86_build_does_not_wait_to_avoid_a_busy_aarch64_lane(self):
+        runs = {1: [job(0, "in_progress", target="aarch64")],
+                2: [job(1, "in_progress")],
+                3: [job(2, "pending")]}
+        self.assertEqual(self.pick(runs), 0)
+
+    def test_finished_jobs_and_own_run_do_not_hold(self):
+        runs = {1: [job(0, "completed"), job(0, "completed", target="aarch64")],
                 OWN: [job(0, "queued")]}
         self.assertEqual(self.pick(runs), 0)
 
     def test_pull_request_names_have_no_lane(self):
         self.assertIsNone(lane.job_lane("build-machine-channel / build x86_64-unknown-linux-musl"))
         self.assertIsNone(lane.job_lane("does the machine channel need this commit"))
-        self.assertEqual(lane.job_lane("build-machine-channel x86_64 lane 2 / select binary targets"), 2)
+        self.assertEqual(lane.job_lane("build-machine-channel x86_64 lane 2 / select binary targets"), ("x86_64", 2))
 
     def test_read_failure_falls_back_to_parity(self):
         def broken(path):
