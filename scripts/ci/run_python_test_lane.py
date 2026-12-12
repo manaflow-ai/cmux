@@ -60,6 +60,7 @@ class Result:
     returncode: int
     seconds: float
     output: str
+    budget_cut: bool = False  # killed by the --budget grace, not by its own timeout
 
 
 def environment_for(entry: dict[str, object]) -> dict[str, str]:
@@ -81,6 +82,17 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
 # the selection until it ran past the step's 900 s with no verdict at all (base linux run 46582641561, 2026-12-01:
 # test_app_ffi_release_workflow.py alone took 327 s, then new_red_only.sh ran the whole selection again on the base).
 BUDGET_GRACE_SECONDS = 60.0
+RETRY_TIMEOUT_SECONDS = 120.0
+RETRY_MIN_SECONDS = 30.0
+
+
+def step_room() -> float | None:
+    """Seconds left before CI_STEP_DEADLINE (epoch) less a margin; None when no deadline is set."""
+    raw = os.environ.get("CI_STEP_DEADLINE", "")
+    try:
+        return float(raw) - time.time() - 60.0
+    except ValueError:
+        return None
 
 
 def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, deadline: float | None,
@@ -90,8 +102,16 @@ def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, 
         left = deadline - time.monotonic()
         if left <= 0:
             return None
-        timeout = min(timeout, left + BUDGET_GRACE_SECONDS)
-    return run_one(path, env, log_path, timeout, extra_args) if extra_args else run_one(path, env, log_path, timeout)
+        if left + BUDGET_GRACE_SECONDS < timeout:
+            timeout = left + BUDGET_GRACE_SECONDS
+            cut = True
+        else:
+            cut = False
+    else:
+        cut = False
+    result = run_one(path, env, log_path, timeout, extra_args) if extra_args else run_one(path, env, log_path, timeout)
+    result.budget_cut = cut and result.returncode == TIMEOUT_EXIT
+    return result
 
 
 def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
@@ -233,7 +253,8 @@ def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
         for result in shard_results
         if result.output
     ]
-    return Result(path, returncode, seconds, "".join(chunks))
+    return Result(path, returncode, seconds, "".join(chunks),
+                  budget_cut=any(result.budget_cut for result in shard_results))
 
 
 def concurrent_submit_order(paths: list[str], seconds: dict[str, float],
@@ -370,6 +391,24 @@ def main(argv: list[str]) -> int:
                 result = combine_shard_results(path, part_results) if len(part_results) > 1 else part_results[0]
                 report(result)
                 results.append(result)
+        # A test the budget grace killed was slowed by its neighbours (the pool shares one host), and the base
+        # comparison reads exit 124 as a red the base lacks. Run each once more alone, after the pool drained:
+        # a pass is a pass, a second failure stays the PR's red. Bounded by CI_STEP_DEADLINE; skipped with no room.
+        envs = {path: env for path, env, _ in planned}
+        for position, result in enumerate(results):
+            if not result.budget_cut:
+                continue
+            room = step_room()
+            retry_timeout = RETRY_TIMEOUT_SECONDS if room is None else min(RETRY_TIMEOUT_SECONDS, room)
+            if retry_timeout < RETRY_MIN_SECONDS:
+                print(f"{result.path}: budget kill not retried (no room before the step deadline)")
+                continue
+            print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({retry_timeout:.0f}s)")
+            again = run_one(result.path, envs[result.path], slot(), retry_timeout)
+            report(again)
+            if again.returncode == 0:
+                again.output = f"{again.output}\nrun_python_test_lane: passed alone after a budget kill beside other tests\n"
+                results[position] = again
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

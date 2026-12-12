@@ -20,7 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
-import owned_linux_spill as spill  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,21 +67,23 @@ OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
-        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
-        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
+        # Same-repository PRs start on the one-job runner and rerun on Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361). Forks and other owners use hosted Ubuntu,
+        # and non-PR events in manaflow-ai stay on the persistent pool.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        # A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too"; cmux#80361); the
-        # route below is attempt 1's.
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
-        runs_on = unrung(runs_on)
-        self.assertNotIn("needs.", runs_on)
-        self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
-        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
-        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        self.assertNotIn("vars.", runs_on)
+        pull_request = "github.event_name == 'pull_request'"
+        head_repo = "github.event.pull_request.head.repo.full_name"
+        routes = [
+            "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'",
+            f"{pull_request} && {head_repo} != github.repository && 'ubuntu-24.04'",
+            f"{pull_request} && {head_repo} == github.repository && 'cmux-need-secret'",
+            POOL,
+        ]
+        self.assertEqual(" ".join(unrung(runs_on).split()), "${{ " + " || ".join(routes) + " }}")
         # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
         # own one-job secret label and places nothing, so no placement job comes before the router.
         needs = job.get("needs") or []
@@ -150,6 +151,7 @@ class RunnerSetTests(unittest.TestCase):
                     elif (workflow, name) in CTL_POOL_JOBS:
                         self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+                        self.assertNotIn("needs.", runs_on)
                         container = str(jobs[name].get("container") or "")
                         self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
