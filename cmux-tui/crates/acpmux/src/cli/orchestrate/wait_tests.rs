@@ -116,7 +116,7 @@ async fn matching_wait_includes_name_resolution_in_its_timeout() {
     .await
     .unwrap_err();
     server.abort();
-    assert_eq!(crate::cli::errors::classify(&error).code, Code::Timeout);
+    assert_eq!(crate::errors::classify(&error).code, Code::Timeout);
     assert!(error.to_string().contains("waiting for matching text"), "{error}");
     assert!(
         started.elapsed() < std::time::Duration::from_millis(1500),
@@ -186,7 +186,7 @@ async fn wait_timeout_reports_the_stalled_phase() {
         .unwrap_err();
         server.abort();
         stalled.await.expect("the request must reach the phase being tested");
-        assert_eq!(crate::cli::errors::classify(&error).code, Code::Timeout);
+        assert_eq!(crate::errors::classify(&error).code, Code::Timeout);
         assert!(error.to_string().contains(expected), "expected {expected}: {error}");
     }
 }

@@ -1,9 +1,11 @@
+import CmuxNextDesign
 public import WebKit
 
 /// The WebKit user scripts of a page, made into Chromium new-document scripts, plus the script that
 /// sends link clicks to the host. A ``PageWebView`` installs its scripts on its WebKit
 /// configuration (theme, readiness, console capture, paint probe, `data-*` attributes); a Chromium
-/// page gets the same ones, in the same order.
+/// page gets the same ones, in the same order, after the mark of a see-through page
+/// (`WebTheme.seeThroughPageScript`).
 public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
     /// The handler a link click to another origin posts to (``navigationScript``).
     public static let navigateHandler = "cmuxPageNavigate"
@@ -18,7 +20,14 @@ public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
 
     /// - Parameter scripts: Each WebKit user script's source, time and frame scope.
     public init(scripts: [(source: String, atDocumentEnd: Bool, mainFrameOnly: Bool)]) {
-        sources = scripts.map(Self.chromiumSource) + [Self.navigationScript, Self.hostDropScript]
+        // First, before the theme bootstrap reads it: every Chromium page is see-through
+        // (`PageChromiumPage.setSeeThrough`), so its document must not report an opaque root color.
+        sources = [Self.chromiumSource((WebTheme.seeThroughPageScript, false, true))]
+            + scripts.map(Self.chromiumSource) + [Self.navigationScript, Self.hostDropScript]
+    }
+
+    public init(sources: [String]) {
+        self.sources = sources
     }
 
     /// The user scripts of `controller`, but WebKit's VoiceOver press script (``PageAccessibilityPress``): it

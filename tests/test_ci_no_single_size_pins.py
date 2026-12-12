@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """No runner selection names a single-size Blacksmith label: every route reads the declared pools.
 
-Leo, 2026-10-28: "What the f*** do we still have so many of these? ... Where the f*** are the generalized
-solution to all these f***ing problems that these incessant f***ing pins?" On 2026-10-28 nightly.yml fell back to
+Leo, 2026-10-28: "What do we still have so many of these? ... Where are the generalized
+solution to all these problems that these incessant pins?" On 2026-10-28 nightly.yml fell back to
 a literal 'blacksmith-4vcpu-ubuntu-2404' after it stopped starting jobs, and a re-run cannot move a literal label.
 475 runs-on lines in 185 workflows ended that way.
 
@@ -38,6 +38,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"

@@ -34,13 +34,16 @@ fn repo() -> PathBuf {
 /// - `shortcut-removal/<id>`: a default shortcut this crate dropped that the exports still show.
 /// - `fields/<id>`: fields of an existing action this crate changed, one JSON pointer into the
 ///   action's catalog row per line (`/surfacePlan/palette`); the dump keeps the old value of each.
+/// - `aliases/<id>`: palette aliases of an existing action this crate changed; the dump's (or none)
+///   stand for them until the re-pin.
 /// - `family/<family>/<id>`: a palette family member the dump does not have yet.
 /// - `members/<name>`: a top-level catalog member the dump does not have yet.
 /// - `tier/<list>/<id>`: an id the crate added to the palette tier list `daily` or `niche`.
 /// - `removal/<id>`: an action this crate removed that the exports still have; both leave its
 ///   row out of the exports' side.
 /// - `bindings/<list>`: binding fields of `key_binding_defaults.<list>` this crate changed, one JSON
-///   pointer into the list per line (`/2/when_text`); the dump keeps the old value of each.
+///   pointer into the list per line (`/2/when_text`), or `/` for the whole list when rows were
+///   added or removed; the dump keeps the old value of each.
 ///
 /// Text after a `#` is a note (which pull request, why). Only `fields/` reads its lines; the
 /// other files may be empty. Each marker fails once the export has what it waits for, naming the
@@ -239,7 +242,7 @@ fn awaiting_field_repin(rust: &mut Value, swift: &Value) {
 
 /// Binding fields of a `key_binding_defaults` list that this crate changed and the pinned app FFI
 /// does not have yet, as JSON pointers into the list, one per line of
-/// `awaiting-repin/bindings/<list>` (`/2/when_text`). Until the re-pin the dump keeps the old value
+/// `awaiting-repin/bindings/<list>` (`/2/when_text`; `/` is the whole list). Until the re-pin the dump keeps the old value
 /// of each; a listed field the dump already shows as this crate has it fails: the re-pin landed,
 /// so delete the marker.
 fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
@@ -250,7 +253,11 @@ fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
             "{path} lists no field: put one JSON pointer per line, or delete it"
         );
         for field in fields {
-            let pointer = format!("/key_binding_defaults/{list}{field}");
+            // `/` is the whole list: rows this crate added or removed.
+            let pointer = match field.as_str() {
+                "/" => format!("/key_binding_defaults/{list}"),
+                field => format!("/key_binding_defaults/{list}{field}"),
+            };
             let old = swift.pointer(&pointer).cloned().unwrap_or(Value::Null);
             let new = rust
                 .pointer_mut(&pointer)
@@ -436,6 +443,24 @@ fn english_catalog_equals_the_swift_dump() {
         "action-catalog.json",
     );
     swift["actions"] = Value::Array(kept);
+    // Their palette tier and alias rows stay in the dump with them until the re-pin.
+    for tier in ["daily", "niche"] {
+        if let Some(list) = swift["palette"][tier].as_array_mut() {
+            list.retain(|id| !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id)));
+        }
+    }
+    if let Some(aliases) = swift["palette"]["aliases"].as_object_mut() {
+        aliases.retain(|id, _| !listed(&REMOVAL_AWAITING_REPIN, id));
+    }
+    if let Some(families) = swift["palette"]["families"].as_array_mut() {
+        for family in families {
+            if let Some(members) = family["members"].as_array_mut() {
+                members.retain(|id| {
+                    !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id))
+                });
+            }
+        }
+    }
     // The Swift dump reflects each binding's parsed `when` clause too; the catalog keeps its text.
     if let Some(defaults) = swift.get_mut("key_binding_defaults").and_then(Value::as_object_mut) {
         for list in defaults.values_mut() {
@@ -525,6 +550,22 @@ fn english_catalog_equals_the_swift_dump() {
     if let Some(aliases) = rust["palette"]["aliases"].as_object_mut() {
         aliases.retain(|id, _| !listed(&AWAITING_REPIN, id));
     }
+    // `aliases/<id>`: palette aliases the crate changed on an action the pinned app has; the
+    // dump's (or none) stand for them until the re-pin.
+    for id in marked("aliases") {
+        let old = swift["palette"]["aliases"].get(&id).cloned();
+        let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
+        assert_ne!(
+            aliases.get(&id),
+            old.as_ref(),
+            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+            marker("aliases", &id)
+        );
+        match old {
+            Some(words) => aliases.insert(id, words),
+            None => aliases.remove(&id),
+        };
+    }
     for tier in ["daily", "niche"] {
         if let Some(list) = rust["palette"][tier].as_array_mut() {
             list.retain(|id| !id.as_str().is_some_and(|id| listed(&AWAITING_REPIN, id)));
@@ -555,7 +596,7 @@ fn english_catalog_equals_the_swift_dump() {
             "the Rust catalog differs from the Swift dump: {difference}. A change the pinned app \
              FFI does not have yet (step A, docs/ci/app-ffi-release.md) waits for the re-pin in a \
              marker under {MARKERS}/: an action's changed field is a JSON pointer line in \
-             fields/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
+             fields/<id>, changed palette aliases in aliases/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
              new palette family member family/<family>/<id>, a changed binding field in \
              bindings/<list>"
         );

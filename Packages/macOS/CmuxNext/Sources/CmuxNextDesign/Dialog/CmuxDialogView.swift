@@ -30,7 +30,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     /// `overApps`: the card floats over every app (``CmuxFloatingDialogPanel``), not over a cmux window.
     public init(dialog: CmuxDialogPresentation, overApps: Bool = false) {
         self.dialog = dialog
-        self.overApps = overApps && DesignSettings.shared.themedPrompts
+        self.overApps = overApps && !dialog.spec.usesNeutralSheetStyle && DesignSettings.shared.themedPrompts
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         build()
@@ -130,15 +130,21 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
 
     public override var acceptsFirstResponder: Bool { true }
 
+    /// Runs the person's key-down `event` against the dialog (a typed-ahead Return presses nothing); true when used.
+    private func handle(_ event: NSEvent) -> Bool {
+        noteEdit()
+        return dialog.handle(event)
+    }
+
     public override func keyDown(with event: NSEvent) {
-        if let key = CmuxDialogPresentation.key(event), handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) { return }
+        if handle(event) { return }
         super.keyDown(with: event)
     }
 
     /// Command keys and Return reach the dialog before the window's menus while the keyboard is inside it.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard containsKeyboard, let key = CmuxDialogPresentation.key(event) else { return super.performKeyEquivalent(with: event) }
-        return handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) || super.performKeyEquivalent(with: event)
+        guard containsKeyboard, CmuxDialogPresentation.key(event) != nil else { return super.performKeyEquivalent(with: event) }
+        return handle(event) || super.performKeyEquivalent(with: event)
     }
 
     public override func cancelOperation(_ sender: Any?) {
@@ -161,6 +167,14 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     @objc func pressed(_ sender: CmuxDialogButtonView) {
         noteEdit()
         dialog.press(sender.button.id)
+    }
+
+    @objc private func closePressed() {
+        if spec.cancelButton != nil {
+            handle(.escape, modifiers: [])
+        } else {
+            (window as? CmuxFloatingDialogPanel)?.hide()
+        }
     }
 
     // MARK: Layout
@@ -204,8 +218,21 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         body.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
 
         let titleFont = Typography.dialogTitle
+        let neutralSheet = spec.usesNeutralSheetStyle
         let title: NSView
-        if let headerIcon {
+        if neutralSheet {
+            let closeSize: CGFloat = 28
+            let words = label(spec.title, font: titleFont, role: .primary, width: contentWidth - closeSize - Metrics.space2)
+            words.isSelectable = false
+            let close = CmuxDialogHeaderCloseButton(target: self, action: #selector(closePressed))
+            let headerRow = NSStackView(views: [words, close])
+            headerRow.orientation = .horizontal
+            headerRow.alignment = .centerY
+            headerRow.spacing = Metrics.space2
+            headerRow.translatesAutoresizingMaskIntoConstraints = false
+            headerRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+            title = headerRow
+        } else if let headerIcon {
             title = Self.header(headerIcon, label(spec.title, font: titleFont, role: .primary,
                                                   width: contentWidth - CmuxDialogMetrics.headerIconSize - CmuxDialogMetrics.headerIconGap))
         } else if let info = spec.info {
@@ -225,6 +252,12 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             title = label(spec.title, font: titleFont, role: .primary, width: contentWidth)
         }
         body.addArrangedSubview(title)
+        if neutralSheet {
+            let divider = CmuxDialogHairline()
+            divider.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+            body.setCustomSpacing(Metrics.space3, after: title)
+            body.addArrangedSubview(divider)
+        }
         if let origin = spec.origin {
             body.addArrangedSubview(label(CmuxDialogStrings.from(origin), font: Typography.cardBody, role: .secondary, width: contentWidth))
         }
@@ -248,10 +281,20 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         let stacked = spec.layout == .stacked
         for button in spec.buttons {
             let quiet = (safeDefault && button.role == .destructive) || (stacked && button.role == .cancel)
-            buttonViews.append(CmuxDialogButtonView(button, hint: dialog.hint(for: button), quiet: quiet,
-                                                    keycap: true, target: self, action: #selector(pressed(_:))))
+            let view = CmuxDialogButtonView(button, hint: neutralSheet ? nil : dialog.hint(for: button), quiet: quiet,
+                                            keycap: !neutralSheet, target: self, action: #selector(pressed(_:)))
+            if neutralSheet { view.setButtonHeight(CmuxDialogMetrics.neutralButtonHeight) }
+            buttonViews.append(view)
         }
-        body.setCustomSpacing(CmuxDialogMetrics.buttonsGap, after: body.arrangedSubviews.last ?? title)
+        if neutralSheet, !stacked {
+            let divider = CmuxDialogHairline()
+            divider.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+            body.setCustomSpacing(CmuxDialogMetrics.buttonsGap, after: body.arrangedSubviews.last ?? title)
+            body.addArrangedSubview(divider)
+            body.setCustomSpacing(Metrics.space3, after: divider)
+        } else {
+            body.setCustomSpacing(CmuxDialogMetrics.buttonsGap, after: body.arrangedSubviews.last ?? title)
+        }
         if stacked {
             // The default first, the other answers in the spec's order, the cancel answer last (``CmuxDialogSpec/Layout/stacked``).
             let order: (CmuxDialogButtonView) -> Int = { $0.button.role == .default ? 0 : $0.button.role == .cancel ? 2 : 1 }
@@ -264,7 +307,11 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             return
         }
         let main = buttonViews.filter { !$0.isQuiet }
-        Self.fillButtonRow(row, main, width: contentWidth)
+        if neutralSheet {
+            Self.fillNeutralButtonRow(row, main, width: contentWidth)
+        } else {
+            Self.fillButtonRow(row, main, width: contentWidth)
+        }
         body.addArrangedSubview(row)
         row.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
         // Tab follows what the person sees: left to right on one line, top to bottom when stacked.
@@ -323,7 +370,8 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         })
         lines.orientation = .vertical
         lines.alignment = .leading
-        lines.spacing = Metrics.space2
+        // Each line is its own paragraph: a gap of 8 pt reads as a break, 4 pt ran them into one block.
+        lines.spacing = Metrics.space4
         lines.translatesAutoresizingMaskIntoConstraints = false
         guard spec.lines.count > CmuxDialogMetrics.scrollingLineCount
             || spec.lines.reduce(0, { $0 + $1.count }) > CmuxDialogMetrics.scrollingCharacterCount else { return lines }
@@ -347,63 +395,6 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         return scroll
     }
 
-    /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
-    /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
-    /// shown until they scroll).
-    private static func cutHeight(_ font: NSFont, spacing: CGFloat) -> CGFloat {
-        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        let pitch = line + spacing
-        let whole = max(floor((CmuxDialogMetrics.linesMaxHeight - line / 2) / pitch), 1)
-        return whole * pitch + line / 2
-    }
-
-    /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the
-    /// default on top, as NSAlert stacks buttons that do not fit (a long locale).
-    private static func fillButtonRow(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.spacing = Metrics.space2
-        let needed = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width }
-            + row.spacing * CGFloat(max(buttons.count - 1, 0))
-        guard needed > width else {
-            row.orientation = .horizontal
-            row.addArrangedSubview(NSView())
-            for button in buttons { row.addArrangedSubview(button) }
-            return
-        }
-        row.orientation = .vertical
-        row.alignment = .leading
-        // The spec draws the primary button last (rightmost); stacked, it goes first (top).
-        for button in buttons.reversed() {
-            row.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalToConstant: width).isActive = true
-        }
-    }
-
-    /// A stacked dialog's buttons (``CmuxDialogSpec/Layout/stacked``): one under another, each `width` wide.
-    private static func fillStack(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.orientation = .vertical
-        row.alignment = .leading
-        row.spacing = Metrics.space2
-        for button in buttons {
-            row.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalToConstant: width).isActive = true
-        }
-        row.widthAnchor.constraint(equalToConstant: width).isActive = true
-    }
-
-    /// A safe-default dialog's destructive choices: quiet text buttons, leading, on one line when they fit in
-    /// `width`, else one under another; never the card's width (they are not the answer to reach for).
-    private static func quietRow(_ buttons: [CmuxDialogButtonView], width: CGFloat) -> NSStackView {
-        let row = NSStackView(views: buttons)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.spacing = Metrics.space2
-        let needed = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width } + row.spacing * CGFloat(max(buttons.count - 1, 0))
-        row.orientation = needed > width ? .vertical : .horizontal
-        row.alignment = row.orientation == .vertical ? .leading : .centerY
-        return row
-    }
-
     /// Tab order closes on itself: the last control's next is the first.
     private func chainKeyViews() {
         for (index, view) in focusables.enumerated() {
@@ -412,40 +403,6 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     }
 
     enum TextRole { case primary, secondary, tertiary, danger }
-
-    /// A floating prompt's header: the icon small, centered on the title beside it.
-    private static func header(_ icon: NSImage, _ title: NSView) -> NSStackView {
-        let view = NSImageView(image: icon)
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.setAccessibilityElement(false)
-        view.widthAnchor.constraint(equalToConstant: CmuxDialogMetrics.headerIconSize).isActive = true
-        view.heightAnchor.constraint(equalToConstant: CmuxDialogMetrics.headerIconSize).isActive = true
-        let row = NSStackView(views: [view, title])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = CmuxDialogMetrics.headerIconGap
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
-    }
-
-    /// The title's info circle: the card's ``CmuxDialogSpec/info`` in the themed tooltip on hover, in the
-    /// secondary ink, as tall as the title's capitals.
-    static func infoCircle(_ info: String, font: NSFont) -> ThemedImageView {
-        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * 0.85, weight: .regular)
-        let image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: info)?.withSymbolConfiguration(config)
-        let view = ThemedImageView(image: image ?? NSImage())
-        view.themeTint = { Palette.sheetText(.secondary) }
-        view.identifier = NSUserInterfaceItemIdentifier("cmux.dialog.info")
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.setContentHuggingPriority(.required, for: .horizontal)
-        view.setContentCompressionResistancePriority(.required, for: .horizontal)
-        view.themedToolTip = info
-        view.setAccessibilityElement(true)
-        view.setAccessibilityRole(.image)
-        view.setAccessibilityLabel(info)
-        return view
-    }
 
     /// A themed label: it re-reads its ink in the scope it draws in (on joining a window and on every theme
     /// change), never the scope it was built in.
@@ -480,11 +437,17 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             input.identifier = NSUserInterfaceItemIdentifier("cmux.dialog.field.\(id)")
             input.setAccessibilityLabel(caption ?? placeholder ?? spec.title)
             register(input, id: id)
-            let box = ThemedFieldBox(field: input, height: CmuxDialogMetrics.fieldHeight)
+            let box: NSView = spec.usesNeutralSheetStyle
+                ? CmuxDialogFieldBox(field: input, height: CmuxDialogMetrics.neutralFieldHeight)
+                : ThemedFieldBox(field: input, height: CmuxDialogMetrics.fieldHeight)
             box.widthAnchor.constraint(equalToConstant: width).isActive = true
             return captioned(caption, box, width: width)
         case .choice(let id, let caption, let options, _):
             let popup = ThemedPopUpButton(frame: .zero, pullsDown: false)
+            if spec.usesNeutralSheetStyle {
+                popup.controlSize = .large
+                popup.font = Typography.cardMessage
+            }
             // A disabled option lists greyed out and is never the selection.
             popup.autoenablesItems = false
             for option in options {
@@ -526,6 +489,16 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
 
     func captioned(_ caption: String?, _ view: NSView, width: CGFloat) -> [NSView] {
         guard let caption else { return [view] }
+        if spec.usesNeutralSheetStyle {
+            let heading = label(caption, font: Typography.cardButton, role: .primary, width: width)
+            heading.isSelectable = false
+            let group = NSStackView(views: [heading, view])
+            group.orientation = .vertical
+            group.alignment = .leading
+            group.spacing = Metrics.space2
+            group.translatesAutoresizingMaskIntoConstraints = false
+            return [group]
+        }
         return [label(caption, font: Typography.cardBody, role: .secondary, width: width), view]
     }
 }
@@ -537,7 +510,9 @@ extension CmuxDialogView: NSTextFieldDelegate {
 
     /// Return, Escape and Tab inside a text field follow the dialog keys.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
+        // A Return typed before the dialog showed presses nothing (#74398).
+        if selector == #selector(NSResponder.insertNewline(_:)), let event = NSApp.currentEvent, dialog.isTypedAheadReturn(event) { return true }
+        return switch selector {
         case #selector(NSResponder.insertNewline(_:)): handle(.return, modifiers: [])
         case #selector(NSResponder.cancelOperation(_:)): handle(.escape, modifiers: [])
         case #selector(NSResponder.insertTab(_:)): handle(.tab, modifiers: [])

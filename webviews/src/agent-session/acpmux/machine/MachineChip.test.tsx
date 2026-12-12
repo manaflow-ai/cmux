@@ -10,6 +10,7 @@ import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../clou
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { MoveView, PlaceState } from "../place/placeModel";
 import { translate } from "../i18n";
+import { setNativeHost } from "../native";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 
 let dom: JSDOM | undefined;
@@ -114,8 +115,13 @@ function recorder(): { calls: Calls; actions: MachineChipActions } {
 }
 
 const chip = () => document.querySelector<HTMLButtonElement>('button[data-menu="Machine"]')!;
-const dot = () => chip().querySelector(".acpmux-machine-chip-dot")!.getAttribute("data-dot");
+const dot = () => chip().querySelector(".acpmux-machine-chip-dot")?.getAttribute("data-dot") ?? null;
 const row = (value: string) => document.querySelector<HTMLElement>(`[data-value="${value}"]`);
+/// A choice of Session Info's chooser by its label (the kit's radio rows carry no data-value).
+const choice = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    (item) => item.querySelector(".ui-menu-label")?.textContent === label,
+  );
 
 async function draw(props: Omit<MachineChipProps, "actions">, actions: MachineChipActions = recorder().actions) {
   if (!root) {
@@ -162,7 +168,7 @@ function rule(selector: string): string {
 const LONG_REASON =
   "Restore failed at download: the machine stopped answering after 48 of 212 files and the copy was rolled back";
 
-test("a failed move's reason is one cut line with the whole reason on hover, and goes with the next good move", async () => {
+test("a failed move's whole reason wraps in the menu, never cut mid-word, and goes with the next good move", async () => {
   const failed: PlaceState = {
     ...LOCAL,
     move: { ...MOVE, state: "failed", canCancel: false, canRetry: true, reason: LONG_REASON },
@@ -171,15 +177,11 @@ test("a failed move's reason is one cut line with the whole reason on hover, and
   await open();
   const line = document.querySelector<HTMLElement>(".acpmux-machine-menu-failed")!;
   expect(line.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
-  // The whole reason on hover: the kit's tooltip (no native title), opened by the pointer.
-  expect(line.hasAttribute("title")).toBe(false);
-  await hover(line);
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
-  // One line: the stylesheet cuts it with an ellipsis instead of wrapping the menu taller.
+  // Wrapped: Leo saw "Last attempt failed: Couldn't move the ch…" (2026-12-03), which told him nothing.
   const css = rule(".acpmux-machine-menu-failed");
-  expect(css).toContain("white-space: nowrap");
-  expect(css).toContain("text-overflow: ellipsis");
-  expect(css).toContain("overflow: hidden");
+  expect(css).toContain("white-space: normal");
+  expect(css).not.toContain("text-overflow: ellipsis");
+  expect(row("machine-retry-move")).not.toBeNull();
   // The move went through on the next try: the line is gone, and the chip says nothing of a failure.
   await draw({
     machine: { kind: "local", name: "Studio" },
@@ -187,7 +189,39 @@ test("a failed move's reason is one cut line with the whole reason on hover, and
     offloads: ["bringBack"],
   });
   expect(document.querySelector(".acpmux-machine-menu-failed")).toBeNull();
-  expect(dot()).toBe("live");
+  expect(dot()).toBeNull();
+  expect(chip().querySelector(".acpmux-machine-chip-icon > svg")).not.toBeNull();
+});
+
+test("a move Cloud refused for the chat's agent says Not moved and why, with no Retry and no raw refusal", async () => {
+  const reason =
+    'Couldn\'t move the chat. acpmux refused the request: transfer.harness: agent "claude-sr2" is not configured here';
+  const failed: PlaceState = {
+    ...LOCAL,
+    move: {
+      ...MOVE,
+      from: "Studio",
+      to: "Cloud Machine 5",
+      state: "failed",
+      step: "carry",
+      stepIndex: 4,
+      chipState: "notMoved",
+      canCancel: false,
+      canRetry: false,
+      reason,
+      failure: { cause: "agentNotOnTarget", code: "transfer.harness", agent: "claude-sr2" },
+    },
+  };
+  await draw({ machine: { kind: "local", name: "Studio" }, place: failed, offloads: ["move"] });
+  expect(text(".acpmux-machine-chip-state")).toBe("Not moved");
+  expect(dot()).toBe("error");
+  await open();
+  const line = document.querySelector<HTMLElement>(".acpmux-machine-menu-failed")!;
+  expect(line.textContent).toContain("Not moved: Cloud Machine 5 can't run this chat's agent");
+  expect(line.textContent).toContain("claude-sr2");
+  expect(line.textContent).not.toContain("transfer.harness");
+  expect(line.textContent).not.toContain("acpmux refused");
+  expect(row("machine-retry-move")).toBeNull();
 });
 
 test("a failed move with no reason still says it failed", async () => {
@@ -351,8 +385,8 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
     seen[stage] = [dot(), text(".acpmux-machine-chip-state"), chip().getAttribute("aria-label")];
   }
   expect(seen).toEqual({
-    ready: ["live", undefined, "Machine: atlas-box"],
-    paused: ["idle", "Paused", "Machine: atlas-box, Paused"],
+    ready: [null, undefined, "Machine: atlas-box"],
+    paused: ["idle", "Asleep", "Machine: atlas-box, Asleep"],
     booting: ["busy", "Waking", "Machine: atlas-box, Waking"],
     failed: ["error", "Failed", "Machine: atlas-box, Failed"],
     deleting: ["idle", undefined, "Machine: atlas-box"],
@@ -363,6 +397,28 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
   await open();
   expect(text(".acpmux-machine-card-status")).toBe("Asleep");
   expect(row("machine-wake")).not.toBeNull();
+});
+
+test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking", async () => {
+  const sent: string[] = [];
+  setNativeHost((method) => {
+    sent.push(method);
+    return new Promise(() => {});
+  });
+  try {
+    machine("paused");
+    await draw({ machine: ATLAS, place: CLOUD });
+    expect(text(".acpmux-machine-chip-state")).toBe("Asleep");
+    await open();
+    expect(text(".acpmux-machine-card-status")).toBe("Asleep");
+    await act(async () => row("machine-wake")!.click());
+    await settle();
+    expect(sent).toContain("cloudMachine.resume");
+    expect(text(".acpmux-machine-card-status")).toBe("Waking");
+    expect(text(".acpmux-machine-chip-state")).toBe("Waking");
+  } finally {
+    setNativeHost(undefined);
+  }
 });
 
 test("a move in flight offers Cancel alone, on every reopen, and one click is one call", async () => {
@@ -458,12 +514,61 @@ test("the chip is a control of the row: nothing draws on it, a narrow composer d
     /@container composer \(max-width: 620px\) \{[^@]*\.acpmux-machine-chip-state \{\s*display: none;/,
   );
   expect(CSS).toMatch(/@container composer \(max-width: 520px\) \{[^@]*\.acpmux-machine-chip-name \{\s*display: none;/);
-  // Logical sides only: the dot hangs off the icon's inline end and the state word's gap is at its inline end.
-  expect(rule(".acpmux-machine-chip-icon > .acpmux-machine-chip-dot")).toContain("inset-inline-end:");
+  // Logical sides only: the state word's separator gap is at its inline end and the dot sits inline instead of hanging off the icon.
+  expect(rule(".acpmux-machine-chip-state::before")).toContain("margin-inline-end:");
+  expect(CSS).not.toContain(".acpmux-machine-chip-icon > .acpmux-machine-chip-dot");
   expect(CSS).not.toMatch(/\b(?:margin|padding)-(?:left|right)\b/);
   expect(CSS).not.toMatch(/^\s*right:\s*-/m);
   // The Customize button (an experiment) shared the row's center: beside the chip it hangs off the chip's end.
   expect(rule('.acpmux-machine-chip-slot[data-place="center"] > .acpmux-composer-customize')).toContain(
     "inset-inline-start: 100%",
   );
+});
+
+// Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+test("Session Info's chooser: one list, Cloud is the move, no name head, no second Move to Cloud", async () => {
+  const picked: string[] = [];
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: LOCAL,
+    offloads: ["move"],
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: (pin) => void picked.push(pin) },
+  });
+  await open();
+  expect(row("machine-move-cloud")).toBeNull();
+  expect(document.querySelector(".acpmux-machine-menu-head")).toBeNull();
+  expect(choice(translate("place.local"))?.getAttribute("aria-checked")).toBe("true");
+  expect(choice(translate("place.cloud"))?.textContent).toContain(translate("hybrid.pin.cloud.hint"));
+  await act(async () => choice(translate("place.cloud"))!.click());
+  await settle();
+  expect(picked).toEqual(["cloud"]);
+});
+
+test("Session Info's chooser while a move runs: Cancel above the list, the other choice greyed", async () => {
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: { ...LOCAL, move: MOVE },
+    offloads: ["move"],
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: () => undefined },
+  });
+  await open();
+  expect(row("machine-cancel-move")).not.toBeNull();
+  expect(choice(translate("place.cloud"))?.getAttribute("aria-disabled")).toBe("true");
+});
+
+test("Session Info's chooser: a move the app would refuse greys its choice with why", async () => {
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: LOCAL,
+    offloads: ["move"],
+    offloadReasons: { move: "Sign in to cmux to move this chat to Cloud" },
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: () => undefined },
+  });
+  await open();
+  const cloud = choice(translate("place.cloud"))!;
+  expect(cloud.getAttribute("aria-disabled")).toBe("true");
+  expect(cloud.querySelector(".ui-menu-subtitle")!.textContent).toBe("Sign in to cmux to move this chat to Cloud");
 });

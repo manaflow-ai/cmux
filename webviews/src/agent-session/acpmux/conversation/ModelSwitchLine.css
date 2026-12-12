@@ -1,0 +1,24 @@
+/* A model switch's line (ModelSwitchLine.tsx): the notice row's metric and muted tone; the label, then
+   each model after its agent mark, an arrow between them. Marks sit centered on the text line. */
+.cv-model-switch__text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-2);
+  min-width: 0;
+}
+.cv-model-switch__side {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+}
+.cv-model-switch__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-model-switch__arrow {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}

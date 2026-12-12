@@ -16,6 +16,10 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
 
+#[path = "session_model.rs"]
+mod session_model;
+pub(crate) use session_model::SessionModel;
+
 /// One agent CLI: how its hooks name it, the programs that run it, how its
 /// session resumes, and which hook events start and end a session.
 #[derive(Debug, Clone, Copy)]
@@ -36,8 +40,9 @@ pub(crate) struct AgentCli {
 }
 
 impl AgentCli {
-    /// The argv that resumes `session`, when the id is usable.
-    pub(crate) fn resume_argv(&self, session: &str) -> Option<Vec<String>> {
+    /// The argv that resumes `session` on its model, effort and permission
+    /// mode (`model`), when the id is usable.
+    pub(crate) fn resume_argv(&self, session: &str, model: &SessionModel) -> Option<Vec<String>> {
         if !usable_session_id(session) {
             return None;
         }
@@ -48,6 +53,7 @@ impl AgentCli {
                 .map(|word| (*word).to_string())
                 .chain([session.to_string()])
                 .chain(after.iter().map(|word| (*word).to_string()))
+                .chain(model.resume_flags(self.id))
                 .collect(),
         )
     }
@@ -157,6 +163,7 @@ pub(crate) fn usable_session_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
+#[allow(unused_imports)] // `ledger_dir`: the `cmux sessions` CLI only
 pub(crate) use cmux_tui_core::session_ledger::{append, dir as ledger_dir, machine, now_ms};
 
 /// The CLI process a hook runs under: the first ancestor of this helper
@@ -182,8 +189,52 @@ fn cli_pid() -> Option<u32> {
     }
 }
 
+/// The model, effort and permission mode of the session the hook of `cli`
+/// reports, from its payload `native` and the argv of its process `pid`.
+fn session_model_of(cli: &AgentCli, native: &Value, pid: Option<u32>) -> SessionModel {
+    let argv = pid
+        .and_then(|pid| cmux_tui_core::platform::process_launch(pid, &[]))
+        .map(|job| job.argv)
+        .unwrap_or_default();
+    let settings = (cli.id == "antigravity").then(session_model::agy_settings).flatten();
+    SessionModel::read(cli.id, native, &argv, settings.as_ref())
+}
+
 fn payload_str<'a>(native: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|key| native.get(*key).and_then(Value::as_str)).filter(|s| !s.is_empty())
+}
+
+const SESSION_KEYS: &[&str] =
+    &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"];
+const CWD_KEYS: &[&str] = &["cwd", "workspace_root", "project_dir", "directory", "worktree"];
+
+fn has_parent_session(native: &Value) -> bool {
+    native
+        .get("context")
+        .and_then(|ctx| ctx.get("parent_session_id"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+}
+
+/// Extracts the resumable top-level session id from a one-shot hook payload or a plugin-stream
+/// payload (`{ event, context: { session_id, root_session_id, parent_session_id, ... } }`).
+pub(crate) fn payload_session(native: &Value) -> Option<&str> {
+    if let Some(id) = payload_str(native, SESSION_KEYS) {
+        return Some(id);
+    }
+    let ctx = native.get("context")?;
+    if has_parent_session(native)
+        && let Some(root) = payload_str(ctx, &["root_session_id"])
+    {
+        return Some(root);
+    }
+    payload_str(ctx, SESSION_KEYS).or_else(|| payload_str(ctx, &["root_session_id"]))
+}
+
+/// Extracts the working directory from a hook or plugin-stream payload.
+pub(crate) fn payload_cwd(native: &Value) -> Option<&str> {
+    payload_str(native, CWD_KEYS)
+        .or_else(|| native.get("context").and_then(|ctx| payload_str(ctx, CWD_KEYS)))
 }
 
 /// What one hook event is to the ledger.
@@ -191,6 +242,48 @@ fn payload_str<'a>(native: &'a Value, keys: &[&str]) -> Option<&'a str> {
 pub(crate) enum LedgerEvent {
     Start,
     End,
+}
+
+/// Classifies one streaming plugin event (`opencode`, `pi`, `amp`), deduplicating `Start` per
+/// session so both fresh sessions (`session.created`) and resumed sessions (first `session.status`
+/// / `session.updated` / `session.idle` carrying a session id) record once without spamming.
+pub(crate) fn classify_plugin_event<'a>(
+    cli: &AgentCli,
+    event: &str,
+    native: &'a Value,
+    started_session: &mut Option<String>,
+) -> Option<(LedgerEvent, &'a str)> {
+    let session = payload_session(native).filter(|id| usable_session_id(id))?;
+    if cli.end_events.contains(&event) {
+        if has_parent_session(native) {
+            return None;
+        }
+        if started_session.as_deref() == Some(session) {
+            *started_session = None;
+        }
+        return Some((LedgerEvent::End, session));
+    }
+    if started_session.as_deref() == Some(session) {
+        return None;
+    }
+    *started_session = Some(session.to_string());
+    Some((LedgerEvent::Start, session))
+}
+
+/// Record one plugin-stream event (`opencode`, `pi`, `amp`) in the session ledger and emit its
+/// OSC 7577 resume record once per session.
+pub(crate) fn record_plugin_event(
+    source: &str,
+    event: &str,
+    native: &Value,
+    started_session: &mut Option<String>,
+    own_terminal: bool,
+) {
+    let Some(cli) = agent_cli(source) else { return };
+    let Some((kind, session)) = classify_plugin_event(cli, event, native, started_session) else {
+        return;
+    };
+    record_classified(cli, kind, session, native, own_terminal);
 }
 
 /// Record hook `event` of CLI `source` with payload `native`: the ledger
@@ -204,23 +297,34 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
     let kind = if cli.start_events.contains(&event) {
         LedgerEvent::Start
     } else if cli.end_events.contains(&event) {
+        if has_parent_session(native) {
+            return;
+        }
         LedgerEvent::End
     } else {
         return;
     };
-    let Some(session) = payload_str(
-        native,
-        &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"],
-    )
-    .filter(|id| usable_session_id(id)) else {
+    let Some(session) = payload_session(native).filter(|id| usable_session_id(id)) else {
         return;
     };
-    let cwd = payload_str(native, &["cwd", "workspace_root", "project_dir"])
+    record_classified(cli, kind, session, native, own_terminal);
+}
+
+fn record_classified(
+    cli: &AgentCli,
+    kind: LedgerEvent,
+    session: &str,
+    native: &Value,
+    own_terminal: bool,
+) {
+    let cwd = payload_cwd(native)
         .map(str::to_string)
         .or_else(|| std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()));
     let reason = payload_str(native, &["reason", "source", "end_reason"]).map(str::to_string);
     let pid = cli_pid();
-    let resume = cli.resume_argv(session);
+    let model = session_model_of(cli, native, pid);
+    let resume = cli.resume_argv(session, &model);
+    let (model_id, effort, permission) = model.ledger_fields();
     let terminal =
         std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| own_terminal && !id.is_empty());
     let interactive =
@@ -240,6 +344,9 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
         "reason": reason,
         "transcript": payload_str(native, &["transcript_path"]),
         "resume": resume,
+        "model": model_id,
+        "effort": effort,
+        "permission": permission,
         "interactive": interactive,
     });
     let _ = append(&line);
@@ -325,3 +432,7 @@ fn tty_name() -> Option<String> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "session_ledger_tests.rs"]
+mod tests;

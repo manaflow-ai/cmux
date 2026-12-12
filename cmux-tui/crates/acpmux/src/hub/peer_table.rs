@@ -9,7 +9,7 @@
 //! writer lock (`apply_peer_notice_rows`, `trim_closed_peer_rows`, ...), while every lookup of a
 //! peer by name anywhere in the daemon (an outbox attempt, a key route, a read ahead) waited
 //! behind them. Outbox deliveries got no answer within 120 s, hellos none within 10 s. Leo:
-//! "wtf is not sent: no answer from cmux on Mango!? HELP".
+//! "what is not sent: no answer from cmux on Mango!? HELP".
 //!
 //! The lock is still the ordering fence it was for a change of the registry (lock order:
 //! `peer_leases`, then `peers`, then the rows writer lock), and a change is published before

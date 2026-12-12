@@ -92,7 +92,7 @@ const drawn = (line: AcpmuxRow, now: number) =>
     ),
   );
 
-test('a turn waiting on its foreground subagents draws their mark and count, with the turn\'s time beside it and no "total"', () => {
+test('a turn waiting on its foreground subagents names the wait, with the turn\'s time beside it and no "total"', () => {
   const user = row("u", "user");
   const line = codex([
     user,
@@ -100,8 +100,7 @@ test('a turn waiting on its foreground subagents draws their mark and count, wit
     row("g", SUBAGENTS, { subagents: [agent("review-a", "running"), agent("review-b", "running")] }),
   ]).at(-1)!;
   expect(line).toMatchObject({ kind: THINKING, liveState: "subagents", liveAgents: 2, turnTotal: true });
-  // The wait is the subagents' mark and count, no words (Leo, 2026-11-23: ""running" doesn't need text").
-  expect(drawn(line, user.at + 5_047_000)).toBe("2 1h 24m 7s");
+  expect(drawn(line, user.at + 5_047_000)).toBe("Waiting on 2 subagents 1h 24m 7s");
 });
 
 // With the running tray (the default) the groups leave the transcript for the tray, so the pane
@@ -166,14 +165,19 @@ test("background and finished subagents are no wait", () => {
   expect(none.liveState).toBeUndefined();
 });
 
-test("a call in flight still names the call, over any subagent wait", () => {
-  const line = codex([
-    row("u", "user"),
-    row("g", SUBAGENTS, { subagents: [agent("fg", "running")] }),
-    row("run", "activity", { items: [call("bun test", "in_progress")] }),
-  ]).at(-1)!;
-  expect(line).toMatchObject({ doing: "Running tests", doingShell: false });
+test("the live line names the parent call, then returns to the subagent wait", () => {
+  const user = row("u", "user");
+  const group = row("g", SUBAGENTS, { subagents: [agent("fg", "running")] });
+  const run = row("run", "activity", { items: [call("bun test", "in_progress")] });
+  const line = codex([user, group, run]).at(-1)!;
+  expect(line).toMatchObject({ kind: THINKING, doing: "Running tests", doingShell: false });
   expect(line.liveState).toBeUndefined();
+  expect(drawn(line, run.at + 2_000)).toStartWith("Running tests");
+
+  const finished = { ...run, items: [call("bun test", "completed", { endedAt: run.at + 2_000 })] };
+  const waiting = codex([user, group, finished]).at(-1)!;
+  expect(waiting).toMatchObject({ id: line.id, kind: THINKING, liveState: "subagents", liveAgents: 1 });
+  expect(drawn(waiting, run.at + 3_000)).toStartWith("Waiting on 1 subagent");
 });
 
 test('a finished step gives the line back to Thinking, with the turn\'s clock beside it, never named "turn"', () => {
@@ -268,11 +272,11 @@ test("before the turn's first output it reads Thinking, then names its wait on t
   expect(drawn(line, user.at + 18_000)).toBe("Waiting on the model's first reply 18s · turn 18s");
 });
 
-test("the long-wait gallery entry's live line draws its subagents' mark and the turn's total", () => {
+test("the long-wait gallery entry's live line names the subagent wait and shows the turn's time", () => {
   const rows = longWait.variants["waiting-on-subagents"]!.snapshot.rows;
   const line = codex(rows).at(-1)!;
   expect(line).toMatchObject({ kind: THINKING, liveState: "subagents", liveAgents: 3 });
-  expect(drawn(line, GALLERY_NOW)).toBe("3 1h 24m 7s");
+  expect(drawn(line, GALLERY_NOW)).toBe("Waiting on 3 subagents 1h 24m 7s");
   // Its finished step ended 1m 33s before the gallery's now, with nothing heard since: Waiting, after the step it
   // last finished, as the app draws it (rows/ThinkingRow.tsx passes liveWait; #50146: "a quiet line says what it waits on").
   const step = codex(longWait.variants["finished-step"]!.snapshot.rows).at(-1)!;
@@ -289,13 +293,12 @@ test("a running call reads the turn's clock as its total, never a clock that sta
   expect(html).toContain('<span class="cv-worked__time">13s</span>');
 });
 
-test("waiting on subagents, the line is their mark and count once, named in its spoken label, no count after its time", () => {
+test("the line shows the subagent wait label followed by its clock", () => {
   const start = 1_000_000;
   const html = renderToStaticMarkup(
     <Thinking since={start} liveState="subagents" liveAgents={2} turnTotal now={() => start + 60_000} />,
   );
-  expect(words(html)).toBe("2 1m");
-  expect(html).toContain('aria-label="Waiting on 2 subagents"');
+  expect(words(html)).toBe("Waiting on 2 subagents 1m");
 });
 
 test("Thinking past the first step times only this stretch of thinking, the waits go to the total", () => {

@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTerminal
@@ -34,19 +35,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
 
     func dialCount(_ macID: String) -> Int { lock.withLock { dials[macID] ?? 0 } }
 
-    /// Macs no dial reaches (this iPhone has no network): their dials fail as a timeout would.
-    private var unreachable: Set<String> = []
-    func setUnreachable(_ macID: String, _ on: Bool) {
-        lock.withLock { if on { unreachable.insert(macID) } else { unreachable.remove(macID) } }
-    }
-
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
         let mac = endpoint.macDeviceID
-        let reachable = lock.withLock { () -> Bool in
-            dials[mac, default: 0] += 1
-            return !unreachable.contains(mac)
-        }
-        guard reachable else { throw LinkError(code: "timeout", message: "dial timed out") }
+        lock.withLock { dials[mac, default: 0] += 1 }
         if refused.contains(mac) {
             throw LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
         }
@@ -186,8 +177,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         while !done(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
     }
 
+    /// Lets every pending hop run, for checks that nothing changes.
     func drain() async {
-        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) } // test: a window for a hop that must not come; load only shortens it
     }
 
     /// The user's report: two Macs online, and only the one whose workspace was
@@ -558,76 +550,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.dialCount("m2") == 0)
     }
 
-    /// Leo, 2026-11-27: "An error set by a timeout clears when the next good data arrives, as in #62661."
-    @Test func workspacesArrivingClearTheDeadlineErrorWithNoRetry() async throws {
-        let key = "cmuxMobile.live.mac.t-multimac"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = emptyStore()
-        let dialer = PerMacDialer()
-        let live = coordinator(store: store, dialer: dialer)
-        defer { live.stop() }
-        await settle { store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live }
-        let session = try #require(live.sessions["m1"])
-        // The workspaces deadline passed on a slow first load (armWorkspacesDeadline).
-        session.daemonError = "the Mac didn't send its workspaces"
-        live.phaseChanged(session)
-        #expect(store.macLinkDiagnostics["m1"]?.contains("didn't send its workspaces") == true)
-        let dials = dialer.dialCount("m1")
-        live.workspacesArrived(session)
-        #expect(session.daemonError == nil)
-        #expect(store.macLinkDiagnostics["m1"]?.contains("didn't send its workspaces") != true)
-        #expect(dialer.dialCount("m1") == dials, "cleared by the data, not by a redial")
-    }
-
-    /// Leo, 2026-11-27: "Hidden-error changes keep Retry tested." and "When connection text is hidden, a test
-    /// still checks that a long outage shows Retry or Reconnect." A redial's header line says only
-    /// "Reconnecting…", so a link that stays down must still reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
-    /// say offline. A change that hides more text and drops that step fails here. (What Retry then does:
-    /// ``bannerRetryRedialsTheFocusedMacAndKeepsErrorsInDiagnostics``.)
-    @Test func aLongOutageWithNoConnectionTextStillOffersRetry() async throws {
-        let key = "cmuxMobile.live.mac.t-multimac"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = emptyStore()
-        let dialer = PerMacDialer()
-        let live = coordinator(store: store, dialer: dialer)
-        defer { live.stop() }
-        await settle { store.macConnection["m1"] == .connected }
-        let session = try #require(live.sessions["m1"])
-        session.outdated = false
-        let mac = MacDevice(id: "m1", name: "Aziz's MacBook Pro", isOnline: true)
-        #expect(!store.macReachability(mac).offersRetry, "connected: nothing to retry")
-
-        // The link drops and every redial times out. No await below: the test, not the link's
-        // tasks, moves the phase and the outage's clock.
-        dialer.setUnreachable("m1", true)
-        let link = session.link
-        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
-        guard case .connecting = link.phase else {
-            Issue.record("expected a redial, got \(link.phase)")
-            return
-        }
-        live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "a redial says only that it reconnects")
-        #expect(store.macConnection["m1"] == .connecting)
-        #expect(!store.macReachability(mac).offersRetry, "a blip offers no Retry")
-        #expect(!session.terminalsOffline)
-
-        // A minute later, still redialing: far past every bound (the quiet bound, the stall's twice that).
-        session.outage.foregrounded(at: ContinuousClock.now - .seconds(60))
-        live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "the header line stays Reconnecting…")
-        #expect(store.macConnection["m1"] == .failed(LiveCoordinator.stalledLine))
-        #expect(store.macFailure["m1"] == .hostUnreachable)
-        let reach = store.macReachability(mac)
-        #expect(reach == .noAnswer(listedOnline: true, lastSeenAt: nil))
-        #expect(reach.offersRetry, "a long outage offers Retry")
-        #expect(reach.statusText(now: Date()) == "Online · Didn't answer")
-        #expect(session.terminalsOffline, "its terminals say offline (their Reconnect)")
-        dialer.setUnreachable("m1", false)
-    }
-
     @Test func bannerRetryKeepsItsMacWhenFocusChanges() async throws {
         let key = "cmuxMobile.live.mac.t-multimac"
         UserDefaults.standard.removeObject(forKey: key)
@@ -650,6 +572,8 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         }
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
+        // The link has been down past the reconnect toast's grace (`LinkNoticeGrace`), so it shows.
+        first.linkDownSince = ContinuousClock.now - .seconds(10)
         live.phaseChanged(first)
         try #require(live.banner?.identity == "m1")
         // The displayed banner still belongs to m1 when focus moves to m2.
@@ -660,6 +584,86 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(link.dialGeneration > firstGeneration)
         #expect(second.link.dialGeneration == secondGeneration)
         #expect(live.focusedMacID == "m2")
+    }
+
+    /// ios-link-stability: a redial of a Mac this phone was linked to (back from the background,
+    /// a dead path) said "Reconnecting…" at once and "Connected" a second later, on every return to
+    /// the app. Within the banner's grace (``LinkNoticeGrace/delay``) the banner stays away and the
+    /// header keeps "Connected"; past it both say "Reconnecting…", and a redial that keeps failing
+    /// still ends with the banner's Retry (hidden words keep Retry).
+    @Test func aRedialOfALinkedMacIsQuietUntilTheBoundAndThenOffersRetry() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live }
+        let session = try #require(live.sessions["m1"])
+        try #require(live.focused === session)
+        try #require(store.macDataPhase("m1") == .live)
+        session.outdated = false
+        let link = session.link
+        // The link drops; the redial and its silent retry fail: a retry waits out its backoff.
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        live.phaseChanged(session)
+        #expect(live.banner == nil, "no banner the moment a redial starts")
+        #expect(store.macLinkStatus["m1"] == "Connected")
+        #expect(store.macDataPhase("m1") == .live, "the list is not dimmed the moment a redial starts")
+        #expect(store.macConnection["m1"] == .connected)
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        guard case .waiting = link.phase else {
+            Issue.record("expected retry backoff")
+            return
+        }
+        live.phaseChanged(session)
+        #expect(live.banner == nil, "none while the retry is within the quiet")
+        #expect(store.macLinkStatus["m1"] == "Connected")
+        #expect(store.macDataPhase("m1") == .live)
+        // Past the quiet: the banner and the header say it.
+        session.linkDownSince = ContinuousClock.now - LinkNoticeGrace.delay - .milliseconds(1)
+        live.phaseChanged(session)
+        #expect(live.banner?.text == "Reconnecting…")
+        #expect(live.banner?.identity == "m1")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…")
+        #expect(store.macDataPhase("m1").isStale, "past the grace the list is last-known, with the banner")
+        #expect(store.macConnection["m1"] == .failed("Offline"))
+        // Still failing after the first redials: the banner offers Retry.
+        for _ in 0..<LiveCoordinator.reconnectingAttempts {
+            link.send(.retryDue(generation: link.dialGeneration))
+            link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        }
+        live.phaseChanged(session)
+        #expect(live.banner?.offersRetry == true, "\(String(describing: live.banner))")
+    }
+
+    /// ios-link-stability soak: a long return whose old link answered first kept that link (make
+    /// before break), but its list had gone last-known and read "Updating…", dimmed, until the
+    /// Mac's next change. The kept link's list is live again; a list the link no longer serves
+    /// stays last-known for its own rebind.
+    @Test func aKeptLinksListIsLiveAgain() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let live = coordinator(store: store, dialer: PerMacDialer())
+        defer { live.stop() }
+        await settle { store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live }
+        let session = try #require(live.sessions["m1"])
+        try #require(session.workspaces.daemon != nil)
+        // The redial outlasted the grace: the list went last-known.
+        store.handleMacData(.disconnected(at: Date()), macID: "m1")
+        store.handleMacData(.connecting, macID: "m1")
+        try #require(store.macDataPhase("m1").isStale)
+        live.linkKept(session)
+        #expect(store.macDataPhase("m1") == .live)
+        // The list's channel was lost under the link: its rebind says when it is live, not this.
+        store.handleMacData(.disconnected(at: Date()), macID: "m1")
+        session.workspacesLost = true
+        live.linkKept(session)
+        #expect(store.macDataPhase("m1").isStale)
     }
 
     @Test(arguments: [false, true])

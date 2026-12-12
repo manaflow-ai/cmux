@@ -17,7 +17,8 @@ A tour is a JSON file with a `title` and `steps`, and optionally `settings`:
 the cmux-next.json the app launches with (`CMUX_NEXT_CONFIG_FILE`), a private
 file in the tour's work directory, so a tour can show a setting (background
 art, a theme) and `cmux settings set` writes there, never to the runner's own
-settings. `launch_args` are arguments the app launches with (`--showcase`); first-run onboarding is skipped
+settings. A tour without `settings` gets an empty private file, so every run
+starts from the defaults, never from what the last run on the same tag set. `launch_args` are arguments the app launches with (`--showcase`); first-run onboarding is skipped
 (`CMUX_NEXT_SKIP_ONBOARDING=1`) unless they include `--onboarding`. `customize: true` gives the launch its own empty customize folder
 (`CMUX_CUSTOMIZE_DIR`, `local/customize`'s folder, in the tour's work directory,
 which every terminal of the app has too), so a step can write a customize app
@@ -28,6 +29,9 @@ words is this checkout; in text typed into a shell (`write --text`) it is filled
 in shell-quoted, so write `{repo}/a`, never `"{repo}"/a`. A step has a `title`
 and optionally:
 
+    goto      a `cmux ui goto` route, ROUTE[/VARIANT] (`cmux ui routes` lists them): the app opens that
+              screen and the step fails unless it shows it; never `optional` (a failed one shoots Chief Home).
+              Each shot records the screen it showed (`where`), which scripts/ci/ui_shot_check.py reads
     cmux      argv after `cmux`; app scopes get --app-socket, see `daemon`
     rpc       {"method": ..., "params": {...}}: one app control-socket request
               with no CLI verb (a DEBUG fixture such as debug.home.sidebar_fixture),
@@ -113,7 +117,7 @@ except ImportError:  # a copy of this script outside scripts/: the same helper (
 
 MAX_SECONDS = 300
 
-STEP_KEYS = {"title", "relaunch", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
+STEP_KEYS = {"title", "relaunch", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
              "collect",
              # Read by `cmux-ci capture` only (whats-new-clips.py CAPTURE_ONLY_STEP_KEYS): where a clip's
              # steps are and where its video starts. A tour run takes them and does nothing with them.
@@ -275,6 +279,13 @@ def load_tour(path: Path) -> dict[str, Any]:
             raise TourError(f"{where} has unknown keys {sorted(unknown)}")
         if not isinstance(step.get("title"), str) or not step["title"].strip():
             raise TourError(f"{where} needs a `title`")
+        goto = step.get("goto")
+        if goto is not None:
+            if not isinstance(goto, str) or not goto.strip() or "cmux" in step or "rpc" in step:
+                raise TourError(f"{where}: `goto` is one route name (`cmux ui routes`), with no `cmux` or `rpc`")
+            if "optional" in step:
+                raise TourError(f"{where}: a `goto` step is never optional: a failed one shoots Chief Home")
+            step["cmux"] = ["ui", "goto", goto.strip()]
         command = step.get("cmux")
         if command is not None and (not isinstance(command, list) or not command
                                     or not all(isinstance(word, str) for word in command)):
@@ -790,13 +801,13 @@ class App:
         self.workdir = workdir
         self.socket_path = session.shareable(workdir) / "s.sock"
         self.log_path = workdir / "app.log"
-        # The tour's own settings file; None keeps the session user's.
-        self.settings_path: Path | None = None
-        if settings is not None:
-            self.settings_path = session.shareable(workdir) / "cmux-next.json"
-            self.settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-            if session.prefix:
-                self.settings_path.chmod(0o666)
+        # The run's own settings file: the tour's `settings`, else empty. Never the tagged app's own file, which
+        # outlives the run: a1422's tour ended on `settings set appearance.density spacious`, its next run on the
+        # same tag started at Spacious, and its Default shots read as "density does nothing" (2026-12-03).
+        self.settings_path: Path = session.shareable(workdir) / "cmux-next.json"
+        self.settings_path.write_text(json.dumps(settings or {}, indent=2) + "\n", encoding="utf-8")
+        if session.prefix:
+            self.settings_path.chmod(0o666)
         self.process: subprocess.Popen[bytes] | None = None
         self.identity: dict[str, Any] = {}
 
@@ -808,8 +819,7 @@ class App:
         DEV app read its own files, and all 367 frames of its clip were one unthemed window."""
         env = {key: value for key, value in os.environ.items() if key not in SCRUBBED_ENV}
         env.update({key: value for key, value in self.launch_env.items() if key in APP_FILE_ENV})
-        if self.settings_path:
-            env["CMUX_NEXT_CONFIG_FILE"] = str(self.settings_path)
+        env["CMUX_NEXT_CONFIG_FILE"] = str(self.settings_path)
         return env
 
     def clear_leftovers(self) -> None:
@@ -880,8 +890,7 @@ class App:
         # focus or the key window from each other; debug.key and the CLI work on a window that is never key.
         knobs = [f"CMUX_NEXT_SOCKET_PATH={self.socket_path}", "CMUX_NEXT_SOCKET_MODE=allowAll", "CMUX_NEXT_NO_ACTIVATE=1",
                  f"CMUX_CAPTURE_SHELL_HOME={self.write_shell_home()}"]
-        if self.settings_path:
-            knobs.append(f"CMUX_NEXT_CONFIG_FILE={self.settings_path}")
+        knobs.append(f"CMUX_NEXT_CONFIG_FILE={self.settings_path}")
         # A fresh profile shows first-run onboarding (Chief's "Meet Chief" sheet) over the window, which hid
         # every tour's subject; a tour that shows onboarding itself launches with `--onboarding`.
         if "--onboarding" not in self.launch_args and "CMUX_NEXT_ONBOARDING" not in self.launch_env:
@@ -1207,6 +1216,18 @@ def capture_fixture(app: App, path: Path, config: dict[str, Any]) -> str | None:
         raw.unlink(missing_ok=True)
 
 
+def where_now(app: App) -> dict[str, str] | None:
+    """The screen the app says it shows ({top_page, selected_page}: "home" is Chief Home), or None on a build that
+    cannot say (debug.update_surfaces is a debug build's)."""
+    try:
+        state = app.request("debug.update_surfaces", {"action": "state"}, timeout=5)
+    except (TourError, OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or "topPage" not in state:
+        return None
+    return {"top_page": str(state.get("topPage") or ""), "selected_page": str(state.get("selectedPage") or "")}
+
+
 def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: Path) -> dict[str, Any]:
     started = time.monotonic()
     result: dict[str, Any] = {"index": index, "title": step["title"], "status": "ok"}
@@ -1300,6 +1321,9 @@ def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: 
                 result["detail"] = problem
         else:
             result["shot"] = f"shots/{path.name}"
+            seen = where_now(app)
+            if seen:
+                result["where"] = seen
             if screen.app and step.get("windows", not step.get("display") and not step.get("capture")):
                 others, problem = shoot_other_windows(app, path)
                 windows += others

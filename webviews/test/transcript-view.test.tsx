@@ -148,25 +148,21 @@ test("the menu row checks the chat's view and offers Make … the default only o
   act(() => setTranscriptView("chat-a", "thinking"));
   const after = transcriptViewRow("chat-a", translate)!.children!;
   const make = after.at(-1)!;
-  expect(make.label).toBe("Make Thinking the default");
+  expect(make.label).toBe("Make Thinking the Default");
   expect(make.disabled).toBe(false);
   expect(transcriptViewRow(undefined, translate)).toBeUndefined();
 });
 
-test("a chat's own view that equals the default can still be cleared, so it follows later defaults", () => {
-  // Picking Normal (the default) by hand makes it the chat's own view.
+test("picking the default's own view keeps the chat on the default, so it follows later defaults", () => {
+  // Picking Normal (the default) by hand gives the chat no view of its own: before, it pinned the chat
+  // at Normal, and a later change of the setting never reached it.
   act(() => setTranscriptView("chat-a", "normal"));
-  const make = transcriptViewRow("chat-a", translate)!.children!.at(-1)!;
-  expect(make.label).toBe("Make Normal the default");
-  // Enabled: it is the only way to drop the chat's own view and follow the setting again.
-  expect(make.disabled).toBe(false);
-  act(() => make.onSelect());
   expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.detail") ?? "{}")).toEqual({});
-  // The chat now follows a later default.
-  act(() => setChatDisplay({ [TRANSCRIPT_VIEW_KEY]: "verbose" }));
-  expect(transcriptViewOf("chat-a")).toBe("verbose");
   // Following the default with no view of its own, there is nothing to make or clear.
   expect(transcriptViewRow("chat-a", translate)!.children!.at(-1)!.disabled).toBe(true);
+  // The chat follows a later default.
+  act(() => setChatDisplay({ [TRANSCRIPT_VIEW_KEY]: "verbose" }));
+  expect(transcriptViewOf("chat-a")).toBe("verbose");
 });
 
 test("a streamed update renders a row once, as before; only a switch adds a render", () => {
@@ -221,4 +217,22 @@ test("two panes' choices both survive: each write reads storage fresh, and a sto
     globalThis.dispatchEvent(event);
   });
   expect(transcriptViewOf("chat-b")).toBe("normal");
+});
+
+// Settings > Chat Detail on an open chat whose own menu had set it (user, 2026-12-08: "I feel like this
+// doesn't work?"): the drawn rows follow each level of the setting at once, with no reload.
+test("an open chat set from its own menu redraws at each level the setting changes to", () => {
+  act(() => setTranscriptView("chat-a", "thinking"));
+  render("chat-a");
+  expect(thought()).toBe("open");
+  const drawn = () => [command().getAttribute("aria-expanded"), thought()];
+  act(() => setChatDisplay({ [DETAIL_KEY]: "verbose" }));
+  expect(drawn()).toEqual(["true", "open"]);
+  act(() => setChatDisplay({ [DETAIL_KEY]: "normal" }));
+  expect(drawn()).toEqual(["false", "folded"]);
+  act(() => setChatDisplay({ [DETAIL_KEY]: "thinking" }));
+  expect(drawn()).toEqual(["false", "open"]);
+  // Back to Normal: the chat's old Thinking pick, superseded by the setting, does not come back.
+  act(() => setChatDisplay({ [DETAIL_KEY]: "normal" }));
+  expect(drawn()).toEqual(["false", "folded"]);
 });

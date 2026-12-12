@@ -3,7 +3,8 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
-import { agentName } from "../agents";
+import { agentName, chatAgentName } from "../agents";
+import { CLOUD_V2_HARNESS, isCloudV2Chat } from "../cloudV2";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -11,14 +12,15 @@ import type { Presentation } from "../chatDisplay";
 import { type CloudSignIn, terminalSignIn } from "../cloudAgentLogin";
 import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
-import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsThoughts } from "../chatDetail";
+import { detailRows, showsThoughts, showsHooks } from "../chatDetail";
+import { withHookRuns } from "../conversation/hookRun";
 import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
 import { shapeThoughts } from "../conversation/thoughts";
+import type { TurnEndKeep } from "../conversation/turnEndKeep";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
 import { commandSaid } from "../conversation/commandActions";
@@ -48,6 +50,8 @@ import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import { cloudV2On } from "../cloudV2";
+import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
 import { postNative } from "../native";
 import { openPicker } from "../pickerOpeners";
 import { acpmuxPerf } from "../perf";
@@ -79,6 +83,10 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the shown child subagent draws thoughts (defaults to `chatThoughts`).
+  childThoughts?: boolean;
+  /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
+  chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -98,6 +106,10 @@ export interface TurnRowsShownDeps {
   /// `letGo`: held Worked for folds the reader's click released (App.tsx `toggleActivity`); not held again.
   heldWorked: RefObject<Held & { letGo?: ReadonlySet<string> }>;
   heldWorkedClosing: RefObject<boolean>;
+  /// What a turn's end keeps on screen for a reader at the latest row (conversation/turnEndKeep.ts).
+  turnEndKeep?: RefObject<TurnEndKeep | null>;
+  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
+  transcriptOnScreen?: RefObject<(() => readonly string[] | null) | undefined>;
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
@@ -128,14 +140,7 @@ export interface TurnActionsDeps {
   stablePromptSeqs: Map<string, number>;
   forkSeq: number | undefined;
   cloudMachineID: string | undefined;
-  cloudTurnRewind: ChatMarks | undefined;
-  rewindReady: ReadonlySet<string>;
-  rewindInFlight: RefObject<boolean>;
-  rewindRows: Map<string, string>;
   snapshotRef: RefObject<AcpmuxSnapshot | undefined>;
-  setCloudTurnRewind: (
-    update: ChatMarks | undefined | ((marks: ChatMarks | undefined) => ChatMarks | undefined),
-  ) => void;
   directClient: RefObject<AcpmuxDirectClient | undefined>;
   stableEditSeqs: Map<string, number>;
   connected: boolean;
@@ -189,7 +194,12 @@ export function shapeAhead(
 ): readonly AcpmuxRow[] {
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
-  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
+  const detail = chatDetailOf(warmed.sessionId);
+  const all = shapeThoughts(
+    oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))),
+    false,
+    showsThoughts(detail, { family: warmed.family, harness: warmed.harness, model: warmed.model }),
+  );
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -240,6 +250,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    childThoughts,
+    chatHooks,
     childRows,
     sourceRows,
     panelAsks,
@@ -256,6 +268,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     heldRuns,
     heldWorked,
     heldWorkedClosing,
+    turnEndKeep,
+    transcriptOnScreen,
     snapshot,
     messageBreaks,
     supersededReplyIds,
@@ -266,7 +280,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
+    return withoutAskedCalls(
+      shapeThoughts(withHookRuns(childRows, chatHooks), false, childThoughts ?? chatThoughts),
+      panelAsks,
+    );
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
@@ -339,9 +356,9 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     if (heldFolds.current.session !== shownSessionId) heldFolds.current = { session: shownSessionId, keys: new Set() };
     // Open folds plus what a turn's end holds: the reader's held folds and a deferred Worked for.
     const heldOpen = () =>
-      heldWorked.current.keys.size === 0
+      heldWorked.current.keys.size === 0 && !turnEndKeep?.current?.folds.size
         ? heldFolds.current.keys
-        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys]);
+        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys, ...(turnEndKeep?.current?.folds ?? [])]);
     let turns = shape(withHeldFolds(folds, heldOpen()));
     const inView = ownChange ? null : transcriptInView.current?.();
     if (inView) {
@@ -366,6 +383,25 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       if (back.length > 0) {
         heldRuns.current = { session: shownSessionId, keys: new Set([...heldRuns.current.keys, ...back]) };
         turns = shape(withHeldFolds(folds, heldOpen()));
+      }
+    }
+    // The reader at the latest row: a turn's end keeps open each fold it would close over rows on screen, until they are off it (conversation/turnEndKeep.ts). Scrolled up, the holds above do it.
+    const keep = turnEndKeep?.current;
+    if (keep?.takeEnded() && !inView && !ownChange) {
+      const screen = transcriptOnScreen?.current?.();
+      if (screen && screen.length > 0) {
+        const worked = new Set<string>();
+        const held = foldsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, screen, folds, worked);
+        if (held.length > 0 || worked.size > 0) {
+          const drawn = new Set<string>();
+          for (let index = turns.reusedRows ?? 0; index < turns.rows.length; index += 1)
+            drawn.add(turns.rows[index]!.id);
+          keep.hold(
+            [...held, ...worked],
+            screen.filter((id) => !drawn.has(id)),
+          );
+          turns = shape(withHeldFolds(folds, heldOpen()));
+        }
       }
     }
     // A command the live line named but no longer names stays out of its run while the reader is scrolled up (turnEndHold.ts, cmux#33200).
@@ -410,12 +446,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     stablePromptSeqs,
     forkSeq,
     cloudMachineID,
-    cloudTurnRewind,
-    rewindReady,
-    rewindInFlight,
-    rewindRows,
     snapshotRef,
-    setCloudTurnRewind,
     directClient,
     stableEditSeqs,
     connected,
@@ -456,27 +487,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
-    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action of the same name.
-    ...(cloudMachineID &&
-      cloudTurnRewind && {
-        rewind: {
-          ready: rewindReady,
-          before: async (rowId: string) => {
-            if (rewindInFlight.current) throw new Error("rewind in flight"); // l10n-allow: an error the button reads as failed, never shown
-            rewindInFlight.current = true;
-            const mark = rewindRows.get(rowId) ?? rowId;
-            const session = snapshotRef.current?.sessionId;
-            try {
-              const answer = await postNative<{ seconds?: unknown } | null>("chat.rewindTurn", { rowId: mark });
-              // Back at that checkpoint: the chat's later marks name discarded states.
-              setCloudTurnRewind((marks) => chatAfterRewind(marks, answer, session, mark));
-              return { seconds: typeof answer?.seconds === "number" ? answer.seconds : Number.NaN };
-            } finally {
-              rewindInFlight.current = false;
-            }
-          },
-        },
-      }),
     promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
     ...(stableEditSeqs.size > 0 && {
       edit: {
@@ -562,8 +572,16 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     // Connect GitHub (githubConnect.ts, a GitHub call with no connection for this chat): the app's `accounts.githubConnect` with the call's repository and this chat's link for GitHub's return; then Continue, same reach. A Connect the app did not run rejects with its reason, for the card.
     ...(restartChat && {
       githubConnect: ((owner: string): GitHubConnectOffer => ({
-        connect: (repo, org) => {
+        connect: async (repo, org) => {
           const returnTo = sessionLink(owner);
+          // A Cloud v2 chat connects through Cloud v2's own page (cloudV2Moves.ts); any other chat as before.
+          const v2 = await cloudV2GitHubConnect({
+            on: () => cloudV2On(catalog),
+            chat: () => ({ harness: snapshot.summary?.harness }),
+            set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+            openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
+          });
+          if (v2) return;
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),
@@ -654,7 +672,11 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     review: hunkReview,
     route: {
       harness: snapshot.summary?.harness,
-      name: catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
+      // A Cloud v2 chat's failures name the agent it runs, never the bridge profile ("Cloud V2 ran into a problem").
+      name:
+        snapshot.summary && isCloudV2Chat(snapshot.summary)
+          ? chatAgentName({ harness: CLOUD_V2_HARNESS, model: snapshot.summary.model })
+          : catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
       hostKind: cloudRouteHostKind,
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),

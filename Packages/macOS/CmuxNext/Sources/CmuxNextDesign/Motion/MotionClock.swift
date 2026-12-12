@@ -16,7 +16,9 @@ extension MotionAnimating {
     /// The fallback settle: steps at the longest frame (1/30 s) until rest, at most 20 s of motion.
     /// An animator that can jump to its end (springs: `snap()`) implements its own.
     public func motionSettle() {
-        for _ in 0..<600 where motionStep(1.0 / 30.0) {}
+        for _ in 0..<600 {
+            if !motionStep(1.0 / 30.0) { break }
+        }
     }
 }
 

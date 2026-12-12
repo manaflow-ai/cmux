@@ -73,6 +73,7 @@ import Testing
         // The cmux window really leaves the screen (minimized, another Space): the page goes too.
         parent.state = []
         parent.activeSpace = false
+        ChromiumPageWindowVisibility.invalidateCachedState(for: parent)
         #expect(!page.occlusionState.contains(.visible))
         #expect(!page.isOnActiveSpace)
     }
@@ -101,6 +102,7 @@ import Testing
         let parent = Self.parent(of: page)
         #expect(page.isOnActiveSpace)
         parent.activeSpace = false
+        ChromiumPageWindowVisibility.invalidateCachedState(for: parent)
         #expect(!page.isOnActiveSpace)
     }
 

@@ -1,11 +1,18 @@
 import XCTest
 
-/// Home's compose button opens the Mac's New Message as Messages' sheet (user
-/// request 2026-11-11). Walks every state with real touches and keeps a
-/// screenshot of each (verify/new-message): the demo Home (`-cmux-mobile-demo
-/// new-message`) has the Cloud Chief Atlas, the Mac's Chief, Builder and
-/// Reviewer, and a demo team. Each test runs in light, then dark.
+/// New Message (the Chief tab's "…" menu, Home's compose button until 2026-12-06) opens the
+/// Mac's New Message as Messages' sheet (user request 2026-11-11). Walks every state with real
+/// touches and keeps a screenshot of each (verify/new-message): the demo (`-cmux-mobile-demo
+/// new-message`) has the Cloud Chief Atlas, the Mac's Chief, Builder and Reviewer, and a demo
+/// team. Each test runs in light, then dark.
 final class HomeNewMessageUITests: XCTestCase {
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
+    /// on iOS. we will reimplement it at a much later time."): its teammates, typed addresses and invites are the Cloud's. Kept for when Cloud comes back;
+    /// `NoCloudUITests` checks the app as it ships.
+    override func setUpWithError() throws {
+        throw XCTSkip("Cloud is removed from the iPhone app (CloudGate)")
+    }
+
     override func setUp() {
         continueAfterFailure = true
     }
@@ -30,12 +37,9 @@ final class HomeNewMessageUITests: XCTestCase {
 
     @MainActor
     private func openSheet(_ app: XCUIApplication, _ look: Look) -> XCUIElement {
-        let compose = app.buttons["home.compose"]
-        XCTAssertTrue(compose.waitForExistence(timeout: 30), "compose button\n\(app.debugDescription)")
-        // The demo seeds Home after launch: wait for the Mac's rows.
-        _ = app.buttons["home.row.conv-builder"].waitForExistence(timeout: 10)
+        XCTAssertTrue(app.buttons["conversation.header.trailing"].waitForExistence(timeout: 30), "the Chief tab's menu\n\(app.debugDescription)")
         attach(app, look, "00-home")
-        compose.tap()
+        XCTAssertTrue(app.openNewMessageFromChief(), "New Message from the Chief tab's menu\n\(app.debugDescription)")
         let to = app.textFields["conversation.compose.to"]
         XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message's To: field\n\(app.debugDescription)")
         return to
@@ -47,7 +51,8 @@ final class HomeNewMessageUITests: XCTestCase {
     @MainActor
     func testPlusAndRecordWorkBeforeAConversationExists() {
         for look in Look.allCases {
-            let app = launch(look: look)
+            // The record button is voice (UnfinishedFeature.voice, hidden in Release): on for this check.
+            let app = launch(look: look, extra: ["-devswitch.features.voice", "on"])
             _ = openSheet(app, look)
             XCTAssertTrue(app.cells["conversation.compose.suggestion.chief:cloud"].waitForExistence(timeout: 10),
                           "the Chiefs\n\(app.debugDescription)")
@@ -58,14 +63,14 @@ final class HomeNewMessageUITests: XCTestCase {
             app.tables["conversation.compose.suggestions"].swipeDown()
             Self.pause(0.6)
 
-            let record = app.buttons["conversation.composer.record"]
+            let record = app.inNewMessage(.button, "conversation.composer.record")
             XCTAssertTrue(record.waitForExistence(timeout: 5), "record button\n\(app.debugDescription)")
             XCTAssertTrue(record.isHittable, "record button takes touches")
             record.tap()
             XCTAssertTrue(app.staticTexts["conversation.recording.holdHint"].waitForExistence(timeout: 3), "a tap shows the hold hint")
             attach(app, look, "mic-01-hold-hint")
 
-            let plus = app.buttons["conversation.composer.plus"]
+            let plus = app.inNewMessage(.button, "conversation.composer.plus")
             XCTAssertTrue(plus.isEnabled, "the + is enabled")
             plus.tap()
             let photos = app.descendants(matching: .any)["conversation.apps.photo.on.rectangle"]
@@ -81,7 +86,7 @@ final class HomeNewMessageUITests: XCTestCase {
 
             let again = launch(look: look)
             _ = openSheet(again, look)
-            let plusAgain = again.buttons["conversation.composer.plus"]
+            let plusAgain = again.inNewMessage(.button, "conversation.composer.plus")
             XCTAssertTrue(plusAgain.waitForExistence(timeout: 10), "the + after relaunch")
             plusAgain.tap()
             let photosAgain = again.descendants(matching: .any)["conversation.apps.photo.on.rectangle"]
@@ -159,10 +164,10 @@ final class HomeNewMessageUITests: XCTestCase {
             // A4: Return on a name nobody has is a red token; A8: Send then says why under To:.
             to.typeText("zzz\n")
             attach(app, look, "06-red-token")
-            let body = app.textViews["conversation.composer.text"]
+            let body = app.inNewMessage(.textView, "conversation.composer.text")
             body.tap()
             body.typeText("Hello")
-            app.buttons["conversation.composer.send"].tap()
+            app.inNewMessage(.button, "conversation.composer.send").tap()
             let notice = app.staticTexts["conversation.compose.notice"]
             XCTAssertTrue(notice.waitForExistence(timeout: 5), "the refusal line\n\(app.debugDescription)")
             XCTAssertTrue(notice.label.contains("zzz"), "names the red token: \(notice.label)")
@@ -177,48 +182,51 @@ final class HomeNewMessageUITests: XCTestCase {
             to.typeText("Ada")
             app.cells["conversation.compose.suggestion.team:user_demo_ada"].firstMatch.tap()
             body.tap()
-            app.buttons["conversation.composer.send"].tap()
+            app.inNewMessage(.button, "conversation.composer.send").tap()
             XCTAssertTrue(notice.waitForExistence(timeout: 5), "the group refusal line\n\(app.debugDescription)")
             attach(app, look, "08-refusal-mac-chief-group")
 
             // A9: the X closes New Message; nothing was sent.
             app.buttons["conversation.compose.cancel"].tap()
-            XCTAssertTrue(app.buttons["home.compose"].waitForExistence(timeout: 5), "back on Home")
+            XCTAssertTrue(app.textFields["conversation.compose.to"].waitForNonExistence(timeout: 5), "back on Chief")
             attach(app, look, "09-closed")
             app.terminate()
         }
     }
 
-    /// A5, A6: one Chief chosen shows its conversation under To:; a send there opens it on Home.
+    /// A5, A6: one Chief chosen shows its conversation under To:; a send there opens it on the Chief
+    /// tab. The Mac's Chief: the demo's main Chief is the Cloud Chief Atlas, whose conversation is the
+    /// Chief tab's root under the sheet (``testTheMainChiefSendsToTheChiefRoot``).
     @MainActor
     func testExistingChiefConversationAndSend() {
         for look in Look.allCases {
             let app = launch(look: look)
             let to = openSheet(app, look)
             // Typed text in the sheet's composer moves into the Chief's own message box.
-            let body = app.textViews["conversation.composer.text"].firstMatch
+            let body = app.inNewMessage(.textView, "conversation.composer.text")
             XCTAssertTrue(body.waitForExistence(timeout: 5))
             body.tap()
             body.typeText("Status of the nightly?")
             attach(app, look, "10-body-typed-before-recipient")
             to.tap()
-            XCTAssertTrue(app.cells["conversation.compose.suggestion.chief:cloud"].waitForExistence(timeout: 5)
-                          || { to.typeText("Atlas"); return app.cells["conversation.compose.suggestion.chief:cloud"].waitForExistence(timeout: 5) }(),
-                          "Atlas row\n\(app.debugDescription)")
-            app.cells["conversation.compose.suggestion.chief:cloud"].tap()
+            let macChief = app.cells["conversation.compose.suggestion.chief:mac"]
+            XCTAssertTrue(macChief.waitForExistence(timeout: 5)
+                          || { to.typeText("Chief"); return macChief.waitForExistence(timeout: 5) }(),
+                          "the Mac's Chief row\n\(app.debugDescription)")
+            macChief.tap()
             let existing = app.otherElements["conversation.compose.existing"]
-            XCTAssertTrue(existing.waitForExistence(timeout: 10), "Atlas's conversation under To:\n\(app.debugDescription)")
+            XCTAssertTrue(existing.waitForExistence(timeout: 10), "the Mac Chief's conversation under To:\n\(app.debugDescription)")
             Self.pause(1.5)
             attach(app, look, "11-existing-chief-conversation")
             // Remove the token (the Chief's message box took the keyboard): tap it, then Delete.
-            let token = app.descendants(matching: .any)["conversation.compose.token.c:chief:cloud"].firstMatch
+            let token = app.descendants(matching: .any)["conversation.compose.token.c:chief:mac"].firstMatch
             if token.exists { token.tap() } else { to.tap() }
             app.typeText(XCUIKeyboardKey.delete.rawValue)
             if app.otherElements["conversation.compose.existing"].exists { app.typeText(XCUIKeyboardKey.delete.rawValue) }
             Self.pause(0.8)
             attach(app, look, "12-token-removed-blank-page")
-            app.typeText("Atlas")
-            app.cells["conversation.compose.suggestion.chief:cloud"].firstMatch.tap()
+            app.typeText("Chief")
+            app.cells["conversation.compose.suggestion.chief:mac"].firstMatch.tap()
             XCTAssertTrue(existing.waitForExistence(timeout: 10))
             Self.pause(1.0)
             // Send in the Chief's own message box.
@@ -247,14 +255,14 @@ final class HomeNewMessageUITests: XCTestCase {
                 attach(app, look, "13b-under-message-box")
             }
             if send.waitForExistence(timeout: 5) { send.tap() }
-            // The sheet goes; the Chief conversation is on Home with the message.
+            // The sheet goes; the Mac Chief's conversation is pushed over the Chief tab's root, with the message.
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Status of the nightly?")).firstMatch
                 .waitForExistence(timeout: 10), "the message in the Chief conversation\n\(app.debugDescription)")
             XCTAssertFalse(app.textFields["conversation.compose.to"].exists, "New Message closed")
             Self.pause(1.0)
             attach(app, look, "14-sent-chief-conversation-on-home")
-            // The same bottom edge on Home's Chief screen.
-            let homeTranscript = app.collectionViews.firstMatch
+            // The same bottom edge on the Chief's own screen (the last transcript: the root's is under it).
+            let homeTranscript = app.collectionViews.element(boundBy: max(0, app.collectionViews.count - 1))
             if homeTranscript.exists {
                 homeTranscript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
                     .press(forDuration: 0.05, thenDragTo: homeTranscript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -265,16 +273,48 @@ final class HomeNewMessageUITests: XCTestCase {
         }
     }
 
+    /// The main Chief chosen: its conversation is the Chief tab's root, already on screen under the
+    /// sheet, so New Message stays on its blank page (a second screen of one conversation would take
+    /// its updates) and a send there lands in the root's conversation as the sheet goes.
+    @MainActor
+    func testTheMainChiefSendsToTheChiefRoot() {
+        for look in Look.allCases {
+            let app = launch(look: look)
+            let to = openSheet(app, look)
+            let atlas = app.cells["conversation.compose.suggestion.chief:cloud"]
+            XCTAssertTrue(atlas.waitForExistence(timeout: 10), "the main Chief's row\n\(app.debugDescription)")
+            atlas.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["conversation.compose.token.c:chief:cloud"].firstMatch.waitForExistence(timeout: 5),
+                          "the main Chief's token\n\(app.debugDescription)")
+            XCTAssertFalse(app.otherElements["conversation.compose.existing"].waitForExistence(timeout: 2),
+                           "no second copy of the root's conversation under To:")
+            attach(app, look, "14c-main-chief-blank-page")
+            let body = app.inNewMessage(.textView, "conversation.composer.text")
+            XCTAssertTrue(body.waitForExistence(timeout: 5), "New Message's own message box\n\(app.debugDescription)")
+            body.tap()
+            body.typeText("Morning check-in")
+            app.inNewMessage(.button, "conversation.composer.send").tap()
+            XCTAssertTrue(to.waitForNonExistence(timeout: 10), "New Message closed")
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Morning check-in")).firstMatch
+                .waitForExistence(timeout: 10), "the message in the root's conversation\n\(app.debugDescription)")
+            XCTAssertTrue(app.tabBars.buttons["Chief"].waitForExistence(timeout: 5) && app.tabBars.buttons["Chief"].isSelected,
+                          "back on the Chief tab's root, its tab bar shown")
+            Self.pause(1.0)
+            attach(app, look, "14d-main-chief-sent-on-root")
+            app.terminate()
+        }
+    }
+
     /// A7, A8: a teammate on the blank page; Send with nobody in To:.
     @MainActor
     func testBlankPageSendAndNobodyInTo() {
         for look in Look.allCases {
             let app = launch(look: look)
             let to = openSheet(app, look)
-            let body = app.textViews["conversation.composer.text"].firstMatch
+            let body = app.inNewMessage(.textView, "conversation.composer.text")
             body.tap()
             body.typeText("Lunch?")
-            app.buttons["conversation.composer.send"].tap()
+            app.inNewMessage(.button, "conversation.composer.send").tap()
             let notice = app.staticTexts["conversation.compose.notice"]
             XCTAssertTrue(notice.waitForExistence(timeout: 5), "Add someone in To: first.\n\(app.debugDescription)")
             // A8: the line is seen, above the Chiefs list (never under it).
@@ -290,7 +330,7 @@ final class HomeNewMessageUITests: XCTestCase {
                            "a teammate starts on the blank page")
             attach(app, look, "16-teammate-blank-page")
             body.tap()
-            app.buttons["conversation.composer.send"].tap()
+            app.inNewMessage(.button, "conversation.composer.send").tap()
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Lunch?")).firstMatch
                 .waitForExistence(timeout: 10), "the new conversation with its first message\n\(app.debugDescription)")
             // A new conversation with Grace: her name, only the first message, no Chief in it.
@@ -375,7 +415,7 @@ final class HomeNewMessageUITests: XCTestCase {
             let to = app.textFields["conversation.compose.to"]
             XCTAssertTrue(to.waitForExistence(timeout: 30), "New Message from Forward\n\(app.debugDescription)")
             XCTAssertTrue(app.cells["conversation.compose.section.Chiefs"].waitForExistence(timeout: 10), "the Mac's sections")
-            let body = app.textViews["conversation.composer.text"].firstMatch
+            let body = app.inNewMessage(.textView, "conversation.composer.text")
             XCTAssertFalse((body.value as? String ?? "").isEmpty, "the forwarded text is the draft")
             Self.pause(0.8)
             attach(app, look, "22-forward-new-message")
@@ -394,7 +434,7 @@ final class HomeNewMessageUITests: XCTestCase {
     /// The list runs under the message bar: swipe until `row` sits wholly above the bar.
     @MainActor
     static func scrollAbove(_ app: XCUIApplication, _ row: XCUIElement) {
-        let bar = app.buttons["conversation.composer.plus"]
+        let bar = app.inNewMessage(.button, "conversation.composer.plus")
         for _ in 0..<4 {
             guard bar.exists, row.exists, row.frame.maxY > bar.frame.minY - 4 else { return }
             app.tables["conversation.compose.suggestions"].swipeUp()

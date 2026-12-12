@@ -1,7 +1,7 @@
 import Testing
 @testable import CmuxNextActions
 
-/// Session Info is not an inspector (Leo, 2026-11-02: "I FUCKING HATE ALL OF YOU HAVING THAT INSPECTOR NAME
+/// Session Info is not an inspector (Leo, 2026-11-02: "I hate all of you having that inspector name
 /// IT BETTER NOT STILL BE IN THERE"). The Event Inspector and Chief Memory Inspector keep the word.
 @Suite
 struct SessionInfoActionKeywordTests {

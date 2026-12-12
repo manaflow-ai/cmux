@@ -19,6 +19,9 @@ passes when
      covers Home, the tab has no selection: the mark
      first_run.history_import_shown stands in, so this path proves the frame
      and that the page opened, not Home's first-run view behind it.
+     A fresh launch now opens the first agent chat in its own workspace
+     (#48416) and writes no such mark: an agent chat tab selected on a
+     visible window's stage passes with the frame mark too.
 
 The app keeps its defaults in the account's preferences whatever HOME says
 (cfprefsd), so the run holds a per-bundle lock, sets the domain aside
@@ -319,6 +322,15 @@ def stopped_by_live_copy(bundle_id: str, status: int | None, elapsed: float, cra
 def copy_app(source: Path, root: Path) -> Path:
     dest = root / "app" / source.name
     dest.parent.mkdir(exist_ok=True)
+    # Fleet captures can stage just this validator. Use the clone fast path
+    # when its sibling ships with it and the regular copy in either layout.
+    script_dir = Path(__file__).resolve().parent
+    if (script_dir / "apfs_clone.py").is_file():
+        sys.path.insert(0, str(script_dir))
+        import apfs_clone
+
+        if apfs_clone.clone_directory(source, dest):
+            return dest
     if shutil.which("ditto"):
         subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
     else:
@@ -626,7 +638,31 @@ def snapshot(socket_path: Path, timeout: float = 5.0, request: int = 1) -> dict 
     except (OSError, ValueError):
         return None
     result = reply.get("result")
-    return result if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        return None
+    docks = control_call(socket_path, "docks.state", timeout, request + 1)
+    if isinstance(docks, dict):
+        result["window_docks"] = docks.get("window_docks") or []
+    return result
+
+
+def control_call(socket_path: Path, method: str, timeout: float, request: int) -> object:
+    """One control-socket call's result, None while it does not answer or answers an error."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(socket_path))
+            sock.sendall(json.dumps({"id": request, "method": method, "params": {}}).encode() + b"\n")
+            buffer = b""
+            while b"\n" not in buffer:
+                chunk = sock.recv(1 << 20)
+                if not chunk:
+                    return None
+                buffer += chunk
+        reply = json.loads(buffer.split(b"\n", 1)[0])
+    except (OSError, ValueError):
+        return None
+    return reply.get("result") if isinstance(reply, dict) else None
 
 
 def app_daemons(app: Path) -> tuple[list[str], list[str]]:
@@ -722,13 +758,27 @@ def visible_windows(snap: dict | None) -> int:
     return sum(1 for window in windows if isinstance(window, dict) and window.get("visible"))
 
 
-def home_tab(snap: dict | None) -> dict | None:
-    """Home's page tab, selected in a pane of a workspace a visible window shows; None otherwise."""
+def shown_workspaces(snap: dict | None) -> set:
+    """Workspaces a visible window shows: its stage's, and each of its unhidden edge docks' (`docks.state`
+    `window_docks`, which `snapshot()` folds in). Home is the store's home workspace docked at the window's
+    left edge (HomeService.ensureHomeWorkspace, then windowHomes.ensureDocks), so it is never a window's
+    `workspace`: a fresh install revealed Home in about 4 s while a stage-only check missed it for 150 s."""
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    visible = [window for window in topology.get("windows") or [] if isinstance(window, dict) and window.get("visible")]
+    shown = {window.get("workspace") for window in visible}
+    windows = {window.get(field) for window in visible for field in ("id", "key")} - {None}
+    for dock in (snap or {}).get("window_docks") or []:
+        if isinstance(dock, dict) and not dock.get("hidden") and dock.get("window") in windows:
+            shown.add(dock.get("workspace"))
+    return shown - {None}
+
+
+def home_tab(snap: dict | None) -> dict | None:
+    """Home's page tab, selected in a pane of a workspace a visible window shows (stage or dock); None otherwise."""
+    topology = (snap or {}).get("topology") or {}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -745,10 +795,9 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     its first-run page is what covers Home.
     """
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -760,11 +809,34 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     return None
 
 
+def first_chat_tab(snap: dict | None) -> dict | None:
+    """An agent chat tab selected on a visible window's stage; None otherwise.
+
+    A fresh launch opens the first agent chat in its own workspace (OnboardingService.openFirstChat, #48416), so
+    the window shows that chat, not Home, and the app writes no first-run mark: every such launch failed as
+    "Home did not render ... first_run.history_import_shown missing" with the chat up.
+    """
+    topology = (snap or {}).get("topology") or {}
+    staged = {window.get("workspace") for window in topology.get("windows") or []
+              if isinstance(window, dict) and window.get("visible")} - {None}
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & staged:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict) and tab.get("kind") == "agent" and tab.get("id") == pane.get("selected_tab"):
+                        return tab
+    return None
+
+
 def home_rendered(snap: dict | None, marks: dict[str, float]) -> bool:
-    """A visible window committed a frame showing Home, or the first-run page the app opened over Home."""
+    """A visible window committed a frame showing Home, the first-run page the app opened over Home, or the first
+    agent chat the app opens on a fresh launch."""
     if RENDER_MARK not in marks:
         return False
-    return bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+    return (bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+            or bool(first_chat_tab(snap)))
 
 
 def host_load() -> float | None:

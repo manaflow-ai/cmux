@@ -61,7 +61,10 @@ public final class AgentPaneChatSnapshots {
             configuredDisk = .some(disk)
             return disk
         }
-        set { configuredDisk = .some(newValue) }
+        set {
+            configuredDisk = .some(newValue)
+            memory.removeAll()
+        }
     }
     private var configuredDisk: AgentPaneTailDisk??
 
@@ -81,10 +84,33 @@ public final class AgentPaneChatSnapshots {
         if case .object(let fields) = kept, case .string? = fields["html"] { true } else { false }
     }
 
+    /// Bounded in-memory LRU of recent chat snapshots so `__snapshot/chat.js` answers synchronously
+    /// via `readyResource` without flushing the coalescing disk writer or re-decoding JSON from disk.
+    private static let memoryCapacity = 24
+    private var memory: [(sessionId: String, snapshot: JSONValue)] = []
+
+    /// Synchronous in-memory lookup of a chat's kept snapshot, or nil on a cold miss.
+    public func cachedSnapshot(for sessionId: String) -> JSONValue? {
+        guard disk != nil, AgentPaneTailCache.shared.acceptsTails else { return nil }
+        return memory.last { $0.sessionId == sessionId }?.snapshot
+    }
+
+    private func holdInMemory(_ snapshot: JSONValue?, for sessionId: String) {
+        memory.removeAll { $0.sessionId == sessionId }
+        if let snapshot {
+            memory.append((sessionId, snapshot))
+            if memory.count > Self.memoryCapacity {
+                memory.removeFirst(memory.count - Self.memoryCapacity)
+            }
+        }
+    }
+
     /// Keeps `snapshot` for chat `sessionId`; nil, or one this does not hold, forgets the one kept.
     public func remember(_ snapshot: JSONValue?, for sessionId: String) {
         guard AgentPaneTailCache.shared.acceptsTails else { return }
-        let held: JSONValue? = if let snapshot, Self.holds(snapshot) { snapshot } else { nil }
+        let held: JSONValue? = if let snapshot, Self.holds(snapshot), snapshot.compactText.utf8.count <= Self.bytes { snapshot } else { nil }
+        if disk != nil { holdInMemory(held, for: sessionId) }
+        else { holdInMemory(nil, for: sessionId) }
         disk?.write(held, for: sessionId)
     }
 
@@ -93,15 +119,19 @@ public final class AgentPaneChatSnapshots {
     public func snapshot(for sessionId: String) async -> JSONValue? {
         let cache = AgentPaneTailCache.shared
         guard let disk, cache.acceptsTails else { return nil }
+        if let hit = cachedSnapshot(for: sessionId) { return hit }
         let generation = cache.generation
         let read = await disk.read(sessionId)
         guard generation == cache.generation, cache.acceptsTails else { return nil }
+        if let hit = cachedSnapshot(for: sessionId) { return hit }
+        if let read { holdInMemory(read, for: sessionId) }
         return read
     }
 
     /// Forgets every copy (sign-out, with the tails).
     func clear() {
         newest.removeAll()
+        memory.removeAll()
         disk?.clear()
     }
 

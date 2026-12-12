@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // Leo 2026-10-22, ask-4b7bcd11c2: "he sees a dot? idk why we dont see a dot", then ask-24514f48c1:
-// "BRO WTF NO WE FUCKING HATE THE DOT". A build read "Opus 5.5 • Medium" on the composer's model
+// "Bro no we hate the dot". A build read "Opus 5.5 • Medium" on the composer's model
 // button: an agent CLI update drew a round accent dot between the model and its effort. The button
 // reads "Opus 5.5 Medium": no bullet or middot in its text or its drawn pseudo-elements, and no
 // element in it is a small round dot, with or without an update on offer.

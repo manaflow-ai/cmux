@@ -1,10 +1,10 @@
 """The whole nightly runs on one Mac mini while vars.CI_NIGHTLY_MINI is set.
 
 Lawrence, 2026-11-04: "we need to just make nightlies build on a single mac mini", and no one cancels nightlies.
-Before this, nightly-next run 41900945757 ran on cmux15, cmux7s and GitHub-hosted Ubuntu, and build-nightly-app
-sometimes on ultra1. The whole-Mac signing claim on cmux15 then held jobs sent elsewhere (a verify waited 35 min).
+Before this, nightly-next run 41900945757 ran on the signer Mac, another mini and GitHub-hosted Ubuntu, and build-nightly-app
+sometimes on the second signer Mac. The whole-Mac signing claim on the signer Mac then held jobs sent elsewhere (a verify waited 35 min).
 
-With vars.CI_NIGHTLY_MINI (cmux15's light nightly-only runners, `glaeda-nightly-mini`), every job of nightly.yml,
+With vars.CI_NIGHTLY_MINI (the signer Mac's light nightly-only runners, `glaeda-nightly-mini`), every job of nightly.yml,
 on every attempt, event and picker output, takes one of three labels that only that mini carries
 (cmuxterm-hq build-fleet/nightly_mini_policy_test.py):
   - glaeda's signing jobs (the hook's SIGNING_JOBS for nightly.yml, the whole-Mac claim):
@@ -14,7 +14,7 @@ on every attempt, event and picker output, takes one of three labels that only t
 except the tail jobs that hold a release key (Sentry, content signing, R2, a GitHub App key, the pr-media terms) and
 whose whole-Mac hold on the trusted signing runner would be long or wait-bound
 (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS): the mini's nightly-only runners are shared and persistent, so these
-take an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64) on every attempt, never GitHub-hosted Ubuntu (it starts
+take an ephemeral one-job JIT VM (cmux-need-secret-nightly) on every attempt, never GitHub-hosted Ubuntu (it starts
 nothing in manaflow-ai; Leo, 2026-11-21: "the ci must flow") and never Blacksmith, and they run only outside the push
 group. republish-nightly-deltas takes the signer only on nightly-next; classic and RC runs take the JIT VM
 (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED), as their release uploads may wait out the rate limit.
@@ -51,23 +51,26 @@ SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-night
            # The deltas hold the Sparkle key, so they take the signer label as nightly-next-one does: no runner
            # carries both it and glaeda-nightly-mini, so the two as one array would never start.
            "nightly-next-deltas"}
-VISUAL_GATE = {"route-visual-gate-nightly"}
+# The macOS VM matrix runs on the one VM host (its own label), like the visual gate's capture host: it checks the
+# signed build in a VM of each supported macOS and builds nothing (docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md).
+VISUAL_GATE = {"route-visual-gate-nightly", "macos-matrix-nightly"}
 # resolve-nightly-cmux-tui-client and published-build hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917),
 # so off their pinned first attempt they take the one mini, never cmux-linux, which pull request jobs share.
 LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews"}
+                   "check-nightly-webviews", "early-nightly-webviews", "nightly-next-hedge-verdict",
+                   "place-nightly-next-hedge"}
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
 # test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS take it on every attempt (docs/ci/nightly-workflow-notes.md#note-52).
-PINNED_LINUX = "cmux-gcp-nightly-x64"
+PINNED_LINUX = "cmux-need-xl"
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 # The ephemeral route of a secret-holding job off the mini: the owned one-job JIT VM, never GitHub-hosted.
 EPHEMERAL = JIT_LABEL
 # nightly-tag-permission-probe.yml under any caller but nightly.yml (a standalone repair dispatch).
-REPAIR_JIT = "cmux-gcp-repair-jit-x64"
+REPAIR_JIT = "cmux-need-secret-repair"
 NIGHTLY_CALLER = "manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nightly-next"
 
 

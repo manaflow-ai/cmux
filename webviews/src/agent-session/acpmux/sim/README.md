@@ -226,7 +226,7 @@ The first sweep (2026-11-22) found these classes:
 
 ## The map
 
-Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
 expected behaviours are for all."
 
 `map.ts` is that map: one entry per way a chat's display has gone wrong, or plausibly can. Each says what

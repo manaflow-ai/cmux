@@ -219,7 +219,7 @@ struct SidebarSelectionBatchCloseTests {
     }
 
     /// Leo 2026-10-31, after a sidebar close of 8 rows showed "The workspace could not be closed." above
-    /// "Closed 8 workspaces  Undo": "plus the dumb shit when it apparently races a delete". A close of a
+    /// "Closed 8 workspaces  Undo": "plus the silly things when it apparently races a delete". A close of a
     /// workspace the daemon no longer has (closed before it came, or by another close that committed while
     /// it was on its way) is a close that went through, never a refusal; a real refusal still fails.
     @Test func closingAWorkspaceThatIsAlreadyGoneIsNoRefusal() async throws {

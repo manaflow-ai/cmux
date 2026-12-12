@@ -48,18 +48,105 @@ pub enum Refusal {
     NotFound,
 }
 
+/// Exclusive lifecycle phase of a headless server approval.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ApprovalPhase {
+    #[default]
+    Idle,
+    LookingUp {
+        /// The normalized code.
+        code: String,
+        typed: Vec<String>,
+        name: Option<String>,
+        run_chief: Option<bool>,
+        candidate: Option<Box<Candidate>>,
+    },
+    /// The approve intent was sent; its settle ends the approval.
+    Approving { code: String },
+    /// A terminal `Finish` effect was emitted; only a fresh `Start` leaves it.
+    Finished,
+}
+
+impl ApprovalPhase {
+    pub fn phase_label(&self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::LookingUp { .. } => "looking_up",
+            Self::Approving { .. } => "approving",
+            Self::Finished => "finished",
+        }
+    }
+}
+
 /// Where one approval is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(from = "ApprovalWire", into = "ApprovalWire")]
 pub struct Approval {
-    /// The normalized code.
-    pub code: String,
-    pub typed: Vec<String>,
-    pub name: Option<String>,
-    pub run_chief: Option<bool>,
-    pub candidate: Option<Candidate>,
-    /// The approve intent was sent; its settle ends the approval.
-    pub approving: bool,
+    pub phase: ApprovalPhase,
+}
+
+impl Approval {
+    /// Stable label of the current approval phase for accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        self.phase.phase_label()
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ApprovalWire {
+    code: String,
+    typed: Vec<String>,
+    name: Option<String>,
+    run_chief: Option<bool>,
+    candidate: Option<Candidate>,
+    approving: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    finished: bool,
+}
+
+impl From<ApprovalWire> for Approval {
+    fn from(wire: ApprovalWire) -> Self {
+        let phase = if wire.finished {
+            ApprovalPhase::Finished
+        } else if wire.approving {
+            ApprovalPhase::Approving { code: wire.code }
+        } else if !wire.code.is_empty() || !wire.typed.is_empty() || wire.candidate.is_some() {
+            ApprovalPhase::LookingUp {
+                code: wire.code,
+                typed: wire.typed,
+                name: wire.name,
+                run_chief: wire.run_chief,
+                candidate: wire.candidate.map(Box::new),
+            }
+        } else {
+            ApprovalPhase::Idle
+        };
+        Self { phase }
+    }
+}
+
+impl From<Approval> for ApprovalWire {
+    fn from(state: Approval) -> Self {
+        match state.phase {
+            ApprovalPhase::Idle => Self::default(),
+            ApprovalPhase::LookingUp { code, typed, name, run_chief, candidate } => Self {
+                code,
+                typed,
+                name,
+                run_chief,
+                candidate: candidate.map(|found| *found),
+                approving: false,
+                finished: false,
+            },
+            ApprovalPhase::Approving { code } => Self { code, approving: true, ..Self::default() },
+            ApprovalPhase::Finished => Self { finished: true, ..Self::default() },
+        }
+    }
 }
 
 /// What the approval hears.
@@ -112,52 +199,110 @@ impl ApprovalEffect {
 
 /// One step of a headless approval: the approval as it now stands and what
 /// the app does next.
-pub fn approval_step(mut state: Approval, event: ApprovalEvent) -> (Approval, ApprovalEffect) {
-    let effect = match event {
-        ApprovalEvent::Start { code, words: typed, name, run_chief } => {
+pub fn approval_step(state: Approval, event: ApprovalEvent) -> (Approval, ApprovalEffect) {
+    let (phase, effect) = match (state.phase, event) {
+        (
+            ApprovalPhase::Idle
+            | ApprovalPhase::LookingUp { .. }
+            | ApprovalPhase::Approving { .. }
+            | ApprovalPhase::Finished,
+            ApprovalEvent::Start { code, words: typed, name, run_chief },
+        ) => {
             let typed = words(typed.as_deref());
             if typed.is_empty() {
-                ApprovalEffect::refuse(Refusal::WordsMissing)
+                (ApprovalPhase::Idle, ApprovalEffect::refuse(Refusal::WordsMissing))
             } else {
-                state =
-                    Approval { code: code.clone(), typed, name, run_chief, ..Approval::default() };
-                ApprovalEffect::Lookup { code }
+                let next = ApprovalPhase::LookingUp {
+                    code: code.clone(),
+                    typed,
+                    name,
+                    run_chief,
+                    candidate: None,
+                };
+                (next, ApprovalEffect::Lookup { code })
             }
         }
-        ApprovalEvent::Candidate { found: Some(found) } if found.code == state.code => {
-            state.candidate = Some(found);
-            ApprovalEffect::Wait
+        (
+            ApprovalPhase::Idle,
+            ApprovalEvent::Candidate { .. }
+            | ApprovalEvent::LookupSettled { .. }
+            | ApprovalEvent::ApproveSettled { .. },
+        ) => (ApprovalPhase::Idle, ApprovalEffect::Wait),
+        (ApprovalPhase::Idle, ApprovalEvent::Ended) => {
+            (ApprovalPhase::Finished, ApprovalEffect::refuse(Refusal::NotFound))
         }
-        ApprovalEvent::Candidate { .. } => ApprovalEffect::Wait,
-        ApprovalEvent::LookupSettled { reject: Some(reject) } => {
-            ApprovalEffect::reject(Some(reject))
+        (
+            ApprovalPhase::LookingUp { code, typed, name, run_chief, mut candidate },
+            ApprovalEvent::Candidate { found },
+        ) => {
+            if let Some(found) = found
+                && found.code == code
+            {
+                candidate = Some(Box::new(found));
+            }
+            (
+                ApprovalPhase::LookingUp { code, typed, name, run_chief, candidate },
+                ApprovalEffect::Wait,
+            )
         }
-        ApprovalEvent::LookupSettled { reject: None } => approve(&mut state),
-        ApprovalEvent::ApproveSettled { reject } if state.approving => {
-            ApprovalEffect::reject(reject)
+        (
+            ApprovalPhase::LookingUp { .. },
+            ApprovalEvent::LookupSettled { reject: Some(reject) },
+        ) => (ApprovalPhase::Finished, ApprovalEffect::reject(Some(reject))),
+        (
+            ApprovalPhase::LookingUp { code, typed, name, run_chief, candidate },
+            ApprovalEvent::LookupSettled { reject: None },
+        ) => match approve(&code, &typed, name.as_deref(), run_chief, candidate.as_deref()) {
+            Ok(effect) => (ApprovalPhase::Approving { code }, effect),
+            Err(refusal) => (ApprovalPhase::Finished, ApprovalEffect::refuse(refusal)),
+        },
+        (phase @ ApprovalPhase::LookingUp { .. }, ApprovalEvent::ApproveSettled { .. }) => {
+            (phase, ApprovalEffect::Wait)
         }
-        ApprovalEvent::ApproveSettled { .. } => ApprovalEffect::Wait,
-        ApprovalEvent::Ended => ApprovalEffect::refuse(Refusal::NotFound),
+        (ApprovalPhase::LookingUp { .. }, ApprovalEvent::Ended) => {
+            (ApprovalPhase::Finished, ApprovalEffect::refuse(Refusal::NotFound))
+        }
+        (
+            phase @ ApprovalPhase::Approving { .. },
+            ApprovalEvent::Candidate { .. } | ApprovalEvent::LookupSettled { .. },
+        ) => (phase, ApprovalEffect::Wait),
+        (ApprovalPhase::Approving { .. }, ApprovalEvent::ApproveSettled { reject }) => {
+            (ApprovalPhase::Finished, ApprovalEffect::reject(reject))
+        }
+        (ApprovalPhase::Approving { .. }, ApprovalEvent::Ended) => {
+            (ApprovalPhase::Finished, ApprovalEffect::refuse(Refusal::NotFound))
+        }
+        (
+            ApprovalPhase::Finished,
+            ApprovalEvent::Candidate { .. }
+            | ApprovalEvent::LookupSettled { .. }
+            | ApprovalEvent::ApproveSettled { .. }
+            | ApprovalEvent::Ended,
+        ) => (ApprovalPhase::Finished, ApprovalEffect::Wait),
     };
-    (state, effect)
+    (Approval { phase }, effect)
 }
 
-fn approve(state: &mut Approval) -> ApprovalEffect {
-    let Some(found) = &state.candidate else { return ApprovalEffect::refuse(Refusal::NotFound) };
-    let Some(team) = found.teams.first() else { return ApprovalEffect::refuse(Refusal::NotFound) };
+fn approve(
+    code: &str,
+    typed: &[String],
+    name: Option<&str>,
+    run_chief: Option<bool>,
+    candidate: Option<&Candidate>,
+) -> Result<ApprovalEffect, Refusal> {
+    let Some(found) = candidate else { return Err(Refusal::NotFound) };
+    let Some(team) = found.teams.first() else { return Err(Refusal::NotFound) };
     let expected: Vec<String> = found.words.iter().map(|word| word.to_lowercase()).collect();
-    if state.typed != expected {
-        return ApprovalEffect::refuse(Refusal::WordsDiffer);
+    if typed != expected.as_slice() {
+        return Err(Refusal::WordsDiffer);
     }
-    let label = state.name.as_deref().map(str::trim).unwrap_or_default();
-    let effect = ApprovalEffect::Approve {
-        code: state.code.clone(),
+    let label = name.map(str::trim).unwrap_or_default();
+    Ok(ApprovalEffect::Approve {
+        code: code.to_owned(),
         team: team.clone(),
         name: if label.is_empty() { found.name.clone() } else { label.to_owned() },
-        place_chief: state.run_chief.unwrap_or(found.is_chief_brain),
-    };
-    state.approving = true;
-    effect
+        place_chief: run_chief.unwrap_or(found.is_chief_brain),
+    })
 }
 
 /// The helper's allowlisted fixes (`ServerFix`), in allowlist order, with the

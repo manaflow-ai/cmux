@@ -37,7 +37,7 @@ fn fields_by_single_statements(
     let mut fields = Map::new();
     let presentation = connection
         .query_row(
-            "SELECT p.title, p.color, p.icon, p.description, p.task_status
+            "SELECT p.title, p.color, p.icon, p.description, p.task_status, p.pinned
              FROM resource_workspaces AS rw
              JOIN workspace_presentation AS p ON p.workspace_key = rw.workspace_key
              WHERE rw.public_id = ?1",
@@ -49,11 +49,12 @@ fn fields_by_single_statements(
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
                 ))
             },
         )
         .optional()?;
-    if let Some((title, color, icon, description, task_status)) = presentation {
+    if let Some((title, color, icon, description, task_status, pinned)) = presentation {
         let fields_of = [
             ("title", title),
             ("color", color),
@@ -65,6 +66,9 @@ fn fields_by_single_statements(
             if let Some(value) = value {
                 fields.insert(name.into(), json!(value));
             }
+        }
+        if pinned != 0 {
+            fields.insert("pinned".into(), json!(true));
         }
     }
     let ephemeral = connection

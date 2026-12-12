@@ -249,7 +249,13 @@ export const codexAdapter: Adapter = {
     const st = sess.internal.codex as CodexState | undefined;
     if (st) resolveTurnWaiters(st, null);
     const threadId = sess.internal.threadId as string | undefined;
-    if (threadId && shared) shared.sessionsByThread.delete(threadId);
+    if (threadId && shared) {
+      shared.sessionsByThread.delete(threadId);
+      // Let the shared app-server unload the closed chat's thread: Codex unloads a thread with
+      // no subscriber and no activity after `thread_unload_delay_secs` (60 s by default) and
+      // frees it; its rollout stays, so a later send resumes it (`thread/resume`).
+      shared.request("thread/unsubscribe", { threadId }).catch(() => {});
+    }
   },
   async setOption(sess, id, value) {
     await setCodexOption(sess, id, value);

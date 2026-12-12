@@ -5,7 +5,7 @@ Leo, 2026-11-21 00:14Z: "the ci must flow." GitHub-hosted runners (ubuntu-*, mac
 nothing for manaflow-ai, so a job whose runs-on can pick one sits queued forever: at 01:20Z 280 cmux
 runs had waited 13-15 h on `ubuntu-24.04`. A job takes an owned label instead: the persistent pool
 (`cmux-fleet-linux-x64`, cmuxterm-hq runner_pool.py POOL_LABELS), a one-job JIT label
-(`cmux-gcp-*-jit-x64`), a `glaeda-*` Mac, or `fromJSON(vars.RUNNER_POOLS).<key>`.
+(`cmux-need-*`), a `glaeda-*` Mac, or `fromJSON(vars.RUNNER_POOLS).<key>`.
 
 A hit is a hosted literal a same-repository run can reach:
   - a plain label, or a string literal inside `${{ }}` outside a fork-only branch
@@ -116,7 +116,7 @@ def main(argv: list[str]) -> int:
     found = hits(pools.workflow_files(argv))
     for name, job_id, labels in found:
         print(f"{name} {job_id}: runs-on can resolve to GitHub-hosted {', '.join(labels)}, which never starts in "
-              "manaflow-ai. Fix: an owned label (cmux-fleet-linux-x64, a cmux-gcp-*-jit-x64 label, a glaeda-* Mac, "
+              "manaflow-ai. Fix: an owned label (cmux-fleet-linux-x64, a cmux-need-* label, a glaeda-* Mac, "
               "or fromJSON(vars.RUNNER_POOLS).<key>); keep hosted labels only behind "
               "`github.repository_owner != 'manaflow-ai' &&`")
     return 1 if found else 0

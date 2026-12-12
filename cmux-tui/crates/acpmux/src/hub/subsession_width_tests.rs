@@ -1,5 +1,5 @@
 //! Which sub-sessions hold a width slot of their parent (`subsession_index.rs`, Leo:
-//! "0 open sub-sessions and may have at most 50 open at once ... WTF IS IT COUNTING"). A child
+//! "0 open sub-sessions and may have at most 50 open at once ... What is it counting"). A child
 //! counts while its harness is alive (ready, running, waiting); a hibernated (idle), dead
 //! (disconnected) or closed one keeps its history but frees its slot.
 
@@ -9,7 +9,7 @@ use crate::store::SubsessionLink;
 use std::path::Path;
 
 async fn hub_with_parent() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

@@ -120,7 +120,7 @@ test("every overlay role's veil and rim is the design scale's glass material", (
 });
 
 // Session Info stays the popover level. The composer's stack (the card, the running tray, the Goal banner)
-// is the popups' transient material, one family with the pickers it opens (Leo 2026-11-21: "our shitty
+// is the popups' transient material, one family with the pickers it opens (Leo 2026-11-21: "our poor
 // multi layer glass + web view. we need to properly do that once and for all."); it was the popover level.
 test("Session Info is the popover level; the composer and the running tray share the popups' material", () => {
   const info = source("agent-session/acpmux/session-info/sessionInfo.css");

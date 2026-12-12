@@ -805,6 +805,41 @@ fn the_engine_set_takes_the_reaction_classifier() {
 }
 
 #[test]
+fn non_claude_engine_defaults_classifier_model_to_null() {
+    use optchat_chief::acpmux::Family;
+    use optchat_chief::brain::ReactionFields;
+    let dir = tempfile::tempdir().unwrap();
+    let mut brain = brain(
+        dir.path(),
+        &[
+            ("claude", Family::Claude),
+            ("codex", Family::Codex),
+            ("antigravity", Family::Other),
+        ],
+    );
+    brain.set_reaction_user_settings(None);
+    let switched = engine(
+        &mut brain,
+        EngineRequest::Set {
+            turn_routing: None,
+            harness: Some("antigravity".into()),
+            model: None,
+            effort: None,
+            speed: None,
+            compactor_speed: None,
+            compactor_harness: None,
+            compactor_model: None,
+            reactions: Box::new(ReactionFields::default()),
+        },
+    );
+    assert_eq!(
+        switched["engine"]["classifier_model"],
+        serde_json::Value::Null,
+        "Antigravity Chief should report null (Default) classifier_model, not claude-haiku-5-5: {switched:#}"
+    );
+}
+
+#[test]
 fn the_chief_harness_is_never_offered_to_a_chief_and_never_admitted() {
     // The agent chat offers acpmux's `chief` harness to the person (user, 2026-10-30); a Chief
     // that ran its turns, compactor or subagents on it would send its own prompts into its

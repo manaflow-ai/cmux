@@ -44,7 +44,7 @@ extension DaemonConnection {
         var options = options
         if identity?.supports(DaemonCapability.terminalReap.rawValue) != true { options.keep = nil }
         options.drop(callerTerminal: !supportsPlacementEnv, clientKeys: identity?.supports(DaemonCapability.splitClientKeys.rawValue) != true,
-                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true)
+                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true, splitSizingPolicy: identity?.supports(DaemonCapability.splitSizingPolicy.rawValue) != true)
         return options
     }
 
@@ -95,6 +95,42 @@ extension DaemonConnection {
         }
     }
 
+    /// New terminal tab at the end of `pane` whose program is `argv`, not a shell: `create-terminal`, the one
+    /// command that runs an argv (`new-tab` takes none), which lands in `workspace`'s active pane, then a move when
+    /// that is another pane. Nothing is typed, so the terminal shows only the program's own output, starts named
+    /// `name`, and ends when the program does.
+    public func newTab(running argv: [String], name: String?, in pane: PaneID, workspace: WorkspaceKey, cwd: String? = nil,
+                       size: CellSize? = nil) async throws -> SurfaceCreated {
+        let created = try await createTerminal(in: workspace, cwd: cwd, argv: argv, name: name, size: size)
+        guard let surface = created.surface else { throw DaemonError.malformedResponse("create-terminal returned no surface") }
+        if created.pane != pane { _ = try await moveTab(surface, to: pane, index: Self.appendIndex) }
+        return SurfaceCreated(surface: surface, terminalID: created.terminalID, terminalIncarnation: created.terminalIncarnation)
+    }
+
     /// `move-tab` index meaning "after the last tab" (the daemon clamps).
     static let appendIndex = 1 << 20
+}
+
+extension DaemonConnection {
+    /// A terminal whose shell runs `command` (`$SHELL -lc`, `create-terminal`'s `command`), moved into a new pane
+    /// under `pane` of workspace `key` (`move-tab-to-split`, bottom edge, the new pane takes the lower half). Its
+    /// environment is the app's (the provider's) with `env` on top and its placement keys. `split` and `new-tab`
+    /// take no command, so this is the Dock sidebar's way to start a control's tool in its own pane (cmux#74660).
+    /// Returns the terminal's tab and the pane it lands in.
+    public func newCommandPane(below pane: PaneID, in key: WorkspaceKey, command: String, cwd: String?,
+                               env: [String: String]) async throws -> (surface: SurfaceID, pane: PaneID?) {
+        // `terminal-env-v1` carries the command (the startup line reads it from the environment).
+        guard identity?.supports(DaemonCapability.terminalEnv.rawValue) == true else {
+            throw DaemonError.malformedResponse("this daemon cannot start a Dock control (no terminal-env-v1)")
+        }
+        let terminal = TerminalID.generate()
+        var environment = await terminalEnvironment(nil) ?? [:]
+        environment.merge(env) { _, own in own }
+        environment.merge(Self.placementEnvironment(workspace: key, terminal: terminal)) { _, placement in placement }
+        let created = try await createTerminalWaitingForStart(CreateTerminalRequest(
+            workspace: .key(key), command: command, cwd: cwd, terminalID: terminal, env: environment, mutation: mutation()))
+        guard let surface = created.surface else { throw DaemonError.malformedResponse("create-terminal returned no surface") }
+        let moved = try await moveTabToSplit(surface, pane: pane, edge: .bottom)
+        return (moved.surface ?? surface, moved.pane)
+    }
 }

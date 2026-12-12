@@ -65,7 +65,7 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
   // paint (ThreadMinimap `ticksDrawn`), its list one spacer as tall until then: the rail's box was the
   // same, so the swap took that frame and the rail the copy drew whole went empty for about 120 ms,
   // then filled, on every relaunch (bench/first-load-after-restart.bench.ts TRACE=1 "rail rows 120 -> 0";
-  // Leo, 2026-11-11: "this is so wack idk wtf happened after restarting the loading is so wack").
+  // Leo, 2026-11-11: "this is so wack idk what happened after restarting the loading is so wack").
   const rail = scope.querySelector(".acpmux-minimap__rail");
   add("rail", rail);
   const ticks = rail?.querySelectorAll("[data-tick]");

@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextWindowRules
 
 // Whole-group moves: reorder in the strip, new split, new column, another
@@ -16,9 +17,9 @@ extension TabGroupHandlers {
                                                                               chatDock: ChatDockRules.isChatDock(pane, services: ctx.services)))
             guard let move, move.decision != "refuse" else { return ctx.refuse(RefusalStrings.chatDockCannotSplit) }
             let edge = move.edge.flatMap(PaneEdge.init(rawValue:)) ?? .right
-            let handle = pane.handle
+            let handle = pane.handle, sizing = LayoutSizingCoordinator.splitPolicy(daemon: ctx.services.daemon(for: pane), layoutModel: ctx.services.paneController(for: pane)?.workspace?.layoutModel)
             run("move-tab-group-to-split", pane: pane, departing: group, ctx) { c, t in
-                _ = try await c.moveTabGroupToSplit(group, pane: handle, edge: edge, transaction: t)
+                _ = try await c.moveTabGroupToSplit(group, pane: handle, edge: edge, sizing: sizing, transaction: t)
             }
         }
         bind("tabGroup.moveToNewColumn") { invocation in

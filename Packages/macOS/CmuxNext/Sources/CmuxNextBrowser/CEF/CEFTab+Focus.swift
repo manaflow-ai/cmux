@@ -138,9 +138,9 @@ extension CEFTab {
             }
             // The fork never makes the page's headless window key (fork API 39, cef#48 one window): SetFocus makes the
             // page view the first responder of this window, which keeps the keys. A grant that leaves the keyboard on no
-            // view of this page keeps the ask: the page had no view yet, or Chromium did not show it in the container yet
-            // (a tab that joined its pane's live window is granted inside `tab_add`). Its first load grants it again
-            // (`documentArrived`), as its next show does.
+            // view of this page keeps the ask: the page had no view yet, or Chromium had not placed an already-loaded
+            // tab's view in the container yet (e.g. during swap cover after Cmd+W, #73175). Retried immediately on
+            // `pageShown`, container uncover, subview attach (`CEFInTreeHosting`), and first load (`documentArrived`).
             if !inTree.grantFocus(browser: browser, { runtime.shim?.setFocus(browser, 1) }) {
                 host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
                 pendingFocus = true
@@ -241,8 +241,9 @@ extension CEFRuntime {
     func windowBecameKey(_ window: NSWindow) {
         grantAsks(waitingFor: window)
         guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
-        grantAsks(waitingFor: parent)
-        grantAsks(waitingForAPageWindowOf: parent)
+        if !window.canBecomeMain, !parent.isMainWindow, parent.canBecomeMain,
+           NSClassFromString("CefNSWindow").map({ window.isKind(of: $0) }) == true { parent.makeMain() }
+        grantAsks(waitingFor: parent); grantAsks(waitingForAPageWindowOf: parent)
     }
 
     /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a

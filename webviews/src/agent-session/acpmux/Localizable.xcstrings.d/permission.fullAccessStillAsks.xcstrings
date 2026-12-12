@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{mode} doesn't cover this one. Allow once lets it run this time only."
+            "value" : "{mode} doesn't cover this one. Allow lets it run this time only."
           }
         },
         "es" : {

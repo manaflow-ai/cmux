@@ -11,12 +11,42 @@ import CmuxNextCompat
 /// titlebar and every gap share the one darker color and the panes keep
 /// the window's own surface (Ghostty background, art and opacity).
 public final class MainPaneChromeShadeView: NSView {
+    /// One pane island cutout in this view's coordinates (`CornerFlushChrome` Shell Islands).
+    public struct IslandCutout: Equatable {
+        public var card: CGRect
+        public var radius: CGFloat
+        public var squareTopLeading: Bool
+        public var folderGeometry: FolderTabGeometry?
+        public var folder: CGPath?
+
+        public init(card: CGRect, radius: CGFloat, squareTopLeading: Bool = false,
+                    folderGeometry: FolderTabGeometry? = nil, folder: CGPath? = nil) {
+            self.card = card
+            self.radius = radius
+            self.squareTopLeading = squareTopLeading
+            self.folderGeometry = folderGeometry
+            self.folder = folder
+        }
+
+        var boundsWithFolder: CGRect {
+            var box = card
+            if let geo = folderGeometry { box = box.union(geo.rect) }
+            if let path = folder { box = box.union(path.boundingBoxOfPath) }
+            return box
+        }
+    }
+
     private let shade = CAShapeLayer()
     private var card: CGRect = .zero
     private var radius: CGFloat = 0
     private var alpha: CGFloat = 0
+    private var frosted = false
     /// The flush corner paints the top wedges above the content, so the shade below leaves both corners clear.
     private var squareTopCorners = false
+    /// Connected Tab Sheet over a translucent/wallpaper backdrop squares only the top-leading corner when tab 1 is active.
+    private var squareTopLeading = false
+    /// Per-pane island cutouts when Shell Islands is active (every split pane is its own card in the outer shell).
+    private var islands: [IslandCutout] = []
     /// The selected folder tabs of the top row (``update(card:radius:alpha:squareTopCorners:folders:)``).
     private var folders: [CGPath] = []
     /// The tab row's divider (``update(card:radius:alpha:squareTopCorners:folders:dividers:)``): its segments, each a
@@ -44,8 +74,10 @@ public final class MainPaneChromeShadeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         shade.fillRule = .evenOdd
+        shade.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
         layer?.addSublayer(shade)
         dividerLayer.fillRule = .evenOdd
+        dividerLayer.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
         layer?.addSublayer(dividerLayer)
         dividerStrengthWatch = Task { [weak self] in
             for await _ in ObservationStream({ (ChromeTunables.dividerStrength.value, ChromeTunables.tabRowDivider.value) }) { self?.rebuild() }
@@ -79,16 +111,22 @@ public final class MainPaneChromeShadeView: NSView {
     /// whose toolbar meets their tabs), or none. It draws a hairline there in `Palette.separator` at
     /// ``Metrics/tabRowDividerStrength`` (nothing at the full title area contrast), less the folder tabs, so the line
     /// runs under the unselected tabs only.
-    public func update(card: CGRect, radius: CGFloat, alpha: CGFloat, squareTopCorners: Bool = false, folders: [CGPath] = [],
-                       dividers: [CGRect] = []) {
-        guard card != self.card || radius != self.radius || alpha != self.alpha || squareTopCorners != self.squareTopCorners
-            || folders != self.folders || dividers != self.dividers || shade.frame != bounds || Metrics.floatingPanes else { return }
+    public func update(card: CGRect, radius: CGFloat, alpha: CGFloat, squareTopCorners: Bool = false,
+                       squareTopLeading: Bool = false, frosted: Bool = false, folders: [CGPath] = [],
+                       dividers: [CGRect] = [], islands: [IslandCutout] = []) {
+        guard card != self.card || radius != self.radius || alpha != self.alpha || frosted != self.frosted
+            || squareTopCorners != self.squareTopCorners || squareTopLeading != self.squareTopLeading
+            || folders != self.folders || dividers != self.dividers || islands != self.islands
+            || shade.frame != bounds || Metrics.floatingPanes else { return }
         self.card = card
         self.radius = radius
         self.alpha = alpha
+        self.frosted = frosted
         self.squareTopCorners = squareTopCorners
+        self.squareTopLeading = squareTopLeading
         self.folders = folders
         self.dividers = dividers
+        self.islands = islands
         rebuild()
     }
 
@@ -113,6 +151,9 @@ public final class MainPaneChromeShadeView: NSView {
         for segment in segments { rects.addRect(CGRect(x: segment.minX, y: segment.minY, width: segment.width, height: weight)) }
         var line: CGPath = rects
         for folder in folders { line = line.subtracting(folder) }
+        for island in islands {
+            if let folder = island.folder { line = line.subtracting(folder) }
+        }
         dividerLayer.path = line
         // In the window's theme scope, as the split lines and the tab separators read it: a workspace-specific theme's
         // divider, not the app theme's (#41989 F1).
@@ -133,6 +174,7 @@ public final class MainPaneChromeShadeView: NSView {
         // Floating panes leave out each pane's card (content with no panes yet,
         // a loading workspace or a top page, keeps the main pane's card), as one union so holes
         // that overlap mid-motion stay unshaded.
+        let outerPath: CGPath
         if Metrics.floatingPanes, let cards = paneCards?.paneCardsInWindow, !cards.isEmpty {
             let cut = cards.reduce(CGMutablePath()) { union, card in
                 let rect = convert(card.rect, from: nil), corner = min(card.radius, rect.width / 2, rect.height / 2)
@@ -142,26 +184,65 @@ public final class MainPaneChromeShadeView: NSView {
             // The card clips its panes: a pane wider than the card cuts no shade past its edge.
             let corner = min(radius, card.width / 2, card.height / 2)
             let visible = cut.intersection(CGPath(roundedRect: card, cornerWidth: corner, cornerHeight: corner, transform: nil))
-            shade.path = CGPath(rect: bounds, transform: nil).subtracting(visible)
-        } else if squareTopCorners || !folders.isEmpty {
+            outerPath = CGPath(rect: bounds, transform: nil).subtracting(visible)
+        } else if !islands.isEmpty {
+            // Fast zero-CSG path (99.9% of frames): when islands do not overlap and no gooey/sidebar CGPath
+            // needs boolean union, add each analytical island contour directly into an even-odd path.
+            var needsBoolean = !folders.isEmpty
+            if !needsBoolean {
+                for i in 0..<islands.count {
+                    if islands[i].folder != nil { needsBoolean = true; break }
+                    let boxI = islands[i].boundsWithFolder
+                    for j in (i + 1)..<islands.count where boxI.intersects(islands[j].boundsWithFolder) {
+                        needsBoolean = true; break
+                    }
+                    if needsBoolean { break }
+                }
+            }
+            if !needsBoolean {
+                let path = CGMutablePath()
+                path.addRect(bounds)
+                for island in islands where !island.card.isEmpty {
+                    path.addPath(CornerFlushChrome.islandPath(card: island.card, radius: island.radius,
+                                                              squareTopLeading: island.squareTopLeading,
+                                                              folder: island.folderGeometry))
+                }
+                outerPath = path
+            } else {
+                var hole: CGPath?
+                for island in islands where !island.card.isEmpty {
+                    var shape = CornerFlushChrome.islandPath(card: island.card, radius: island.radius,
+                                                             squareTopLeading: island.squareTopLeading,
+                                                             folder: island.folderGeometry)
+                    if let folder = island.folder { shape = shape.union(folder) }
+                    hole = hole.map { $0.union(shape) } ?? shape
+                }
+                for folder in folders { hole = hole.map { $0.union(folder) } ?? folder }
+                outerPath = hole.map { CGPath(rect: bounds, transform: nil).subtracting($0) } ?? CGPath(rect: bounds, transform: nil)
+            }
+        } else if squareTopCorners || squareTopLeading || !folders.isEmpty {
             let corner = min(radius, card.width / 2, card.height / 2)
             var hole = CGPath(roundedRect: card, cornerWidth: corner, cornerHeight: corner, transform: nil)
             if squareTopCorners {
                 hole = hole.union(CGPath(rect: CGRect(x: card.minX, y: card.maxY - corner, width: corner, height: corner), transform: nil))
                     .union(CGPath(rect: CGRect(x: card.maxX - corner, y: card.maxY - corner, width: corner, height: corner), transform: nil))
+            } else if squareTopLeading, corner > 0 {
+                hole = hole.union(CGPath(rect: CGRect(x: card.minX, y: card.maxY - corner, width: corner, height: corner), transform: nil))
             }
             // One union per selected folder: a strip per top-row pane, so a handful at most.
             for folder in folders { hole = hole.union(folder) }
-            shade.path = CGPath(rect: bounds, transform: nil).subtracting(hole)
+            outerPath = CGPath(rect: bounds, transform: nil).subtracting(hole)
         } else {
             let path = CGMutablePath()
             path.addRect(bounds)
             let corner = min(radius, card.width / 2, card.height / 2)
             path.addRoundedRect(in: card, cornerWidth: corner, cornerHeight: corner)
-            shade.path = path
+            outerPath = path
         }
-        // Black, or Subtle Tone's ink (`Metrics.chromeFrameInk`), in the window's theme scope.
-        shade.fillColor = performWithTheme { Metrics.chromeFrameInk() }.withAlphaComponent(alpha).cgColor
+        shade.path = outerPath
+        // Over dark wallpapers: black recess (`chromeFrameInk(frosted: true)`); otherwise Subtle Tone's ink.
+        let inkColor = performWithTheme { Metrics.chromeFrameInk(frosted: frosted) }
+        shade.fillColor = inkColor.withAlphaComponent(alpha).cgColor
     }
 }
 

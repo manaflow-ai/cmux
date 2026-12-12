@@ -4,11 +4,10 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// Each built-in density draws a browser's chrome (Lucas 2026-11-14, measured and read in outputs/2026-11-14-helium-match):
-/// Default is Helium 0.21.2's tabs (29 pt rows and tabs, the 28 pt location bar, 8 pt corners, a 12 pt
-/// dropdown corner), Comfortable is roomier (40 pt rows and tabs, the 34 pt location bar, 40 pt dropdown rows),
-/// Spacious that grown with its text. Every density keeps Default's roundness on its own heights (Lucas 2026-11-14). Compact and Ultra-compact keep one 20 pt row for all three with
-/// Chrome's ratio corner (8 on 30).
+/// Each built-in density draws one row height for its tabs, its sidebar rows and its address bar: 24, 28, 30, 32 and
+/// 36 pt. The address bar is a tab (Lucas 2026-12-04, 2026-12-05): a tab's height in both address bar layouts, and a
+/// tab's corner at rest and on its open card. Every density keeps Default's roundness on its own heights (Lucas
+/// 2026-11-14). The density's own omnibar corner (`omnibarCornerRadius`) stays a value no bar of the app draws.
 @MainActor @Suite(.serialized) struct DensityItemConsistencyTests {
     struct Expected {
         var omnibar: CGFloat, tab: CGFloat, row: CGFloat
@@ -19,9 +18,9 @@ import Testing
         zip(DensityPreset.allCases, [24.0, 28, 30, 32, 36]).map { preset, row in
             let t = preset.scaleFactor, o = preset.omnibarScaleFactor // Default's omnibar is Compact's
             func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
-            return (preset, Expected(omnibar: preset == .cozy ? 34 : half(28 / 0.9 * o), tab: row, row: row, // Default: Chrome's 34 pt bar
-                                     omnibarRadius: preset == .cozy ? 17 : half(8 / 0.9 * o), cardRadius: preset == .cozy ? 16 : half(12 * o), // Default: Chrome 156
-                                     tabRadius: half(9 * t), rowRadius: half(9 * t)))
+            // The bar is a tab tall, and its card takes the tab's corner. Default's own omnibar corner is 9.5 on Chrome's 34 pt.
+            return (preset, Expected(omnibar: row, tab: row, row: row,
+                                     omnibarRadius: preset == .cozy ? 9.5 : half(8 / 0.9 * o), cardRadius: half(9 * t), tabRadius: half(9 * t), rowRadius: half(9 * t)))
         })
 
     private func inDensity(_ preset: DensityPreset, _ body: () throws -> Void) rethrows {
@@ -45,15 +44,18 @@ import Testing
     func omnibarTabAndRowTakeTheBrowsersCorners(preset: DensityPreset) throws {
         let want = try #require(Self.expected[preset])
         inDensity(preset) {
+            // The look's own corner: a value only, since the bar at rest draws the tab's corner.
             let omnibar = OmnibarGlassLook.current.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight)
             #expect(omnibar == want.omnibarRadius, "\(preset): omnibar radius \(omnibar)")
+            let rest = OmnibarStyle.tabCornerRadius(height: OmnibarStyle.barHeight)
+            #expect(rest == want.tabRadius, "\(preset): the bar at rest draws \(rest), a tab \(want.tabRadius)")
             #expect(OmnibarStyle.cardCornerRadius == want.cardRadius, "\(preset): dropdown radius \(OmnibarStyle.cardCornerRadius)")
             #expect(Metrics.tabCornerRadius == want.tabRadius, "\(preset): tab radius \(Metrics.tabCornerRadius)")
             #expect(SidebarRowTokens.current.listRowCornerRadius == want.rowRadius,
                     "\(preset): row radius \(SidebarRowTokens.current.listRowCornerRadius)")
             // The highlighted suggestion row is concentric with the card across its inset.
-            #expect(abs(OmnibarStyle.rowCornerRadius - (OmnibarStyle.cardCornerRadius - OmnibarStyle.rowSideInset)) < 0.0001
-                || OmnibarStyle.rowSideInset == OmnibarStyle.edgeInset, "\(preset): the highlighted row is not concentric")
+            #expect(abs(OmnibarStyle.rowCornerRadius - (OmnibarStyle.cardCornerRadius - OmnibarStyle.rowSideInset)) < 0.0001,
+                    "\(preset): the highlighted row is not concentric")
         }
     }
 

@@ -18,7 +18,7 @@ final class SidebarRegionView: NSView {
         /// Content height of each shown app section (none: draws nothing).
         var appHeights: [LayoutSectionID: CGFloat] = [:]
         /// The label font's size (`SidebarStyle.titleFont`): label widths are measured with it.
-        var fontSize: CGFloat = 0
+        var fontSize: CGFloat = 0; var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
     }
 
     let region: SidebarRegion
@@ -54,7 +54,7 @@ final class SidebarRegionView: NSView {
     var docSpentPress: LayoutItemID?
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
     /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`, `workspaceSetPinned`) for a band region; a list block reads its list's.
-    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?)?
+    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?)?
     var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
@@ -302,7 +302,10 @@ final class SidebarRegionView: NSView {
             case let .app(id):
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
-                guard let section = sections[id], let view = appView?(section) ?? appViews[id] else { continue }
+                // A provider with no view now (its app was uninstalled or never existed here) draws nothing:
+                // never the dead mount's view kept from before, whose card says "no such app" (Leo 2026-12-07:
+                // "no such app ... what the hell!?"). Only a region with no provider keeps what it drew.
+                guard let section = sections[id], let view = appView.map({ $0(section) }) ?? appViews[id] else { continue }
                 if let drawn = appViews[id], drawn !== view { drawn.removeFromSuperview() }
                 liveApps.insert(id)
                 let new = view.superview !== self

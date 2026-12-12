@@ -80,7 +80,7 @@ final class NewTabInputCoordinator {
             if incoming != nil { return true }
             guard let pane, pane.view.window === window, !pane.view.isHiddenOrHasHiddenAncestor else { return false }
             guard let key = pane.currentTabKey else { return !shown || pane.stripModel.selectedID.map { pane.services.agentTabs.isNewTabPage($0.rawValue) } == true } // or its page waits for its frame (`PaneController.apply`)
-            if opened.contains(key) { return !shown } // the tab of the key, by each id that it had in this hold
+            if opened.contains(key) { return !shown || pane.stripModel.selectedID.map { !opened.contains($0.rawValue) && (pane.services.agentTabs.isNewTabPage($0.rawValue) || LocalPageTab.page(of: $0.rawValue) == .nativeNewTab) } == true } // the tab of the key, by each id that it had in this hold (or its new tab waits for its frame)
             return pane.services.agentTabs.isNewTabPage(key) || LocalPageTab.page(of: key) == .nativeNewTab
         }
     }
@@ -120,12 +120,11 @@ final class NewTabInputCoordinator {
         let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, drawn: { $0.isChromiumPageWindow ? AgentPaneView.chromiumAgentPane(under: $0, in: window) : nil })
         // The pane focus had at the opening, when the opening may move focus (a person's, not a script's).
         var focusedAtOpening = ActionRunScope.viewChangeAllowed() ? pane.services.windowController(showing: pane)?.focus.state.pane : nil
-        let ready = IncomingPage() // only its `readyPage`: the page whose field took the readiness
+        let ready = IncomingPage(), openedAtBegin = Set([pane.currentTabKey, pane.currentTabKey.flatMap { pane.services.agentTabs.resolve($0) }].compactMap { $0 })
         let buffer = NewTabInputBuffer(began: now(), held: earlier, focusField: { [weak pane, weak window] in
-            // The native page (tabs.nativeNewTabPage): its field, once the page is in the pane.
-            if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab {
-                guard let field = NativeNewTabHostingView.shown(in: pane.view)?.fieldView, field.window === window else { return false }
-                return window.firstResponder === field || FocusRoute(.person, "the new tab the person opened: its field").moveKeyboard(in: window, to: field)
+            if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab, !openedAtBegin.contains(key) {
+                guard let host = NativeNewTabHostingView.shown(in: pane.view), host.hasLaidOut, let field = host.fieldView, field.window === window else { return false }
+                return field.holdsKeyboard || FocusRoute(.person, "the new tab the person opened: its field").moveKeyboard(in: window, to: field)
             }
             guard let pane, let window, let key = pane.currentTabKey, pane.services.agentTabs.isNewTabPage(key),
                   let view = pane.services.agentTabs.existingView(key), view.window === window,
@@ -154,7 +153,8 @@ final class NewTabInputCoordinator {
                 ready.readyPage = view
                 return true
             }
-            return FocusRoute(.person, "the new tab the person opened: its page").moveKeyboard(in: window, to: view.webView)
+            guard !view.waitsForChromium, let webView = view.webKitViewIfLoaded else { return false }
+            return FocusRoute(.person, "the new tab the person opened: its page").moveKeyboard(in: window, to: webView)
         }, deliver: { [weak router, weak window] event in
             guard let router, let window else { return }
             Self.replay(NewTabInputBuffer.retarget(event, to: window), held: event, in: window, router: router, keyboard: keyboard, readyPage: ready.readyPage)
@@ -192,7 +192,8 @@ final class NewTabInputCoordinator {
                 target.readyPage = view
                 return true
             }
-            return FocusRoute(.system, "an incoming new tab: its page").moveKeyboard(in: shown, to: view.webView)
+            guard !view.waitsForChromium, let webView = view.webKitViewIfLoaded else { return false }
+            return FocusRoute(.system, "an incoming new tab: its page").moveKeyboard(in: shown, to: webView)
         }, deliver: { [weak router, weak window] event in
             // Ready: the page's window. Not ready (the limit, a failed creation): the key window.
             guard let router, let to = target.pageWindow ?? (target.followsNewWindow ? NSApp.keyWindow : nil) ?? window else { return }
@@ -301,7 +302,7 @@ final class NewTabInputCoordinator {
     }
 
     /// The New Tab page `tab` this hold opened closed before the daemon made it: its held keys go with it.
-    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), (entry.pane?.currentTabKey ?? entry.pane?.stripModel.selectedID?.rawValue) == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
+    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), entry.pane?.currentTabKey == tab || entry.pane?.stripModel.selectedID?.rawValue == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
 
     /// The opening failed: the hold ends with no field ready (see the class comment).
     func cancel(in window: NSWindow?) { if let window { release(in: window, why: "open failed") } }
@@ -313,6 +314,7 @@ final class NewTabInputCoordinator {
         // and they go on first (Cmd-W of a page that never took the keyboard: they are dropped, as at every end).
         if let window, let entry = entry(for: window), !entry.buffer.replaying,
            KeyRouter.isChord(event.modifierFlags), entry.buffer.hasPending {
+            if preservesNewTabHold(for: event, in: window, keyWindow: keyWindow) { return false }
             release(entry, why: "chord")
             return false
         }
@@ -348,7 +350,7 @@ final class NewTabInputCoordinator {
     }
 
     func flush(in window: NSWindow?) {
-        guard let window, let entry = entry(for: window) else { return }
+        guard let window, let entry = entry(for: window), !entry.buffer.draining, !entry.buffer.replaying else { return }
         if entry.buffer.drain() {
             note("drained to field", entry)
             entry.deadline?.cancel()

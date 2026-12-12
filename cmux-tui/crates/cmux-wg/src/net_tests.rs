@@ -287,3 +287,134 @@ fn responder_sample_waits_for_data_on_the_answered_session() {
     );
     assert!(responded_at.is_none());
 }
+
+use crate::underlay::Received;
+use std::sync::atomic::AtomicBool;
+use std::task::Context;
+
+/// A carrier that reports a route change at the next pass, and asks for the
+/// restart on another route or does not.
+struct Roams<U> {
+    inner: U,
+    roamed: Arc<AtomicBool>,
+    restarts: bool,
+}
+
+impl<U: Underlay> Underlay for Roams<U> {
+    fn send(&mut self, datagram: &[u8]) {
+        self.inner.send(datagram);
+    }
+    fn poll_recv(&mut self, cx: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<Received>> {
+        self.inner.poll_recv(cx, buffer)
+    }
+    fn has_peer(&self) -> bool {
+        self.inner.has_peer()
+    }
+    fn take_path_change(&mut self) -> bool {
+        self.roamed.swap(false, Ordering::Relaxed)
+    }
+    fn moved_to_new_route(&self) -> bool {
+        self.restarts
+    }
+}
+
+/// An IPv4 TCP segment from port `from` to port `to`, as the pacer reads one.
+fn segment(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8> {
+    let total = u16::try_from(40 + payload).unwrap();
+    let mut packet = vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+    packet[2..4].copy_from_slice(&total.to_be_bytes());
+    if from > to {
+        packet[12..20].rotate_left(4);
+    }
+    packet.extend(from.to_be_bytes());
+    packet.extend(to.to_be_bytes());
+    packet.extend(seq.to_be_bytes());
+    packet.extend(ack.unwrap_or(0).to_be_bytes());
+    packet.extend([0x50, if ack.is_some() { 0x10 } else { 0 }, 0xFF, 0xFF, 0, 0, 0, 0]);
+    packet.resize(40 + payload, 0);
+    packet
+}
+
+/// A reported route change starts the tunnel's windows over only for a
+/// carrier that asks ([`Underlay::moved_to_new_route`]): the iPhone
+/// link's does, where a LAN is left for a relay. Every other carrier that
+/// reports one (a multipath link between two Macs, a roaming peer on one
+/// socket) keeps what its route taught, as before the restart existed.
+#[tokio::test]
+async fn a_route_change_starts_the_windows_over_only_for_a_carrier_that_asks() {
+    if !crate::delay_window::enabled() {
+        return;
+    }
+    for restarts in [false, true] {
+        let pair = crate::testing::loopback_pair().await.unwrap();
+        let server = pair.server_socket.local_addr().unwrap();
+        let (_commands, receiver) = mpsc::channel(COMMAND_DEPTH);
+        let roamed = Arc::new(AtomicBool::new(false));
+        let carrier = Roams {
+            inner: SocketPath::new(pair.client_socket, Some(server)),
+            roamed: Arc::clone(&roamed),
+            restarts,
+        };
+        let mut driver = Driver::new(
+            pair.client,
+            UltraUnderlay::new(Box::new(carrier), UltraMode::Off, Arc::default()),
+            Negotiation::new(UltraMode::Off),
+            None,
+            receiver,
+            Arc::new(Notify::new()),
+        )
+        .unwrap();
+        assert_eq!(driver.underlay.moved_to_new_route(), restarts, "the wrapper passes it on");
+        // One segment out and acknowledged 2 ms later: the route's base delay.
+        let (local, remote, size) = (1000, 2000, 1200);
+        let mut now = Instant::now();
+        driver.pacer.push(segment(local, remote, 0, Some(1), size), now);
+        driver.pacer.received(&segment(remote, local, 1, Some(0), 0), now);
+        assert!(matches!(driver.pacer.pop(now), Ok(Some(_))));
+        now += Duration::from_millis(2);
+        driver.pacer.received(&segment(remote, local, 1, Some(size as u32), 0), now);
+        let base = Some(Duration::from_millis(2));
+        assert_eq!(driver.pacer.delay_base(local, remote), base);
+        // A dial in flight (its SYN unanswered) on a tunnel whose round trip
+        // is known: a connection for the stack to resend, and to start over
+        // on another route or not.
+        driver.handshake_rtt = Some(Duration::from_millis(20));
+        driver.service();
+        let (reply, _pending) = oneshot::channel();
+        driver.connect_now(SocketAddr::new(pair.server_v6, 1337), reply);
+        driver.service();
+        let rto_before = driver.stack.first_rto_for_test().unwrap();
+        assert!(rto_before < Duration::from_secs(1), "a dial's first timer: {rto_before:?}");
+        // A pass with nothing reported changes nothing.
+        driver.service();
+        assert_eq!(driver.pacer.delay_base(local, remote), base);
+        // The carrier reports a route change at the next pass.
+        roamed.store(true, Ordering::Relaxed);
+        driver.service();
+        assert_eq!(
+            driver.pacer.delay_base(local, remote),
+            if restarts { None } else { base },
+            "restarts: {restarts}"
+        );
+        // The stack was told the same: on another route a connection's
+        // timer starts over at a second or more; otherwise it keeps its own.
+        let rto_after = driver.stack.first_rto_for_test().unwrap();
+        if restarts {
+            assert!(rto_after >= Duration::from_secs(1), "started over: {rto_after:?}");
+        } else {
+            assert_eq!(rto_after, rto_before, "kept");
+        }
+    }
+}
+
+/// The carriers this crate ships do not ask.
+#[tokio::test]
+async fn the_socket_and_multipath_carriers_do_not_ask_for_the_route_restart() {
+    let pair = crate::testing::loopback_pair().await.unwrap();
+    let path = SocketPath::new(pair.client_socket, Some(pair.server_socket.local_addr().unwrap()));
+    assert!(!path.moved_to_new_route());
+    assert!(!path.reorders());
+    let (multipath, _control) = crate::Multipath::new(crate::SelectorConfig::default());
+    assert!(!multipath.moved_to_new_route());
+    assert!(!multipath.reorders());
+}

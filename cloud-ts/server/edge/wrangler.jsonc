@@ -1,0 +1,34 @@
+// cloud-ts control plane on the edge: one Worker, one SQLite Durable Object per team, the web
+// app as static assets. No account id, route, domain or secret is committed here:
+// - the account comes from CLOUDFLARE_ACCOUNT_ID (or `wrangler login`) at deploy time;
+// - secrets (CLOUD_TS_API_TOKEN, CLOUD_TS_DRIVER_TOKEN) are set with `wrangler secret put`;
+// - a custom domain is added per environment with `--route` or in a private overlay config.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cloud-ts-control",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-20",
+  // node:* imports in shared code and features resolve (some as stubs that throw when called).
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // bun:* modules do not exist here; a feature that imports one still bundles and fails only if it calls it.
+  "alias": { "bun:sqlite": "./src/stubs/bun.ts", "bun": "./src/stubs/bun.ts" },
+  "assets": {
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Everything else is served from the assets without starting the Worker.
+    "run_worker_first": ["/v1/*", "/mcp"]
+  },
+  "durable_objects": { "bindings": [{ "name": "TEAM", "class_name": "TeamControl" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamControl"] }],
+  "vars": {
+    "CLOUD_TS_TEAM": "default",
+    // Keep one linked small machine per team ready so a new chat can claim it without
+    // waiting for provider VM creation and agent boot on the first prompt.
+    "CLOUD_TS_POOL": "sm:1",
+    "CLOUD_TS_WARM": "claude:1",
+    "CLOUD_TS_IDLE_PAUSE_MS": "300000"
+  }
+}

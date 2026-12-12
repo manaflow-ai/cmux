@@ -168,7 +168,7 @@ class BeadAutocloseTests(unittest.TestCase):
         self.assertIn("--external-ref", creates[0])
         self.assertIn("https://github.com/manaflow-ai/cmux/pull/10", creates[0])
         # The bead's external reference is the link: no comment, status line or dispatch on the PR
-        # (Leo, 2026-10-29: "we want to use beads, but we don't want to fucking waste usage").
+        # (Leo, 2026-10-29: "we want to use beads, but we don't want to waste usage").
         self.assertFalse(self.gh_log.exists() and self.gh_log.read_text().strip(), "wrote to GitHub")
 
     def test_a_pr_a_bead_already_references_gets_no_second_bead(self):

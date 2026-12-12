@@ -341,7 +341,15 @@ import UIKit
     /// then still until every math body on screen shows its drawing and the rows keep their heights (at most two
     /// seconds), eight times, and a last burst. Every rest ends drawn (no TeX source on screen, no body past its
     /// row), and no moving frame changes the height of a row on screen or moves the rows on screen.
-    @Test func mathScrollsInDrawnAndNoRowResizesWhileTheTranscriptMoves() async throws {
+    ///
+    /// Each rest has two seconds of the main thread and the process's math web views, so it runs only in a run of
+    /// its own (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor`
+    /// suites of CmuxMobileAgentChatTests, which take the same main thread and renderer pool, every rest of a
+    /// whole-kit run still showed TeX source at two seconds (4 of 5 runs, "rest 0: 2 bodies as text"); alone it
+    /// passed (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "gives each rest two seconds of the main thread and the math web views: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func mathScrollsInDrawnAndNoRowResizesWhileTheTranscriptMoves() async throws {
         let salt = " (\(UUID().uuidString.prefix(8)))"
         // Every math body this transcript made (weak): other suites' views in the same process are not counted.
         let mine = NSHashTable<WebMarkdownUIView>.weakObjects()
@@ -408,7 +416,14 @@ import UIKit
     /// frame it moves in takes more than a 60 Hz frame of main-thread time. Once it rests, the bodies on screen
     /// take the web views the bodies that left gave back, a few a frame, and no frame that does takes more than a
     /// 60 Hz frame either; at rest every web view is on screen (a body there waits only when more show than the cap).
-    @Test func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
+    ///
+    /// A frame's cost is the main thread's CPU time between two frames (`mainThreadCPUSeconds`), which counts
+    /// every other `@MainActor` suite's work on that thread in the same frame, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside `ChatFollowMotionTests` in one
+    /// process (2026-12-06), one settling frame read 24.6 ms against the 16.7 ms budget (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "counts the main thread's CPU time per frame: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
         let salt = " (\(UUID().uuidString.prefix(8)))"
         let rig = try await Self.rig(turns: 40, salt: salt, turn: Self.denseTurn, dense: true)
         defer {

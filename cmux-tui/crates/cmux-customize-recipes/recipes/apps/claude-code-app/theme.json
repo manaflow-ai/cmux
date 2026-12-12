@@ -20,7 +20,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   // A flat window with the one line between the sidebar and the chat.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
 
   "appearance.sidebarSurface": "separate",

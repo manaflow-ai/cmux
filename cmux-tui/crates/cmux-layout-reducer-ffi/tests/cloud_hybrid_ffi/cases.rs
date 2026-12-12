@@ -336,3 +336,25 @@ fn a_cloud_wire_autosize_frame_feeds_its_chats_rows() {
     assert_eq!(call(c"cloud_autosize_chat", &json!({})).0, ERR_INVALID);
     assert_eq!(call(c"cloud_autosize_frame", &json!({})).0, ERR_INVALID);
 }
+
+#[test]
+fn the_reserve_row_snaps_the_setting_and_reads_the_agents_share() {
+    let reading = json!({
+        "reservePercent": 50, "budget": {"cores": 4.0, "rssBytes": 1000},
+        "agentsCpuCores": 3.0, "agentsRssBytes": 100,
+        "out": [{"session": "s", "reason": "cpu", "atMs": 1}]
+    });
+    let (code, reply) =
+        call(c"cloud_hybrid_reserve_row", &json!({"session": "s", "keep": 70, "reading": reading}));
+    assert_eq!(code, OK);
+    assert_eq!(
+        reply,
+        json!({"keep": 75, "stops": [0, 25, 50, 75], "index": 3, "limit": 25, "used": 38, "over": true, "out": "cpu"})
+    );
+    let (code, unset) = call(c"cloud_hybrid_reserve_row", &json!({}));
+    assert_eq!(code, OK);
+    assert_eq!(
+        unset,
+        json!({"keep": 50, "stops": [0, 25, 50, 75], "index": 2, "limit": 50, "over": false})
+    );
+}

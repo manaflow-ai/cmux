@@ -987,6 +987,50 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "rows", true, "1")
 	})
+	t.Run("CloseSizingPolicy.Even", func(t *testing.T) {
+		var missing CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Even != nil {
+			t.Fatal("Even did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "even", false, "")
+		var nullValue CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{\"even\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field even accepted null")
+		}
+		var presentValue CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{\"even\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Even == nil {
+			t.Fatal("Even lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "even", true, "true")
+	})
+	t.Run("CloseSizingPolicy.FitColumns", func(t *testing.T) {
+		var missing CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.FitColumns != nil {
+			t.Fatal("FitColumns did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "fit_columns", false, "")
+		var nullValue CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{\"fit_columns\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field fit_columns accepted null")
+		}
+		var presentValue CloseSizingPolicy
+		if err := json.Unmarshal([]byte("{\"fit_columns\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.FitColumns == nil {
+			t.Fatal("FitColumns lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "fit_columns", true, "true")
+	})
 	t.Run("CloseTerminalResult.Surface", func(t *testing.T) {
 		var missing CloseTerminalResult
 		if err := json.Unmarshal([]byte("{\"already_closed\":true,\"closed\":true,\"generation\":\"value\",\"registry_id\":\"value\",\"terminal_id\":\"value\",\"terminal_incarnation\":null,\"terminal_revision\":1}"), &missing); err == nil {
@@ -1882,6 +1926,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("PaneID did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "pane_id", true, "\"value\"")
+	})
+	t.Run("ConversationTabSplit.Sizing", func(t *testing.T) {
+		var missing ConversationTabSplit
+		if err := json.Unmarshal([]byte("{\"direction\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue ConversationTabSplit
+		if err := json.Unmarshal([]byte("{\"direction\":\"value\",\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue ConversationTabSplit
+		if err := json.Unmarshal([]byte("{\"direction\":\"value\",\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
 	})
 	t.Run("ConversationTabSplit.SplitID", func(t *testing.T) {
 		var missing ConversationTabSplit
@@ -6048,6 +6118,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Icon did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "icon", true, "\"value\"")
+	})
+	t.Run("Screen.LayoutRevision", func(t *testing.T) {
+		var missing Screen
+		if err := json.Unmarshal([]byte("{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.LayoutRevision != nil {
+			t.Fatal("LayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "layout_revision", false, "")
+		var nullValue Screen
+		if err := json.Unmarshal([]byte("{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null,\"layout_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field layout_revision accepted null")
+		}
+		var presentValue Screen
+		if err := json.Unmarshal([]byte("{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null,\"layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.LayoutRevision == nil {
+			t.Fatal("LayoutRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "layout_revision", true, "1")
 	})
 	t.Run("Screen.Name", func(t *testing.T) {
 		var missing Screen
@@ -10569,6 +10661,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "order", true, "[]")
 	})
+	t.Run("Tree.PageTreeRevision", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.PageTreeRevision != nil {
+			t.Fatal("PageTreeRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "page_tree_revision", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field page_tree_revision accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.PageTreeRevision == nil {
+			t.Fatal("PageTreeRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "page_tree_revision", true, "\"value\"")
+	})
 	t.Run("Tree.PaneRevision", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -10657,6 +10771,72 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "seq", true, "1")
 	})
+	t.Run("Tree.SinceStale", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.SinceStale != nil {
+			t.Fatal("SinceStale did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "since_stale", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"since_stale\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field since_stale accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"since_stale\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.SinceStale == nil {
+			t.Fatal("SinceStale lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "since_stale", true, "true")
+	})
+	t.Run("Tree.Snapshot", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Snapshot != nil {
+			t.Fatal("Snapshot did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field snapshot accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Snapshot == nil {
+			t.Fatal("Snapshot lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot", true, "\"value\"")
+	})
+	t.Run("Tree.SnapshotExpired", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.SnapshotExpired != nil {
+			t.Fatal("SnapshotExpired did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot_expired", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot_expired\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field snapshot_expired accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot_expired\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.SnapshotExpired == nil {
+			t.Fatal("SnapshotExpired lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot_expired", true, "true")
+	})
 	t.Run("Tree.TerminalRevision", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -10678,6 +10858,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("TerminalRevision lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminal_revision", true, "1")
+	})
+	t.Run("Tree.TooLarge", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.TooLarge != nil {
+			t.Fatal("TooLarge did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "too_large", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field too_large accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.TooLarge == nil {
+			t.Fatal("TooLarge lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "too_large", true, "true")
 	})
 	t.Run("Tree.Total", func(t *testing.T) {
 		var missing Tree
@@ -13003,6 +13205,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "tab", true, "1")
 	})
+	t.Run("ClosePaneRequest.CloseSizing", func(t *testing.T) {
+		var missing ClosePaneRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue ClosePaneRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1,\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue ClosePaneRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1,\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
+	})
 	t.Run("ClosePaneRequest.EndTerminals", func(t *testing.T) {
 		var missing ClosePaneRequest
 		if err := json.Unmarshal([]byte("{\"pane\":1}"), &missing); err != nil {
@@ -13024,6 +13252,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("EndTerminals lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "end_terminals", true, "true")
+	})
+	t.Run("ClosePaneOptions.CloseSizing", func(t *testing.T) {
+		var missing ClosePaneOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue ClosePaneOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue ClosePaneOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
 	})
 	t.Run("ClosePaneOptions.EndTerminals", func(t *testing.T) {
 		var missing ClosePaneOptions
@@ -13135,6 +13389,84 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "end_terminals", true, "true")
 	})
+	t.Run("CloseSurfaceRequest.CloseSizing", func(t *testing.T) {
+		var missing CloseSurfaceRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseSurfaceRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseSurfaceRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
+	})
+	t.Run("CloseSurfaceOptions.CloseSizing", func(t *testing.T) {
+		var missing CloseSurfaceOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseSurfaceOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseSurfaceOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
+	})
+	t.Run("CloseTabGroupRequest.CloseSizing", func(t *testing.T) {
+		var missing CloseTabGroupRequest
+		if err := json.Unmarshal([]byte("{\"group\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseTabGroupRequest
+		if err := json.Unmarshal([]byte("{\"group\":\"value\",\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseTabGroupRequest
+		if err := json.Unmarshal([]byte("{\"group\":\"value\",\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
+	})
 	t.Run("CloseTabGroupRequest.EndTerminals", func(t *testing.T) {
 		var missing CloseTabGroupRequest
 		if err := json.Unmarshal([]byte("{\"group\":\"value\"}"), &missing); err != nil {
@@ -13179,6 +13511,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminals", true, "[]")
 	})
+	t.Run("CloseTabGroupOptions.CloseSizing", func(t *testing.T) {
+		var missing CloseTabGroupOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseTabGroupOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseTabGroupOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
+	})
 	t.Run("CloseTabGroupOptions.EndTerminals", func(t *testing.T) {
 		var missing CloseTabGroupOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -13200,6 +13558,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("EndTerminals lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "end_terminals", true, "true")
+	})
+	t.Run("CloseTabsRequest.CloseSizing", func(t *testing.T) {
+		var missing CloseTabsRequest
+		if err := json.Unmarshal([]byte("{\"surfaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseTabsRequest
+		if err := json.Unmarshal([]byte("{\"surfaces\":[],\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseTabsRequest
+		if err := json.Unmarshal([]byte("{\"surfaces\":[],\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
 	})
 	t.Run("CloseTabsRequest.EndTerminals", func(t *testing.T) {
 		var missing CloseTabsRequest
@@ -13378,6 +13762,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Transaction did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "\"value\"")
+	})
+	t.Run("CloseTabsOptions.CloseSizing", func(t *testing.T) {
+		var missing CloseTabsOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.CloseSizing.IsAbsent() {
+			t.Fatal("CloseSizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "close_sizing", false, "")
+		var nullValue CloseTabsOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.CloseSizing.IsNull() {
+			t.Fatal("CloseSizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "close_sizing", true, "null")
+		var presentValue CloseTabsOptions
+		if err := json.Unmarshal([]byte("{\"close_sizing\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.CloseSizing.Get(); !ok {
+			t.Fatal("CloseSizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "close_sizing", true, "{}")
 	})
 	t.Run("CloseTabsOptions.EndTerminals", func(t *testing.T) {
 		var missing CloseTabsOptions
@@ -25407,6 +25817,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "since", true, "{\"epoch\":\"value\",\"seq\":1}")
 	})
+	t.Run("ListWorkspacesRequest.Snapshot", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Snapshot.IsAbsent() {
+			t.Fatal("Snapshot did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"snapshot\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Snapshot.IsNull() {
+			t.Fatal("Snapshot did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "snapshot", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"snapshot\":{\"value\":true}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Snapshot.Get(); !ok {
+			t.Fatal("Snapshot did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot", true, "{\"value\":true}")
+	})
 	t.Run("LiveAutoRequest.Worktree", func(t *testing.T) {
 		var missing LiveAutoRequest
 		if err := json.Unmarshal([]byte("{\"op\":\"value\"}"), &missing); err != nil {
@@ -26597,6 +27033,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "ratio", true, "1.5")
 	})
+	t.Run("MoveTabGroupToSplitRequest.Sizing", func(t *testing.T) {
+		var missing MoveTabGroupToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true}}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue MoveTabGroupToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true},\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue MoveTabGroupToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true},\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
+	})
 	t.Run("MoveTabGroupToSplitRequest.Transaction", func(t *testing.T) {
 		var missing MoveTabGroupToSplitRequest
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true}}"), &missing); err != nil {
@@ -26648,6 +27110,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Ratio did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "ratio", true, "1.5")
+	})
+	t.Run("MoveTabGroupToSplitOptions.Sizing", func(t *testing.T) {
+		var missing MoveTabGroupToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue MoveTabGroupToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue MoveTabGroupToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
 	})
 	t.Run("MoveTabGroupToSplitOptions.Transaction", func(t *testing.T) {
 		var missing MoveTabGroupToSplitOptions
@@ -27365,6 +27853,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "keep_focus", true, "true")
 	})
+	t.Run("MoveTabToSplitRequest.PaneID", func(t *testing.T) {
+		var missing MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PaneID.IsAbsent() {
+			t.Fatal("PaneID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane_id", false, "")
+		var nullValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"pane_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PaneID.IsNull() {
+			t.Fatal("PaneID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane_id", true, "null")
+		var presentValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"pane_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PaneID.Get(); !ok {
+			t.Fatal("PaneID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane_id", true, "\"value\"")
+	})
 	t.Run("MoveTabToSplitRequest.Ratio", func(t *testing.T) {
 		var missing MoveTabToSplitRequest
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
@@ -27417,6 +27931,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "respawn", true, "{\"kind\":\"value\"}")
 	})
+	t.Run("MoveTabToSplitRequest.Sizing", func(t *testing.T) {
+		var missing MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
+	})
 	t.Run("MoveTabToSplitRequest.Transaction", func(t *testing.T) {
 		var missing MoveTabToSplitRequest
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
@@ -27464,6 +28004,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("KeepFocus lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "keep_focus", true, "true")
+	})
+	t.Run("MoveTabToSplitOptions.PaneID", func(t *testing.T) {
+		var missing MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PaneID.IsAbsent() {
+			t.Fatal("PaneID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane_id", false, "")
+		var nullValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"pane_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PaneID.IsNull() {
+			t.Fatal("PaneID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane_id", true, "null")
+		var presentValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"pane_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PaneID.Get(); !ok {
+			t.Fatal("PaneID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane_id", true, "\"value\"")
 	})
 	t.Run("MoveTabToSplitOptions.Ratio", func(t *testing.T) {
 		var missing MoveTabToSplitOptions
@@ -27516,6 +28082,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Respawn did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "respawn", true, "{\"kind\":\"value\"}")
+	})
+	t.Run("MoveTabToSplitOptions.Sizing", func(t *testing.T) {
+		var missing MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
 	})
 	t.Run("MoveTabToSplitOptions.Transaction", func(t *testing.T) {
 		var missing MoveTabToSplitOptions
@@ -39123,6 +39715,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "history", true, "{\"value\":true}")
 	})
+	t.Run("SetLayoutSizesRequest.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetLayoutSizesRequest
+		if err := json.Unmarshal([]byte("{\"transaction\":1,\"values\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetLayoutSizesRequest
+		if err := json.Unmarshal([]byte("{\"transaction\":1,\"values\":[],\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetLayoutSizesRequest
+		if err := json.Unmarshal([]byte("{\"transaction\":1,\"values\":[],\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
+	})
+	t.Run("SetLayoutSizesOptions.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetLayoutSizesOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetLayoutSizesOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetLayoutSizesOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
+	})
 	t.Run("SetPersonalTerminalRequest.Theme", func(t *testing.T) {
 		var missing SetPersonalTerminalRequest
 		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"terminal_key\":\"value\"}"), &missing); err != nil {
@@ -39435,6 +40079,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "theme", true, "\"value\"")
 	})
+	t.Run("SetRowHeightsRequest.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetRowHeightsRequest
+		if err := json.Unmarshal([]byte("{\"column\":1,\"heights\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetRowHeightsRequest
+		if err := json.Unmarshal([]byte("{\"column\":1,\"heights\":[],\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetRowHeightsRequest
+		if err := json.Unmarshal([]byte("{\"column\":1,\"heights\":[],\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
+	})
 	t.Run("SetRowHeightsRequest.Fit", func(t *testing.T) {
 		var missing SetRowHeightsRequest
 		if err := json.Unmarshal([]byte("{\"column\":1,\"heights\":[]}"), &missing); err != nil {
@@ -39482,6 +40152,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Transaction did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "1")
+	})
+	t.Run("SetRowHeightsOptions.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetRowHeightsOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetRowHeightsOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetRowHeightsOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
 	})
 	t.Run("SetRowHeightsOptions.Fit", func(t *testing.T) {
 		var missing SetRowHeightsOptions
@@ -40073,6 +40769,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "workspace", true, "1")
 	})
+	t.Run("SetSplitRatioRequest.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetSplitRatioRequest
+		if err := json.Unmarshal([]byte("{\"ratio\":1.5,\"split\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetSplitRatioRequest
+		if err := json.Unmarshal([]byte("{\"ratio\":1.5,\"split\":1,\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetSplitRatioRequest
+		if err := json.Unmarshal([]byte("{\"ratio\":1.5,\"split\":1,\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
+	})
 	t.Run("SetSplitRatioRequest.Transaction", func(t *testing.T) {
 		var missing SetSplitRatioRequest
 		if err := json.Unmarshal([]byte("{\"ratio\":1.5,\"split\":1}"), &missing); err != nil {
@@ -40098,6 +40820,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Transaction did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "1")
+	})
+	t.Run("SetSplitRatioOptions.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetSplitRatioOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetSplitRatioOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetSplitRatioOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
 	})
 	t.Run("SetSplitRatioOptions.Transaction", func(t *testing.T) {
 		var missing SetSplitRatioOptions
@@ -40541,6 +41289,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminal", true, "\"value\"")
 	})
+	t.Run("SetViewportPaneWidthRequest.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetViewportPaneWidthRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1,\"width\":1.5}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetViewportPaneWidthRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1,\"width\":1.5,\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetViewportPaneWidthRequest
+		if err := json.Unmarshal([]byte("{\"pane\":1,\"width\":1.5,\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
+	})
 	t.Run("SetViewportPaneWidthRequest.Transaction", func(t *testing.T) {
 		var missing SetViewportPaneWidthRequest
 		if err := json.Unmarshal([]byte("{\"pane\":1,\"width\":1.5}"), &missing); err != nil {
@@ -40566,6 +41340,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Transaction did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "1")
+	})
+	t.Run("SetViewportPaneWidthOptions.ExpectedLayoutRevision", func(t *testing.T) {
+		var missing SetViewportPaneWidthOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ExpectedLayoutRevision.IsAbsent() {
+			t.Fatal("ExpectedLayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "expected_layout_revision", false, "")
+		var nullValue SetViewportPaneWidthOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExpectedLayoutRevision.IsNull() {
+			t.Fatal("ExpectedLayoutRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "expected_layout_revision", true, "null")
+		var presentValue SetViewportPaneWidthOptions
+		if err := json.Unmarshal([]byte("{\"expected_layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExpectedLayoutRevision.Get(); !ok {
+			t.Fatal("ExpectedLayoutRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "expected_layout_revision", true, "1")
 	})
 	t.Run("SetViewportPaneWidthOptions.Transaction", func(t *testing.T) {
 		var missing SetViewportPaneWidthOptions
@@ -41513,6 +42313,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "force", true, "true")
 	})
+	t.Run("ShutdownDaemonRequest.HandListenerTo", func(t *testing.T) {
+		var missing ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.HandListenerTo.IsAbsent() {
+			t.Fatal("HandListenerTo did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "hand_listener_to", false, "")
+		var nullValue ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1,\"hand_listener_to\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.HandListenerTo.IsNull() {
+			t.Fatal("HandListenerTo did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "hand_listener_to", true, "null")
+		var presentValue ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1,\"hand_listener_to\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.HandListenerTo.Get(); !ok {
+			t.Fatal("HandListenerTo did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "hand_listener_to", true, "\"value\"")
+	})
 	t.Run("ShutdownDaemonRequest.IfIdle", func(t *testing.T) {
 		var missing ShutdownDaemonRequest
 		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1}"), &missing); err != nil {
@@ -41626,6 +42452,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Force lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "force", true, "true")
+	})
+	t.Run("ShutdownDaemonOptions.HandListenerTo", func(t *testing.T) {
+		var missing ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.HandListenerTo.IsAbsent() {
+			t.Fatal("HandListenerTo did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "hand_listener_to", false, "")
+		var nullValue ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{\"hand_listener_to\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.HandListenerTo.IsNull() {
+			t.Fatal("HandListenerTo did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "hand_listener_to", true, "null")
+		var presentValue ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{\"hand_listener_to\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.HandListenerTo.Get(); !ok {
+			t.Fatal("HandListenerTo did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "hand_listener_to", true, "\"value\"")
 	})
 	t.Run("ShutdownDaemonOptions.IfIdle", func(t *testing.T) {
 		var missing ShutdownDaemonOptions
@@ -42149,6 +43001,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "shell_args", true, "[]")
 	})
+	t.Run("SplitRequest.Sizing", func(t *testing.T) {
+		var missing SplitRequest
+		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue SplitRequest
+		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1,\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue SplitRequest
+		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1,\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
+	})
 	t.Run("SplitRequest.SplitID", func(t *testing.T) {
 		var missing SplitRequest
 		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1}"), &missing); err != nil {
@@ -42504,6 +43382,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("ShellArgs did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "shell_args", true, "[]")
+	})
+	t.Run("SplitOptions.Sizing", func(t *testing.T) {
+		var missing SplitOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Sizing.IsAbsent() {
+			t.Fatal("Sizing did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "sizing", false, "")
+		var nullValue SplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Sizing.IsNull() {
+			t.Fatal("Sizing did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "sizing", true, "null")
+		var presentValue SplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"even\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Sizing.Get(); !ok {
+			t.Fatal("Sizing did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "sizing", true, "\"even\"")
 	})
 	t.Run("SplitOptions.SplitID", func(t *testing.T) {
 		var missing SplitOptions
@@ -44433,6 +45337,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "proxy", true, "{\"value\":true}")
 	})
+	t.Run("UpdateFrontendBrowserTabRequest.Engine", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Engine.IsAbsent() {
+			t.Fatal("Engine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "engine", false, "")
+		var nullValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"engine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Engine.IsNull() {
+			t.Fatal("Engine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "engine", true, "null")
+		var presentValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"engine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Engine.Get(); !ok {
+			t.Fatal("Engine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "engine", true, "\"value\"")
+	})
 	t.Run("UpdateFrontendBrowserTabRequest.FaviconURL", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -44562,6 +45492,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("URL did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "url", true, "\"value\"")
+	})
+	t.Run("UpdateFrontendBrowserTabOptions.Engine", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Engine.IsAbsent() {
+			t.Fatal("Engine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "engine", false, "")
+		var nullValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"engine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Engine.IsNull() {
+			t.Fatal("Engine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "engine", true, "null")
+		var presentValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Engine.Get(); !ok {
+			t.Fatal("Engine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "engine", true, "\"value\"")
 	})
 	t.Run("UpdateFrontendBrowserTabOptions.FaviconURL", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabOptions
@@ -47939,6 +48895,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "layout", true, "{\"pane\":1,\"type\":\"leaf\"}")
 	})
+	t.Run("LayoutChangedEvent.LayoutRevision", func(t *testing.T) {
+		var missing LayoutChangedEvent
+		if err := json.Unmarshal([]byte("{\"screen\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.LayoutRevision != nil {
+			t.Fatal("LayoutRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "layout_revision", false, "")
+		var nullValue LayoutChangedEvent
+		if err := json.Unmarshal([]byte("{\"screen\":1,\"layout_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field layout_revision accepted null")
+		}
+		var presentValue LayoutChangedEvent
+		if err := json.Unmarshal([]byte("{\"screen\":1,\"layout_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.LayoutRevision == nil {
+			t.Fatal("LayoutRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "layout_revision", true, "1")
+	})
 	t.Run("LayoutChangedEvent.Transaction", func(t *testing.T) {
 		var missing LayoutChangedEvent
 		if err := json.Unmarshal([]byte("{\"screen\":1}"), &missing); err != nil {
@@ -48540,6 +49518,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Index did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "index", true, "1")
+	})
+	t.Run("ScreenChangedEvent.Transaction", func(t *testing.T) {
+		var missing ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Transaction.IsAbsent() {
+			t.Fatal("Transaction did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "transaction", false, "")
+		var nullValue ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1,\"transaction\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Transaction.IsNull() {
+			t.Fatal("Transaction did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "transaction", true, "null")
+		var presentValue ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1,\"transaction\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Transaction.Get(); !ok {
+			t.Fatal("Transaction did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "\"value\"")
 	})
 	t.Run("ScreenDeviceChangedEvent.ScreenDeviceID", func(t *testing.T) {
 		var missing ScreenDeviceChangedEvent
@@ -68426,6 +69430,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field role decoded successfully")
 		}
 	})
+	t.Run("ConversationTabSplit.Sizing", func(t *testing.T) {
+		var decoded ConversationTabSplit
+		if err := json.Unmarshal([]byte("{\"direction\":\"value\",\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
 	t.Run("ConversationThreadSummary.Status", func(t *testing.T) {
 		var decoded ConversationThreadSummary
 		if err := json.Unmarshal([]byte("{\"authors\":[],\"last_reply_at\":null,\"last_reply_seq\":null,\"reply_count\":1,\"root\":\"value\",\"status\":\"__cmux_invalid__\"}"), &decoded); err == nil {
@@ -68915,6 +69925,30 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field direction decoded successfully")
 		}
 	})
+	t.Run("MoveTabGroupToSplitRequest.Sizing", func(t *testing.T) {
+		var decoded MoveTabGroupToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true},\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
+	t.Run("MoveTabGroupToSplitOptions.Sizing", func(t *testing.T) {
+		var decoded MoveTabGroupToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
+	t.Run("MoveTabToSplitRequest.Sizing", func(t *testing.T) {
+		var decoded MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
+	t.Run("MoveTabToSplitOptions.Sizing", func(t *testing.T) {
+		var decoded MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
 	t.Run("NewPaneRightRequest.Kind", func(t *testing.T) {
 		var decoded NewPaneRightRequest
 		if err := json.Unmarshal([]byte("{\"pane\":1,\"kind\":\"__cmux_invalid__\"}"), &decoded); err == nil {
@@ -69047,10 +70081,22 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field kind decoded successfully")
 		}
 	})
+	t.Run("SplitRequest.Sizing", func(t *testing.T) {
+		var decoded SplitRequest
+		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1,\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
+		}
+	})
 	t.Run("SplitOptions.Kind", func(t *testing.T) {
 		var decoded SplitOptions
 		if err := json.Unmarshal([]byte("{\"kind\":\"__cmux_invalid__\"}"), &decoded); err == nil {
 			t.Fatal("invalid constrained field kind decoded successfully")
+		}
+	})
+	t.Run("SplitOptions.Sizing", func(t *testing.T) {
+		var decoded SplitOptions
+		if err := json.Unmarshal([]byte("{\"sizing\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field sizing decoded successfully")
 		}
 	})
 	t.Run("SubscribeRequest.TreeEvents", func(t *testing.T) {
@@ -69341,6 +70387,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 		decoded.Role = &invalidValue
 		if _, err := json.Marshal(decoded); err == nil {
 			t.Fatal("invalid constrained field role encoded successfully")
+		}
+	})
+	t.Run("ConversationTabSplit.Sizing", func(t *testing.T) {
+		var decoded ConversationTabSplit
+		if err := json.Unmarshal([]byte("{\"direction\":\"value\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
 		}
 	})
 	t.Run("ConversationThreadSummary.Status", func(t *testing.T) {
@@ -70161,6 +71217,46 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field direction encoded successfully")
 		}
 	})
+	t.Run("MoveTabGroupToSplitRequest.Sizing", func(t *testing.T) {
+		var decoded MoveTabGroupToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"group\":\"value\",\"pane\":{\"value\":true}}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
+		}
+	})
+	t.Run("MoveTabGroupToSplitOptions.Sizing", func(t *testing.T) {
+		var decoded MoveTabGroupToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
+		}
+	})
+	t.Run("MoveTabToSplitRequest.Sizing", func(t *testing.T) {
+		var decoded MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
+		}
+	})
+	t.Run("MoveTabToSplitOptions.Sizing", func(t *testing.T) {
+		var decoded MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
+		}
+	})
 	t.Run("NewPaneRightRequest.Kind", func(t *testing.T) {
 		var decoded NewPaneRightRequest
 		if err := json.Unmarshal([]byte("{\"pane\":1}"), &decoded); err != nil {
@@ -70381,6 +71477,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field kind encoded successfully")
 		}
 	})
+	t.Run("SplitRequest.Sizing", func(t *testing.T) {
+		var decoded SplitRequest
+		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
+		}
+	})
 	t.Run("SplitOptions.Kind", func(t *testing.T) {
 		var decoded SplitOptions
 		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
@@ -70389,6 +71495,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 		decoded.Kind = Value(PaneKind("__cmux_invalid__"))
 		if _, err := json.Marshal(decoded); err == nil {
 			t.Fatal("invalid constrained field kind encoded successfully")
+		}
+	})
+	t.Run("SplitOptions.Sizing", func(t *testing.T) {
+		var decoded SplitOptions
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Sizing = Value(SplitSizingPolicy("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field sizing encoded successfully")
 		}
 	})
 	t.Run("SubscribeRequest.TreeEvents", func(t *testing.T) {
@@ -70639,12 +71755,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1985
-	generatedOptionalNullableFieldCount    = 1371
+	generatedFieldShapeCount               = 2025
+	generatedOptionalNullableFieldCount    = 1402
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 433
+	generatedOptionalNonnullableFieldCount = 442
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
-	generatedConstrainedFieldCount         = 142
-	generatedEncodedConstrainedFieldCount  = 142
+	generatedConstrainedFieldCount         = 149
+	generatedEncodedConstrainedFieldCount  = 149
 )

@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 /// Split Up and Split Left show in the key's turn and never move after it (Leo 2026-11-08, on a bottom pane opening
-/// upward: "target gets recalculated ... shit lags"). They used to wait for the daemon: `split` put the new pane after
+/// upward: "target gets recalculated ... stuff lags"). They used to wait for the daemon: `split` put the new pane after
 /// its target, `swap-pane` then traded the two, so the window retargeted its springs at the reply and again at the
 /// swap. With `split-before-v1` the same-tree daemon makes the split with the new pane first, so the command takes
 /// the optimistic path: the store shows the split in the key's turn, the daemon's layout is that same split (side,

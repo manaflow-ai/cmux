@@ -114,6 +114,42 @@ import UIKit
         #expect(host.list.lastReconfigured == ["ws.w8"])
     }
 
+    /// T42: the list's first items, over a list that draws nothing, apply in the update that brought
+    /// them and without the insert fade. The page's placeholder rows (SwiftUI, over the list) go in
+    /// that same update, so a turn's wait, or a fade from transparent, left the rows' band empty.
+    /// Later changes still wait for the turn's one apply, and rows coming still animate.
+    @Test func theFirstItemsApplyAtOnceWithoutTheFade() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        // The page's placeholders up: the list has nothing to show yet.
+        host.list.update(model: WorkspacesListModel(), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.view.numberOfSections == 0)
+        let animated = host.list.animatedApplyCount, applied = host.list.applyCount
+        // The first items, as a membership change in an animated update (rows came).
+        host.list.update(model: Self.model(3, version: 1), actions: host.actions, animated: true, membershipKey: 1)
+        #expect(host.list.shownItemIDs(inSection: "recent") == ["ws.w0", "ws.w1", "ws.w2"], "the first items waited for a turn")
+        #expect(host.list.applyCount == applied + 1)
+        #expect(host.list.animatedApplyCount == animated, "the first items faded in")
+        turn()
+        host.view.layoutIfNeeded()
+        // A row coming after them: one apply at the end of the turn, animated.
+        host.list.update(model: Self.model(4, version: 2), actions: host.actions, animated: false, membershipKey: 2)
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 3, "a later change applied before its turn")
+        turn()
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 4)
+        #expect(host.list.animatedApplyCount == animated + 1, "a row coming stopped animating")
+        // Emptied, then items again: they are first items again.
+        host.list.update(model: WorkspacesListModel(), actions: host.actions, animated: false, membershipKey: 3)
+        turn()
+        #expect(host.view.numberOfSections == 0)
+        let again = host.list.animatedApplyCount
+        host.list.update(model: Self.model(2, version: 4), actions: host.actions, animated: true, membershipKey: 4)
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 2, "items after an empty list waited for a turn")
+        #expect(host.list.animatedApplyCount == again, "items after an empty list faded in")
+    }
+
     /// An active workspace jumps to the top on every tick (the normal live case): a model patched
     /// with that one move applies one move, not a new snapshot of every row.
     @Test func aRowMovedToTheTopIsOneMove() {

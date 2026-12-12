@@ -14,22 +14,19 @@ import Foundation
 /// stops a debug build (check: crash_ratchet.py env_write,
 /// env-write-allowlist.json).
 extension CmuxNextApp {
-    static func prepareLaunchEnvironment(environmentGuard: ProcessEnvironmentGuard = .process) {
+    /// - Returns: The app's log line naming the inherited variables it dropped (the names only, never values: a launch knob lost to another cmux's terminal shows there), nil for none; the caller writes it after the freeze.
+    @discardableResult static func prepareLaunchEnvironment(environmentGuard: ProcessEnvironmentGuard = .process) -> String? {
         // Cmux variables inherited from a shell inside another cmux, so they
         // cannot pick this app's socket, tag, or daemon session; then this build's own
         // space and, for a DEV build, its own settings and state files (BuildStatePaths).
         let stripped = LaunchIdentity.stripInheritedEnvironment(settingsBuildDefaults: .thisBuild, environmentGuard: environmentGuard)
-        // The names only (never values), so a launch knob lost to another
-        // cmux's terminal shows in the app's log.
-        if !stripped.isEmpty {
-            FileHandle.standardError.write(Data("cmux: ignored inherited \(stripped.joined(separator: " "))\n".utf8))
-        }
 #if DEBUG
         applyConfigFileArgument(environmentGuard: environmentGuard)
 #endif
         GhosttyRuntime.prepareProcessEnvironment(environmentGuard: environmentGuard)
         LaunchMarkSink.dropInheritedDescriptor(environmentGuard: environmentGuard)
         environmentGuard.freeze()
+        return stripped.isEmpty ? nil : "cmux: ignored inherited \(stripped.joined(separator: " "))"
     }
 
 #if DEBUG

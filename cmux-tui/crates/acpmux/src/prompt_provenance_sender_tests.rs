@@ -250,10 +250,10 @@ fn a_long_relayed_name_is_recorded_whole_and_named_within_from_agent() {
     let relay = bound.relay.clone().unwrap();
     assert_eq!(relay.session.as_deref(), Some(session.as_str()));
     let name = relay.name();
-    assert_eq!(name.chars().count(), crate::hub::MAX_FROM_AGENT_CHARS);
+    assert_eq!(name.chars().count(), crate::prompt_provenance::MAX_FROM_AGENT_CHARS);
     assert!(format!("vm-1/{session}").starts_with(&name), "{name}");
     let label = json!({"_meta": {"acpmux": {"fromAgent": name}}});
-    assert_eq!(crate::hub::declared_sender(&label).unwrap(), Some(name.clone()));
+    assert_eq!(crate::prompt_provenance::declared_sender(&label).unwrap(), Some(name.clone()));
     let stamped = stamp_sender(stamp_declared(named_sender(&name, "t"), Some(&name)), Some(&bound));
     let record = sender_record(Some(&stamped), None, None);
     assert_eq!(

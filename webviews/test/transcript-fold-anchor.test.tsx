@@ -11,6 +11,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { mountedSettled } from "./support/mountedSettled";
 import { openSettled } from "./support/openSettled";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -66,13 +67,16 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   },
 });
 const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
-/// Where an element in a row is drawn in the viewport: its row's place less the offset. Rows report
-/// no drawn height (0 is "not laid out"), so they place by their estimates.
+/// Where an element in a row is drawn in the viewport: its row's place in the thread, and the thread's
+/// own (`top`: a whole-px scroll offset leaves the rest of a fractional place there), less the offset.
+/// Rows report no drawn height (0 is "not laid out"), so they place by their estimates.
 dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
   const row = this.closest<HTMLElement>(".acpmux-row");
   // Less the thread's top padding.
   const at = row ? (Number.parseFloat(row.style.top) || 16) + (Number.parseFloat(row.style.marginTop) || 0) - 16 : 0;
-  const top = row ? at - (scroller()?.scrollTop ?? 0) : 0;
+  const thread = row?.closest<HTMLElement>(".acpmux-thread");
+  const shift = thread ? Number.parseFloat(thread.style.top) || 0 : 0;
+  const top = row ? at + shift - (scroller()?.scrollTop ?? 0) : 0;
   return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON() {} } as DOMRect;
 };
 
@@ -441,6 +445,9 @@ test("a token streamed while a fold plays runs no pass: only a row placed again 
   const { root, render } = mount(new Set(), live);
   try {
     await act(async () => render());
+    // The transcript at rest: a row that mounts around the view after the open is a row placed, and
+    // runs a pass of its own (support/mountedSettled.ts).
+    await mountedSettled(dom.window);
     await act(async () => line(11).click());
     expect(thread().getAttribute("data-turn-fold")).toBe("open");
     // A pass reads the thread's mounted rows; count those reads.

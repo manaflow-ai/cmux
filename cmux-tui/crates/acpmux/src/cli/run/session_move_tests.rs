@@ -320,7 +320,7 @@ fn a_folder_is_made_on_this_machine_for_a_move_here() {
 fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
+        &crate::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
     );
     let text = error.to_string();
     assert!(text.contains("making the folder on gcp-agent-lane-3 failed"));
@@ -332,7 +332,7 @@ fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
 fn folder_failure_uses_stdout_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut {
+        &crate::hosts::RemoteOut {
             ok: false,
             stdout: "wt: worktree already exists\n".into(),
             stderr: String::new(),
@@ -348,7 +348,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     for (running, carry_changes, detached, expected) in [
         (true, false, false, Some("running_turn")),
-        (false, false, false, Some("dirty_worktree")),
+        (false, false, false, None),
         (false, true, false, None),
         (false, false, true, None),
     ] {
@@ -556,14 +556,9 @@ fn auto_passes_over_a_host_without_the_chats_harness() {
         0,
         "claude-sr2",
         |_| 0,
-        |t| {
-            Ok(if t.name == "fs-lane" {
-                with(Some(&["claude"]))
-            } else {
-                with(Some(&["claude", "claude-sr2"]))
-            })
-        },
+        |t| Ok(if t.name == "fs-lane" { with(Some(&["codex"])) } else { with(Some(&["claude"])) }),
     );
+    // A host with only `claude` takes a chat of another Claude profile: it lands on `claude` there.
     assert_eq!(w.pick.unwrap().name, "gcp-lane");
     assert_eq!(w.skipped.len(), 1);
     assert_eq!(w.skipped[0].0, "fs-lane");
@@ -586,6 +581,7 @@ fn about_reads_the_targets_harness_ids() {
     assert_eq!(r.disk_free, Some(1024 * 1024));
     assert_eq!(r.harnesses.as_deref(), Some(&["claude".to_owned(), "claude-sr2".to_owned()][..]));
     assert!(r.lacks("claude-sr2").is_none());
+    assert!(r.lacks("claude-work").is_none(), "the target's `claude` runs it");
     assert!(r.lacks("codex").unwrap().contains("not configured there"));
     let old = parse_about("/home/cmux\n{\"socket\":\"/s\"}\n1024\n").unwrap();
     assert!(old.harnesses.is_none() && old.lacks("claude-sr2").is_none());
@@ -1092,6 +1088,12 @@ async fn a_move_to_an_offline_peer_does_not_wait_out_the_arrival_bound() {
         link_gone(&json!({"peers": [{"name": "x", "link": "authFailed"}]}), "x").as_deref(),
         Some("peer authFailed")
     );
+    // An idle link (nothing used it) is not dialed by the wait's lists: a Mac-to-Mac move to
+    // one waited the whole 5 s, every time (scripts/measure/mac-move-matrix.sh).
+    assert_eq!(
+        link_gone(&json!({"peers": [{"name": "x", "link": "idle"}]}), "x").as_deref(),
+        Some("peer idle")
+    );
     assert_eq!(link_gone(&json!({"peers": [{"name": "x", "link": "connecting"}]}), "x"), None);
     assert_eq!(link_gone(&json!({"peers": []}), "x"), None);
 }
@@ -1101,19 +1103,9 @@ fn outcome(name: &str, error: Option<&str>) -> Outcome {
         session: format!("id-{name}"),
         name: name.into(),
         host: Some("vm".into()),
-        cwd: None,
         moved: error.is_none(),
-        there: None,
-        resumed: Ok(false),
-        carried: None,
         error: error.map(str::to_owned),
-        error_code: None,
-        preflight: preflight::Preflight::default(),
-        interrupts: None,
-        arrival_key: None,
-        reachable: None,
-        env_lacking: Vec::new(),
-        stages: stages::Stages::default(),
+        ..Outcome::new(name)
     }
 }
 
@@ -1138,6 +1130,18 @@ fn a_chat_that_did_not_move_names_its_reason_in_the_moves_error() {
     let row = failed.first().cloned().unwrap_or_default();
     assert_eq!(row.get("session").and_then(Value::as_str), Some("id-demo"));
     assert_eq!(row.get("reason").and_then(Value::as_str), Some("ssh to vm failed"));
+}
+
+#[test]
+fn cleanup_failure_reports_a_committed_but_incomplete_move() {
+    let mut o = outcome("cleanup", Some("source cleanup did not complete"));
+    o.moved = true;
+    let error = not_moved(&[o]).unwrap();
+    assert!(error.message.contains("incomplete moves"));
+    assert!(!error.message.contains("did not move"));
+    let envelope = error.envelope();
+    assert_eq!(envelope["error"]["data"]["failed"][0]["moved"], true);
+    assert_eq!(envelope["error"]["data"]["failed"][0]["source_retained"], true);
 }
 
 /// A chat in a git repository with no remote (dirty) moves: its branches go as a bundle into a
@@ -1189,7 +1193,9 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
 
     let (commit, bundle) = read_bundle(None, &c.top).unwrap();
     assert_eq!(commit, head);
-    let read = carry::snapshot(&|script, input| run_here(script, input), &c.top, true).unwrap();
+    let read =
+        carry::snapshot_excluding(&|script, input| run_here(script, input), &c.top, true, &[])
+            .unwrap();
     carry::check_base(&read, &commit).unwrap();
     let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));

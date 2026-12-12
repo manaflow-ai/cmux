@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::hook_helper::session_ledger::{self, AGENT_CLIS, agent_cli, usable_session_id};
+use crate::hook_helper::session_ledger::{
+    self, AGENT_CLIS, SessionModel, agent_cli, usable_session_id,
+};
 
 const USAGE: &str =
     "usage: cmux sessions list [--live|--ended] [--since 2h|30m|7d] [--harness NAME] [--json]
@@ -71,12 +73,15 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
             let since = value("--since").map(parse_age).transpose()?;
             let rows = rows()?
                 .into_iter()
-                .filter(|row| !flag("--live") || row["state"] == "live")
-                .filter(|row| !flag("--ended") || row["state"] == "ended")
-                .filter(|row| value("--harness").is_none_or(|harness| row["harness"] == harness))
+                .filter(|row| !flag("--live") || *field(row, "state") == "live")
+                .filter(|row| !flag("--ended") || *field(row, "state") == "ended")
+                .filter(|row| {
+                    value("--harness").is_none_or(|harness| *field(row, "harness") == harness)
+                })
                 .filter(|row| {
                     since.is_none_or(|since| {
-                        let last = row["ended_at"].as_u64().or(row["started_at"].as_u64());
+                        let last =
+                            field(row, "ended_at").as_u64().or(field(row, "started_at").as_u64());
                         last.is_some_and(|last| last >= now_ms().saturating_sub(since))
                     })
                 })
@@ -84,13 +89,13 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
             if flag("--json") {
                 println!("{}", Value::Array(rows));
             } else {
-                for row in rows {
+                for row in &rows {
                     println!(
                         "{:<6} {:<12} {:<38} {}",
-                        row["state"].as_str().unwrap_or_default(),
-                        row["harness"].as_str().unwrap_or_default(),
-                        row["session"].as_str().unwrap_or_default(),
-                        row["cwd"].as_str().unwrap_or_default()
+                        field(row, "state").as_str().unwrap_or_default(),
+                        field(row, "harness").as_str().unwrap_or_default(),
+                        field(row, "session").as_str().unwrap_or_default(),
+                        field(row, "cwd").as_str().unwrap_or_default()
                     );
                 }
             }
@@ -110,17 +115,21 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
             let id = positional.ok_or_else(|| anyhow::anyhow!("{USAGE}"))?;
             let row = find(id)?;
             // The argv comes from cmux's own list of agent CLIs, never from a
-            // ledger line (any file in the folder can hold one), and only a
-            // session of this machine runs here.
-            let machine = row["machine"].as_str().unwrap_or_default();
+            // ledger line (any file in the folder can hold one): of the line
+            // only the model, effort and permission flag pass, each checked
+            // again (session_model.rs). Only a session of this machine runs
+            // here.
+            let machine = field(&row, "machine").as_str().unwrap_or_default();
             if machine != session_ledger::machine() {
                 anyhow::bail!("session {id} ran on {machine}: resume it there");
             }
-            let argv = row["harness"]
+            let argv = field(&row, "harness")
                 .as_str()
                 .and_then(agent_cli)
-                .zip(row["session"].as_str())
-                .and_then(|(cli, session)| cli.resume_argv(session))
+                .zip(field(&row, "session").as_str())
+                .and_then(|(cli, session)| {
+                    cli.resume_argv(session, &SessionModel::from_ledger_line(cli.id, &row))
+                })
                 .unwrap_or_default();
             let Some((program, args)) = argv.split_first() else {
                 anyhow::bail!("session {id} has no resume command");
@@ -129,7 +138,7 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
                 println!("{}", argv.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" "));
                 return Ok(());
             }
-            if let Some(cwd) = row["cwd"].as_str() {
+            if let Some(cwd) = field(&row, "cwd").as_str() {
                 std::env::set_current_dir(cwd)
                     .map_err(|error| anyhow::anyhow!("{cwd}: {error}"))?;
             }
@@ -215,52 +224,65 @@ fn lines() -> Vec<Value> {
 fn rows() -> anyhow::Result<Vec<Value>> {
     let local = session_ledger::machine();
     let mut folded: BTreeMap<(String, String, String), Value> = BTreeMap::new();
-    for line in lines() {
-        let (Some(machine), Some(harness), Some(session)) =
-            (line["machine"].as_str(), line["harness"].as_str(), line["session"].as_str())
-        else {
+    for line in &lines() {
+        let (Some(machine), Some(harness), Some(session)) = (
+            field(line, "machine").as_str(),
+            field(line, "harness").as_str(),
+            field(line, "session").as_str(),
+        ) else {
             continue;
         };
         let key = (machine.to_string(), harness.to_string(), session.to_string());
         let row = folded.entry(key).or_insert_with(|| {
             json!({"session": session, "harness": harness, "machine": machine, "started_at": null,
                    "ended_at": null, "end_reason": null, "pid": null, "cwd": null, "tty": null,
-                   "cmux": null, "resume": null, "source": line["source"]})
+                   "cmux": null, "resume": null, "model": null, "effort": null,
+                   "permission": null, "source": field(line, "source")})
         });
-        let at = line["at_ms"].as_u64();
-        match line["event"].as_str() {
+        let at = field(line, "at_ms").as_u64();
+        match field(line, "event").as_str() {
             Some("start" | "seen") => {
-                let earlier =
-                    row["started_at"].as_u64().is_none_or(|known| at.is_some_and(|at| at < known));
+                let earlier = field(row, "started_at")
+                    .as_u64()
+                    .is_none_or(|known| at.is_some_and(|at| at < known));
                 if earlier {
-                    row["started_at"] = json!(at);
+                    set(row, "started_at", json!(at));
                 }
-                for key in ["pid", "cwd", "tty", "cmux", "resume"] {
-                    if !line[key].is_null() {
-                        row[key] = line[key].clone();
+                for key in ["pid", "cwd", "tty", "cmux", "resume", "model", "effort", "permission"]
+                {
+                    if !field(line, key).is_null() {
+                        set(row, key, field(line, key).clone());
                     }
                 }
-                if line["event"] == "seen"
-                    && !line["last_at_ms"].is_null()
-                    && row["ended_at"].is_null()
+                if *field(line, "event") == "seen"
+                    && !field(line, "last_at_ms").is_null()
+                    && field(row, "ended_at").is_null()
                 {
-                    row["last_seen_at"] = line["last_at_ms"].clone();
+                    set(row, "last_seen_at", field(line, "last_at_ms").clone());
                 }
             }
             Some("end") => {
-                if row["ended_at"].as_u64().is_none_or(|known| at.is_some_and(|at| at > known)) {
-                    row["ended_at"] = json!(at);
-                    row["end_reason"] = line["reason"].clone();
+                if field(row, "ended_at")
+                    .as_u64()
+                    .is_none_or(|known| at.is_some_and(|at| at > known))
+                {
+                    set(row, "ended_at", json!(at));
+                    set(row, "end_reason", field(line, "reason").clone());
                 }
             }
             // How the daemon's last resume of it after a crash went.
             Some("resume") => {
-                row["last_resume"] = json!({"at": at, "outcome": line["outcome"], "why": line["why"],
-                                            "ran_ms": null});
+                set(
+                    row,
+                    "last_resume",
+                    json!({"at": at, "outcome": field(line, "outcome"), "why": field(line, "why"), "ran_ms": null}),
+                );
             }
             Some("resume_exit") => {
-                if row["last_resume"].is_object() {
-                    row["last_resume"]["ran_ms"] = line["ran_ms"].clone();
+                if field(row, "last_resume").is_object() {
+                    if let Some(last) = row.get_mut("last_resume") {
+                        set(last, "ran_ms", field(line, "ran_ms").clone());
+                    }
                 }
             }
             _ => {}
@@ -269,16 +291,19 @@ fn rows() -> anyhow::Result<Vec<Value>> {
     Ok(folded
         .into_values()
         .map(|mut row| {
-            let alive = row["machine"].as_str() == Some(local.as_str())
-                && row["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).is_some_and(alive);
-            let state = if !row["ended_at"].is_null() {
+            let alive = field(&row, "machine").as_str() == Some(local.as_str())
+                && field(&row, "pid")
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .is_some_and(alive);
+            let state = if !field(&row, "ended_at").is_null() {
                 "ended"
-            } else if alive && row["source"] == "hook" {
+            } else if alive && *field(&row, "source") == "hook" {
                 "live"
             } else {
                 "unknown"
             };
-            row["state"] = json!(state);
+            set(&mut row, "state", json!(state));
             row
         })
         .collect())
@@ -292,7 +317,7 @@ fn alive(pid: u32) -> bool {
 fn find(id: &str) -> anyhow::Result<Value> {
     let rows = rows()?;
     let mut matches =
-        rows.iter().filter(|row| row["session"].as_str().is_some_and(|s| s.starts_with(id)));
+        rows.iter().filter(|row| field(row, "session").as_str().is_some_and(|s| s.starts_with(id)));
     let first = matches.next().ok_or_else(|| anyhow::anyhow!("no session {id}"))?;
     if matches.next().is_some() {
         anyhow::bail!("{id} names more than one session");
@@ -305,7 +330,10 @@ fn backfill() -> anyhow::Result<usize> {
     let known: std::collections::BTreeSet<(String, String)> = lines()
         .iter()
         .filter_map(|line| {
-            Some((line["harness"].as_str()?.to_string(), line["session"].as_str()?.to_string()))
+            Some((
+                field(line, "harness").as_str()?.to_string(),
+                field(line, "session").as_str()?.to_string(),
+            ))
         })
         .collect();
     let home =
@@ -319,7 +347,7 @@ fn backfill() -> anyhow::Result<usize> {
         &mut found,
     );
     backfill_by_name(&home.join(".cursor/chats"), "cursor", &mut found);
-    backfill_by_name(&home.join(".local/share/opencode/storage/session"), "opencode", &mut found);
+    backfill_opencode(&home, &mut found);
     backfill_by_name(&home.join(".pi/agent/sessions"), "pi", &mut found);
     let machine = session_ledger::machine();
     let mut added = 0;
@@ -327,7 +355,8 @@ fn backfill() -> anyhow::Result<usize> {
         if known.contains(&(harness.to_string(), session.clone())) || !usable_session_id(&session) {
             continue;
         }
-        let resume = agent_cli(harness).and_then(|cli| cli.resume_argv(&session));
+        let resume =
+            agent_cli(harness).and_then(|cli| cli.resume_argv(&session, &SessionModel::default()));
         session_ledger::append(&json!({
             "v": 1, "event": "seen", "harness": harness, "session": session, "at_ms": first,
             "last_at_ms": last, "pid": null, "cwd": cwd, "tty": null, "machine": machine,
@@ -360,7 +389,11 @@ fn first_cwd(path: &Path) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
     std::io::BufReader::new(file).lines().take(64).map_while(Result::ok).find_map(|line| {
         let value: Value = serde_json::from_str(&line).ok()?;
-        value["cwd"].as_str().or(value["payload"]["cwd"].as_str()).map(str::to_string)
+        value
+            .get("cwd")
+            .and_then(Value::as_str)
+            .or(value.pointer("/payload/cwd").and_then(Value::as_str))
+            .map(str::to_string)
     })
 }
 
@@ -410,6 +443,59 @@ fn backfill_codex(home: &Path, found: &mut Found) {
     }
 }
 
+/// OpenCode: reads the SQLite store (`$XDG_DATA_HOME/opencode/opencode.db`, or
+/// `~/.local/share/opencode/opencode.db`) for active top-level sessions, and also checks the
+/// legacy `storage/session` directory layout.
+fn backfill_opencode(home: &Path, found: &mut Found) {
+    let mut roots = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(xdg).join("opencode"));
+    }
+    let default_root = home.join(".local/share/opencode");
+    if !roots.contains(&default_root) {
+        roots.push(default_root);
+    }
+    for root in roots {
+        backfill_opencode_db(&root.join("opencode.db"), found);
+        backfill_by_name(&root.join("storage/session"), "opencode", found);
+    }
+}
+
+fn backfill_opencode_db(db_path: &Path, found: &mut Found) {
+    use rusqlite::{Connection, OpenFlags};
+
+    if !db_path.is_file() {
+        return;
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
+        return;
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(200));
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT id, directory, time_created, time_updated \
+         FROM session \
+         WHERE parent_id IS NULL AND time_archived IS NULL",
+    ) else {
+        return;
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        let id: String = row.get(0)?;
+        let directory: Option<String> = row.get(1)?;
+        let created: Option<i64> = row.get(2)?;
+        let updated: Option<i64> = row.get(3)?;
+        Ok((id, directory, created, updated))
+    }) else {
+        return;
+    };
+    for (id, directory, created, updated) in rows.flatten() {
+        let cwd = directory.filter(|dir| !dir.trim().is_empty());
+        let first = created.and_then(|ms| u64::try_from(ms).ok());
+        let last = updated.and_then(|ms| u64::try_from(ms).ok());
+        found.push(("opencode", id, cwd, first, last));
+    }
+}
+
 /// A CLI whose session store names each session by a file or folder name
 /// (its stem) somewhere below `root`.
 fn backfill_by_name(root: &Path, harness: &'static str, found: &mut Found) {
@@ -429,3 +515,19 @@ fn backfill_by_name(root: &Path, harness: &'static str, found: &mut Found) {
         }
     }
 }
+
+/// `value`'s `key`, or null: the ledger's lines and rows are JSON objects read by name.
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    value.get(key).unwrap_or(&Value::Null)
+}
+
+/// Sets `key` on a row (always an object, built by `json!({...})` in [`rows`]).
+fn set(row: &mut Value, key: &str, to: Value) {
+    if let Some(fields) = row.as_object_mut() {
+        fields.insert(key.to_owned(), to);
+    }
+}
+
+#[cfg(test)]
+#[path = "sessions_cli_tests.rs"]
+mod tests;

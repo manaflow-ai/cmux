@@ -7,10 +7,11 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// The vertical tabs rows of the tab bar's menu (Leo 2026-10-20: "a per-workspace Vertical tabs option,
-/// off by default, and a Use vertical tabs for all workspaces control"): Use Vertical Tabs for All
-/// Workspaces and Auto-Expand Tabs on Hover are checked toggles of their settings, Collapse Tabs reads
-/// Expand Tabs while the lists are collapsed, and the rows that act on a vertical list leave a strip's menu.
+/// The vertical tabs rows of the tab bar's menu: Turn On / Turn Off Vertical Tabs sets `tabs.verticalTabs` for
+/// every workspace (Lucas 2026-12-05: "clicking Turn on vertical tabs should just make it a global setting"), so
+/// the menu shows no Use Vertical Tabs for All Workspaces row. Auto-Expand Tabs on Hover is a checked toggle of its
+/// setting, Collapse Tabs reads Expand Tabs while the lists are collapsed, and the rows that act on a vertical list
+/// leave a strip's menu.
 @MainActor @Suite(.serialized)
 struct VerticalTabsMenuTests {
     struct Fixture {
@@ -33,21 +34,42 @@ struct VerticalTabsMenuTests {
         return Fixture(services: services, design: design, store: store)
     }
 
-    @Test func useVerticalTabsForAllWorkspacesIsACheckedToggleThatClearsEachWorkspacesChoice() throws {
+    /// The all-workspaces action stays bound for the palette, as a checked toggle of the same setting.
+    @Test func useVerticalTabsForAllWorkspacesIsACheckedToggleOfTheSetting() throws {
         let f = try Self.fixture()
-        f.store.set(false, for: "ws_off", allWorkspaces: true)
-        #expect(f.store.choice(for: "ws_off") == false)
         let action = try #require(f.registry.action(for: VerticalTabsActions.allWorkspaces))
         #expect(action.targetState?(ActionInvocation()) == false)
         #expect(f.registry.perform(VerticalTabsActions.allWorkspaces))
         #expect(f.design.verticalTabs)
         #expect(f.registry.action(for: VerticalTabsActions.allWorkspaces)?.targetState?(ActionInvocation()) == true)
         #expect(f.registry.action(for: VerticalTabsActions.allWorkspaces)?.paletteState?() == true)
-        // Turned on for all, every workspace shows vertical tabs: a workspace's own Off goes.
-        #expect(f.store.choice(for: "ws_off") == nil)
-        #expect(f.store.isVertical("ws_off", allWorkspaces: f.design.verticalTabs))
         #expect(f.registry.perform(VerticalTabsActions.allWorkspaces))
         #expect(!f.design.verticalTabs)
+    }
+
+    /// A host with one pane, in workspace `ws_here`, and settings of its own.
+    final class OnePaneHost: VerticalTabsHost {
+        let design = DesignSettings()
+        var writes: [CmuxNextSettings.JSONValue?] = []
+        let pane = VerticalTabsPane(workspaceID: "ws_here", takesVerticalTabs: true)
+        func verticalTabsPane(_ invocation: ActionInvocation) -> VerticalTabsPane? { pane }
+        var focusedVerticalTabsPane: VerticalTabsPane? { pane }
+        func verticalTabsSettingRefusal(_ path: [String]) -> String? { nil }
+        func writeVerticalTabsSetting(_ label: String, _ path: [String], _ value: CmuxNextSettings.JSONValue?) { writes.append(value) }
+    }
+
+    /// Turn On Vertical Tabs turns the setting on, so every workspace shows the list, not the pane's workspace alone.
+    @Test func turnOnVerticalTabsSetsTheSettingForEveryWorkspace() throws {
+        _ = NSApplication.shared
+        let (registry, host) = (ActionRegistry.standard(), OnePaneHost())
+        let store = WorkspaceVerticalTabs(defaults: try #require(UserDefaults(testSuiteName: "VerticalTabsMenuTests.\(UUID().uuidString)")))
+        VerticalTabsActions(host: host, store: store).bind(into: registry)
+        #expect(registry.perform(VerticalTabsActions.toggle))
+        #expect(host.design.verticalTabs && host.writes == [.bool(true)], "the setting, written to cmux.json")
+        #expect(PaneVerticalTabs.shown(unless: false, store: store, design: host.design) != nil, "a pane of any workspace shows the list")
+        #expect(registry.action(for: VerticalTabsActions.toggle)?.targetTitle?(ActionInvocation()) == "Turn Off Vertical Tabs")
+        #expect(registry.perform(VerticalTabsActions.toggle))
+        #expect(!host.design.verticalTabs && host.writes.count == 2)
     }
 
     @Test func autoExpandOnHoverIsACheckedToggleOfItsSetting() throws {
@@ -71,20 +93,17 @@ struct VerticalTabsMenuTests {
     }
 
     /// A pane with no vertical list (here: none shown) offers no Collapse Tabs or Auto-Expand Tabs on Hover;
-    /// Turn On Vertical Tabs and Use Vertical Tabs for All Workspaces stay. The pane's own rows stay in More.
+    /// Turn On Vertical Tabs stays. No menu shows Use Vertical Tabs for All Workspaces: Turn On does its work.
+    /// `makeTabStripMenu` no longer embeds the `pane` menu inside a `More ▸` submenu.
     @Test func aStripsMenuLeavesOutTheRowsOfAVerticalList() throws {
         let f = try Self.fixture()
         let menu = f.registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: "p_none"))
         let ids = menu.items.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue }
         #expect(ids.contains(VerticalTabsActions.toggle.rawValue))
-        #expect(ids.contains(VerticalTabsActions.allWorkspaces.rawValue))
+        #expect(!ids.contains(VerticalTabsActions.allWorkspaces.rawValue))
         #expect(!ids.contains(VerticalTabsActions.collapse.rawValue))
         #expect(!ids.contains(VerticalTabsActions.expandOnHover.rawValue))
-        let more = try #require(menu.items.last?.submenu, "the strip's earlier rows stay in More")
-        func all(_ menu: NSMenu) -> [String] {
-            menu.items.flatMap { (ActionRegistry.menuRun(of: $0).map { [$0.id.rawValue] } ?? []) + ($0.submenu.map(all) ?? []) }
-        }
-        #expect(all(more).contains("splitRight"))
+        #expect(!menu.items.contains { $0.title == MenuFolder.more.title })
     }
 
     @Test func anEmptyTabBarMenuKeepsItsMachineScopeOnEveryRow() throws {

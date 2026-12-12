@@ -13,7 +13,7 @@ import Foundation
 /// method, here or on the peer, answers `unsupported`, so the composer keeps its own note. A chat
 /// of this Mac's own acpmux never comes here: its files are already on this disk, so they are kept
 /// where the composer staged them (``AgentChatUploads``), never streamed again through the acpmux
-/// socket (Leo, 2026-11-22: "IT'S ON FUCKING DISK WE DONT NEED TO MOVE AND RE-RENDER A FUCKING
+/// socket (Leo, 2026-11-22: "It's on disk we dont need to move and re-RENDER A
 /// SCREENSHARED VIDEO IT SHOULD ALL BE INSTANT"; a 188 MB recording took 128 s that way).
 @MainActor
 struct AgentPeerUploads {

@@ -96,6 +96,23 @@ pub fn ci_anthropic_check_base() -> Option<String> {
     loopback_base(std::env::var(CI_ANTHROPIC_CHECK_BASE_ENV).ok().as_deref())
 }
 
+/// CI only: the file under a machine's agent-auth folder (`codex_cloud_auth::CHOICE_DIR`) where the
+/// Cloud chat proof's `--model-stub` names the stub it started on this machine's loopback. While it
+/// holds a loopback base, a start's team route (`claudeTeamRoute`) and its delivered credential are
+/// set aside, so the machine's own choice, the one pointed at the stub, decides the route for
+/// Claude and Codex alike: the app picks the team route itself for a team account, which sent the
+/// proof's made-up logins to the Cloud service and to ChatGPT instead (401, the stub logged no
+/// request). Only `http://127.0.0.1:PORT` or `http://localhost:PORT` counts, so no route leaves
+/// the machine on it.
+pub const CI_MODEL_STUB_FILE: &str = "ci-model-stub";
+
+/// The loopback base HOME's [`CI_MODEL_STUB_FILE`] names, read at each start; none when absent or
+/// not a loopback URL.
+pub fn ci_model_stub_base(home: &std::path::Path) -> Option<String> {
+    let path = home.join(crate::codex_cloud_auth::CHOICE_DIR).join(CI_MODEL_STUB_FILE);
+    loopback_base(std::fs::read_to_string(path).ok().as_deref())
+}
+
 fn loopback_base(value: Option<&str>) -> Option<String> {
     let value = value?.trim().trim_end_matches('/');
     let port =

@@ -6,11 +6,10 @@ import Testing
 import UIKit
 
 /// Events read back from disk (`loadOlder`) are old events, never new ones: the "N new" pill does
-/// not count them. Their ids were never shown (the window spilled them first), so both of the
-/// pill's counts took them for new: the apply's (the window keeps an open ask past its 500 events,
+/// not count them. Their ids were never shown (the window spilled them first), so the pill's
+/// count took them for new: the apply's (the window keeps an open ask past its 500 events,
 /// at its time near the end, so a page read back lands above that ask and above a reader there:
-/// "100 new"), and the count of rows held while the list moves (every row it never showed, wherever
-/// it was: "100 new" while a fling to the end decelerated, taken back at rest).
+/// "100 new").
 @MainActor @Suite(.serialized) struct FeedReadBackPillTests {
     static func item(_ index: Int, ask: Bool = false) -> FeedItem {
         var item = FeedSpillTests.item(index, ask: ask)
@@ -32,7 +31,7 @@ import UIKit
         store.useSpill(FeedSpillTests.spill())
         defer { store.useSpill(nil) }
         // 40 open asks, then 700 newer events: the window keeps the newest 500 and the asks, and
-        // the 200 between them go to disk.
+        // the 200 between them go to disk (two pages of 100).
         for index in 0..<40 { store.insert(Self.item(index, ask: true), atTop: true) }
         for index in 100..<800 { store.insert(Self.item(index), atTop: true) }
         #expect(store.visibleItems.count == 540)
@@ -48,29 +47,35 @@ import UIKit
             list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
         }
         update()
-        await FeedVisibleRowsTests.settle(window, list, rows: 540)
+        await FeedListSettle.settle(window, list, rows: 540)
 
         // The reader reaches the asks at the end, and the next page comes back from disk: the list
         // asks for it as the rows near its end show (`loadOlder`), or the test reads it.
         list.scrollTo(id: "e30", animated: false)
-        await FeedVisibleRowsTests.settle(window, list, rows: 540)
+        await FeedListSettle.settle(window, list, rows: 540)
         let table = try #require(list.collectionView)
         // The asks are the list's last rows, so the offset is clamped at its end: the row at the top is
         // one of them (e31 on an iPhone 17 Pro), whichever it is.
         let before = Self.topRow(table)
         try #require(before.flatMap { Int($0.dropFirst()) }.map { $0 < 40 } == true, "the reader is not at the asks: \(before ?? "none") at the top")
-        let deadline = Date().addingTimeInterval(10)
-        while store.olderOnDisk == 200 || store.isLoadingOlder, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(16))
+        var deadline = AwakeDeadline(.seconds(10))
+        while store.olderOnDisk == 200 || store.isLoadingOlder, deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(16)) // test: frames for the list to ask for the page; if it does not, the test reads it
         }
+        // A read the list started ends before the test's own: a second read while one is on its way does nothing.
+        try await waitUntil("the list's page read to end") { !store.isLoadingOlder }
         if store.olderOnDisk == 200 { await store.loadOlderPage() }
-        #expect(store.olderOnDisk == 100)
-        // The page (e299 to e200) is older than the window's events and newer than the asks.
-        #expect(store.visibleItems.count == 640)
-        #expect(store.visibleItems.firstIndex { $0.id == "e200" }.map { $0 < store.visibleItems.firstIndex { $0.id == "e39" } ?? 0 } == true)
+        // One page or both: this list gives its rows exact heights, so the rows near its end show
+        // in one layout pass and more than one of them can ask for a page before the first is read.
+        let readBack = 200 - store.olderOnDisk
+        #expect(readBack == 100 || readBack == 200)
+        #expect(store.visibleItems.count == 540 + readBack)
+        // The pages (e299 down) are older than the window's events and newer than the asks.
+        let lastReadBack = store.visibleItems.lastIndex { (Int($0.id.dropFirst()) ?? 0) >= 100 && (Int($0.id.dropFirst()) ?? 0) < 300 }
+        #expect(lastReadBack.map { $0 < store.visibleItems.firstIndex { $0.id == "e39" } ?? 0 } == true)
 
         update()
-        await FeedVisibleRowsTests.settle(window, list, rows: 640)
+        await FeedListSettle.settle(window, list, rows: 540 + readBack)
         #expect(control.newAbove == 0, "the pill counts \(control.newAbove) events read back from disk as new")
         #expect(Self.topRow(table) == before, "the reader's row moved: \(Self.topRow(table) ?? "none") at the top, not \(before ?? "none")")
     }
@@ -92,9 +97,9 @@ import UIKit
         #expect(FeedListPlan.heldNewAbove(["live1"] + next, anchor: "gone", known: known.contains) == 0)
     }
 
-    /// The held count's wiring (review round 3, L4): while a finger holds the list, rows the list never
-    /// showed arrive both above the reader (live events) and below (older events the Mac reports again).
-    /// The pill counts only the ones above while they wait, and the apply at rest keeps that count.
+    /// The held count's wiring: while a finger holds the list, rows the list never showed arrive both
+    /// above the reader (live events) and below (older events the Mac reports again). The pill counts
+    /// only the ones above while they wait, and the apply at rest keeps that count.
     @Test func whileHeldOnlyRowsAboveTheReaderCountAsNew() async throws {
         let control = FeedListControl()
         let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(), control: control)
@@ -105,9 +110,9 @@ import UIKit
         var items = (100..<160).reversed().map { Self.item($0) }
         let update = { list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0)) }
         update()
-        await FeedVisibleRowsTests.settle(window, list, rows: 60)
+        await FeedListSettle.settle(window, list, rows: 60)
         list.scrollTo(id: "e130", animated: false)
-        await FeedVisibleRowsTests.settle(window, list, rows: 60)
+        await FeedListSettle.settle(window, list, rows: 60)
         let table = try #require(list.collectionView)
         let before = try #require(Self.topRow(table), "no row at the top")
         try #require(control.newAbove == 0)
@@ -118,16 +123,16 @@ import UIKit
         let below = (40..<45).reversed().map { Self.item($0) }
         items = above + items + below
         update()
-        // The held apply runs on the next pass of the run loop.
-        let deadline = Date().addingTimeInterval(2)
-        while list.hasPendingWork, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        // The held apply runs on the next pass of the run loop, and counts the rows above the reader.
+        try await waitUntil("the held apply") { control.newAbove != 0 }
+        try await Task.sleep(for: .seconds(2)) // test: a window for the held rows to show, which must not come while the finger is down; load only shortens it
         #expect(control.newAbove == 3, "while held the pill counts \(control.newAbove), not the 3 rows above the reader")
         #expect(table.numberOfRows(inSection: 1) == 60, "the rows did not wait for rest")
 
         // At rest the held rows apply with the reader's row kept, and the count stays the rows above.
         list.fingerOnList = { _ in false }
         list.scrollViewDidEndDragging(table, willDecelerate: false)
-        await FeedVisibleRowsTests.settle(window, list, rows: 68)
+        await FeedListSettle.settle(window, list, rows: 68)
         #expect(control.newAbove == 3, "at rest the pill counts \(control.newAbove), not the 3 rows above the reader")
         #expect(Self.topRow(table) == before, "the reader's row moved: \(Self.topRow(table) ?? "none") at the top, not \(before)")
     }

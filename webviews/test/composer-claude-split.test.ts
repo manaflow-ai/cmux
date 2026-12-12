@@ -254,7 +254,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
         test(`${engine}: ${stage.name} at ${width} px: the mic stays`, async () => {
           const page = await open(engine, stage, width);
           // The chat's Send waits for a draft: type one so Send comes in. In the chat it takes the one
-          // send slot before the mic, Claude desktop's ↵ (Leo 2026-10-31: "THE F***ING TWO SEND
+          // send slot before the mic, Claude desktop's ↵ (Leo 2026-10-31: "The two send
           // BUTTONS"), so the mic keeps the right edge; New Tab's Send stays after the mic.
           if (!stage.sendAtRest) {
             await page.locator(`${stage.box} .acpmux-md`).first().click();

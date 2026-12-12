@@ -458,8 +458,12 @@ class WorkflowTests(unittest.TestCase):
     def test_signer_reads_the_note_and_writes_none(self):
         upload = self.jobs()["upload"]
         self.assertIn("cnx-ios-internal-notes-${{ github.run_id }}", upload)
-        # The signer starts with the run and waits for the archive and note hand-offs itself.
-        self.assertNotIn("needs:", upload.split("steps:")[0])
+        # The signer starts after the archive job (a paid Mac idled 528-656 s through the archive build when it
+        # started with the run: jobs 146323554333, 146342343518) and waits only for the note's hand-off.
+        head = upload.split("steps:")[0]
+        # ci-infra-overlay (RFD 0284) is a fetch that ends long before the archive.
+        self.assertRegex(head, r"\n    needs: (archive|\[archive\]|\[ci-infra-overlay, archive\])\n")
+        self.assertIn("needs.archive.result == 'success'", head)
         self.assertIn("scripts/ci/ios_internal_wait_handoff.py", upload)
         wait = upload.index("name: Wait for the archive")
         self.assertLess(wait, upload.index("name: Download the archive"))
@@ -478,6 +482,8 @@ class WorkflowTests(unittest.TestCase):
         bounds = []
         for step in steps:
             name = step.splitlines()[0]
+            if "pattern: ci-infra-overlay-*" in step:  # RFD 0284's lay: a few KB from this run's own artifact
+                continue
             if "upload-artifact" in step:  # the hand-off is a small file
                 bounds.append(3)
                 continue

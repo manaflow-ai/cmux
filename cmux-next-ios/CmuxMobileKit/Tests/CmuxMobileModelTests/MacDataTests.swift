@@ -96,8 +96,6 @@ import Testing
 @Suite struct MacStatusLineTests {
     let online = MacDevice(id: "m", name: "Studio", isOnline: true)
 
-    // Rust's reachability rules link on iOS only.
-    #if os(iOS)
     @Test func greenOnlyWhenThisPhoneIsConnected() {
         #expect(MacStatusLine.make(mac: online, connection: .connected, live: true, presence: "Online")
             == MacStatusLine(dot: .connected, text: "Online"))
@@ -107,7 +105,6 @@ import Testing
             == MacStatusLine(dot: .failed, text: "Online · Can't connect"))
         #expect(MacStatusLine.make(mac: online, connection: nil, live: true, presence: "Online").dot == .connecting)
     }
-    #endif
 
     @Test func offlineAndMockFollowPresence() {
         var offline = online
@@ -131,7 +128,14 @@ import Testing
                                     workspaces: ["m": .init(workspaces: [workspace], savedAt: Date(timeIntervalSince1970: 9))])
         store.save(snapshot, accountID: "user/1")
         store.flush()
-        #expect(store.load(accountID: "user/1") == snapshot)
+        // Every save names its rows (#74845: the cache is a SQLite database, and each Mac's line in it holds the
+        // save's token, which `loadRest` matches before it reads a longer list's rest): read back, the rows carry
+        // that token and are otherwise what was saved.
+        let loaded = try #require(store.load(accountID: "user/1"))
+        let token = try #require(loaded.workspaces["m"]?.tailToken, "the save named its rows")
+        var expected = snapshot
+        expected.workspaces["m"]?.tailToken = token
+        #expect(loaded == expected)
         #expect(store.load(accountID: "user-2") == nil)
         store.removeAll()
         store.flush()

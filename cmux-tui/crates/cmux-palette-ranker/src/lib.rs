@@ -20,6 +20,7 @@
 pub mod ffi;
 pub mod filter;
 pub mod global_search;
+pub mod model;
 mod rank;
 mod shortcut;
 mod text;

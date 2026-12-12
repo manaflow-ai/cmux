@@ -1,10 +1,11 @@
 import { translate, type Translate } from "./i18n";
 import { shownName, type SlashCommand } from "./slashCommands";
 import { PLUS_RECENT_COMMANDS } from "./recentCommands";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /**
- * The + menu's groups, top to bottom (Leo, 2026-10-31: "our + button is ass" / "inside chat and in
- * the composer it's ass"; the reference is ChatGPT's + menu): attach first, then the composer's own
+ * The + menu's groups, top to bottom (Leo, 2026-10-31: "our + button is bad" / "inside chat and in
+ * the composer it's bad"; the reference is ChatGPT's + menu): attach first, then the composer's own
  * actions (Plan, Goal, the project, @), then a few recent commands and the one "Commands and
  * skills…" row, then the searches, then the host's catalog groups. Skills are never listed here
  * whole (Leo, 2026-11-01: "our + button results are still really bad"): they live under / (the
@@ -338,7 +339,9 @@ export function nativeComposerExtensions(value: unknown): ComposerPlusExtension[
       typeof item.description !== "string" ||
       !item.id ||
       !item.name.trim() ||
-      !item.description.trim()
+      !item.description.trim() ||
+      // No Cloud row while cmux Cloud is off by release flag (the app also leaves its Cloud actions unbound).
+      (/cloud/i.test(item.id) && !releaseFlagOn("cloudRelease"))
     )
       return [];
     return [

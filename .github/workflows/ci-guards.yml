@@ -38,7 +38,7 @@ jobs:
     # request into a stacked feat-cmux-next-* branch starts no pr-pipeline.yml run, so the job runs there.
     if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -62,6 +62,18 @@ jobs:
           echo "GITHUB_BASE_SHA=$base" >> "$GITHUB_ENV"
           echo "GITHUB_HEAD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -80,7 +92,8 @@ jobs:
       - name: Validate no build fetches a Zig package from a third-party host
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 ghostty ghostty-next
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
           args=()
           if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
             args+=(--online)
@@ -96,7 +109,7 @@ jobs:
         group: ${{ fromJSON(inputs.linux_guard_test_groups) }}
         exclude:
           - group: ci
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Its three sibling guard jobs are bounded at 15; 65 recent runs peaked at 0.8 min.
     timeout-minutes: 15
     # This job executes scripts from the pull request. It needs only read
@@ -114,6 +127,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -126,7 +151,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null; then
-            git submodule update --init --depth 1 ghostty-next
+            bash scripts/ci/init-submodule.sh ghostty-next
           fi
 
       - name: Validate macOS runner guards
@@ -140,6 +165,19 @@ jobs:
       - name: Validate workflow files stay under GitHub's size limit
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
+
+      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
+      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
+      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
+      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
+      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: |
+          if [ ! -f scripts/ci/live_ref_steps.py ]; then
+            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
+            exit 0
+          fi
+          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
 
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -160,6 +198,31 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # Post-quantum migration: a new classical-only signature or key exchange (Ed25519, P-256, X25519, ES256/EdDSA
+      # JWTs, Noise/HPKE over X25519) needs the hybrid ML-DSA-87 / ML-KEM-1024 form or an allowlist entry with a
+      # reason and a deadline (scripts/ci/classical-crypto-allowlist.json; pq-crypto-watch.yml fails past a deadline).
+      - name: No new classical-only signature or key exchange
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_classical_crypto.py
+
+      - name: Post-quantum library floors and guard tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_pq_libraries.py
+
+      - name: Hybrid Ed25519 + ML-DSA-87 web-ota-pointer tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_web_ota_pointer_hybrid.py
+
+      - name: Every envelope job gets OpenSSL with ML-DSA-87 first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ensure_openssl_pq.py
+
+      # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
+      # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
+      - name: No language-model call in CI/CD
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check_no_llm_in_ci.py
+
       # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
       # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
       # #67967. Source text only, no build: seconds.
@@ -170,6 +233,18 @@ jobs:
       - name: Validate CMUX workload profile contract
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
+
+      # Every setup-bun installs webviews/package.json devEngines' bun: a floating one installs the newest bun, and a
+      # literal that differs is a bump that missed a file.
+      - name: Every CI bun is the repository's bun
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_bun_pin.py
+
+      # resolve-dispatch-ref.yml answers the run's own branch without the API (frame pacing's 403), and
+      # every `lipo -verify_arch` names one arch (llvm-lipo on the cv2 VM images broke the release build).
+      - name: Own-branch refs skip the API; lipo verifies one arch per call
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dispatch_ref_and_lipo_archs.py
 
       - name: Validate shared CAS replay producer and consumers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -182,6 +257,10 @@ jobs:
       - name: Jobs that only drive the build fleet run on Linux, not a gateway Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_gateway_jobs_on_linux.py
+
+      - name: Jobs on cmux-need-secret runners run no Docker
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_runs_no_docker.py
 
       - name: Validate artifact compile and Linux retry wiring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -245,6 +324,12 @@ jobs:
       - name: Validate no guessable shared-temp names
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_noclobber_sweep.py
+
+      # No here-string (<<<) in scripts/: bash 5.1+ writes one into a pipe it reads itself, and a 513-byte one blocks
+      # for good on macOS 27, where a pipe can hold 512 bytes (check-no-godfiles.sh hung gates on 2026-12-02).
+      - name: Validate no here-strings in scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_shell_no_here_strings.py
 
       - name: Validate the local and fast guard runner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -314,10 +399,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
 
-      - name: Validate the cloud overflow switch
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_cloud_overflow_switch.py
-
       - name: Validate guard failure attribution
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_guard_attribution.py
@@ -337,10 +418,6 @@ jobs:
       - name: Validate the controller's idle classic API guard step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_idle_step.py
-
-      - name: Validate the classic-frozen guard
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_classic_frozen_guard.py
 
       - name: Validate the language-boundaries check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -450,6 +527,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_checkout_bounded.py
 
+      - name: Validate side control socket discovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_bench_control_socket.py
+
       - name: Validate hot-verify posts its proof record
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_posts_proof_record.py
@@ -521,6 +602,10 @@ jobs:
       - name: Validate pr router areas
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_router_areas.py
+
+      - name: Validate the iPhone source scanners route (advisory, every cmux-next-ios head)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_source_scanners_route.py
 
       - name: Validate repo scripts run after checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -594,6 +679,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_mac_jobs_no_sudo.py
 
+      - name: Validate commands on owned Linux secret runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_secret_jobs_no_sudo.py
+
       - name: Validate the Linux batch workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_pipeline_linux_batch.py
@@ -605,6 +694,14 @@ jobs:
       - name: Validate dispatch workflow registration
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_registered.py
+
+      - name: Validate a later checkout widens an earlier sparse checkout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_checkout_widens_sparse.py
+
+      - name: Validate cone-mode sparse checkouts list directories, not patterns
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_sparse_checkout_cone_paths.py
 
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -701,6 +798,7 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
+          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -727,6 +825,7 @@ jobs:
         run: |
           bash tests/test_ci_fleet_compilation_cache.sh
           python3 tests/test_ci_fleet_compilation_cache.py
+          python3 tests/test_ci_compile_output_cache.py
 
       - name: Validate the VM runner guest Bun cache marker check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -793,6 +892,18 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_build_only_keeps_tagged_app.sh
 
+      - name: Validate reload relinks preserve caller output
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_reload_relink_keeps_output.py
+
+      - name: Validate reload's /tmp compat link never fails a built reload
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_tmp_compat_link_best_effort.sh
+
+      - name: Validate reload's package resolution skip is keyed by every package input
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_package_resolution_key.sh
+
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_refuses_shipped_tags.sh
@@ -808,6 +919,10 @@ jobs:
       - name: Validate reload signs ad hoc unless CMUX_DEV_SIGN_IDENTITY names a present identity
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
+
+      - name: Validate a tagged Debug reload --launch starts the live web UI, and nothing else does
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_live_web.sh
 
       - name: Validate docs deployment authentication guard
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1011,7 +1126,9 @@ jobs:
 
       - name: Test the cmux NEXT nightly reel builder
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
-        run: python3 tests/test_cmux_next_reel.py
+        run: |
+          python3 tests/test_cmux_next_reel_clip_count.py
+          python3 tests/test_cmux_next_reel.py
 
       - name: Test the cmux NEXT media tour's app window capture
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1096,7 +1213,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
         run: |
           python3 tests/test_auto_journal_nightly_artifact.py
-          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
+          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-v2-start.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
 
       # The staging test account sweep's picker: age, state, activity and creator decide what goes (pure; no
       # network, no secret).
@@ -1241,6 +1358,10 @@ jobs:
       - name: Check that a direct feat-cmux-next push compiles inside a taken coalesce window
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
+
+      - name: Check that the NIGHTLY pointer shadow stops itself inside its step timeout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_app_pointer_shadow_budget.py
 
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1440,10 +1561,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-tooling' }}
         run: python3 tests/test_ci_release_helper_archs.py
 
-      - name: Validate stale run cleanup eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cleanup_stale_runs.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1507,14 +1624,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # setup-zig's per-run caches filled the 10 GB store and evicted the cargo caches (2026-11-18).
         run: python3 tests/test_ci_no_run_scoped_cache_keys.py
-
-      - name: Validate CI queue janitor policy
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_queue_janitor.py
-
-      - name: Validate the starved fleet runner label alert
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_starved_labels.py
 
       - name: Validate pull request macOS pool choice
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1591,14 +1700,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_land_tier_status_post.py
 
-      - name: Validate late placement onto idle root runners
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_late_placement.py
-
-      - name: Validate spread-first compile admission placement
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_admission_placement.py
-
       - name: Validate backend migrations plan without the GitHub API
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_backend_migrations_plan.py
@@ -1607,11 +1708,9 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_placement.py
 
-      - name: Validate nightly admission (fleet Linux, the dedicated mini)
+      - name: Validate nightly admission (the dedicated mini)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
-          python3 tests/test_nightly_linux_admission.py
-          python3 tests/test_nightly_admission_receipt.py
           python3 tests/test_nightly_dedicated_mini.py
 
       - name: Validate the rescue's re-runs route alike for both bot identities
@@ -1637,10 +1736,6 @@ jobs:
       - name: Validate the owned idle catch-up build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_catch_up.py
-
-      - name: Validate the persistent-pool rescue
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_owned_pool_rescue.py
 
       # Reads the other branch's workflows too (origin/main here, origin/feat-cmux-next on main) and
       # main's rescue lists; under Actions the test fetches it blob-less and fails if it cannot.
@@ -1686,6 +1781,10 @@ jobs:
         # check_runs_on_pools: same-repo Linux jobs read fromJSON(vars.RUNNER_POOLS), never a literal label.
         run: python3 tests/test_runner_label_policy.py && python3 scripts/ci/tests/test_check_runs_on_pools.py
 
+      - name: Validate Windows desktop browser GA security parity gate (CMUX-2540)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/tests/test_windows_security_parity.py && python3 scripts/ci/check-windows-security-parity.py
+
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
@@ -1694,9 +1793,17 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_single_size.py && python3 tests/test_ci_no_single_size_pins.py
 
+      - name: Validate cmux-linux runs-on read the overflow switch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_linux_overflow_switch_read.py
+
       - name: Validate stalled CI paths use the runner set
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
+
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
 
       - name: Validate fast checks fail over from stalled labels
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1705,6 +1812,10 @@ jobs:
       - name: Validate fast checks warm checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_warm_checkout.py
+
+      - name: Validate the gate jobs read the Namespace overflow switch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_namespace_overflow_read.py
 
       - name: Test fleet submission from a plain checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1722,6 +1833,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_archive_inputs.py
 
+      - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_cmux_testflight.py
+
+      - name: Validate cmux β's (com.cmux.app.beta) dispatch-only RC and promote workflows
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_beta_testflight.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -1730,7 +1849,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_appstore_ensure_signing.py
 
-      - name: Validate the INTERNAL iOS archive never waits on the dedicated mini
+      - name: Validate the INTERNAL iOS archive asks the fleet scheduler for an Xcode 27 Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_runner.py
 
@@ -1862,6 +1981,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_tree_checkout_retry.py
 
+      - name: Validate registered ci build result reuse
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_build_result.py
+
       - name: Validate registered cmux next media defer keeps clips
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_media_defer_keeps_clips.py
@@ -1902,6 +2025,18 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_mobile_core_linux_only.py
 
+      - name: Validate registered ios only files stay guarded
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_only_files_stay_guarded.py
+
+      - name: Validate registered ios kit live test sleeps
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_kit_live_test_sleeps.py
+
+      - name: Validate registered kit sessions patient liveness
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_kit_sessions_patient_liveness.py
+
       - name: Validate registered mac tiers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mac_tiers.py
@@ -1933,6 +2068,10 @@ jobs:
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
+
+      - name: Validate registered no phone only refusals
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_no_phone_only_refusals.py
 
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1974,6 +2113,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_same_head_compile_wait.py
 
+      - name: Validate the head compile report cancels a no-verdict run past a spent REST bucket
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_head_compile_workflow.py
+
       - name: Validate a mirror checkout keeps history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mirror_checkout_keeps_history.py
@@ -1981,6 +2124,10 @@ jobs:
       - name: Validate the nightly-next package runs in one step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
 
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2034,6 +2181,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_key.py
 
+      - name: Validate DEV vs NIGHTLY parity (every divergence recorded with its reason)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_dev_nightly_parity.py
+
       - name: Validate registered dev release product reuse
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_reuse.py
@@ -2061,6 +2212,10 @@ jobs:
       - name: Validate registered migrate journey verdict
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_verdict.py
+
+      - name: Validate nightly prebuild handoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_prebuild.py
 
       - name: Validate registered nightly release product key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2109,6 +2264,10 @@ jobs:
       - name: Validate the kit test width cap
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_test_width.py
+
+      - name: Validate the kit's measured simulator tests run alone
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_kit_measured_alone.py
 
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2186,6 +2345,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_rust_merge_compile.py
 
+      - name: Validate registered ios release stubs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_release_stubs.py
+
+      - name: Validate registered testflight build checkers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_testflight_build_checkers.py
+
       - name: Validate registered mirror checkout keeps credentials
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mirror_checkout_keeps_credentials.py
@@ -2215,25 +2382,100 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_accounts_nightly_workflow.py
+          python3 tests/test_base_coalesce_failed_lookup.py
+          python3 tests/test_base_coalesce_until_done.py
+          python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_changes_runner.py
+          python3 tests/test_ci_contents_api_reads_have_contents_scope.py
+          python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_infra_overlay_fetch_environment.py
+          python3 tests/test_ci_infra_overlay_steps.py
+          python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
+          python3 tests/test_ci_land_gate_label.py
+          python3 tests/test_ci_linux_controller_jobs_oidc.py
+          python3 tests/test_ci_no_bare_shallow_fetch.py
+          python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_mac_xcode_pin.py
+          python3 tests/test_ci_overlay_not_committed.py
+          python3 tests/test_ci_overmac_shell.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_post_merge_tooling_gap.py
+          python3 tests/test_ci_pr_context_shadow.py
+          python3 tests/test_ci_pr_router_fix_title_edit.py
+          python3 tests/test_ci_pr_swift_test_compile.py
+          python3 tests/test_ci_ref_writes_are_checked.py
+          python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
+          python3 tests/test_ci_runs_on_label_sets.py
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+          python3 tests/test_ci_shadow_digest_budget.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
           python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
-          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_ci_tui_fat_leg_memory_floor.py
+          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
+          python3 tests/test_ci_venv_real_python.py
+          python3 tests/test_ci_workflow_fleet_mac_brew.py
+          python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
+          python3 tests/test_cmux_machine_channel_no_run_cancel.py
           python3 tests/test_cmux_machine_channel_roll_request.py
+          python3 tests/test_cmux_next_autofix_cli_requests.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_fast_gates_queued_max.py
+          python3 tests/test_fast_tier_cargo_key.py
+          python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_nightly_cargo_net_retry.py
+          python3 tests/test_nightly_ci_scripts_fetch_fallback.py
+          python3 tests/test_nightly_next_github_feed_attempt.py
+          python3 tests/test_nightly_next_hedge_place.py
+          python3 tests/test_nightly_next_supersede_queued.py
+          python3 tests/test_nightly_overlay_after_warm_checkout.py
+          python3 tests/test_nightly_overlay_source_outside_workspace.py
+          python3 tests/test_nightly_overlay_tokenless.py
+          python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_reuse_both_ways.py
+          python3 tests/test_nightly_workflow_scripts_before_checkout.py
+          python3 tests/test_pr_target_trust_gate.py
+          python3 tests/test_rc_intel_mac_support.py
+          python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
+          python3 tests/test_screen_stream_eval_host_class.py
+          python3 tests/test_session_move_test_threads.py
+          python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_tui_clippy_seed_cargo_home.py
+          python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+
+      # Registered lane = "linux-guard" ("a workflow step runs this file") but no step ran them, so
+      # scripts/ci/validate_test_execution_registry.py was red on feat-cmux-next; each passes at its tip.
+      - name: Validate the linux-guard tests no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          status=0
+          python3 tests/test_allowlist_json.py || status=1
+          python3 tests/test_ci_auth_coordinator_model.py || status=1
+          python3 tests/test_ci_behavior_model_inventory.py || status=1
+          python3 tests/test_ci_source_mtime_index_flags.py || status=1
+          python3 tests/test_ci_tui_linux_pool_warm.py || status=1
+          python3 tests/test_cloud_power_model.py || status=1
+          python3 tests/test_device_glyph_generator.py || status=1
+          python3 tests/test_nightly_next_retry_guard.py || status=1
+          python3 tests/test_nightly_next_same_sha.py || status=1
+          python3 tests/test_real_app_proof.py || status=1
+          python3 tests/test_sidebar_row_model.py || status=1
+          python3 tests/test_ui_edit_to_see.py || status=1
+          python3 tests/test_ui_shell_edit_shoot.py || status=1
+          python3 tests/test_update_e2e_fetch_retry.py || status=1
+          exit "$status"
 
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2355,6 +2597,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
+      - name: Validate macOS tailnet joins give the runner back its own DNS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_tailnet_keeps_dns.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py
@@ -2371,6 +2617,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_before_compile.py
 
+      - name: Validate a gate that cannot read GitHub reports unknown, never red
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_gate_read_errors.py
+
+      - name: Validate landers compile the merge commit before a feat-cmux-next merge
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_compile_gate.py
+
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tui_focused_filter_guard.py
@@ -2381,6 +2635,7 @@ jobs:
           python3 tests/test_ci_tui_routes_avoid_nightly_label.py
           python3 tests/test_ci_tui_rerun_leg_rereads_pool.py
           python3 tests/test_cmux_tui_fallback_lost_leg.py
+          python3 tests/test_cmux_tui_linux_cross_clears.py
 
       - name: Validate the cmux_next_ daemon-tests gate and its marker
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2397,6 +2652,10 @@ jobs:
       - name: Validate the app FFI release publish job fails without a release
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_app_ffi_release_workflow.py
+
+      - name: Validate the app FFI release pool scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_app_ffi_pool_scope.py
 
       - name: Validate the cmux-mobile-ffi publish-and-pin pipeline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2627,6 +2886,8 @@ jobs:
         run: |
           python3 tests/test_swift_test_execution.py
           python3 tests/test_swift_package_execution.py
+          python3 tests/test_swift_static_suites.py
+          python3 tests/test_cmux_next_gate_plan_webviews_bun.py
 
       - name: Validate xcodebuild noninteractive crash prompt guard
         if: ${{ !cancelled() && matrix.group == 'app-host-watchdog' }}
@@ -2694,6 +2955,26 @@ jobs:
       - name: Validate iOS live lease history log
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_log.py
+
+      - name: Validate iOS live build slots and FFI cache folder
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_build_slots.py
+
+      - name: Validate iOS live supervise reads a running app from the host's process list
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_app_running.py
+
+      - name: Validate an iOS live pair heals a gone Mac app and a stale rig keychain record
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_selfheal.py
+
+      - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_device.py
+
+      - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_pair_mac_dd.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -3132,12 +3413,17 @@ jobs:
         run: |
           bash ./tests/test_nightly_universal_build.sh
           python3 tests/test_nightly_trusted_routing.py
+          python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
           python3 tests/test_ensure_setup_node.py
 
       - name: Validate no nightly job can be routed to Blacksmith
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
+
+      - name: Validate light nightly gates stay off cmux-need-xl
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_light_jobs_not_xl.py
 
       # .github/nightly-step-coverage.json: every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
@@ -3184,6 +3470,10 @@ jobs:
       - name: Validate the nightly-next feed rollback
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_feed_rollback.py
+
+      - name: Validate nightly-next language pack publication
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_publish_language_packs.py
 
       - name: Validate the nightly-next fresh-home launch smoke harness
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3326,7 +3616,6 @@ jobs:
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
           python3 tests/test_ci_warm_sources.py
-          python3 tests/test_ci_cloud_journey_prod_preclaim_login.py
           python3 tests/test_ci_checkout_lean.py
           python3 tests/test_ci_nightly_source.py
           python3 tests/test_ci_sparse_checkout_imports.py
@@ -3334,6 +3623,10 @@ jobs:
           python3 tests/test_web_cas_upload_rerun.py
           python3 tests/test_ci_helper_prebuild_lifecycle.py
           python3 tests/test_ci_killpg_tolerates_eperm.py
+
+      - name: Validate the nightly refuses an update that could drop saved cookies or passwords
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_next_safe_storage_keys.py
 
       # A script fetched or checked out with a few files (a workflow's sparse list, a fleet probe's single-file
       # fetch in .github/standalone-files.json) loads with just those files (cmux#62040, #63419).
@@ -3352,6 +3645,10 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
+
+      - name: Validate Sparkle delta signing uses a trusted signer
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_generate_stays_on_signer.py
 
       # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
       # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
@@ -3460,10 +3757,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: node scripts/release_asset_guard.test.js
 
-      - name: Validate fork runner routing
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_fork_runner_routing.py
-
       - name: Validate write-token jobs lead with a JIT label
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_write_token_jit_label.py
@@ -3487,14 +3780,6 @@ jobs:
       - name: Validate the cmux-tui tree publishes the Linux daemon
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_cmux_tui_tree_targets.py
-
-      - name: Validate runner capability resolution
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_runner_capability_resolver.py
-
-      - name: Validate every macOS job names its job class
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_runner_routing_table.py
 
       - name: Validate evidence collection reporting
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3530,6 +3815,10 @@ jobs:
       - name: Validate release does not gate on iOS screenshot capture
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: ./tests/test_ci_release_ios_screenshots_decoupled.sh
+
+      - name: Validate release runs only on release refs
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: ./tests/test_ci_release_ref_guard.sh
 
       - name: Validate Sparkle monotonic guard modes
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3665,7 +3954,7 @@ jobs:
     # GitHub's synthetic PR/merge-group commit. Depth 2 contains HEAD and that
     # parent; the policy does not need the rest of repository history.
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3731,7 +4020,7 @@ jobs:
         group: [tui-resolution, profiling]
     # The two slow CLI contracts are independent; run them beside each other
     # and let the reusable-workflow job aggregate their result.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3771,7 +4060,7 @@ jobs:
     # These source-policy scans are independent and each dominates wall time;
     # run them concurrently and aggregate through the reusable-workflow job.
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3811,7 +4100,7 @@ jobs:
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed guard jobs

@@ -38,7 +38,8 @@ The gates, each the same invocation as its push-time job:
                   pull request's last fast-gates base, so a check that landed since runs before the merge.
   protocol skew   scripts/ci/protocol_skew_check.py --base BASE --head MERGE: the merge's chat page, relay and
                   decoders against the base's and the shipped nightly's, both directions; fails on a refusal
-                  that would stop a chat from opening (cmux#46563) and on a new decoder that refuses unknown fields
+                  that would stop a chat from opening (cmux#46563), on a new decoder that refuses unknown fields
+                  and on a new `==`/`!=` gate on a protocol version (cmuxterm-hq RFD 0246 rule 2)
   db expand/contract scripts/ci/db_expand_contract.py --base BASE --head MERGE: a new web/db or workers/cmux-vm
                   migration declares `-- phase: expand|contract`; expand holds only additions, contract ships without
                   the code change, and openapi.json drops only what the base already marked deprecated
@@ -49,6 +50,10 @@ The gates, each the same invocation as its push-time job:
   test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
                   the PR adds names every field of a struct from another file only with `..Default::default()` or a
                   `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
+  access levels   scripts/ci/access_levels.py check --base BASE --head MERGE: a Rust path or re-export, or a Swift
+                  type or member reference, in a changed file (or a file naming what the change narrowed) that its
+                  access level does not allow (E0603, E0364, "inaccessible due to 'internal' protection level"), in
+                  seconds instead of after the compile; a finding BASE shares is a note
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -84,6 +89,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+import pr_head_ref  # noqa: E402  (every PR head fetch: a missing refs/pull/N/head falls back to the head commit)
 
 BRANCH = "feat-cmux-next"
 PR_NUMBER = re.compile(r"^[0-9]{1,7}$")
@@ -115,6 +121,12 @@ DEEPEN_FALLBACK_FILTER = "--filter=blob:none"
 # but not in a promisor pack; objects borrowed from an alternate store (the VM's git mirror) count, and pack-objects
 # aborts on them. Both filters take that path, so blob:none failed the same way 3 s later. Without the alternate for
 # that one fetch nothing borrowed is linked; the alternate goes back right after (the gates read through it).
+# Why pack-objects aborts (bisected 2026-12-03): git 2.56's d43b9acb05 ("setup: unify setup of shallow file") turns the
+# --shallow-file a deepen passes index-pack into GIT_SHALLOW_FILE, so the local-links pack-objects child inherits the
+# fetch's shallow lock, walks past this checkout's cut into parents that are only in the pack still being indexed, and
+# aborts. A checkout with no alternate store (a plain actions/checkout) failed both filters (2026-12-03, job
+# 144300068943). index-pack skips a link to an object in a promisor pack, so the retry there packs the loose objects
+# and marks every local pack a promisor pack (promise_local_objects).
 LOCAL_REPACK_ABORT = "repack local links"
 
 
@@ -293,10 +305,24 @@ def fetch_without_alternates(repo: Path, remote: str, filt: str, how: str, wants
         aside.replace(alternates)
 
 
+def promise_local_objects(repo: Path) -> bool:
+    """Pack the loose objects and mark every local pack a promisor pack, so `index-pack --promisor` links to none of
+    them (LOCAL_REPACK_ABORT). The objects stay; git only takes an object they name and lack as the remote's to
+    fetch, which a filtered checkout already does. False when the repack fails."""
+    if git(repo, "repack", "-q", "-d", check=False).returncode != 0:
+        return False
+    packs = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack").stdout.strip())
+    for pack in packs.glob("pack-*.pack"):
+        marker = pack.with_suffix(".promisor")
+        if not marker.exists():
+            marker.write_text("")
+    return True
+
+
 def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     """One deepen fetch, commits only. When pack-objects aborts on it: this runner's local-links repack
-    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store; any other abort the same fetch with
-    blob:none."""
+    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store, or, with none, after promise_local_objects;
+    any other abort the same fetch with blob:none."""
     result = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
     if result.returncode == 0:
         return
@@ -305,7 +331,13 @@ def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     if LOCAL_REPACK_ABORT in result.stderr:
         log(f"fast-gates: {DEEPEN_FILTER} {how} aborted in this runner's local-links repack; again without the alternate store")
         retried = fetch_without_alternates(repo, remote, DEEPEN_FILTER, how, wants)
-        if retried is not None:
+        if retried is None and promise_local_objects(repo):
+            log("fast-gates: no alternate store; again with the local objects in promisor packs")
+            retried = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
+            if retried.returncode == 0:
+                return
+            result = retried
+        elif retried is not None:
             if retried.returncode == 0:
                 return
             raise SystemExit(f"fast-gates: git fetch {DEEPEN_FILTER} {how} without the alternate store failed: "
@@ -369,15 +401,22 @@ def deepen(repo: Path, remote: str, wants: list[str], head: str, base: str) -> N
         log(f"fast-gates: unshallowed in {time.monotonic() - started:.1f}s")
 
 
-def fetch_for_merge(repo: Path, remote: str, pr: str, base: str) -> None:
+def fetch_for_merge(repo: Path, remote: str, pr: str, base: str, head: str = "") -> None:
     """Fetch the PR head and the branch tip shallowly, then deepen until BASE is here and meets the head at its
-    true merge base."""
-    refspecs = [f"+refs/pull/{pr}/head:{HEAD_REF}", f"+refs/heads/{BRANCH}:{BASE_REF}"]
-    if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
-        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", remote, *refspecs)
-        return
-    git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", f"--depth={FETCH_DEPTH}", remote, *refspecs)
-    deepen(repo, remote, refspecs, HEAD_REF, base)
+    true merge base. GitHub can leave an open PR with no refs/pull/N/head (cmux run 48388177307 failed it twice);
+    pr_head_ref then fetches HEAD, the resolved head commit, by its id."""
+    shallow = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    depth = [f"--depth={FETCH_DEPTH}"] if shallow else []
+    used: list[str] = []
+
+    def fetch(specs: list[str]) -> None:
+        used[:] = specs
+        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", *depth, remote, *specs)
+
+    pr_head_ref.fetch_pull_heads(fetch, [pr_head_ref.spec(pr, HEAD_REF), f"+refs/heads/{BRANCH}:{BASE_REF}"],
+                                 {int(pr): head})
+    if shallow:
+        deepen(repo, remote, used, HEAD_REF, base)
 
 
 def prepare(args: argparse.Namespace) -> int:
@@ -391,7 +430,7 @@ def prepare(args: argparse.Namespace) -> int:
         if not PR_NUMBER.match(args.pr or ""):
             log(f"fast-gates: --pr must be a pull request number (digits only), not {args.pr!r}")
             return 2
-        fetch_for_merge(repo, args.remote, args.pr, base)
+        fetch_for_merge(repo, args.remote, args.pr, base, head)
         fetched = rev(repo, HEAD_REF)
         if fetched != head:
             log(f"fast-gates: pull request #{args.pr} is at {fetched}, not the resolved head {head}; "
@@ -538,6 +577,12 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
         ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
                                   "--base", base, "--head", merge]),
+        # Every pull request, source text only: Leo, 2026-12-01: "shouldn't we have faster static analysis tools that
+        # can flag private/public breaks earlier?" A Rust path or re-export, or a Swift type or member reference, that
+        # its access level does not allow, named in seconds; the compile named #71869, #72035, #67401, #70826 and
+        # #62417 only after they landed. A finding the base shares is a note.
+        ("access levels", [py, "-I", "scripts/ci/access_levels.py", "check", "--base", base, "--head", merge,
+                           "--repo", str(repo)]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
@@ -794,7 +839,7 @@ def fixit_lint(repo: Path, base: str, merge: str, deadline: float | None) -> Non
     """A red web lint (a finding, not a stall): its tools' own safe fixes, linted again, as a fixup patch
     (scripts/ci/oops/fixit_lint.py; off unless the workflow sets FIXIT_COMPILE_HEAD_SHA). Only after every gate has
     finished, since it edits the checkout and puts it back; never changes this run's result. Leo, 2026-11-22: "hell,
-    maybe even should've been automatic. how are our fixit type things for lint errors and random bullshit?\""""
+    maybe even should've been automatic. how are our fixit type things for lint errors and random nonsense?\""""
     seconds = FIXIT_LINT_SECONDS if deadline is None else min(FIXIT_LINT_SECONDS, deadline - time.monotonic())
     if seconds < 30:
         print(f"fixit-lint: {max(seconds, 0):.0f}s of the gates' budget left; not tried", flush=True)
@@ -957,11 +1002,14 @@ def run(args: argparse.Namespace) -> int:
 # (tests/test_cmux_next_fast_gates.py holds the two equal). A dispatch (a merger's fresh gate on the pull request merged
 # with the current tip, the run whose verdict lands it) routes here, in resolve, so the merged tree is compiled before
 # the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
-# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
+# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level stuff
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
+# CmuxNext links local packages from both Packages/macOS and Packages/Shared. A
+# change in either package tree can change the app compile, even when the changed
+# file is outside the app package itself (the target graph's package closure).
+SWIFT_COMPILE_PATHS = r"^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
@@ -984,8 +1032,10 @@ def compile_route(paths: list[str] | None) -> dict[str, str]:
 # The TypeScript workspaces no pull request job typechecks before the merge, each with the command its own scripts use
 # and the paths outside it its sources import. Leo, 2026-11-30: "you guys absolutely need to be rushing to fix compile
 # breaks man and compile breaking logic needs to be part of fast-guards absolutely". web/ (ci/steps.toml web-typecheck,
-# a land_gate step), webviews/ (the fast-gates job's webviews checks) and workers/device-hub (device-hub.yml, every
-# pull request) are typechecked already, so they are not here. backend.yml, cmux-vm.yml, cmux-vm-clients.yml,
+# a land_gate step) and workers/device-hub (device-hub.yml, every pull request) are typechecked already, so they are
+# not here. webviews/ is (2026-12-06): its typecheck lived only in ci-web.yml's webviews-typecheck and the fast-gates
+# job's webviews checks, and both skip a pull request into feat-cmux-next until it is handed to land (the land tier;
+# PR_TIER_DEFERRED), so #75371, #75699, #75574 and #74960 merged with type errors (base fixed in #76102). backend.yml, cmux-vm.yml, cmux-vm-clients.yml,
 # iroh-v2.yml and release-rails.yml typecheck the rest only with full-ci or after the merge (their land-tier rule), and
 # workers/presence, workers/cmux-actions, mux, agent-chat and cmux-next-ios/backend nowhere.
 # name: (directory, setup commands run in it, the typecheck command, inputs outside the directory). A path under a
@@ -996,7 +1046,7 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "backend": ("backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                 ("clients/ts/", "workers/cmux-vm/sdk/", "workers/cmux-vm/src/", "cmux-next-ios/backend/src/",
                  "libs/integrations-core/", "libs/svix-webhook/", "libs/vm-instance-identity/",
-                 "cmux-tui/crates/cmux-transport/tests/vectors/", "cmux-tui/crates/cmux-auto-session/fixtures/")),
+                 "cmux-tui/crates/cmux-transport/tests/vectors/")),
     "cmux-next-ios-backend": ("cmux-next-ios/backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                               ("cmux-tui/crates/cmux-transport/tests/vectors/",)),
     "cmux-tui-bindings-ts": ("cmux-tui/bindings/typescript", ("npm ci --no-audit --no-fund",),
@@ -1018,11 +1068,18 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "presence": ("workers/presence", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
     "vnc-signal": ("experiments/cmux-vnc-ios/signal", ("npm ci --no-audit --no-fund",),
                    "./node_modules/.bin/tsc --noEmit", ()),
+    # `bun run typecheck` regenerates the protocol types from the two specs first (protocol:codegen), so a spec change
+    # routes it too.
+    "webviews": ("webviews", ("bun install --frozen-lockfile",), "bun run typecheck",
+                 ("cmux-tui/crates/acpmux/spec/", "cmux-tui/crates/cmux-pane-protocol/spec/")),
 }
 # Prose and pictures a typecheck never reads.
 TS_IGNORED = re.compile(r"\.(md|markdown|txt|png|jpe?g|gif|svg|webp|mp4|mov)$", re.IGNORECASE)
 # Every routed workspace's typecheck runs together, each bounded on its own.
 TS_TIMEOUT_S = 600
+# webviews' install and whole-tree check took up to 360 s beside other steps (ci/steps.toml webviews-typecheck) and
+# ci-web.yml gave its job 15 minutes; a stopped typecheck fails, so it gets that bound here.
+TS_TIMEOUTS = {"webviews": 900}
 
 
 def ts_route(paths: list[str] | None) -> list[str]:
@@ -1058,14 +1115,15 @@ def ts_typecheck(root: Path, name: str) -> tuple[int, str, float]:
     if not (cwd / "package.json").is_file():
         return 127, f"{directory}/package.json is missing\n", 0.0
     script = " && ".join([f"( {step} )" for step in setup] + [command])
+    bound = TS_TIMEOUTS.get(name, TS_TIMEOUT_S)
     start = time.monotonic()
     try:
         done = subprocess.run(["bash", "-o", "pipefail", "-c", script], cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=TS_TIMEOUT_S, check=False)
+                              stderr=subprocess.STDOUT, timeout=bound, check=False)
         return done.returncode, done.stdout, time.monotonic() - start
     except subprocess.TimeoutExpired as stopped:
         out = stopped.stdout.decode(errors="replace") if isinstance(stopped.stdout, bytes) else (stopped.stdout or "")
-        return 124, out + f"\nstopped after {TS_TIMEOUT_S} s\n", time.monotonic() - start
+        return 124, out + f"\nstopped after {bound} s\n", time.monotonic() - start
 
 
 def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) -> tuple[str, str]:
@@ -1074,12 +1132,12 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     code, out = merge
     if code == 0:
         return "pass", "typechecks"
+    if code == 124:
+        return "fail", "stopped on the merge at its time bound (judged nothing; a rerun on a quieter runner judges it)"
     if base is None or base[0] == 127:
         return "fail", "red, and the base has no such workspace to compare"
     if base[0] == 0:
         return "fail", "red on the merge, green on the base: the change breaks it"
-    if code == 124:
-        return "fail", "stopped on the merge"
     new = ts_errors(out) - ts_errors(base[1])
     if new:
         return "fail", f"{len(new)} error line(s) the base does not have"
@@ -1099,7 +1157,9 @@ def ts_check(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
         merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
-    red = [n for n in names if merged[n][0] != 0]
+    # A stopped typecheck (124) fails whatever the base says (ts_judge), so its base is not typechecked: the two runs
+    # together would pass the step's bound.
+    red = [n for n in names if merged[n][0] not in (0, 124)]
     based: dict[str, tuple[int, str, float]] = {}
     if red:
         worktree = Path(tempfile.mkdtemp(prefix="ts-check-base-", dir=ci_scratch.scratch_root(repo)))

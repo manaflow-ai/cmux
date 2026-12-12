@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 
@@ -95,17 +96,20 @@ final class DropHighlightView: NSView {
         self.cornerRadius = cornerRadius
         refused = false
         if !isShowing {
+            let wasVisible = !isHidden && targetSpring.alpha.value > 0.001
             isShowing = true
             isHidden = false
-            let start: CGRect
-            if renderer.style == .morph {
-                start = DropOverlayGeometry.morphStart(pointer: pointer, width: CGFloat(DropOverlayTunables.morphStartWidth.value))
-            } else {
-                let share = CGFloat(DropOverlayTunables.appearInset.value)
-                start = target.insetBy(dx: target.width * share, dy: target.height * share)
+            if !wasVisible {
+                let start: CGRect
+                if renderer.style == .morph {
+                    start = DropOverlayGeometry.morphStart(pointer: pointer, width: CGFloat(DropOverlayTunables.morphStartWidth.value))
+                } else {
+                    let share = CGFloat(DropOverlayTunables.appearInset.value)
+                    start = target.insetBy(dx: target.width * share, dy: target.height * share)
+                }
+                targetSpring = AnimatedFrame(start, alpha: animated ? 0 : 1)
+                regionSpring = AnimatedFrame(region == target ? start : region)
             }
-            targetSpring = AnimatedFrame(start, alpha: animated ? 0 : 1)
-            regionSpring = AnimatedFrame(region == target ? start : region)
             // Theme changes and tunable changes re-apply colors on their own;
             // a new drag re-reads them once.
             renderer.applyTheme()
@@ -136,7 +140,11 @@ final class DropHighlightView: NSView {
     var labelText: String { label }
 
     func hide(animated: Bool) -> Bool {
-        guard isShowing else { return false }
+        guard isShowing else {
+            // A drop or cancel while a refused target's ring still fades out: it goes at once (classic).
+            if !animated, renderer.drivesOwnMotion { renderer.hide(animated: false) }
+            return false
+        }
         if renderer.drivesOwnMotion {
             isShowing = false
             refused = false
@@ -206,11 +214,12 @@ final class DropHighlightView: NSView {
         install(renderer)
     }
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// Redraws on any drop overlay tunable change (style switches live
     /// mid-drag, or while `debug.drop_highlight` holds the overlay still).
     /// One-shot Observation, re-armed after each change; no polling.
     private func observeTunables() {
-        withObservationTracking {
+        tracking = CancellableTracking.track {
             _ = DropOverlayStyle.current
             for descriptor in DropOverlayTunables.all { _ = TunableStore.shared.override(descriptor.key) }
         } onChange: { [weak self] in
@@ -224,6 +233,6 @@ final class DropHighlightView: NSView {
                 }
                 self.observeTunables()
             }
-        }
+        }.registration.held
     }
 }

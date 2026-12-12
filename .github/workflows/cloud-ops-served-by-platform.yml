@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   group: cloud-ops-served-by-platform-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -41,7 +41,7 @@ env:
 
 jobs:
   compare:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -76,6 +76,13 @@ jobs:
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
           sparse-checkout: src
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.platform-token.outputs.token != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .cmux-platform/scripts/ci
       - name: Every client Cloud op is one cmux-platform defines
         if: ${{ steps.platform-token.outputs.token != '' }}
         run: python3 scripts/ci/cloud_ops_served_by_platform.py --platform .cmux-platform

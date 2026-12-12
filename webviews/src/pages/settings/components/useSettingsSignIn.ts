@@ -13,7 +13,13 @@
 import { useMemo, useRef } from "react";
 import { useSettingsSelector, useStore } from "../context";
 import type { HarnessesRun } from "../ops";
-import { ACCOUNT_ACTIONS, type AccountFamily, type AccountRunParams } from "../../shared/signIn/accountSignIn";
+import {
+  ACCOUNT_ACTIONS,
+  type AccountFamily,
+  type SignInFamily,
+  type AccountRunParams,
+  type SignInFlow,
+} from "../../shared/signIn/accountSignIn";
 import {
   useAccountSignIn,
   type AccountSignInController,
@@ -23,8 +29,9 @@ import {
 export type SettingsSignIn = AccountSignInController & {
   /** The host signs in in place (it lists `accounts.signInAccounts`). */
   inPlace: boolean;
-  /** Starts the card's sign-in; `fallback` is this gesture's terminal sign-in for an older daemon. */
-  begin(family: AccountFamily, account: string | null, fallback: () => void, name?: string): void;
+  /** Starts the card's sign-in; `fallback` is this gesture's terminal sign-in for an older daemon;
+   * `flow: "browser"` is Sign in with ChatGPT in the browser (Codex). */
+  begin(family: SignInFamily, account: string | null, fallback: () => void, name?: string, flow?: SignInFlow): void;
 };
 
 /** `onSignedIn`: after a sign-in finished (a harness row reads its health again). */
@@ -48,7 +55,7 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
   return {
     ...signIn,
     inPlace,
-    begin: (family, account, terminal, name) => signIn.start(family, account, name, terminal),
+    begin: (family, account, terminal, name, flow) => signIn.start(family, account, name, terminal, flow),
   };
 }
 

@@ -69,10 +69,6 @@ ALLOWED: dict[str, str] = {
     "docs-only-fallback.yml": "covers what the docs-only block can get wrong (GitHub reads only the first 300 changed "
                               "files; label events are filtered too); its gate skips with no runner for a pull request "
                               "of 300 files or fewer and no full-ci/dev-build label",
-    "cloud-resume-matrix.yml": "runs only on a pull request whose body or label carries its marker; otherwise its "
-                               "plan job's `if:` skips with no runner",
-    "cloud-wake-echo.yml": "runs only on a pull request whose body carries `wake-echo: run`; otherwise its one job's "
-                           "`if:` skips with no runner",
     "ios-e2e.yml": "already routes a prose-only diff past its Mac job (route + status only), and its status is on "
                    "the way to being required (docs/ci/ios-e2e.md): a filter would then block docs pull requests",
 }
@@ -91,8 +87,6 @@ SCOPED: dict[str, str] = {
                            "whole tree starts it, as for the other Rust crate gates)",
     "shotdiff.yml": "cmux-tui/crates/cmux-shotdiff/** (its own README and fixtures, the gate's self-check)",
     "cloud-journey-pr.yml": "cmux-tui/crates/cmux-cloud-client/**",
-    "classic-frozen-guard.yml": ".github/classic-frozen.txt's globs, Markdown in frozen classic paths included "
-                                "(scripts/ci/pr_trigger_paths.py classic_frozen)",
     "billing.yml": "docs/billing/** by name, the billing spec beside its package",
     "cloudflare-relay.yml": "cmux-tui/relays/cloudflare-do/**",
     "cmux-next-crash-class.yml": "Packages/macOS/CmuxNext/Sources/**",
@@ -365,7 +359,7 @@ def pull_request_event(action: str, base: str = "feat-cmux-next", label: str | N
     return event
 
 
-def gate_runs(event: dict) -> bool:
+def gate_runs(event: dict, controller_gate: str = "") -> bool:
     """Evaluates the fallback gate's `if` for a pull_request event (its operators only)."""
     text = docs.gate_condition().strip()[3:-2]
     text = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(__import__("json").loads(m.group(1))), text)
@@ -376,6 +370,7 @@ def gate_runs(event: dict) -> bool:
         "github.event_name": repr("pull_request"),
         "github.event.action": repr(event["action"]),
         "github.event.label.name": repr((event.get("label") or {}).get("name")),
+        "vars.CI_CONTROLLER_DOCS_FALLBACK_GATE": repr(controller_gate),
     }
     for name, value in values.items():
         text = text.replace(name, value)
@@ -517,7 +512,8 @@ class Fallback(unittest.TestCase):
                          "the fallback listens for every event a filtered one does but a description edit")
         self.assertTrue({"synchronize", "labeled"} <= set(config["types"]))
         gate = jobs["gate"]
-        self.assertNotIn("needs", gate)
+        # Its only need is the ci-stable scripts/ci it lays before the planner runs (RFD 0284).
+        self.assertEqual(gate.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
         self.assertIn("--fallback-plan", gate["steps"][-1]["run"])
         self.assertEqual(__import__("json").loads(gate["steps"][-1]["env"]["CALLS"]), self.calls)
         group = fallback["concurrency"]["group"]
@@ -595,11 +591,14 @@ class ZeroJobSibling(unittest.TestCase):
         runs = self.siblings(conclusion="failure", jobs=0)
         runs[1] = self.sibling("cmux-next-guards.yml", conclusion="failure", jobs=0, ident=2)
         runs[5] = self.sibling("pr-router.yml", conclusion="failure", jobs=0, ident=3)
+        # cmux-next-guards.yml is pr-router.yml's callee now, not one the fallback calls: it is named, like the router.
         missing = self.plan(runs)
-        self.assertEqual(missing, ["ci.yml", "cmux-next-guards.yml"])
+        self.assertEqual(missing, ["ci.yml"])
         report = docs.zero_job_report(runs, self.since, missing)
         self.assertEqual(len(report), 3, report)
         self.assertIn("ci.yml run 1 ended failure with zero jobs, never started; called here", report)
+        self.assertIn("cmux-next-guards.yml run 2 ended failure with zero jobs, never started; not callable here: "
+                      "rerun it", report)
         self.assertIn("pr-router.yml run 3 ended failure with zero jobs, never started; not callable here: rerun it",
                       report)
 
@@ -635,8 +634,8 @@ class ZeroJobSibling(unittest.TestCase):
         event = pull_request_event("synchronize", changed=len(files))
         runs = [{"path": f".github/workflows/{n}", "created": 1000.0, "status": "completed", "conclusion": "success",
                  "jobs": 4} for n in self.calls]
-        runs[0] = dict(runs[0], conclusion="startup_failure", jobs=0)
-        self.assertEqual(runs[0]["path"], ".github/workflows/ci.yml")
+        ci = [run["path"] for run in runs].index(".github/workflows/ci.yml")
+        runs[ci] = dict(runs[ci], conclusion="startup_failure", jobs=0)
         self.assertEqual(docs.plan_fallback(event, self.calls, files, runs, self.since), ["ci.yml"])
 
     def test_read_runs_reads_jobs_only_where_they_decide(self):

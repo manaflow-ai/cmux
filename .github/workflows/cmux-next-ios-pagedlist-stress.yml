@@ -39,6 +39,7 @@ on:
       # Scripts and actions its steps run (as on push).
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
   push:
     branches: [feat-cmux-next]
     paths:
@@ -53,6 +54,7 @@ on:
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
   workflow_dispatch:
     inputs:
       ref:
@@ -87,60 +89,25 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  route:
+  ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-ios-pagedlist-stress
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
     # A pull request does not build the iPhone app. A push of feat-cmux-next and a dispatch still do.
     if: github.event_name != 'pull_request'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
-    outputs:
-      runs_on: ${{ steps.pool.outputs.runs_on }}
-      retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
-    steps:
-      - name: Checkout pool helper
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          sparse-checkout: |
-            scripts/ci/ios_runner_pool.py
-            .gitmodules
-            scripts/ci/e2e_runner_pool.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/github_spend.py
-            scripts/ci/deadline_http.py
-            scripts/ci/simple_pool_picker.py
-            scripts/ci/warm_distance.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      # The one-simulator lane first-user-journey-ios.yml and ios-screenshots.yml use:
-      # an owned Mac with an iOS simulator when CI_IOS_OWNED allows, else
-      # MACOS_RUNNER_IOS; a re-run takes retry_runs_on.
-      - name: Pick the macOS pool
-        id: pool
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          RUNNER_VARIABLE: ${{ vars.MACOS_RUNNER_IOS }}
-          IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
-          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR }}
-        run: |
-          set -euo pipefail
-          route="$(python3 scripts/ci/ios_runner_pool.py \
-            --lane screenshots \
-            --variable "$RUNNER_VARIABLE" \
-            --ios-owned "$IOS_OWNED" \
-            --owned "$POOL_OWNED" \
-            --owned-slots "$OWNED_SLOTS" \
-            --pr-xcode-app "$PR_XCODE_APP")"
-          echo "$route" >> "$GITHUB_OUTPUT"
-          echo "$route"
-
-  stress:
-    needs: route
     name: PagedList under load (iPhone simulator)
     # No secret in this job: the lab's mock data drives the list.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 && needs.route.outputs.retry_runs_on || needs.route.outputs.runs_on) }}
+    # Request one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
+    # A simulator slot alone can still be on a host with only Xcode 26.6.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
     timeout-minutes: 150
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -149,13 +116,32 @@ jobs:
           persist-credentials: false
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
-      # The step builds CmuxMobileLinkFFI.xcframework itself when no cache has it.
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Enable the iOS FFI cache
+        # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
+        # root so either suite can restore the input-matched framework from the shared seed.
+        run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).
+      # scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked download;
+      # tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's and
+      # first-user-journey-ios.yml's.
       - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
       # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the
@@ -163,6 +149,9 @@ jobs:
       # dispatch names runtime builds to pin one (a matched before and after). A host without them,
       # or without the phone, fails here as a missing runtime, before anything is built, not later as
       # a stress run that measured nothing.
+      # --probe creates the phone once on the picked runtime and falls back to the next runtime when simctl refuses it
+      # (run 48321822344: a host listed iOS 27.2 as available, yet `simctl create` failed "runtime path not found"
+      # three times and all 24 cases measured nothing). Taken only once the picker has it (a cmux-infra pin bump).
       - name: Pick the simulator
         id: pick
         env:
@@ -170,10 +159,15 @@ jobs:
           STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
         run: |
           set -uo pipefail
-          if ! picked="$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py --device "$STRESS_DEVICE" --with-name 2>&1)"; then
+          probe=
+          if grep -q -- '"--probe"' scripts/ci/ios_sim_runtime.py; then probe=--probe; fi
+          if ! picked="$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py --device "$STRESS_DEVICE" --with-name $probe 2>"$RUNNER_TEMP/pick.err")"; then
+            picked="$(cat "$RUNNER_TEMP/pick.err")"
             echo "::error::PagedList stress: runtime missing on $(hostname -s): $picked"
             exit 1
           fi
+          # A runtime the picker skipped (files gone, or simctl create refused it) is named here.
+          grep -F 'skipping' "$RUNNER_TEMP/pick.err" | sed 's/^/::warning::PagedList stress: /' || true
           runtime="${picked%% *}"
           line="$(xcrun simctl list runtimes available | grep -F -- "$runtime" | head -1)"
           echo "simulator: ${picked#* * } on ${line:-$runtime}, host $(hostname -s)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -196,7 +190,7 @@ jobs:
         run: |
           set +e
           set -uo pipefail
-          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 7500 \
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 7500 \
             bash scripts/ci/cmux-next-ios-sim.sh test ui=PagedListStressUITests "device=$STRESS_DEVICE"
           code=$?
           echo "xcodebuild and the step exited $code (hitch assertions included; the gate decides)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -217,7 +211,7 @@ jobs:
         run: |
           # The suite's exit code is kept and returned after its lines are copied (no errexit).
           set +e -uo pipefail
-          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 5100 \
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 5100 \
             bash scripts/ci/cmux-next-ios-sim.sh test ui=WorkspacesStressUITests "device=$STRESS_DEVICE"
           code=$?
           echo "WorkspacesStressUITests exited $code" | tee -a "$GITHUB_STEP_SUMMARY"

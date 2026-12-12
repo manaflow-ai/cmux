@@ -51,12 +51,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("scripts/measure/tests/cu-arena.test.py", "arena"): LEFT,
     ("tests/test_app_crate_licenses.py", "check_app_crate_licenses"): LEFT,
     ("tests/test_app_ffi_release_workflow.py", "next_macos_cascade"): LEFT,
-    ("tests/test_app_ffi_release_workflow.py", "queue_janitor"): LEFT,
     ("tests/test_app_host_test_products.py", "app_host_test_products"): LEFT,
     ("tests/test_base_red_excuse.py", "cargo_test_verdict"): LEFT,
     ("tests/test_build_metrics.py", "build_metrics"): LEFT,
     ("tests/test_cargo_test_verdict.py", "cargo_test_verdict"): LEFT,
-    ("tests/test_ci_owned_pool_rescue.py", "owned_pool_rescue"): LEFT,
     ("tests/test_ci_owned_warm_state.py", "owned_warm_state"): LEFT,
     ("tests/test_ci_package_lane_suite_skips.py", "test_reds"): LEFT,
     ("tests/test_ci_package_result_reuse.py", "select_package_tests"): LEFT,
@@ -66,7 +64,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("tests/test_ci_rescue_actors.py", "next_macos_cascade"): LEFT,
     ("tests/test_ci_rescue_actors.py", "pr_runner_pool"): LEFT,
     ("tests/test_ci_runs_on_fallback.py", "nightly_next_launch_smoke"): LEFT,
-    ("tests/test_ci_starved_labels.py", "starved_labels"): LEFT,
     ("tests/test_ci_test_touches_diff.py", "test_touches_diff"): LEFT,
     ("tests/test_ci_web_test_failure_census.py", "web_test_failure_census"): LEFT,
     ("tests/test_cloud_pair_proof.py", "cmux_next_cloud_pair_proof"): LEFT,
@@ -99,6 +96,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("tests/test_prune_nightly_release_assets.py", "prune_nightly_release_assets"): LEFT,
     ("tests/test_publish_nightly_next_r2.py", "nightly_next_feed_rollback"): LEFT,
     ("tests/test_publish_nightly_next_r2.py", "nightly_next_ring"): LEFT,
+    # cmux-infra's test, arriving with the overlay (not tracked in cmux): its fix lands in cmux-infra.
+    ("tests/test_refuse_stray_workspace_root.py", "refuse_stray_processes"): LEFT,
     ("tests/test_risk_tier.py", "risk_tier"): LEFT,
     ("tests/test_test_reds.py", "test_reds"): LEFT,
     ("tests/test_triage_rules.py", "triage_rules"): LEFT,
@@ -106,9 +105,84 @@ ALLOWED: dict[tuple[str, str], str] = {
 }
 
 
+MANIFEST = ".github/ci-infra.manifest"
+
+
+def carried(root: Path = ROOT):
+    """A predicate on a repository-relative path: is this file one cmux-infra's pin carries (and so this check's to
+    hold)? In a cmux checkout the pin's files are .github/ci-infra.manifest's list, plus any file the overlay added
+    that cmux does not track yet (a new test in a cmux-infra pull request). A file cmux tracks and the manifest does not
+    list is cmux's own (scripts/cmux-next/tests/*, tests/test_cmux_next_prepush_gate.py): cmux edits it, so a finding
+    there must never fail this repository's check. With no manifest (a scratch tree) every file is carried."""
+    manifest = root / MANIFEST
+    if not manifest.is_file():
+        return lambda rel: True
+    listed = {line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
+              if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2}
+    try:
+        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
+                                     capture_output=True, text=True, check=True).stdout.split("\0"))
+    except (OSError, subprocess.CalledProcessError):
+        tracked = set()  # no git: every file is held, the strict side
+    return lambda rel: rel in listed or rel not in tracked
+
+
 def test_files(root: Path = ROOT) -> list[Path]:
     found = set(root.glob("tests/*.py")) | set(root.glob("scripts/**/tests/*.py")) | set(root.glob("scripts/tests/*.py"))
     return sorted(found)
+
+
+# Files of which a run of the sharing test files, in either order, found two module objects on 2026-12-12 (cmux-ci job
+# e8083226099d1a05791bfa38 at 7ed7e4cc14e): they built up while the driver below died at import (a test's
+# sys.exit). Shrink-only, like ALLOWED: fix one (its test registers the path load under its import name and reuses
+# what sys.modules holds) and remove it here; never add one.
+# CI runs this on cmux-infra's scripts/ci and tests (the ci-infra-overlay, which moves with ci-stable), so a scripts/ci
+# entry is found in one overlay and not the next: three came from GitHub's run (job 150513707558 at 4a51886e05b) and
+# the shrink-only removal below holds only files outside scripts/ci.
+TWO_OBJECTS_LEFT = frozenset({
+    "cmux-next-ios/scripts/app_review_gate.py",
+    "scripts/ci/affected_jobs.py",
+    "scripts/ci/affected_tests.py",
+    "scripts/ci/cargo_test_verdict.py",
+    "scripts/ci/check_short_timeouts.py",
+    "scripts/ci/ci_steps.py",
+    "scripts/ci/cmux_next_fast_gates.py",
+    "scripts/ci/cmux_next_pair_e2e.py",
+    "scripts/ci/cmux_next_route.py",
+    "scripts/ci/cmux_tui_linux_retry_plan.py",
+    "scripts/ci/cmux_tui_tree_handoff.py",
+    "scripts/ci/compile_preflight.py",
+    "scripts/ci/compile_rust_inputs_key.py",
+    "scripts/ci/fast_gate_static_checks.py",
+    "scripts/ci/fast_gate_webviews_checks.py",
+    "scripts/ci/fresh_home_launch_smoke.py",
+    "scripts/ci/ios_internal_notes.py",
+    "scripts/ci/nightly_interaction_latency.py",
+    "scripts/ci/nightly_next_live_feed_check.py",
+    "scripts/ci/pr_router.py",
+    "scripts/ci/refuse_stray_processes.py",
+    "scripts/ci/run_python_test_lane.py",
+    "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+    "scripts/ci/test_reds.py",
+    "scripts/ci/test_touches_diff.py",
+    "scripts/ci/warm-verdict-worker.py",
+    "scripts/ci/web_subareas.py",
+    "scripts/ci/webviews_affected.py",
+    "scripts/cmux-next/arch_counts.py",
+    "scripts/cmux-next/guardrails.py",
+    "scripts/cmux-next/hot-verify.py",
+    "scripts/cmux-next/prepush-gate.py",
+    "scripts/cmux-next/swift-logic-lines.py",
+    "scripts/cmux-next/tag_teardown.py",
+    "scripts/perf-bench/xbench.py",
+    "scripts/verification_receipt.py",
+    "tests/allowlist_json.py",
+    "tests/git_fixture_env.py",
+    "tests/test_base_red_excuse.py",
+    "tests/test_ci_pr_runs_cancel_superseded.py",
+    "tests/test_ci_sparse_checkout_imports.py",
+    "tests/test_side_instance_remake_clears_old_identity.py",
+})
 
 
 BY_NAME = {"import_module", "__import__"}
@@ -135,12 +209,25 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
     def names(node: ast.AST) -> set[str]:
         return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
-    def in_repo(node: ast.AST, seen: frozenset[str]) -> bool:
-        # A path built from __file__ (ROOT, HERE, SCRIPT ...) names a repository file; one built from a temporary
-        # folder names a copy, which no other test imports.
-        if "__file__" in names(node):
-            return True
-        return any(in_repo(value, seen | {name}) for name in names(node) - seen for value in assigns.get(name, []))
+    repo_path_names: set[str] | None = None
+
+    def in_repo(node: ast.AST) -> bool:
+        nonlocal repo_path_names
+        if repo_path_names is None:
+            # Follow assignments backwards from __file__ so each reachable name is visited once,
+            # including when multiple assignments or cycles lead to the same path.
+            dependents: dict[str, set[str]] = collections.defaultdict(set)
+            for target, values in assigns.items():
+                for value in values:
+                    for name in names(value):
+                        dependents[name].add(target)
+            repo_path_names = {"__file__"}
+            pending = collections.deque(repo_path_names)
+            while pending:
+                for target in dependents[pending.popleft()] - repo_path_names:
+                    repo_path_names.add(target)
+                    pending.append(target)
+        return not repo_path_names.isdisjoint(names(node))
 
     def file_name(node: ast.AST, seen: frozenset[str] = frozenset()) -> str | None:
         for n in ast.walk(node):
@@ -221,7 +308,7 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
             if target is None:
                 continue
             name = file_name(target)
-            if name and in_repo(target, frozenset()) and IDENTIFIER.fullmatch(Path(name).stem):
+            if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
                 loads.append((node.lineno, called, Path(name).stem))
     return imported, loads, unread
 
@@ -257,12 +344,17 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
             continue
         for name in imported:
             script_importers[name].add(path.relative_to(root).as_posix())
-    findings = list(unread)
+    # Only the files the pin carries are held to this check; cmux's own files still count as importers above, so
+    # a carried test that path-loads a module a cmux-owned test imports by name is still a finding.
+    is_carried = carried(root)
+    findings = [line for line in unread if is_carried(line.split(":", 1)[0])]
     for stem, sites in sorted(loaders.items()):
         if stem not in modules or stem in PRIVATE_COPIES:
             continue
         loading_files = {rel for rel, _, _ in sites}
         for rel, line, called in sites:
+            if not is_carried(rel):
+                continue
             others = sorted((importers.get(stem, set()) | script_importers.get(stem, set())) - {rel})
             also_loaded = sorted(loading_files - {rel})
             if others:
@@ -301,7 +393,9 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except Exception as error:  # a test that needs a Mac library (bench_launch's libproc) cannot import here
+        except (Exception, SystemExit) as error:  # a test that needs a Mac library (bench_launch's libproc) cannot
+            # import here. A test that exits at import is recorded too, not left to end this driver with exit 1 and
+            # empty stderr (2026-12-12: tests/test_nightly_deltas_keyless_prebuild.py's sys.exit(1) did).
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
     def file_of(module):
         path = getattr(module, "__file__", None)
@@ -367,7 +461,58 @@ POLLUTER = "tests/test_ci_change_areas.py::test_cmux_next_does_not_run_full_suit
 VICTIM = "tests/test_cmux_next_route.py::LinuxLaneTests::test_a_linux_guard_test_a_mac_tier_reads_keeps_its_tier"
 
 
+EXIT_CALLS = {"sys.exit", "exit", "quit", "os._exit", "SystemExit"}
+
+
+def exits_at_import(root: Path = ROOT) -> list[str]:
+    """Test files with a top-level statement (outside a def, a class and `if __name__ == "__main__"`) that can end
+    the process: imported by the driver below, one exits the whole run. Its checks may pass on cmux's tree and fail on
+    the ci-infra overlay's scripts/ci, so the source is read, not the run."""
+
+    def ends(node) -> bool:
+        stack = [node]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(x, ast.Call) and ast.unparse(x.func) in EXIT_CALLS:
+                return True
+            if isinstance(x, ast.Raise) and x.exc is not None and "SystemExit" in ast.unparse(x.exc):
+                return True
+            stack.extend(ast.iter_child_nodes(x))
+        return False
+
+    found = []
+    for path in sorted(set(test_files(root)) | set(root.glob("scripts/**/tests/*.py"))):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
+                continue
+            if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+                continue
+            if ends(node):
+                found.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
+                break
+    return found
+
+
 class ScriptModuleLoadTests(unittest.TestCase):
+    def test_no_test_file_can_exit_at_import(self):
+        """The detector for the driver's silent exit 1 (2026-12-12): a script-style test exits only under __main__."""
+        self.assertEqual(exits_at_import(), [], "put the verdict (sys.exit) under `if __name__ == \"__main__\":`")
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/test_a.py").write_text("import sys\nfailures = [1]\nif failures:\n    sys.exit(1)\n")
+            (root / "tests/test_b.py").write_text("import sys\nif __name__ == '__main__':\n    sys.exit(1)\n"
+                                                 "def f():\n    sys.exit(1)\n")
+            self.assertEqual(exits_at_import(root), ["tests/test_a.py:3"])
+
     def test_no_test_loads_by_path_a_file_another_test_imports_by_name(self):
         findings, _, _ = two_object_loads()
         unread = [finding for finding in findings if " loads " not in finding]  # never allowed
@@ -375,7 +520,10 @@ class ScriptModuleLoadTests(unittest.TestCase):
                  for finding in findings if " loads " in finding}
         new = sorted([*unread, *(finding for key, finding in found.items() if key not in ALLOWED)])
         self.assertEqual(new, [], "\n" + "\n".join(new))
-        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found)
+        # An entry for a file cmux owns (not in the pin) is not this repository's to hold: its findings are not made.
+        is_carried = carried()
+        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found and is_carried(rel)
+                           and (ROOT / rel).is_file())  # an overlay-only test is absent without the overlay
         self.assertEqual(converted, [], "no longer path-loaded: remove from ALLOWED (shrink-only)\n" + "\n".join(converted))
 
     def test_the_scan_finds_the_route_copy_that_broke_linux_lane_tests(self):
@@ -437,18 +585,60 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
+        found: dict[str, list[str]] = {}
         for order in (shared, list(reversed(shared))):
             with self.subTest(first=order[0]):
                 done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
                                       cwd=ROOT, capture_output=True, text=True, timeout=600,
                                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-                self.assertEqual(done.returncode, 0, done.stderr[-4000:])
+                self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
-                self.assertEqual(result["two"], {})
+                found.update(result["two"])
+                new = {path: names for path, names in result["two"].items() if path not in TWO_OBJECTS_LEFT}
+                self.assertEqual(new, {}, "a second module object of these files (sys.modules' and a test's): "
+                                 "register a path load under the name `import` uses, in sys.modules before "
+                                 "exec_module, and reuse the module sys.modules already holds for that file")
+                # A shared test that exits at import is no skip: it ended the whole driver until 2026-12-12.
+                exits = {rel: why for rel, why in result["unimportable"].items() if why.startswith("SystemExit")}
+                self.assertEqual(exits, {}, "run a test file's checks in test functions or under __main__, never "
+                                 "at import")
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
                 self.assertLess(len(result["unimportable"]), len(order) // 10, result["unimportable"])
+        # Shrink-only: an entry neither order finds any more is removed with its fix.
+        fixed = sorted(rel for rel in set(TWO_OBJECTS_LEFT) - set(found) if not rel.startswith("scripts/ci/"))
+        self.assertEqual(fixed, [], "fixed: take these out of TWO_OBJECTS_LEFT")
+
+    def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
+        """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of
+        this repository; the same load in a listed file, or in one the overlay added, still is."""
+        import tempfile
+        spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+        git_fixture_env = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(git_fixture_env)
+        load = textwrap.dedent('''
+            import importlib.util
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location("ring", Path(__file__).parents[1] / "scripts/ci/ring.py")
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / ".github").mkdir()
+            (root / "scripts/ci/ring.py").write_text("")
+            (root / "tests/test_user.py").write_text("import ring\n")
+            for name in ("test_owned", "test_carried", "test_new"):
+                (root / f"tests/{name}.py").write_text(load)
+            (root / ".github/ci-infra.manifest").write_text("# copy\n" + "0" * 64 + "  tests/test_carried.py\n")
+            git_fixture_env.init_repo(root)
+            env = git_fixture_env.fixture_env()
+            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_carried.py", "tests/test_user.py"],
+                           cwd=root, check=True, env=env, capture_output=True)
+            findings, _, _ = two_object_loads(root)
+        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_carried.py", "tests/test_new.py"],
+                         findings)
 
     def test_files_importing_through_a_load_helper_are_in_the_sharing_set(self):
         """#41653 review: `def load(name): ... return importlib.import_module(name)` called as load("procs") is an

@@ -1,0 +1,19 @@
+{
+  "id": "scroll-indicator-runs-to-composer",
+  "title": "On every scroll view with a composer under it (agent chat pushed and in a workspace tab, Chief, the terminal), the scroll thumb runs from the bar's bottom edge to the composer's top edge, at rest, with the keyboard up and down and the composer grown and shrunk, frame for frame",
+  "source": ["aziz:T28"],
+  "kit": ["CmuxMobileAgentChatTests/ChatScrollIndicatorEdgesTests", "CmuxMobileAgentChatTests/ScrollIndicatorEdgesMathTests"],
+  "ui": ["ComposerScrollIndicatorUITests"],
+  "swift": [],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ScrollIndicatorEdges.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+BottomPin.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/UITests/ComposerScrollIndicatorUITests.swift"
+  ]
+}

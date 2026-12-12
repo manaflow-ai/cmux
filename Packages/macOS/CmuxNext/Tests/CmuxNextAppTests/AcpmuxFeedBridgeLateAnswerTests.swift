@@ -149,8 +149,9 @@ import Testing
     }
 
     /// acpmux on a unix socket. It answers `initialize` (with `pendingOnly` served), the watch and
-    /// `_acpmux/sessions` (one peer session with a pending prompt), and holds every
-    /// `_acpmux/info` until ``answerInfo()``. It never sends a notification.
+    /// `_acpmux/sessions` (one peer session with a pending prompt), holds every `_acpmux/info` until
+    /// ``answerInfo()``, and answers `_acpmux/permission_respond` with `{}`, keeping its params. It sends a
+    /// notification only when told (``notify(_:_:)``).
     nonisolated final class LateAcpmux: @unchecked Sendable { // crash-allow: mutable fields are read and written under `lock`
         let arrivals: Arrivals
         private let listener: Int32
@@ -160,6 +161,7 @@ import Testing
         private var client: Int32 = -1
         private var heldInfo: [Any] = []
         private var asked: [String] = []
+        private var responded: [[String: Any]] = []
         private var accepted = 0
         private var closes = 0
         private var isAnswered = false
@@ -167,6 +169,8 @@ import Testing
 
         /// The session ids of the `_acpmux/info` requests that reached it.
         var infoAsked: [String] { lock.withLock { asked } }
+        /// The params of each `_acpmux/permission_respond` that reached it.
+        var responses: [[String: Any]] { lock.withLock { responded } }
         /// Connections accepted.
         var connections: Int { lock.withLock { accepted } }
         /// Connections that ended.
@@ -313,6 +317,9 @@ import Testing
                     asked.append(params["sessionId"] as? String ?? "")
                     heldInfo.append(id)
                 }
+            case "_acpmux/permission_respond":
+                lock.withLock { responded.append(params) }
+                reply(["jsonrpc": "2.0", "id": id, "result": [String: Any]()])
             default:
                 break
             }

@@ -293,9 +293,9 @@ APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -310,6 +310,12 @@ SCANNERS = (
      # Only paths the gate diffs (SCOPES); CI's step reads the whole tree, the first-party apps and the Rust tokens.
      (PKG + "/", "webviews/src/", "cmux-tui/crates/acpmux/web/")),
     ("Overlays are glass, never solid", ["python3", "-I", "{s}/check-overlay-glass.py", "{root}"], (PKG + "/",)),
+    # Aziz 2026-12-05: "replace each with the real native API-backed scroll edge effect ... Add a guard so fake ones
+    # can't come back." A hand-drawn top or bottom scroll edge (a fade, mask, scrim or material strip) fails.
+    ("Scroll edges are the system's (no hand-drawn fades)",
+     ["python3", "-I", "{s}/check-native-scroll-edges.py", "{root}"],
+     (PKG + "/Sources/", "Packages/Shared/", "Packages/iOS/", "cmux-next-ios/",
+      "scripts/cmux-next/check-native-scroll-edges.py", "scripts/cmux-next/native-scroll-edges-baseline.tsv")),
     (SURFACE_MATERIALS_CHECK,
      ["python3", "-I", "{s}/check-surface-materials.py", "{root}"],
      (PKG + "/", "webviews/src/", "schemas/surface-materials/", "scripts/cmux-next/check-surface-materials.py")),
@@ -342,6 +348,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -349,7 +361,7 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
-    # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+    # Leo 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
     ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
      (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
     # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356/#72444): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
@@ -361,7 +373,8 @@ SCANNERS = (
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
     ("Browser chrome icons", ["python3", "-I", "{s}/lint-browser-chrome-icons.py"], (PKG + "/",)),
     ("App Store review rules (cmux-next-ios intents, Info.plist)",
-     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"], ("cmux-next-ios/",)),
+     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"],
+     ("cmux-next-ios/", "Packages/iOS/", "Packages/Shared/")),
     ("Perf source guard (no window capture or CATransaction.flush)",
      ["python3", "-I", "{s}/check-perf-source-guard.py", "{root}"], (PKG + "/",)),
     ("No fleet host names in gallery fixtures",
@@ -531,7 +544,7 @@ SIDEBAR_TRAILER = re.compile(r"^Sidebar-Look:[ \t]*(\S.*)$", re.MULTILINE)
 SIDEBAR_NO_VISUAL = re.compile(r"^no visual change\b", re.IGNORECASE)
 # A new kind of sidebar row (a case added to `SidebarRowKey`, or to a fold's `SidebarDoneFoldID.Kind`) needs words in the
 # Sidebar-Look quote that name it. #49506 added an "Automatic (N)" fold row, shown by default, under a Leo quote
-# that asked for fewer sessions in the sidebar and named no row (Leo 2026-11-27: "what the hell is automatic!? ...
+# that asked for fewer sessions in the sidebar and named no row (Leo 2026-11-27: "what is automatic!? ...
 # WE NEED TO NOT HAVE THOSE THINGS MERGE"); #55721 removed it. The file -> the enum whose cases are row kinds.
 SIDEBAR_ROW_KINDS = {f"{SIDEBAR_CODE}Logic/SidebarRow.swift": "SidebarRowKey",
                      f"{SIDEBAR_CODE}Logic/SidebarLayout+DoneFold.swift": "Kind"}
@@ -589,6 +602,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -601,6 +615,8 @@ RATCHET_BASELINES = {
     "app-id-special-cases-baseline.tsv": ((0,), 1),
     "swift-type-scale-baseline.tsv": ((0, 1), 2),
     "visible-only-baseline.tsv": ((0, 1), 2),
+    # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
+    "native-scroll-edges-baseline.tsv": ((0, 1), 2),
 }
 
 
@@ -699,7 +715,7 @@ UI_FONT_GUARD = "which is not in INPUTS"
 HIGHLIGHTS_CHECK = "What's New highlights (scripts/whats-new/validate.py, the release-notary test)"
 HIGHLIGHTS_DIR = "release-notes/next/highlights/"
 HIGHLIGHTS_CODE = ("scripts/whats-new/digest.py", "scripts/whats-new/validate.py")
-HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, "
+HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, "
                    "240 characters (release-notes/next/WRITING.md).")
 # A New or Improved highlight the push adds names where its picture comes from (goal whats-new-pretty; Leo, 2026-10-20:
 # "tho i think vids and before/afters for our techincal stuff is p important... we want things to be PRETTY!!!!").
@@ -756,7 +772,7 @@ COMMENT_LINE = re.compile(r"^\s*(//|\*|/\*)")
 LOCATION = re.compile(r"(?P<path>[\w.+@/-]+\.(?:swift|rs|ts|tsx|py|sh|json|xcstrings|md)):(?P<line>\d+)(?::\d+)?")
 NUMBER = re.compile(r"\d+")
 # Lines a scanner prints that are not findings: summaries, backlogs and warning-tier annotations.
-INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 # A check that crashed instead of judging (both sides crash alike, so the diff alone would hide it).
 BROKEN = re.compile(r"Traceback \(most recent call last\)|No such file or directory|command not found|SyntaxError")
 # The warning tiers CI gives the ratchets (cmux-next.yml, checks job).
@@ -1007,10 +1023,11 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 # ---------------------------------------------------------------- trees
 
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
-    """Write {path: rev} blobs into dest (one `git cat-file --batch`), then (INDEX) index them for ls-files."""
+    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
     paths = sorted(files)
+    object_ids: dict[str, str] = {}
     try:
-        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths])
+        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
     for path in paths:
@@ -1027,10 +1044,33 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     if not index:
         return
     # A hook runs with GIT_DIR (and maybe GIT_INDEX_FILE, GIT_WORK_TREE) of the pushing checkout:
-    # without them stripped, init and add would rewrite that repository instead of the temp tree.
+    # without them stripped, Git would modify the pushing checkout instead of the temp tree.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run(["git", "init", "-q", str(dest)], check=True, env=env, capture_output=True)
-    subprocess.run(["git", "-C", str(dest), "add", "-A"], check=True, capture_output=True, env=env)
+    object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
+    objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
+                   check=True, env=env, capture_output=True)
+    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
+    # so Git does not reread, hash and compress every file into the scratch repository.
+    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
+    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
+                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
+    if ignored.returncode not in (0, 1):
+        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
+    excluded = set(ignored.stdout.split(b"\0"))
+    entries = []
+    for path in present:
+        name = os.fsencode(path)
+        if name in excluded:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        oid = object_ids[f"{files[path]}:{path}"]
+        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
+    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
+    if result.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
@@ -2575,6 +2615,77 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     return problems
 
 
+# scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
+# refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
+INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its sync brings it here)"
+INFRA_MANIFEST = ".github/ci-infra.manifest"
+
+
+def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
+    """head's copy of path as .github/ci-infra.manifest writes it (sha256, or link:TARGET for a symlink)."""
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", head, "--", path], capture_output=True)
+    if tree.returncode != 0 or not tree.stdout:
+        return None
+    mode = tree.stdout.split(b" ", 1)[0]
+    blob = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True)
+    if blob.returncode != 0:
+        return None
+    if mode == b"120000":
+        return "link:" + blob.stdout.decode(errors="replace")
+    return hashlib.sha256(blob.stdout).hexdigest()
+
+
+def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
+    """head holds the same bytes at path as other does (False when either lacks it or other is None)."""
+    if not other:
+        return False
+    ids = [subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{rev}:{path}"],
+                          capture_output=True, text=True).stdout.strip() for rev in (head, other)]
+    return bool(ids[0]) and ids[0] == ids[1]
+
+
+def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
+    """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
+    scripts/ci/, when base..head does not also rewrite the manifest (cmux-infra's sync itself does; RFD 0284 dropped the
+    pin file)."""
+    changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
+                  INFRA_MANIFEST, check=False).decode(errors="replace").split("\0")
+    changed = [c for c in changed if c]
+    if not changed or INFRA_MANIFEST in changed:
+        return []
+    done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
+    if done.returncode != 0:
+        return []
+    listed = {}
+    for line in done.stdout.decode(errors="replace").splitlines():
+        if line and not line.startswith("#"):
+            digest, _, listed_path = line.partition("  ")
+            listed[listed_path] = digest
+    upstream = None
+    for ref in DEFAULT_BASE_REFS:
+        mb = subprocess.run(["git", "-C", str(repo), "merge-base", head, ref], capture_output=True, text=True)
+        if mb.returncode == 0 and mb.stdout.strip():
+            upstream = mb.stdout.strip()
+            break
+    problems = []
+    for path in changed:
+        if path in listed and (_infra_copy_digest(repo, head, path) == listed[path]
+                               or _same_blob(repo, head, upstream, path)):
+            # Back to the manifest's bytes, or to feat-cmux-next's own copy (a revert of an earlier hand edit on this
+            # branch): test_listed_files_match_their_digest judges only what the pull request changes against its
+            # base, so neither is this push's edit. cmux#77506 restored two edited guard tests and was refused.
+            continue
+        if path in listed:
+            problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
+                            "cmux-infra's sync (cmux/sync_to_cmux.py) brings it here")
+        elif path.startswith("scripts/ci/") and "__pycache__" not in path:
+            exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
+                                    capture_output=True).returncode == 0
+            if exists:
+                problems.append(f"{path}: a new file under scripts/ci/; add cmux/{path} in manaflow-ai/cmux-infra")
+    return problems
+
+
 # A job with no timeout-minutes runs for GitHub's 6 h default when it hangs; a job-level always() with no !cancelled()
 # still queues on a cancelled run and holds its group on a label with no free runner (boneheaded-designs section 11).
 # Local only, like the twin check (the 2026-10-23 no-new-CI rule, since lifted); tests/test_ci_workflow_job_bounds.py is the
@@ -2664,13 +2775,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:
@@ -3858,7 +3984,7 @@ def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
 # checkpoint of lane/cold-activation-865-next-wip from 02:00Z to 14:17Z, so 3 commits were only on that VM's disk 12 h.
 BACKUP_PUSH_PREFIX = "refs/heads/backup/"
 WIP_BACKUP_PREFIX, WIP_BACKUP_SUFFIX = "refs/heads/lane/backup/", "-wip"
-BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms"})
+BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms", "infra-copy"})
 
 
 def backup_only_push(pushed_lines: list[str]) -> bool:
@@ -3975,6 +4101,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         unbounded = job_bounds_drift(repo, base, head)
         if unbounded:
             reserved.append((JOB_BOUNDS_CHECK, unbounded))
+    # Local only, like the job-bounds check.
+    if (highlights_layer if only is None else "infra-copy" in only) and restrict is None and want(INFRA_COPY_CHECK):
+        copied = infra_copy_drift(repo, base, head)
+        if copied:
+            reserved.append((INFRA_COPY_CHECK, copied))
     # Local only, like the job-bounds check.
     if (highlights_layer if only is None else "reusable-perms" in only) and restrict is None and want(REUSABLE_PERMS_CHECK):
         rejected = reusable_perms_drift(repo, base, head)
@@ -4922,7 +5053,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,infra-copy,reusable-perms,generated-files,generated-fresh,xcstrings")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "

@@ -31,10 +31,6 @@ from github_token_polling import (  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 ALLOWED: dict[str, str] = {
-    'ci-macos.yml: Select package tests':
-        'the scan reads every loop of a script the step runs; fleet-test-products.py loops on the fleet controller, not GitHub, and sleeps only through its 429',
-    'cmux-rd-release.yml: Tag the crate version when it has none':
-        'retry only: one tag create, retried 60/120/240 s apart only after a rate-limit or 5xx refusal; GET /rate_limit costs no budget',
     'cmux-next.yml: Compile-check CmuxNext on the build fleet':
         'the scan reads every loop of a script the step runs; fleet_compile_result.py long-polls the fleet controller (30 s gap, at most 120 s), not GitHub',
     'cmux-next-base-linux.yml: List the paths changed since the last green run':
@@ -122,8 +118,6 @@ ALLOWED: dict[str, str] = {
         'the scan reads every loop of a script the step runs; pin-cmux-tui.sh fetch waits on files.cmux.com; its GitHub run check is every 300 s inside a 120 s wait, so at most one',
     'cmux-next.yml: Probe the same-tree cmux-tui after the marker':
         'the scan reads every loop of a script the step runs; CMUX_TUI_TREE_PUBLISHER_WAIT_SECONDS=0 and CMUX_TUI_TREE_RECHECK_SECONDS=0: one look, no sleep',
-    'cmux-tui-artifacts.yml: Check whether a newer push superseded this one':
-        'the scan reads every loop of a script the step runs; the step runs only pin-cmux-tui.sh key, which has no loop and no API call',
     'nightly-tag-permission-probe.yml: Verify app token moves the workflow-changing ref':
         'uses the minted App token: its mint has no continue-on-error, so the github.token fallback never applies',
     'nightly.yml: Continue the newest accepted pending notarization':
@@ -134,16 +128,12 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; its walk visits at most 50 commits once each; only when none resolves it waits for the tip's active publisher (files.cmux.com every 30 s, one run read every 300 s, at most 3000 s)",
     'storage-maintenance.yml: Prune Actions artifacts':
         'hourly: paces artifact deletes 0.4 s apart (at most 150 a minute) and stops at 50 calls left',
-    'ci-cloud-overflow-probe.yml: Probe and switch':
-        'every 10 min: watches its probe job, one jobs read every 15 s for at most CI_CLOUD_PROBE_MINUTES + 5 (7 to 25 min); a candidate for an App token',
     'cmux-next-hot-verify.yml: Dispatch the look':
         'retry only (#45104): a look dispatch that failed for a reason other than a rate limit is tried again, at '
         'most 3 tries, 30 s doubling; a rate limit moves to the cmux-bot spare pool (gh_budget_wait.sh) at once and '
         'waits at most 120 s when every pool is spent',
     'ci-macos.yml: Try parallel GitHub artifact transport':
         'retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart',
-    'ci-owned-pool-rescue.yml: Watch runs on persistent pools':
-        'watches owned-pool runs (up to 5 h for a sweeper): reads and mutations use the existing cmux-bot token, with github.token fallback; the routing App is never used',
     'cmux-next-batch.yml: Run the batch':
         'a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish',
     'cmux-next-batch.yml: Wait for quiet, then dispatch a batch':
@@ -203,9 +193,6 @@ ALLOWED: dict[str, str] = {
     "cmux-next.yml: Wait for this commit's cmux-tui tree":
         "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
         "runs through a path in a variable ($probe), which the reader cannot follow",
-    "gateway-e2e.yml: Install this commit's published cmux-tui client":
-        "pin-cmux-tui.sh resolve-exact waits up to 30 min for this commit's tree; its GitHub reads retry only after a "
-        "rate-limit answer (rate_limit_wait)",
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
@@ -225,21 +212,29 @@ ALLOWED: dict[str, str] = {
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
     'cmux-tui-artifacts.yml: Request nightly-next promotion on main':
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
-    'nightly-next-tick.yml: Request nightly-next promotion on main':
-        "a walk, not a wait: at most 120 first-parent commits, request-nightly-next.sh once each, no sleep; it stops "
-        "at the first requested or already-promoted build",
     'auto-resume-nightly-notarization.yml: Generate one from-version delta and revised appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
     # Found once #71550's shared reader met steps that landed while it was in review: rate-limit retries the word scan
     # missed (gh through a wrapper, a path or a variable), and loops with a command the reader cannot read (fail closed).
+    # Added 2026-12-12: these landed while this check was red on other steps (cmux#80524, cmux#80904).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    'cmux-tui-artifacts.yml: Fetch reused targets from R2 and verify source attestations':
+        "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
+        "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
+        "the job's deadline",
     'cmux-next-fast-gates.yml: Post the cmux-next/fast-gates status':
         "retry only: one status POST on the cmux-bot App token, then each CI pool token, then github.token; only when "
         "every token is refused for the rate limit does it wait for the soonest reset (rate_limit reads are free, at "
         "least 30 s apart), within POST_WAIT_SECONDS (14 min) and the job's deadline (#57936)",
     'cmux-next-ios-verify-auto.yml: Check the pull request':
-        "retry only: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
-        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got an answer, sleeping 20/40/60 s after each; then at "
+        "bounded: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
+        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got a well-formed answer, sleeping 20/40/60 s after each; then at "
         "most one wait for the soonest reset (rate_limit reads are free), at most 15 min",
     'cmux-tui-artifacts.yml: Back off before the second attestation try':
         "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
@@ -272,16 +267,17 @@ ALLOWED: dict[str, str] = {
         "retry only: linux-release-sign.sh runs gh run download only when actions/download-artifact left "
         "LINUX_RELEASE_ARTIFACTS empty, retried after a failure, at most 4 tries, 60/120/180 s apart",
     'ios-review-gate.yml: Screen diff':
-        "retry only: ios_gate_screen_diff.py _api tries a listing again only after a rate limit or a 5xx, at most 2 "
+        "retry only: ios_gate_screen_diff.py _api tries a listing again only after a 403, 429 or 5xx, at most 2 "
         "more tries, each wait at most API_RETRY_CAP_S (20 s), inside the listings' one deadline",
     'cmux-tui-build-package.yml: Build the macOS binaries on Linux (no Apple SDK)':
         "the scan reads every loop of a script the step runs; macos-cross.sh's target loops run cargo and its own "
         "helpers through `$repo_root` paths, call no GitHub API and never sleep; a command the reader cannot read "
         "counts as both (fail closed)",
     'nightly.yml: Leave the build slot to a newer nightly-next push':
-        "a walk, not a wait: resolve-leave-build-slot.sh newer_marked checks each commit after the tip once (at most "
-        "NEWER_CHECK_MAX, 60) inside NEWER_CHECK_SECONDS (90 s), with no sleep; tree-commit-marker.sh runs through a "
-        "path in a variable, which the reader counts as both a call and a sleep (fail closed)",
+        "the scan reads every loop of a script the step runs; this step runs resolve-leave-build-slot.sh without "
+        "IN_SLOT, so it makes at most a few single reads and never reaches newer_marked, the one loop (each newer "
+        "commit checked once, at most NEWER_CHECK_MAX (60) inside NEWER_CHECK_SECONDS (90 s), no sleep), where "
+        "tree-commit-marker.sh runs through a path in a variable the reader counts as both a call and a sleep (fail closed)",
     'release.yml: Generate Sparkle appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
@@ -305,10 +301,50 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; tip_compile_watch.py comment never runs "
         "init-submodule.sh (only watch's bisect probe does), whose one loop retries a git submodule fetch, not the "
         "API, through a timeout held in an array the reader cannot read (fail closed)",
+    'acpmux-harness-parity-nightly.yml: Each harness raw and through acpmux on a quiet fleet Mac':
+        'bounded retry: the fleet measurement is submitted at most three times, only after the controller sweeps a queued step',
+    'ci-macos.yml: Install Release helpers':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'cloud-chat-proof.yml: Install the matching published cmux-tui client':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'ios-internal-nightly.yml: Start the cmux TestFlight build':
+        'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
+    "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)":
+        'bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout',
+    "cloud-chat-proof.yml: Read the pinned zip's artifact again, resumably":
+        'bounded retry: at most 7 resumed reads of one artifact (one redirect lookup each, 5..35 s apart), only after '
+        'the host and release fetches failed; it stops at the first whole zip (#77954)',
+    "nightly-golden-compile.yml: Record the green golden status from the compile job (the verdict's second writer)":
+        'retry only: one status write tried 3 times (0/10/30 s) inside its 2-min step timeout, then left to the '
+        'verdict job, which writes it again (#77343)',
+    'nightly-golden-compile.yml: Advance the golden compile ref':
+        'retry only: nightly_golden.py gh_run retries a transient GitHub answer four times with 5/15/25 s waits, '
+        'App token first, github.token only as the fallback writer (#77316)',
+    'nightly-golden-compile.yml: Collect the first compiler diagnostic':
+        'local-only: nightly_golden.py error-line reads the build log and makes no GitHub calls; the scanner sees the shared rate-limit writer loop but this mode never reaches it',
+    'nightly-golden-compile.yml: Record the verdict and alert on a failure':
+        'retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget',
+    'nightly.yml: Build nightly app (Release)':
+        'bounded watcher: the nightly hedge checks the primary golden verdict every 20 s and exits when the primary records a result or the job ends',
+    'release.yml: Install universal Ghostty CLI helper':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
 }
 
 
 class GithubTokenPollingTests(unittest.TestCase):
+    def test_nightly_tick_waits_on_the_published_ref_after_dispatch(self) -> None:
+        text = (WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8")
+        start = text.index("      - name: Ask for a nightly of the tip, unless one is running")
+        end = text.find("\n      - name:", start + 1)
+        step = text[start:] if end < 0 else text[start:end]
+        self.assertIn("git ls-remote", step)
+        self.assertIn("refs/heads/nightly-next", step)
+        self.assertIn("PROMOTE_WAIT_SECONDS", step)
+        self.assertNotIn("gh run list", step)
+        self.assertNotIn("gh run watch", step)
+
     def test_no_new_github_token_polling_loop(self) -> None:
         new = {key: line for key, line in polling_steps(WORKFLOWS).items() if key not in ALLOWED}
         self.assertFalse(new, (

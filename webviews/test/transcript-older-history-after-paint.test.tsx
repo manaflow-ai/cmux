@@ -115,7 +115,13 @@ const turn = (index: number) => [
   row(`t${index}-end`, "turnSummary", { status: "completed", durationMs: 1_000 }),
 ];
 
-async function open(turns: number, sessionId: string, height: number) {
+// On both lists, each by its name: the anchored list's ask is list/listOlderAsk.ts.
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const LIST_FLAG = "cmux.acpmux.anchoredList";
+const LISTS = ["shipped", "anchored"] as const;
+
+async function open(list: (typeof LISTS)[number], turns: number, sessionId: string, height: number) {
+  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
   drawnRows = height;
   const history = Array.from({ length: turns }, (_, index) => turn(index + 1)).flat();
   const root = createRoot(dom.window.document.getElementById("root")!);
@@ -132,32 +138,35 @@ async function open(turns: number, sessionId: string, height: number) {
         expanded={new Set()}
         canLoadOlder
         onLoadOlder={onLoadOlder}
-        sessionId={sessionId}
+        sessionId={`${sessionId}-${list}`}
+        streams={list === "anchored"}
       />,
     ),
   );
   return { asks: () => asks, root };
 }
 
-test("an open whose rows fill the view asks for older history after its first frame, not in its commit", async () => {
-  // Eight turns: taller than the view, shorter than the six viewports read ahead.
-  const chat = await open(8, "s-fill", VIEWPORT * 3);
-  try {
-    expect(chat.asks()).toBe(0);
-    await act(async () => paintFrame());
-    expect(chat.asks()).toBe(1);
-  } finally {
-    await act(async () => chat.root.unmount());
-  }
-});
+for (const list of LISTS) {
+  test(`an open whose rows fill the view asks for older history after its first frame, not in its commit (${list} list)`, async () => {
+    // Eight turns: taller than the view, shorter than the six viewports read ahead.
+    const chat = await open(list, 8, "s-fill", VIEWPORT * 3);
+    try {
+      expect(chat.asks()).toBe(0);
+      await act(async () => paintFrame());
+      expect(chat.asks()).toBe(1);
+    } finally {
+      await act(async () => chat.root.unmount());
+    }
+  });
 
-test("an open whose rows do not reach the view's top asks at once", async () => {
-  const chat = await open(1, "s-short", VIEWPORT / 2);
-  try {
-    expect(chat.asks()).toBe(1);
-    await act(async () => paintFrame());
-    expect(chat.asks()).toBe(1);
-  } finally {
-    await act(async () => chat.root.unmount());
-  }
-});
+  test(`an open whose rows do not reach the view's top asks at once (${list} list)`, async () => {
+    const chat = await open(list, 1, "s-short", VIEWPORT / 2);
+    try {
+      expect(chat.asks()).toBe(1);
+      await act(async () => paintFrame());
+      expect(chat.asks()).toBe(1);
+    } finally {
+      await act(async () => chat.root.unmount());
+    }
+  });
+}

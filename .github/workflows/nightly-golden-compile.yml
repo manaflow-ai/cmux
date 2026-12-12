@@ -1,0 +1,331 @@
+name: nightly golden compile
+
+# Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why could we not
+# fail faster there #74123 merged into feat-cmux-next at 03:22Z, the promote took the tip at 03:24Z, and the
+# nightly's own Release compile (Xcode 27.2) failed at 03:34Z on a Swift error the build fleet's check, on other
+# Xcode labels and with superseded verdicts, had passed. Nobody acted until a person looked at 03:40Z.
+#
+# This compiles every feat-cmux-next push in Release on the nightly's own Xcode and SDK, with its Swift defines,
+# size-optimization settings and app-ffi-op-pin check (scripts/ci/nightly-golden-compile.sh), no web bundles, no
+# signing, no notarization, with the fleet compilation cache. It records the commit status
+# `nightly-golden/compile` and, on success, moves refs/golden/compile forward (scripts/ci/nightly_golden.py).
+# request-nightly-next.sh promotes only a commit with that status green, so a tip that does not compile is skipped,
+# never published broken. A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
+# the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
+# coordinator's inbox and on NOW).
+#
+# One compile runs and the newest push waits (a burst skips the middle commits; each skipped commit is compiled
+# by the push after it, and the promote takes the newest commit that has its own green status).
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full SHA of a feat-cmux-next commit to compile (default: the branch tip)"
+        required: false
+        default: ""
+
+concurrency:
+  # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
+  # feat-cmux-next compile. It skips status and verdict writes.
+  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  compile:
+    if: github.repository == 'manaflow-ai/cmux'
+    name: golden Release compile
+    # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-12c","cmux-mem-16g","cmux-warm-golden"]', github.run_id, github.run_attempt)) }}
+    # Every run from the merge (12-04 23:48Z) to 02:51Z hit 45 min and was cancelled, so no commit got the status
+    # and the promote held nightly-next at 8e1a9c60 while feat-cmux-next moved on. Run 47460318684: the op-pin
+    # check 01:21-01:31, then 20 min waiting for an app FFI release (01:31-01:51), then the FFI build and the
+    # Swift compile, cut at 02:05. 75 min covers check + FFI build + compile with room.
+    # 2026-12-05: 75 min no longer did. The green run at 05:24Z took 57 min; the next two that reached the compile
+    # (08:38Z and 09:54Z) were cut at 75 min, so from 05:24Z to 11:09Z no feat-cmux-next commit got the status and
+    # nightly-next stood still while the branch moved. The job compiles cold (no "cacheable tasks" line) on the share
+    # of a mini its runner gives it. 120 min until the compile is warm and its time is measured again.
+    timeout-minutes: 120
+    permissions:
+      # actions: write dispatches main's nightly-next tick the moment this commit is golden (the golden wake, below).
+      actions: write
+      contents: read
+      statuses: write # best-effort pending status
+    outputs:
+      sha: ${{ steps.compile.outputs.sha }}
+      result: ${{ steps.compile.outcome }}
+      diagnostic: ${{ steps.diagnostic.outputs.line }}
+    env:
+      CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+      CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+      CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+      CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
+      GH_TOKEN: ${{ github.token }}
+      # Build CCmuxAppFFI from this checkout at once instead of waiting up to 20 min for its published release
+      # (nightly-app-ffi-tip-pin.sh): this compile only proves the commit compiles, and the release is built from
+      # the same sources, so the wait buys nothing here.
+      CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS: "0"
+      BUILD_SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - name: Preserve the previous checkout for Git fetch negotiation
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: sh
+        env:
+          GIT_NO_LAZY_FETCH: "1"
+        run: |
+          [ -d .git ] && [ ! -L .git ] || exit 0
+          origin=$(git --git-dir=.git config --local --get remote.origin.url) || exit 0
+          [ "$origin" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" ] || exit 0
+          # A detached HEAD is not advertised by itself. Keep one local ref outside the branches
+          # actions/checkout clears so the fetch can negotiate the objects already in this slot.
+          base=$(git --git-dir=.git rev-parse --verify -q 'HEAD^{commit}') || exit 0
+          git -c core.hooksPath=/dev/null --git-dir=.git update-ref --no-deref refs/cmux/nightly-golden-checkout-base "$base"
+      # Use the runner's mirror for the exact release commit, with a network checkout when the mirror misses.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            if git -c safe.directory="$c" --git-dir="$c" archive "$GITHUB_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the golden source (host git mirror)
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+          submodules: false
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: |
+          SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
+          [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"; exit 1; }
+          echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
+      - name: Pending status
+        if: github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+      - name: Release compile (the nightly's Xcode, defines and settings)
+        id: compile
+        run: |
+          sha="$(git rev-parse HEAD)"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
+      # The verdict's second writer (Leo, 2026-12-08: "why do we have a single point of failure and no other
+      # fallback/backups"). The promote reads only the nightly-golden/compile status, and until now only the verdict
+      # job wrote it, on one runner label. On 2026-12-08 b1db0e50c's compile passed at 03:32Z, the verdict waited
+      # 31 min for a cmux-need-secret-nightly runner (03:32-04:03Z), and every tick in between refused it with "no
+      # golden Release compile of it yet". This job's own token writes the green status the moment the compile
+      # passes; the verdict still writes it again, moves refs/golden/compile and alerts. Failures stay the verdict's
+      # (it tells a compiler error from an inconclusive machine failure).
+      - name: Record the green golden status from the compile job (the verdict's second writer)
+        if: steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          COMPILED_SHA: ${{ steps.compile.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "$COMPILED_SHA" =~ ^[0-9a-f]{40}$ || "$COMPILED_SHA" != "$BUILD_SHA" ]]; then
+            echo "::warning title=golden status not written early::compiled $COMPILED_SHA is not the requested $BUILD_SHA; the verdict job decides"
+            exit 0
+          fi
+          for wait in 0 10 30; do
+            sleep "$wait"
+            if gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=success -f context=nightly-golden/compile \
+                -f description="compiled in Release on the nightly's Xcode" -f target_url="$RUN_URL" >/dev/null; then
+              echo "nightly-golden/compile=success on $BUILD_SHA (written by the compile job; the verdict job writes it again)"
+              exit 0
+            fi
+          done
+          echo "::warning title=golden status not written early::the compile job could not write nightly-golden/compile; the verdict job still writes it"
+      # The golden wake (Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking
+      # hours later"). This status is usually the last gate a commit passes, and nothing told the nightly-next tick:
+      # the commit waited for its 5-minute cron, a walk from the tip and the 10-minute cadence (3fc62c3a: golden
+      # 10:10Z, promotion asked 10:37Z). Dispatch main's tick with this commit as ready_sha: it asks this commit
+      # first, waits out no cadence, and keeps at most one wake waiting (nightly-next-tick.yml, "the golden wake").
+      # It runs from main: the feat-cmux-next copy of the tick has no ready_sha and its promotions are skipped
+      # (run 48037022923). The verdict job sends the same wake as the second sender.
+      - name: Wake main's nightly-next tick for the golden commit
+        if: steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          COMPILED_SHA: ${{ steps.compile.outputs.sha }}
+        run: |
+          [[ "$COMPILED_SHA" =~ ^[0-9a-f]{40}$ && "$COMPILED_SHA" == "$BUILD_SHA" ]] || exit 0
+          # One try: the verdict job sends the same wake, and the tick's cron covers both.
+          if gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main -f ready_sha="$BUILD_SHA"; then
+            echo "woke main's nightly-next tick for golden $BUILD_SHA"
+          else
+            echo "::warning title=golden wake not sent::the compile job could not dispatch main's nightly-next tick; the verdict job sends it too, and the tick's cron covers it"
+          fi
+      - name: Collect the first compiler diagnostic
+        id: diagnostic
+        if: failure() && !cancelled() && steps.compile.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          line="$(python3 -I scripts/ci/nightly_golden.py error-line --log "$RUNNER_TEMP/golden-compile.log")"
+          printf 'line=%s\n' "${line:0:512}" >> "$GITHUB_OUTPUT"
+      # Measurement for reuse: per-file digests of this unsigned product, which the nightly's own fresh Release
+      # build of the same commit compares with its own (scripts/ci/nightly-steps/shadow-compare-golden.sh).
+      - name: Digest the unsigned product (shadow comparison input)
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        run: python3 -I scripts/ci/release_product_manifest.py write "${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}/Build/Products/Release/cmux.app" "$RUNNER_TEMP/golden-release-manifest.json" --sha "$BUILD_SHA" --recipe nightly-golden-compile
+      - name: Upload the product digests
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: golden-release-manifest
+          path: ${{ runner.temp }}/golden-release-manifest.json
+          if-no-files-found: ignore
+          retention-days: 7  # retention-class: publish
+      # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
+      # controller prefers the Mac whose kept golden tree is nearest the next job's commit (12 s at most).
+      - name: Mark the warm golden tree
+        if: ${{ steps.compile.outcome == 'success' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        env:
+          WARM_COMMIT: ${{ env.BUILD_SHA }}
+        run: |
+          set -euo pipefail
+          dir="${CMUX_CI_WARM_DIR:-/Users/Shared/cmux-ci/warm}"
+          mkdir -p "$dir"
+          tmp="$(mktemp "$dir/.golden.XXXXXX")"
+          printf '{"commit": "%s", "at": %s}\n' "$WARM_COMMIT" "$(date +%s)" > "$tmp"
+          chmod 644 "$tmp"
+          mv -f "$tmp" "$dir/golden.json"
+
+      - name: Drop the borrowed git store
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
+
+  verdict:
+    name: record golden compile verdict
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    needs: compile
+    # GitHub preserves compile's outputs when only this job is rerun. Keep ref writes in the same workflow
+    # concurrency group as normal pushes and record only on feat-cmux-next.
+    if: >-
+      !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' &&
+      (needs.compile.outputs.result == 'success' || needs.compile.outputs.result == 'failure')
+    runs-on: cmux-need-secret-nightly # owned one-job Linux runner for the GitHub App key
+    timeout-minutes: 30
+    permissions:
+      contents: write # refs/golden/compile
+      statuses: write # nightly-golden/compile
+      issues: write # the nightly-fail-fast issue
+      actions: write # cmux-tui-tree-request.yml for this commit's tree
+    env:
+      BUILD_SHA: ${{ needs.compile.outputs.sha }}
+      RESULT: ${{ needs.compile.outputs.result }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the compiled commit
+        id: identity
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          expected="$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f')"
+          if [[ ! "$BUILD_SHA" =~ ^[0-9a-f]{40}$ || "$BUILD_SHA" != "$expected" ]]; then
+            echo "::error title=Invalid golden compile commit::The compile output must match the requested commit SHA"
+            exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      # The cmux-bot App has its own REST budget. Mint its token here so verdict-only retries also get a fresh one.
+      - name: Mint the cmux-bot token for this job's gh calls
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+          permission-statuses: write
+          permission-issues: write
+          permission-actions: write
+          # The refs/golden/compile push or PATCH onto a range that touches .github/workflows needs Workflows write,
+          # which github.token never has (nightly_golden.py ref_tokens, cmux-infra#2012).
+          permission-workflows: write
+      - name: Send this job's gh calls as the cmux-bot App, github.token as the fallback
+        if: steps.cmux-bot-token.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/gh_app_token.sh --install
+      - name: Record the verdict and alert on a failure
+        env:
+          DIAGNOSTIC: ${{ needs.compile.outputs.diagnostic }}
+          # The App wrapper still tries both tokens. Python owns the backoff so its 60 s
+          # subprocess timeout cannot cut off the wrapper's first 60 s sleep.
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --diagnostic="$DIAGNOSTIC" --defer-ref
+      # The tick requires the green compile and a published cmux-tui tree at the same commit. A tree request
+      # re-runs the commit's ended push run. Until the tree is published, each tick also asks again.
+      - name: Ask for the green commit's cmux-tui tree
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
+        continue-on-error: true
+        run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
+      # The golden wake's second sender (the compile job sends it first): main's tick asks this commit at once.
+      - name: Wake main's nightly-next tick for the golden commit
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main -f ready_sha="$BUILD_SHA"
+      # Ref repair can wait on GitHub. Start the tree request first so promotion can use the exact verdict and tree.
+      - name: Advance the golden compile ref
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
+        env:
+          GH_APP_TOKEN_ATTEMPTS: "1"
+          # push_ref and its PATCH fallback write the ref as the App first (Workflows write), github.token second.
+          GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 -I scripts/ci/nightly_golden.py advance-ref --sha "$BUILD_SHA"

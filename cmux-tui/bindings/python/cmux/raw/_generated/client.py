@@ -90,8 +90,8 @@ class GeneratedClientMixin:
     def client_focus(self, client_id: str) -> ClientFocusResult:
         return self._invoke_command('client-focus', ClientFocusRequest(client_id=client_id))
 
-    def close_pane(self, pane: Id, *, end_terminals: Union[bool, MissingType] = MISSING) -> EmptyResult:
-        return self._invoke_command('close-pane', ClosePaneRequest(pane=pane, end_terminals=end_terminals))
+    def close_pane(self, pane: Id, *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING) -> EmptyResult:
+        return self._invoke_command('close-pane', ClosePaneRequest(pane=pane, close_sizing=close_sizing, end_terminals=end_terminals))
 
     def close_provider_managed_workspace(self, workspace: Id, key: str, authority: str) -> ProviderWorkspaceMutationResult:
         return self._invoke_command('close-provider-managed-workspace', CloseProviderManagedWorkspaceRequest(workspace=workspace, key=key, authority=authority))
@@ -102,14 +102,14 @@ class GeneratedClientMixin:
     def close_screen_group(self, group: str, *, end_terminals: Union[bool, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('close-screen-group', CloseScreenGroupRequest(group=group, end_terminals=end_terminals))
 
-    def close_surface(self, surface: Id) -> EmptyResult:
-        return self._invoke_command('close-surface', CloseSurfaceRequest(surface=surface))
+    def close_surface(self, surface: Id, *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING) -> EmptyResult:
+        return self._invoke_command('close-surface', CloseSurfaceRequest(surface=surface, close_sizing=close_sizing))
 
-    def close_tab_group(self, group: str, *, end_terminals: Union[bool, MissingType] = MISSING) -> CloseTabGroupResult:
-        return self._invoke_command('close-tab-group', CloseTabGroupRequest(group=group, end_terminals=end_terminals))
+    def close_tab_group(self, group: str, *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING) -> CloseTabGroupResult:
+        return self._invoke_command('close-tab-group', CloseTabGroupRequest(group=group, close_sizing=close_sizing, end_terminals=end_terminals))
 
-    def close_tabs(self, surfaces: List[TabRef], *, end_terminals: Union[bool, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
-        return self._invoke_command('close-tabs', CloseTabsRequest(surfaces=surfaces, end_terminals=end_terminals, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, reason=reason, transaction=transaction))
+    def close_tabs(self, surfaces: List[TabRef], *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('close-tabs', CloseTabsRequest(surfaces=surfaces, close_sizing=close_sizing, end_terminals=end_terminals, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, reason=reason, transaction=transaction))
 
     def close_terminal(self, terminal_id: str, *, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, terminal_incarnation: Union[str, None, MissingType] = MISSING) -> CloseTerminalResult:
         return self._invoke_command('close-terminal', CloseTerminalRequest(terminal_id=terminal_id, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, terminal_incarnation=terminal_incarnation))
@@ -465,8 +465,8 @@ class GeneratedClientMixin:
     def list_workspace_groups(self) -> JsonValue:
         return self._invoke_command('list-workspace-groups', ListWorkspaceGroupsRequest())
 
-    def list_workspaces(self, *, after: Union[int, None, MissingType] = MISSING, known: Union[ListWorkspacesKnown, None, MissingType] = MISSING, limit: Union[int, None, MissingType] = MISSING, since: Union[ListWorkspacesSince, None, MissingType] = MISSING) -> Tree:
-        return self._invoke_command('list-workspaces', ListWorkspacesRequest(after=after, known=known, limit=limit, since=since))
+    def list_workspaces(self, *, after: Union[int, None, MissingType] = MISSING, known: Union[ListWorkspacesKnown, None, MissingType] = MISSING, limit: Union[int, None, MissingType] = MISSING, since: Union[ListWorkspacesSince, None, MissingType] = MISSING, snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = MISSING) -> Tree:
+        return self._invoke_command('list-workspaces', ListWorkspacesRequest(after=after, known=known, limit=limit, since=since, snapshot=snapshot))
 
     def live_auto(self, op: str, *, worktree: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('live-auto', LiveAutoRequest(op=op, worktree=worktree))
@@ -519,8 +519,8 @@ class GeneratedClientMixin:
     def move_tab_group_to_new_workspace(self, group: str, *, index: Union[int, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING, workspace_group: Union[str, None, MissingType] = MISSING) -> TabGroupOutcome:
         return self._invoke_command('move-tab-group-to-new-workspace', MoveTabGroupToNewWorkspaceRequest(group=group, index=index, transaction=transaction, workspace_group=workspace_group))
 
-    def move_tab_group_to_split(self, pane: PaneRef, edge: str, group: str, *, ratio: Union[float, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> TabGroupOutcome:
-        return self._invoke_command('move-tab-group-to-split', MoveTabGroupToSplitRequest(pane=pane, edge=edge, group=group, ratio=ratio, transaction=transaction))
+    def move_tab_group_to_split(self, pane: PaneRef, edge: str, group: str, *, ratio: Union[float, None, MissingType] = MISSING, sizing: Union[SplitSizingPolicy, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> TabGroupOutcome:
+        return self._invoke_command('move-tab-group-to-split', MoveTabGroupToSplitRequest(pane=pane, edge=edge, group=group, ratio=ratio, sizing=sizing, transaction=transaction))
 
     def move_tab_to_column(self, surface: Id, *, pane: Union[Id, None, MissingType] = MISSING, screen: Union[Id, None, MissingType] = MISSING, after_column: Union[Id, None, MissingType] = MISSING, dock: Union[ColumnPin, None, MissingType] = MISSING, keep_focus: Union[bool, MissingType] = MISSING, pane_id: Union[str, None, MissingType] = MISSING, respawn: Union[SplitRespawn, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING, width: Union[float, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('move-tab-to-column', MoveTabToColumnRequest(surface=surface, pane=pane, screen=screen, after_column=after_column, dock=dock, keep_focus=keep_focus, pane_id=pane_id, respawn=respawn, transaction=transaction, width=width))
@@ -528,8 +528,8 @@ class GeneratedClientMixin:
     def move_tab_to_new_workspace(self, surface: Id, *, group: Union[str, None, MissingType] = MISSING, index: Union[int, None, MissingType] = MISSING, name: Union[str, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('move-tab-to-new-workspace', MoveTabToNewWorkspaceRequest(surface=surface, group=group, index=index, name=name, transaction=transaction))
 
-    def move_tab_to_split(self, surface: Id, pane: Id, edge: str, *, keep_focus: Union[bool, MissingType] = MISSING, ratio: Union[float, None, MissingType] = MISSING, respawn: Union[SplitRespawn, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
-        return self._invoke_command('move-tab-to-split', MoveTabToSplitRequest(surface=surface, pane=pane, edge=edge, keep_focus=keep_focus, ratio=ratio, respawn=respawn, transaction=transaction))
+    def move_tab_to_split(self, surface: Id, pane: Id, edge: str, *, keep_focus: Union[bool, MissingType] = MISSING, pane_id: Union[str, None, MissingType] = MISSING, ratio: Union[float, None, MissingType] = MISSING, respawn: Union[SplitRespawn, None, MissingType] = MISSING, sizing: Union[SplitSizingPolicy, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('move-tab-to-split', MoveTabToSplitRequest(surface=surface, pane=pane, edge=edge, keep_focus=keep_focus, pane_id=pane_id, ratio=ratio, respawn=respawn, sizing=sizing, transaction=transaction))
 
     def move_tab_to_workspace(self, surface: Id, *, workspace: Union[Id, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> EmptyResult:
         return self._invoke_command('move-tab-to-workspace', MoveTabToWorkspaceRequest(surface=surface, workspace=workspace, transaction=transaction))
@@ -771,8 +771,8 @@ class GeneratedClientMixin:
     def set_host_size_policy(self, policy: HostSizePolicyRequest) -> SetHostSizePolicyResult:
         return self._invoke_command('set-host-size-policy', SetHostSizePolicyRequest(policy=policy))
 
-    def set_layout_sizes(self, transaction: int, values: List[LayoutSizeValue]) -> EmptyResult:
-        return self._invoke_command('set-layout-sizes', SetLayoutSizesRequest(transaction=transaction, values=values))
+    def set_layout_sizes(self, transaction: int, values: List[LayoutSizeValue], *, expected_layout_revision: Union[int, None, MissingType] = MISSING) -> EmptyResult:
+        return self._invoke_command('set-layout-sizes', SetLayoutSizesRequest(transaction=transaction, values=values, expected_layout_revision=expected_layout_revision))
 
     def set_personal_terminal(self, session_id: str, terminal_key: str, *, theme: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('set-personal-terminal', SetPersonalTerminalRequest(session_id=session_id, terminal_key=terminal_key, theme=theme))
@@ -786,8 +786,8 @@ class GeneratedClientMixin:
     def set_ratio(self, pane: Id, dir: SplitDirection, ratio: float) -> EmptyResult:
         return self._invoke_command('set-ratio', SetRatioRequest(pane=pane, dir=dir, ratio=ratio))
 
-    def set_row_heights(self, column: Id, heights: List[RowHeight], *, fit: Union[bool, MissingType] = MISSING, transaction: Union[int, None, MissingType] = MISSING) -> JsonValue:
-        return self._invoke_command('set-row-heights', SetRowHeightsRequest(column=column, heights=heights, fit=fit, transaction=transaction))
+    def set_row_heights(self, column: Id, heights: List[RowHeight], *, expected_layout_revision: Union[int, None, MissingType] = MISSING, fit: Union[bool, MissingType] = MISSING, transaction: Union[int, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('set-row-heights', SetRowHeightsRequest(column=column, heights=heights, expected_layout_revision=expected_layout_revision, fit=fit, transaction=transaction))
 
     def set_screen_metadata(self, screen: Id, *, color: Union[str, None, MissingType] = MISSING, icon: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('set-screen-metadata', SetScreenMetadataRequest(screen=screen, color=color, icon=icon))
@@ -804,8 +804,8 @@ class GeneratedClientMixin:
     def set_size_policy(self, surface: Union[Id, None, MissingType] = MISSING, *, workspace: Union[Id, None, MissingType] = MISSING, policy: Union[SizePolicy, None, MissingType] = MISSING) -> SetSizePolicyResult:
         return self._invoke_command('set-size-policy', SetSizePolicyRequest(surface=surface, workspace=workspace, policy=policy))
 
-    def set_split_ratio(self, split: Id, ratio: float, *, transaction: Union[int, None, MissingType] = MISSING) -> EmptyResult:
-        return self._invoke_command('set-split-ratio', SetSplitRatioRequest(split=split, ratio=ratio, transaction=transaction))
+    def set_split_ratio(self, split: Id, ratio: float, *, expected_layout_revision: Union[int, None, MissingType] = MISSING, transaction: Union[int, None, MissingType] = MISSING) -> EmptyResult:
+        return self._invoke_command('set-split-ratio', SetSplitRatioRequest(split=split, ratio=ratio, expected_layout_revision=expected_layout_revision, transaction=transaction))
 
     def set_tab_pinned(self, surface: Id, pinned: bool) -> JsonValue:
         return self._invoke_command('set-tab-pinned', SetTabPinnedRequest(surface=surface, pinned=pinned))
@@ -822,8 +822,8 @@ class GeneratedClientMixin:
     def set_terminal_tail_pin(self, pinned: bool, *, surface: Union[Id, None, MissingType] = MISSING, terminal: Union[str, None, MissingType] = MISSING) -> SetTerminalTailPinResult:
         return self._invoke_command('set-terminal-tail-pin', SetTerminalTailPinRequest(pinned=pinned, surface=surface, terminal=terminal))
 
-    def set_viewport_pane_width(self, pane: Id, width: float, *, transaction: Union[int, None, MissingType] = MISSING) -> ViewportPaneWidthResult:
-        return self._invoke_command('set-viewport-pane-width', SetViewportPaneWidthRequest(pane=pane, width=width, transaction=transaction))
+    def set_viewport_pane_width(self, pane: Id, width: float, *, expected_layout_revision: Union[int, None, MissingType] = MISSING, transaction: Union[int, None, MissingType] = MISSING) -> ViewportPaneWidthResult:
+        return self._invoke_command('set-viewport-pane-width', SetViewportPaneWidthRequest(pane=pane, width=width, expected_layout_revision=expected_layout_revision, transaction=transaction))
 
     def set_window_title(self, title: str) -> EmptyResult:
         return self._invoke_command('set-window-title', SetWindowTitleRequest(title=title))
@@ -840,8 +840,8 @@ class GeneratedClientMixin:
     def shell_stop(self, run: str) -> JsonValue:
         return self._invoke_command('shell-stop', ShellStopRequest(run=run))
 
-    def shutdown_daemon(self, pid: int, generation: str, *, force: Union[bool, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, if_idle: Union[bool, MissingType] = MISSING, keep_layout: Union[bool, MissingType] = MISSING, restart: Union[bool, None, MissingType] = MISSING) -> ShutdownDaemonResult:
-        return self._invoke_command('shutdown-daemon', ShutdownDaemonRequest(pid=pid, generation=generation, force=force, end_terminals=end_terminals, if_idle=if_idle, keep_layout=keep_layout, restart=restart))
+    def shutdown_daemon(self, pid: int, generation: str, *, force: Union[bool, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, hand_listener_to: Union[str, None, MissingType] = MISSING, if_idle: Union[bool, MissingType] = MISSING, keep_layout: Union[bool, MissingType] = MISSING, restart: Union[bool, None, MissingType] = MISSING) -> ShutdownDaemonResult:
+        return self._invoke_command('shutdown-daemon', ShutdownDaemonRequest(pid=pid, generation=generation, force=force, end_terminals=end_terminals, hand_listener_to=hand_listener_to, if_idle=if_idle, keep_layout=keep_layout, restart=restart))
 
     def sidebar_plugin(self, cols: int, rows: int, *, relaunch: Union[bool, MissingType] = MISSING) -> SidebarPluginResult:
         return self._invoke_command('sidebar-plugin', SidebarPluginRequest(cols=cols, rows=rows, relaunch=relaunch))
@@ -849,8 +849,8 @@ class GeneratedClientMixin:
     def snapshot_request(self, surface: Id, *, have: Union[SnapshotRequestHave, None, MissingType] = MISSING, reason: Union[str, None, MissingType] = MISSING, request_id: Union[str, None, MissingType] = MISSING) -> SnapshotRequestResult:
         return self._invoke_command('snapshot-request', SnapshotRequestRequest(surface=surface, have=have, reason=reason, request_id=request_id))
 
-    def split(self, pane: Id, dir: SplitDirection, *, terminal_id: Union[str, None, MissingType] = MISSING, around: Union[Id, None, MissingType] = MISSING, before: Union[bool, MissingType] = MISSING, cols: Union[int, None, MissingType] = MISSING, cwd: Union[str, None, MissingType] = MISSING, env: Union[Dict[str, str], None, MissingType] = MISSING, keep: Union[bool, MissingType] = MISSING, kind: Union[PaneKind, None, MissingType] = MISSING, pane_id: Union[str, None, MissingType] = MISSING, rows: Union[int, None, MissingType] = MISSING, shell_args: Union[List[str], None, MissingType] = MISSING, split_id: Union[str, None, MissingType] = MISSING, tab_id: Union[str, None, MissingType] = MISSING, url: Union[str, None, MissingType] = MISSING) -> PaneSurfaceResult:
-        return self._invoke_command('split', SplitRequest(pane=pane, dir=dir, terminal_id=terminal_id, around=around, before=before, cols=cols, cwd=cwd, env=env, keep=keep, kind=kind, pane_id=pane_id, rows=rows, shell_args=shell_args, split_id=split_id, tab_id=tab_id, url=url))
+    def split(self, pane: Id, dir: SplitDirection, *, terminal_id: Union[str, None, MissingType] = MISSING, around: Union[Id, None, MissingType] = MISSING, before: Union[bool, MissingType] = MISSING, cols: Union[int, None, MissingType] = MISSING, cwd: Union[str, None, MissingType] = MISSING, env: Union[Dict[str, str], None, MissingType] = MISSING, keep: Union[bool, MissingType] = MISSING, kind: Union[PaneKind, None, MissingType] = MISSING, pane_id: Union[str, None, MissingType] = MISSING, rows: Union[int, None, MissingType] = MISSING, shell_args: Union[List[str], None, MissingType] = MISSING, sizing: Union[SplitSizingPolicy, None, MissingType] = MISSING, split_id: Union[str, None, MissingType] = MISSING, tab_id: Union[str, None, MissingType] = MISSING, url: Union[str, None, MissingType] = MISSING) -> PaneSurfaceResult:
+        return self._invoke_command('split', SplitRequest(pane=pane, dir=dir, terminal_id=terminal_id, around=around, before=before, cols=cols, cwd=cwd, env=env, keep=keep, kind=kind, pane_id=pane_id, rows=rows, shell_args=shell_args, sizing=sizing, split_id=split_id, tab_id=tab_id, url=url))
 
     def subscribe(self, surface: Union[Id, None, MissingType] = MISSING, *, tree_events: Union[Literal['coarse', 'deltas'], None, MissingType] = MISSING) -> Any:
         return self._open_command_stream('subscribe', SubscribeRequest(surface=surface, tree_events=tree_events))
@@ -921,8 +921,8 @@ class GeneratedClientMixin:
     def update_browser_profile(self, browser_profile: str, *, color: Union[str, None, MissingType] = MISSING, icon: Union[str, None, MissingType] = MISSING, name: Union[str, None, MissingType] = MISSING, proxy: Union[JsonValue, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('update-browser-profile', UpdateBrowserProfileRequest(browser_profile=browser_profile, color=color, icon=icon, name=name, proxy=proxy))
 
-    def update_frontend_browser_tab(self, surface: Id, *, favicon_url: Union[str, None, MissingType] = MISSING, owner: Union[str, None, MissingType] = MISSING, profile_id: Union[str, None, MissingType] = MISSING, title: Union[str, None, MissingType] = MISSING, url: Union[str, None, MissingType] = MISSING) -> JsonValue:
-        return self._invoke_command('update-frontend-browser-tab', UpdateFrontendBrowserTabRequest(surface=surface, favicon_url=favicon_url, owner=owner, profile_id=profile_id, title=title, url=url))
+    def update_frontend_browser_tab(self, surface: Id, *, engine: Union[str, None, MissingType] = MISSING, favicon_url: Union[str, None, MissingType] = MISSING, owner: Union[str, None, MissingType] = MISSING, profile_id: Union[str, None, MissingType] = MISSING, title: Union[str, None, MissingType] = MISSING, url: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('update-frontend-browser-tab', UpdateFrontendBrowserTabRequest(surface=surface, engine=engine, favicon_url=favicon_url, owner=owner, profile_id=profile_id, title=title, url=url))
 
     def update_personal_group(self, group: str, *, collapsed: Union[bool, None, MissingType] = MISSING, color: Union[str, None, MissingType] = MISSING, name: Union[str, None, MissingType] = MISSING, profile: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('update-personal-group', UpdatePersonalGroupRequest(group=group, collapsed=collapsed, color=color, name=name, profile=profile))

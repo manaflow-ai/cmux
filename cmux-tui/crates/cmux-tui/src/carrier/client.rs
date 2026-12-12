@@ -49,7 +49,7 @@ use cmux_remote_protocol::{Lane, LanePolicy, SessionId};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use super::answer::{CarrierAnswer, CarrierSource, Prefetched, SourceError, TicketCache};
+use super::answer::{CarrierAnswer, CarrierSource, Prefetched, SourceError};
 use super::contract::{
     Failure, FreshSessions, Phase, PhaseTimes, PhasesOf, Step, phases_line, route_line,
     routes_line, routes_line_on,
@@ -58,6 +58,7 @@ use super::source::{
     CARRIER_AUTH, CARRIER_LANES, CachedGroup, CarrierRoutes, CurrentRoute, RouteSet, carrier_routes,
 };
 use super::ssh::{SshRefusal, SshSetup, ssh_route};
+use super::ticket_cache::TicketCache;
 use crate::remote_runtime::{
     InitialRouteAttempt, InitialRouteAttemptError, RouteFailure, select_initial_route,
 };
@@ -387,14 +388,11 @@ pub(super) fn join_stalled(failure: &Failure) -> bool {
 }
 
 /// How long a first connect waits for the daemon to finish the handshake on its allocated
-/// links (`handshake_stalls` 0) before the attempt is given up for a new one. On a machine just
-/// created or claimed the relay sometimes pairs the first lane with a daemon that never answers
-/// its Noise handshake: production app-chat probes, 2026-11-20 to 11-23, 8 of 206 first dials
-/// waited out the whole 15 s [`HANDSHAKE_TIMEOUT`] (`outcome=handshake`, `handshake_ms` 9.8 to
-/// 16.5 s, first dial 13.2 to 19.4 s), and the next attempt connected in about 2 s every time. A
-/// daemon that answers finishes all three lanes in 0.9 s at the median and 2.75 s at p99 (444
-/// connected dials since 11-15; 3 above 4 s).
-pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(4);
+/// links (`handshake_stalls` 0) before redialing. On a newly created/claimed machine the first
+/// lane sometimes stalls silently (2 of 5 starts on 2026-12-04 paid 4.4 s at 4 s, then connected
+/// in 0.75 s; cmux#73990), while connected dials answer in 0.9 s median / 2.75 s p99. 2 s gives
+/// up a stalled first dial in half the time; slower daemons still connect on the doubled retry.
+pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(2);
 
 /// The handshake wait of an attempt after `handshake_stalls` attempts of this dial whose daemon
 /// never answered: [`HANDSHAKE_REDIAL`], doubled per stall, at most [`HANDSHAKE_TIMEOUT`]. A

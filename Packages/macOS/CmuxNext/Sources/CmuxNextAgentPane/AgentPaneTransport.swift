@@ -42,14 +42,14 @@ import CmuxPagePushBound
     }
     /// Whether nobody can see the pane (``pageSight``).
     public var pageUnseen: Bool { pageSight.unseen }
-
     /// What the page hears now: other chats' rows (``AcpmuxPaneSocket/setAsleep(_:)``) and its chat's stream
     /// (``AcpmuxPaneSocket/setHidden(_:)``). A frozen page hears neither: any push would thaw it.
     func syncSight() {
-        let frozen = beforePageWork != nil
-        socket?.setAsleep(frozen || pageSight.unseen)
-        socket?.setHidden(frozen || pageSight.hidden)
+        let frozen = beforePageWork != nil; let asleep = frozen || pageSight.unseen
+        socket?.setAsleep(asleep); socket?.setHidden(frozen || pageSight.hidden)
+        AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: sentFirst, socket: socket, asleep: asleep, lastNotified: &lastNotifiedAsleep)
     }
+    var lastNotifiedAsleep: Bool?
     /// Tests: runs on the main actor after a pass's frames were read off it and before the main
     /// actor decides the next one, where a reconnect can land. Nil in the app.
     var afterAnalyze: (@MainActor () async -> Void)?
@@ -145,9 +145,14 @@ import CmuxPagePushBound
     /// A Cloud chat's Sign in took the person's click (`_acpmux/agent_login/start`): it also opens
     /// that sign-in's page once (``takeSignInPage(_:)``), so Sign in is one click.
     var signInPageCredit = AgentPaneGestureCredit()
-    /// Home folders of the chat's machine the person chose by Use Home Folder (cx-1bhjj): only
-    /// these may be trusted or started in there. Never this Mac's roots (``addedRoots``).
+    /// Home folders the person chose on a remote machine (cx-1bhjj); never `addedRoots`.
     public internal(set) var remoteHomeChosen: Set<String> = []
+    public internal(set) var confirmedStartFolders: Set<String> = []
+    /// When this chat last sent a prompt (`session/prompt`, epoch ms): the person's Send, a queued message, Send
+    /// Prompt Again or an act-as-me send; messages from other agents arrive from the daemon and do not count. A
+    /// chat tab reports no agent status (`AgentRoster/lastPromptBySurface` is for terminals), so a file's
+    /// "Add to chat" reads this to find the chat a person messaged last (`ChatQuoteDelivery`).
+    public internal(set) var lastPromptSentMs: UInt64?
     /// How long a start's gesture waits for its first prompt (the start may take 75 s).
     static let startCreditLifetime: TimeInterval = 120
     /// Told when an allow went to another daemon run without the person's proof: that daemon
@@ -178,6 +183,9 @@ import CmuxPagePushBound
     /// The pane's cmux workspace key on this Mac's daemon, stamped on each local `session/new`
     /// (``AcpmuxPathPolicy/Scope/workspaceID``); nil for none or a workspace of another machine.
     public var workspaceID: @MainActor () -> String? = { nil }
+    /// The adopt the app seeded this pane with, when it names the terminal agent to end
+    /// (``AcpmuxPathPolicy/Scope/endsTerminal``): set when the page gets its handshake.
+    public var endsTerminal: AgentPaneAdopt?
     /// The user's home folder: never a root or a filled cwd unless the user added it
     /// (``addedRoots``), so an inherited or default `~` never opens the whole home folder.
     public var homeFolder: String? = NSHomeDirectory()
@@ -432,7 +440,7 @@ import CmuxPagePushBound
         pickCredit.clear()
         signInPageCredit.clear()
         decisions.reset()
-        sentFirst = false
+        sentFirst = false; lastNotifiedAsleep = nil
         promptRelay = AgentPanePromptRelay(connection, journal: promptJournal)
         let ids = AcpmuxRequestIds(promptAccepted: promptRelay?.forget)
         requestIds = ids

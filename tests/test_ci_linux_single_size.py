@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No new job takes its Linux runner from LINUX_RUNNER alone (one Blacksmith size).
 
-Leo, 2026-10-28: "I hate pins. Like, just pin the set of the shit that isn't hilariously slow."
+Leo, 2026-10-28: "I hate pins. Like, just pin the set of the stuff that isn't hilariously slow."
 The rulebook: no job names one runner size or label directly, and a CI test fails on a literal
 single-size runs-on.
 
@@ -64,7 +64,6 @@ SINGLE_SIZE: dict[str, int] = {
     "ci-compile-attribution.yml": 0,
     "ci-guards.yml": 0,
     "ci-health-report.yml": 0,
-    "ci-queue-janitor.yml": 0,
     "ci-web.yml": 0,
     "ci.yml": 0,
     "cloud-capture-provision.yml": 0,
@@ -119,7 +118,6 @@ SINGLE_SIZE: dict[str, int] = {
     "iroh-release-gate.yml": 0,
     "iroh-v2.yml": 0,
     "labels-sync.yml": 0,
-    "merge-group-policy-checks.yml": 0,
     "mux.yml": 0,
     "nightly-next-canary.yml": 0,
     "nightly-next-feed-watch.yml": 0,

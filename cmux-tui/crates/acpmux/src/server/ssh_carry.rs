@@ -234,8 +234,8 @@ async fn carry_by(
     }
     let from = sender(delivery, |id| hub.session_name(id));
     let message = message(&delivery.request, &from, &machine)?;
-    let argv = crate::cli::hosts::ssh_argv(&route.destination, &script(&route.key, &message.flags))
-        .ok()?;
+    let argv =
+        crate::hosts::ssh_argv(&route.destination, &script(&route.key, &message.flags)).ok()?;
     let started = std::time::Instant::now();
     let text = message.text.into_bytes();
     let outcome = tokio::task::spawn_blocking(move || login(argv, text))
@@ -352,7 +352,7 @@ fn run(argv: Vec<String>, text: Vec<u8>) -> Carry {
     let (program, lead) = crate::agent_host::scope::low_weight(std::ffi::OsStr::new("ssh"));
     let mut cmd = cmux_process::Command::new(program);
     cmd.args(lead).args(argv);
-    match crate::cli::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
+    match crate::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
         Ok(done) => outcome(
             done.status.code(),
             &String::from_utf8_lossy(&done.stdout),
@@ -374,7 +374,7 @@ fn run(argv: Vec<String>, text: Vec<u8>) -> Carry {
 /// What a finished ssh carry did, from its exit code and output.
 pub(super) fn outcome(code: Option<i32>, stdout: &str, stderr: &str) -> Carry {
     let last = stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    let last = crate::cli::output::short(last, 200);
+    let last = crate::output::short(last, 200);
     match code {
         Some(0) => {
             let answer: Option<Value> = serde_json::from_str(stdout.trim()).ok();
@@ -412,8 +412,9 @@ pub(super) fn outcome(code: Option<i32>, stdout: &str, stderr: &str) -> Carry {
     }
 }
 
-/// ssh's stderr says it never logged in.
-fn not_connected(stderr: &str) -> bool {
+/// ssh's stderr says it never logged in (also a move's folder made before the freeze,
+/// `session_move_folder.rs` `stage`).
+pub(crate) fn not_connected(stderr: &str) -> bool {
     const NEVER: &[&str] = &[
         "Could not resolve hostname",
         "Name or service not known",

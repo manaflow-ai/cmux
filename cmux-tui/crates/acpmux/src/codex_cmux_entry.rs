@@ -222,6 +222,14 @@ fn resolve_until(
     let home = home_dir(&getenv);
     let folder = launch_folder(cwd, config.cd.as_deref(), home.as_deref());
     let mut command = cmux_process::Command::new(codex);
+    // A gateway launcher (`sr2 codex app-server`) runs codex with its `codex` word first.
+    let launcher = crate::codex_app_server::is_launcher(
+        &codex.to_string_lossy(),
+        args.first().and_then(|a| a.to_str()),
+    );
+    if launcher {
+        command.arg("codex");
+    }
     command
         .args(&config.passed)
         .args(["mcp", "get", SERVER, "--json"])

@@ -1,7 +1,7 @@
 // The chat simulator's scenario map (src/agent-session/acpmux/sim/map.ts): every way a chat's display has
 // gone wrong, or plausibly can, with the behaviour expected instead, checked on the scenario that plays it.
 //
-// Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+// Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
 // expected behaviours are for all."
 import { describe, expect, test } from "bun:test";
 import { EVERYWHERE, MAP } from "../src/agent-session/acpmux/sim/map";

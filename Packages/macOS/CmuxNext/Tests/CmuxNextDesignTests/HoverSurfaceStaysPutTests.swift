@@ -6,7 +6,7 @@ import CmuxNextWakeupsTestSupport
 import Testing
 
 /// Leo 2026-11-24, of the closed-tab toast and the selection hint: "this ui is also there for the closed
-/// recent tab thing and has the same pitfalls (wack ass glass, affected by layout shifts when it shouldnt
+/// recent tab thing and has the same pitfalls (wack bad glass, affected by layout shifts when it shouldnt
 /// be, etc." An open tooltip or hover card keeps its place on screen while the layout under it shifts: it
 /// moves only when the pointer takes another target. Before, a relayout that set a tooltip's text again
 /// re-placed the tooltip under where its view had moved, and every geometry change carried a shown hover

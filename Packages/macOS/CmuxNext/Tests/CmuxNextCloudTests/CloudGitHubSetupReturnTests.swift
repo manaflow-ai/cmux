@@ -4,7 +4,7 @@ import Testing
 
 /// GitHub's return to the App's Setup URL (the console's `/integrations/callback`) for a connect this build started is
 /// caught before the page loads and finished by the app (Leo, 2026-11-25: "you're already in the app. so it shouldnt say
-/// shit"); an organization member's request is said, not refused as an expired link.
+/// stuff"); an organization member's request is said, not refused as an expired link.
 struct CloudGitHubSetupReturnTests {
     private static let api = URL(string: "https://api.cmux.dev")!
 

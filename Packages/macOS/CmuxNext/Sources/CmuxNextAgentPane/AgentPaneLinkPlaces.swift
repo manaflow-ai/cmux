@@ -53,6 +53,8 @@ public final class AgentPaneLinkPlaces {
     private var watch: Task<Void, Never>?
     /// One observation per workspace, by object and machine name (two machines' workspaces may share an id).
     private var observed: ObservedItems<WorkspaceModel, [Place]>?
+    /// Incremented on each ``follow(_:titles:)`` so a cancelled watch or item task cannot patch a newer follow.
+    private var followGeneration: UInt64 = 0
     /// The workspaces listed last, in order, and the machine name of each (nil for this Mac).
     private var listed: [WorkspaceModel] = []
     private var hosts: [ObjectIdentifier: String] = [:]
@@ -123,14 +125,16 @@ public final class AgentPaneLinkPlaces {
         watch?.cancel()
         observed?.cancelAll()
         self.titles = titles
+        followGeneration &+= 1
+        let generation = followGeneration
         let observed = ObservedItems<WorkspaceModel, [Place]>(
             item: { [weak self] workspace in self?.places(of: workspace) }, same: { $0 == $1 },
-            changed: { [weak self] in self?.settle() })
+            changedItem: { [weak self] change in self?.itemChanged(change, generation: generation) })
         self.observed = observed
         // task-owner: the App's AgentPaneAttentionTabs (one per app); ends when `workspaces` answers nil or on the next follow
         watch = Task { [weak self] in
             for await trigger in ObservationStream({ ObservationTrigger(workspaces()) }) {
-                guard let next = trigger.value, let self else {
+                guard let next = trigger.value, let self, self.followGeneration == generation else {
                     observed.cancelAll()
                     return
                 }
@@ -143,15 +147,39 @@ public final class AgentPaneLinkPlaces {
         }
     }
 
-    /// The listed workspaces' places now: only workspaces new to the list are named (their own
-    /// observations keep the rest), and the pages are owed a push when a list changed.
+    /// One workspace's places changed: replaces only that workspace's slice in O(1) without scanning,
+    /// hashing or re-comparing the untouched workspaces. Falls back to ``settle()`` only when an id
+    /// appears at more than one position or the recorded position no longer holds `change.old`.
+    private func itemChanged(_ change: ObservedItems<WorkspaceModel, [Place]>.Change, generation: UInt64) {
+        guard generation == followGeneration, let observed else { return }
+        guard observed.listsEachIDOnce, slices.indices.contains(change.position),
+              slices[change.position] == change.old else {
+            settle()
+            return
+        }
+        slices[change.position] = change.new
+        publish(renamed: Self.renamedSlice(from: change.old, to: change.new))
+    }
+
+    /// The listed workspaces' places now (called on first load or when the workspace list/hosts
+    /// changed): only workspaces new to the list are named (their own observations keep the rest),
+    /// and the pages are owed a push when a slice changed.
     private func settle() {
         guard let observed else { return }
         // By object and machine name: a workspace whose machine is renamed is named again, no other.
-        let slices = observed.items(for: listed, id: { "\(ObjectIdentifier($0))\t\(hosts[ObjectIdentifier($0)] ?? "")" })
-        guard slices != self.slices else { return }
+        let slices = observed.items(for: listed, id: { workspace in
+            let key = ObjectIdentifier(workspace)
+            return hosts[key].map { "\(key)\t\($0)" } ?? "\(key)"
+        })
         let renamed = Self.renamed(from: self.slices, to: slices)
+        if let renamed, renamed.isEmpty { return }
         self.slices = slices
+        publish(renamed: renamed)
+    }
+
+    /// Invalidates ``joined``, patches ``byID`` in place for unique renamed places, and schedules each
+    /// tracked page's push.
+    private func publish(renamed: [Place]?) {
         joined = nil
         if let renamed, byID != nil, !renamed.contains(where: { listedTwice.contains($0.id) }) {
             for place in renamed where byID?[place.id] != nil { byID?[place.id] = place }
@@ -170,11 +198,20 @@ public final class AgentPaneLinkPlaces {
         guard old.count == new.count else { return nil }
         var renamed: [Place] = []
         for (before, after) in zip(old, new) where before != after {
-            guard before.count == after.count else { return nil }
-            for (was, now) in zip(before, after) where was != now {
-                guard was.id == now.id, was.kind == now.kind else { return nil }
-                renamed.append(now)
-            }
+            guard let sliceRenamed = renamedSlice(from: before, to: after) else { return nil }
+            renamed.append(contentsOf: sliceRenamed)
+        }
+        return renamed
+    }
+
+    /// The places of `after` whose title, host or workspace name differ from `before`'s, when both
+    /// slices hold the same ids and kinds in the same order; nil when a place came, went or moved.
+    private static func renamedSlice(from before: [Place], to after: [Place]) -> [Place]? {
+        guard before.count == after.count else { return nil }
+        var renamed: [Place] = []
+        for (was, now) in zip(before, after) where was != now {
+            guard was.id == now.id, was.kind == now.kind else { return nil }
+            renamed.append(now)
         }
         return renamed
     }

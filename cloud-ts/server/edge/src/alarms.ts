@@ -1,0 +1,117 @@
+import type { EveryOpts, Runtime, Timers } from "../../control/src/runtime.ts";
+import type { DurableObjectStorage } from "./cf.ts";
+
+type Task = { ms: number; fn: () => void | Promise<void>; when?: () => boolean; lastRun: number; since: number };
+
+const KEEPALIVE_MS = 20_000;
+
+/**
+ * The edge runtime: periodic sweeps on the object's single alarm, and a keep-alive for work
+ * that outlives its request.
+ *
+ * Tasks live in memory and are registered again each time the object is built (the core and
+ * the features call `every` in their constructors / init). Only the alarm time is stored by
+ * the platform. So after a wake-up a task has no "last run"; it then runs on the first alarm,
+ * possibly early, which is fine for an idempotent sweep. While no task's `when` holds, no
+ * alarm is armed and the object sleeps for free; `poke()` after each event arms it again as
+ * soon as one holds.
+ */
+export class EdgeRuntime implements Runtime {
+  readonly name = "edge" as const;
+  private tasks = new Set<Task>();
+  private armed: number | null | undefined; // undefined: not read from storage yet
+  private chain: Promise<void> = Promise.resolve();
+  private pending = 0;
+  private keepTimer: ReturnType<typeof setInterval> | null = null;
+  alarmsRun = 0;
+
+  constructor(private readonly storage: DurableObjectStorage) {
+    // The keep-alive: while work is held, a heartbeat alarm counts as activity for the object.
+    this.tasks.add({ ms: KEEPALIVE_MS, fn: () => {}, when: () => this.pending > 0, lastRun: 0, since: Date.now() });
+  }
+
+  readonly timers: Timers = {
+    every: (ms: number, fn: () => void | Promise<void>, opts?: EveryOpts) => {
+      const task: Task = { ms: Math.max(ms, 1000), fn, when: opts?.when, lastRun: 0, since: Date.now() };
+      this.tasks.add(task);
+      this.rearm();
+      return () => {
+        this.tasks.delete(task);
+      };
+    },
+  };
+
+  waitUntil(p: Promise<unknown>) {
+    this.pending++;
+    // A pending timer keeps the object from hibernating; the heartbeat alarm keeps it from
+    // being evicted as idle while it waits (for a machine to boot and dial in, say).
+    this.keepTimer ??= setInterval(() => {}, 10_000);
+    this.rearm();
+    void p
+      .catch(() => {})
+      .finally(() => {
+        if (--this.pending === 0 && this.keepTimer) {
+          clearInterval(this.keepTimer);
+          this.keepTimer = null;
+        }
+      });
+  }
+
+  get held() {
+    return this.pending;
+  }
+
+  private nextDue(): number | null {
+    let due: number | null = null;
+    for (const t of this.tasks) {
+      if (t.when && !t.when()) continue;
+      const at = (t.lastRun || t.since) + t.ms;
+      if (due === null || at < due) due = at;
+    }
+    return due;
+  }
+
+  /** Call after every event: arms the alarm when a task became needed. Cheap when one is armed. */
+  poke() {
+    if (typeof this.armed === "number") return; // its handler re-evaluates
+    if (this.nextDue() === null && this.armed === null) return;
+    this.rearm();
+  }
+
+  private rearm() {
+    this.chain = this.chain.then(() => this.arm()).catch(() => {});
+  }
+
+  private async arm() {
+    if (this.armed === undefined) this.armed = await this.storage.getAlarm();
+    const due = this.nextDue();
+    if (due === null) {
+      if (this.armed !== null) await this.storage.deleteAlarm();
+      this.armed = null;
+      return;
+    }
+    // An earlier alarm stays: it runs the sweep early and re-arms. A later one is pulled in.
+    if (this.armed !== null && this.armed <= due) return;
+    await this.storage.setAlarm(due);
+    this.armed = due;
+  }
+
+  /** The object's alarm handler. Runs what is due (or never ran since the wake-up), then re-arms. */
+  async onAlarm() {
+    this.alarmsRun++;
+    this.armed = null;
+    const now = Date.now();
+    for (const t of [...this.tasks]) {
+      if (t.when && !t.when()) continue;
+      if (t.lastRun && now - t.lastRun < t.ms / 2) continue;
+      t.lastRun = now;
+      try {
+        await t.fn();
+      } catch (e) {
+        console.error("cloud-ts edge: timer task failed", e);
+      }
+    }
+    this.rearm();
+    await this.chain;
+  }
+}

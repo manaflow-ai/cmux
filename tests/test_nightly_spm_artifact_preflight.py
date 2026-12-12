@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ci'))
 import nightly_build_state as state  # noqa: E402
 import spm_artifact_preflight as preflight  # noqa: E402
+import swiftpm_prefetch_binary_artifacts as prefetch  # noqa: E402
 
 PREFLIGHT = ROOT / 'scripts/ci/spm_artifact_preflight.py'
 BUILD_STEP = ROOT / 'scripts/ci/nightly-steps/app-build-release.sh'
@@ -319,6 +320,71 @@ class SpmArtifactPreflight(unittest.TestCase):
         self.assertIn('-packageCachePath "$PWD/.spm-cache/.package-cache"', resolve)
         self.assertIn('--xcodeproj cmux.xcodeproj', resolve)
         self.assertIn('cd "$build_root"', text[text.rfind('(', 0, call):call])
+
+
+class FromSourceArtifactReachesTheBuildRootCache(unittest.TestCase):
+    """Run 47487073551 (nightly-next-one, cmux30, 2026-12-05): no release of cmux-app-ffi-494d5036bb18 was out, so
+    nightly-app-ffi-tip-pin.sh compiled CCmuxAppFFI and seeded it only into SwiftPM's default cache. The Release
+    build resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM downloaded the release
+    URL (404) and the step failed with ".spm-cache/artifacts/cmuxnext/CCmuxAppFFI/CCmuxAppFFI.xcframework is
+    missing". The fix: the from-source zip goes into the host's checksum-keyed store too, and the build seeds its
+    own package cache from that store before the resolve."""
+
+    URL = 'https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-494d/CCmuxAppFFI.xcframework.zip'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.zip = self.root / 'out/CCmuxAppFFI.xcframework.zip'
+        self.zip.parent.mkdir()
+        self.zip.write_bytes(b'locally built CCmuxAppFFI')
+        self.checksum = prefetch.sha256(self.zip)
+
+    def install(self, *extra):
+        return subprocess.run([sys.executable, '-I', str(ROOT / 'scripts/ci/swiftpm_prefetch_binary_artifacts.py'),
+                               '--install-built', self.URL, str(self.zip), self.checksum,
+                               '--cache', str(self.root / 'default-cache'), *extra],
+                              capture_output=True, text=True)
+
+    def test_a_from_source_zip_seeds_another_cache_without_a_download(self):
+        store = self.root / 'store'
+        result = self.install('--store', str(store))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / 'default-cache' / prefetch.swiftpm_cache_key(self.URL)).is_file())
+
+        def no_release(url, destination):
+            raise AssertionError(f'downloaded {url}: the release does not exist (404)')
+
+        build_root_cache = self.root / 'build-root/.spm-cache/.package-cache/artifacts'
+        # seed() skips a directory with no Package.swift; `collect` stands in for reading this one's graph.
+        (self.root / 'Package.swift').write_text('')
+        missed = prefetch.seed([self.root], store, build_root_cache, download=no_release,
+                               collect=lambda *_args: [(self.URL, self.checksum)])
+        self.assertEqual(missed, 0)
+        entry = build_root_cache / prefetch.swiftpm_cache_key(self.URL)
+        self.assertEqual(prefetch.sha256(entry), self.checksum)
+
+    def test_the_store_defaults_to_the_environments(self):
+        store = self.root / 'env-store'
+        result = subprocess.run(
+            [sys.executable, '-I', str(ROOT / 'scripts/ci/swiftpm_prefetch_binary_artifacts.py'),
+             '--install-built', self.URL, str(self.zip), self.checksum, '--cache', str(self.root / 'c')],
+            capture_output=True, text=True, env={'PATH': '/usr/bin:/bin', 'CMUX_SWIFTPM_ARTIFACT_STORE': str(store)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((store / 'sha256' / f'{self.checksum}.zip').is_file())
+
+    def test_the_release_build_seeds_its_own_package_cache_before_the_resolve(self):
+        text = BUILD_STEP.read_text()
+        # The call, not the definition (which also starts a line with the name).
+        seed_call = text.find('\nseed_build_root_package_cache', text.find('seed_build_root_package_cache() {') + 1)
+        self.assertGreater(seed_call, text.find('source scripts/ci/nightly-steps/app-host-build-root.sh'))
+        self.assertLess(seed_call, text.find('spm_artifact_preflight 2>&1'))
+        body = text[text.find('seed_build_root_package_cache() {'):seed_call]
+        # The cache it seeds is the one -packageCachePath names, under the build root.
+        self.assertIn('--cache "$build_root/.spm-cache/.package-cache/artifacts"', body)
+        self.assertIn('-packageCachePath "$PWD/.spm-cache/.package-cache"', text)
+        self.assertIn('|| true', body)
 
 
 if __name__ == '__main__':

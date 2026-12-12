@@ -4,8 +4,8 @@
 // subagent righ split"), with no "Open chat" word beside it, and it reads as the rows it sits
 // among: regular weight, on the tool rows' line height, with no outer margin of its own (a gap
 // belongs to its container, as the layout grid has it since #27580) (Leo, 2026-10-29: "why is
-// one of these bold? And why is there space, a fucking gap in between them? And why do you have the
-// fucking open chat? Nobody asked for open chat. We can just click. Just have the thing be clickable,
+// one of these bold? And why is there space, a gap in between them? And why do you have the
+// open chat? Nobody asked for open chat. We can just click. Just have the thing be clickable,
 // and then you can open it.").
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

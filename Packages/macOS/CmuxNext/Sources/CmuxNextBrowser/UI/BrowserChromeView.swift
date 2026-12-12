@@ -1,25 +1,13 @@
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextPages
 
-/// A browser pane: toolbar (back, forward, reload, omnibox, extension slot),
-/// a progress line, and the tab's content with find bar, prompt bar, and
-/// error overlays. Hides its toolbar while page content is fullscreen.
+/// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
-    /// The tab on screen. Assigning swaps the content view in place.
-    public var tab: any BrowserTab {
-        didSet { attach(tab, replacing: oldValue) }
-    }
-
-    /// When true the chrome handles `BrowserChromeCommand.defaultShortcut`
-    /// key equivalents itself. Turn off once the App layer routes those
-    /// shortcuts through its own action registry.
+    public var tab: any BrowserTab { didSet { attach(tab, replacing: oldValue) } }
     public var handlesDefaultShortcuts = true
-
-    /// Empty container at the trailing end of the toolbar for extension
-    /// action buttons (CEF) or other per-pane controls.
     public let extensionSlot = NSStackView()
-    /// Design mode, profile, theme, DevTools and More, after the extension slot.
     public let toolbarButtons = BrowserToolbarButtonsView()
 
     public let addressBar: AddressBarView
@@ -67,6 +55,10 @@ public final class BrowserChromeView: NSView {
 
     /// The arrow over the whole row (`OmnibarPointer`).
     let toolbar = ArrowCursorView()
+    /// Fired when ``activeSiteChromeARGB`` changes so the pane's card rim adapts contrast.
+    public var onSiteChromeARGBChange: ((UInt32?) -> Void)?
+    lazy var siteChrome = BrowserChromeSiteTheme(chrome: self)
+    public var activeSiteChromeARGB: UInt32? { siteChrome.activeARGB }
     let separator = NSView()
     /// Holds an optional bar under the toolbar (the bookmarks bar); zero high when empty.
     let accessoryBar = NSView()
@@ -118,7 +110,8 @@ public final class BrowserChromeView: NSView {
     /// The shown tab's loads (history, finished pages, the https fallback): its own, or the bound tab's (`BrowserPageLoads`).
     var loads = BrowserPageLoads()
     private var showsStop = false
-    var isToolbarHidden = false
+    var isToolbarHidden = false; var toolbarAnimationGeneration = 0
+    private var findBarPresented = false; var findBarFadingOut = false; private var findBarGeneration = 0
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
     /// The edge the toolbar rows sit on (`browser.toolbarPosition`); the pane sets it.
@@ -131,20 +124,23 @@ public final class BrowserChromeView: NSView {
     public var meetsTabStrip = false {
         didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
+    /// A row hosted over another view (the New Tab page's): its card clip, its navigation, its field in the tab row.
+    var hosted: HostedRow
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
     lazy var extensionToolbar: ExtensionActionToolbar = {
         let toolbar = ExtensionActionToolbar(slot: extensionSlot)
-        toolbar.onPinnedCountChange = { [weak self] in self?.applyToolbarLayout() }
+        toolbar.onPinnedCountChange = { [weak self] in self?.applyToolbarLayout(); self?.needsLayout = true } // a field in the tab row reports the buttons' new width
         // An extension popup opened while the Extensions button is not placed anchors at More.
         toolbar.menuAnchor = { [weak self] in self?.toolbarButtons.anchor(for: .overflow) }
         return toolbar
     }()
 
+    public var explicitBackingScale: CGFloat?
     /// R101: the toolbar height on this window's pixel grid (else the main screen's).
     var currentToolbarHeight: CGFloat {
-        OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        hosted.rowField.height ?? OmnibarStyle.toolbarHeight(scale: resolvedBackingScale)
     }
 
     /// Zoom per site (`SiteZoomLevels`).
@@ -184,8 +180,9 @@ public final class BrowserChromeView: NSView {
     /// - Parameter design: the settings the chrome follows live (`browser.showLoadingBar`); the
     ///   app's own by default, a fresh `DesignSettings()` in tests.
     public init(tab: any BrowserTab, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                design: DesignSettings = .shared) {
+                design: DesignSettings = .shared, navigation: Bool = true) {
         self.tab = tab
+        hosted = HostedRow(showsNavigation: navigation)
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
@@ -207,21 +204,21 @@ public final class BrowserChromeView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public func showFindBar() {
-        let findBar = findBar
-        if findBar.isHidden {
-            findBar.isHidden = false
-            findBar.alphaValue = 0
-            Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 }
-            updateOcclusion()
-        }
+        let findBar = self.findBar, wasHidden = findBar.isHidden
+        let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
+        findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
+        if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
+        if needsFade { Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 } }
+        if wasHidden { updateOcclusion() }
         findBar.focus()
     }
 
     public func hideFindBar() {
-        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden else { return }
-        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: {
-            findBar.isHidden = true
-            self.updateOcclusion()
+        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
+        findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
+        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
+            guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
+            self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()
         })
         returnFocusToPage()
     }
@@ -254,8 +251,7 @@ public final class BrowserChromeView: NSView {
         extensionSlot.orientation = .horizontal
         extensionSlot.setAccessibilityLabel(Strings.extensions)
 
-        let navigation = NSStackView(views: [backButton, forwardButton, reloadButton])
-        navigation.translatesAutoresizingMaskIntoConstraints = false
+        let navigation = hosted.group(of: [backButton, forwardButton, reloadButton])
         // NSStackView hugs through its own API, not content hugging. The
         // address bar has no intrinsic width and takes the remaining space.
         navigation.setHuggingPriority(.required, for: .horizontal)
@@ -271,18 +267,19 @@ public final class BrowserChromeView: NSView {
         addSubview(toolbar)
         addSubview(separator)
         installAccessoryBar(below: separator)
+        siteChrome.attachRoots()
         installHeaderBand(beside: accessoryBar)
         addSubview(progressLine)
         pageStatus.install(in: self, over: contentContainer) { [weak self] in self?.tab }
 
         _ = toolbarHeight  // binds it here, in the same order as before
-        let scale = { [weak self] in self?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+        let scale = { [weak self] in self?.resolvedBackingScale ?? 2 }
         // From the top: toolbar, separator, accessory bar, band, page. From the bottom: the same
         // rows mirrored, the page on top (`ToolbarEdgeConstraints`).
         toolbarEdge.top += [
             toolbar.topAnchor.constraint(equalTo: topAnchor),
-            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) {
-                OmnibarStyle.barTop(scale: scale()) // R101 gaps
+            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) { [weak self] in
+                self?.hosted.rowField.barTop ?? OmnibarStyle.barTop(scale: scale()) // R101 gaps; the tabs' top in the tab row
             },
             separator.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             progressLine.bottomAnchor.constraint(equalTo: separator.bottomAnchor),
@@ -308,20 +305,18 @@ public final class BrowserChromeView: NSView {
             toolbarButtons.spacing = OmnibarStyle.buttonSpacing(scale: scale())
             navigation.spacing = OmnibarStyle.buttonSpacing(scale: scale())
         }
+        installNavigation(navigation, scale: scale)
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHeight,
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
-            navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
-            density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
+            hosted.rowField.keep(density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { [weak self] in self.map { OmnibarStyle.toolbarZoneMargin(for: $0, scale: scale()) } ?? OmnibarStyle.barMargin(scale: scale()) }, of: self),
             density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where
             // the row cannot fit. With every link required AppKit broke links inside the omnibar there and the long URL
             // then ran past the star to the window's edge once the pane was wide (BrowserToolbarZeroSizeTests).
-            density.bind(toolbarButtons.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor).prioritized(.init(999))) {
-                -OmnibarStyle.toolbarTrailingInset
+            density.bind(toolbarButtons.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor).prioritized(.init(999))) { [weak self] in
+                -(self?.hosted.rowField.trailing ?? OmnibarStyle.toolbarTrailingInset)
             },
             // On the omnibar's vertical center, wherever the row places the omnibar.
             toolbarButtons.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
@@ -339,8 +334,12 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // No line between the omnibar and the page (Lawrence 2026-10-16): the separator is only an anchor.
-            separator.heightAnchor.constraint(equalToConstant: 0),
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands whenever it sits in its own row below the tabs.
+            density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
+                guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
+                      CornerFlush.isShellActive else { return 0 }
+                return Metrics.lineWidth(1 / max(scale(), 1))
+            },
 
             progressLine.leadingAnchor.constraint(equalTo: leadingAnchor),
             progressLine.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -351,7 +350,13 @@ public final class BrowserChromeView: NSView {
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
         // Re-read when an observed token changes (the flush corner's value among them).
-        density.update { [weak self] in self?.updateColors() }
+        density.update { [weak self] in
+            guard let self else { return }
+            syncToolbarChromeTheme(animated: false)
+            updateColors()
+            // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
+            (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
+        }
         density.start()
     }
 
@@ -362,6 +367,18 @@ public final class BrowserChromeView: NSView {
         reloadButton.target = self
         reloadButton.action = #selector(reloadOrStop)
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
+        // The omnibar's Annotate Page and Zoom pill buttons share the toolbar buttons' actions and follow their state.
+        addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
+        addressBar.onZoomPress = { [weak self] _ in self?.toolbarButtons.onPress?(.zoom) }
+        toolbarButtons.hidesZoomButton = true
+        toolbarButtons.zoomPopoverAnchor = addressBar.zoomButton
+        toolbarButtons.onFacts = { [weak self] facts in
+            guard let self else { return }
+            let active = toolbarButtons.tab ?? tab
+            BrowserWakingAddress.syncAnnotatePage(on: self, tab: active, designMode: facts.designMode)
+            let shown = BrowserWakingAddress.shownState(for: active.state, holding: wakingAddress)
+            addressBar.setZoom(shown.zoom)
+        }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
         addressBar.onTypedHTTPSUpgrade = { [weak self] url in
@@ -375,13 +392,13 @@ public final class BrowserChromeView: NSView {
         if let onOmnibarEvent { return onOmnibarEvent(event) }
         switch event {
         case .didEndEditing(.commit), .didEndEditing(.open), .didEndEditing(.cancel), .didEndEditing(.keyword): returnFocusToPage()
-        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab): break
+        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab), .didOpenInBackground, .didEnterKeywordInBackground: break
         }
     }
 
-    @objc private func goBack() { tab.goBack() }
-    @objc private func goForward() { tab.goForward() }
-    @objc private func reloadOrStop() { showsStop ? tab.stop() : tab.reload() }
+    @objc private func goBack() { addressBar.revert(); tab.goBack() }
+    @objc private func goForward() { addressBar.revert(); tab.goForward() }
+    @objc private func reloadOrStop() { if showsStop { tab.stop() } else { addressBar.revert(); tab.reload() } }
 
     // MARK: Tab binding
 
@@ -411,12 +428,9 @@ public final class BrowserChromeView: NSView {
         toolbarButtons.bind(tab)
         addressBar.bindKeywords(of: tab)
         addressBar.bindPreloading(of: tab)
-        if let findBar = pageBars.findBarIfMade, !findBar.isHidden {
-            old?.clearFind()
-            findBar.isHidden = true
-        }
-        hideZoomBubble()
-        observation = ObservationLoop { [weak self] in self?.render() }
+        findBarGeneration += 1; findBarPresented = false; findBarFadingOut = false
+        if let findBar = pageBars.findBarIfMade, !findBar.isHidden { old?.clearFind(); findBar.isHidden = true }
+        siteChrome.withInitialAttach { observation = ObservationLoop { [weak self] in self?.render() } }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
             self?.updateOcclusion()
@@ -435,24 +449,25 @@ public final class BrowserChromeView: NSView {
         promptDialogs.render(suggested ? nil : first, in: contentContainer, shownBar: pageBars.promptBarIfMade) { [pageBars] in pageBars.promptBar }
     }
 
-    private func render() {
-        let state = tab.state
-        backButton.isEnabled = state.canGoBack
-        forwardButton.isEnabled = state.canGoForward
+    func render() {
+        guard !isAwaitingTab else { return }; let state = tab.state
+        backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
+        reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
         let loading = state.showsLoad
         if loading != showsStop {
             showsStop = loading
             reloadButton.setIcon(loading ? .browserToolbarStop : .browserToolbarReload, label: loading ? Strings.stop : Strings.reload)
         }
-        updateAddress(for: state)
-        updateMachineBadge()
+        let shown = updateAddress(for: state)
+        BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
         progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
         pageStatus.render(state)
 
         setToolbarHidden(wantsToolbarHidden)
+        siteChrome.sync(animated: !siteChrome.isAttaching)
         updateOcclusion()
         if state.isContentFullscreen != reportedContentFullscreen {
             reportedContentFullscreen = state.isContentFullscreen
@@ -470,13 +485,13 @@ public final class BrowserChromeView: NSView {
     }
 
     public override func layout() {
+        PageOffscreenParking.noteChromeLayout(of: self) // a parked New Tab spare's row laid out: counted where it waits
         applyToolbarLayout()
         super.layout()
         // Auto Layout may defer a subtree's frames: the address bar's (the card follows it after this pass), and a
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
-        addressBar.followLayout()
-        if shownZoomBubble != nil, !zoomBubbleFits { hideZoomBubble() }
+        addressBar.followLayout(); hosted.rowField.report()
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()
@@ -495,8 +510,8 @@ public final class BrowserChromeView: NSView {
         let bars = pageBars.shown
         var squares = pageStatus.shown
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
-            let holes = bars.map { bar, hole in
-                hole.map { CEFClipShape.RoundedRect(rect: $0.view.convert($0.view.bounds, to: tab.contentView), radius: $0.radius) }
+            let holes = bars.map { bar, glass in
+                glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
                     ?? CEFClipShape.RoundedRect(rect: convert(bar.frame, to: tab.contentView), radius: 0)
             }
             if rounded.roundedOcclusions != holes { rounded.roundedOcclusions = holes }
@@ -509,21 +524,10 @@ public final class BrowserChromeView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
+    func reparentToolbarScope() { siteChrome.reparent() }
+    func syncToolbarChromeTheme(animated: Bool) { siteChrome.sync(animated: animated) }
+
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
-    /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
-    func updateColors() {
-        performWithTheme {
-            // In this view's scope: its workspace's picture decides, not the app's (#28867).
-            let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
-            let surface = paints ? Palette.surfaceBackground.cgColor : nil
-            layer?.backgroundColor = surface
-            // The flush corner (`chrome.cornerFlush`): the card's own color, the selected tab's, so the tab,
-            // the toolbar and the page read as one surface.
-            let card = paints && CornerFlush.current.isOn ? Palette.windowBackground.cgColor : surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
-            // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
-            accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
-            contentContainer.layer?.borderColor = Palette.separator.cgColor
-        }
-    }
+    /// the toolbar takes the live website header color on Shell, else `appearance.surfaces.browserChrome` (R55).
+    func updateColors() { siteChrome.applyToolbarSurfaces(animated: false) }
 }

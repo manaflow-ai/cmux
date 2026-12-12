@@ -1,0 +1,670 @@
+// Included inference on Cloud v2, as the page knows it: the backend's answer (`cloud_inference status` through the
+// bridge, cloud-ts protocol ext/model-route.ts `InferenceStatus`), kept in one store that the model picker, the
+// consent sheet, the limit card and the start card all read. Nothing here decides a tier, a name or a number: the
+// offer's name, its tier, the multiplier and whether consent is needed are all the backend's.
+//
+// The answer arrives two ways: asked (`cloud_inference status|agree|revoke|team:on|team:off`, each answered on
+// `_meta["cmux.cloud"].inference`), and unasked when the bridge says it beside its machine list
+// (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
+import { useSyncExternalStore } from "react";
+import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
+import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
+import type { StringKey } from "./i18n";
+import { providerMarkId } from "../shared/harnessIcons";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { subscribeExperimentSwitches } from "../../experiments/switches";
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+/// The inference status in a bridge answer or one of its `_meta`s; undefined when it says none.
+export function cloudInferenceOf(answer: unknown): InferenceTiers | undefined {
+  // Included inference (Particle) off by release flag: the page hears no offer, so no picker row, consent or limit.
+  if (!releaseFlagOn("particleInferenceRelease")) return undefined;
+  const outer = record(answer);
+  const meta = record(outer?._meta) ?? outer;
+  const cloud = record(meta?.["cmux.cloud"]);
+  const said = record(cloud?.inference) ?? record(record(cloud?.machines)?.inference);
+  return said && typeof said.state === "string" ? (said as unknown as InferenceTiers) : undefined;
+}
+
+/// A model the plan includes, as a Cloud picker lists it: the agent that runs it, the model and what people read.
+export type IncludedOffer = {
+  id: string;
+  agent: string;
+  model: string;
+  name: string;
+  provider: string;
+  /// The tier a chat on it runs in now: shared-data once the person is in shared-data mode and that mode serves it.
+  tier: "zdr" | "retained";
+  /// How many times more included usage it has in shared-data mode, when the person is in that mode and the backend
+  /// says a number: the picker says so on the row.
+  more?: number;
+  /// The backend names it the default of a new Cloud chat (`includedIsDefault`).
+  preselect: boolean;
+  /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
+  /// offers none for it, so these are the picker's.
+  efforts?: string[];
+  defaultEffort?: string;
+};
+/// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
+export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
+  if (!tiers || tiers.state === "unavailable") return [];
+  // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
+  // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
+  const r = tiers.retention;
+  const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
+  const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
+  return [...(tiers.offer ?? [])]
+    .filter((entry) => entry.agent && entry.model && entry.name)
+    .sort((left, right) => left.rank - right.rank)
+    .map((entry) => ({
+      id: entry.id,
+      agent: entry.agent!,
+      model: entry.model!,
+      name: entry.name,
+      provider: entry.provider,
+      tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
+      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
+      // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
+      preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
+      ...(entry.efforts?.length
+        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
+        : {}),
+    }));
+}
+/// The included model a new Cloud chat starts on: the offer's first.
+export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer | undefined {
+  return includedOffers(tiers)[0];
+}
+
+/// The picker entry an offer lists under: its provider's ("Particle" is `particle`), an entry of its own in the
+/// rail, never a row inside the agent that runs it (Austin, 2026-12-05: "particle should be its own harness ... it
+/// should not be categorized as inside of claude"). The id is also the entry's mark (shared/harnessIcons.ts).
+/// The mark of the entry that lists the plan's included models, of its chip, its Ask row and its hint: cmux's own,
+/// since cmux includes them, whoever serves them (Austin 2026-12-06: "instead of particle's logo, let's use the cmux
+/// logo there"). A provider mark id, so no harness of the person's own answers it.
+export const INCLUDED_MARK = providerMarkId("cmux");
+/// That entry's name, as its tab's tooltip, its account corner and the Ask row say it: cmux, whoever serves the models
+/// (Austin 2026-12-06: "it should say cmux when i hover the model picker list"). A product name, never translated.
+export const INCLUDED_NAME = "cmux";
+
+export const includedEntryId = (provider: string): string =>
+  provider
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/// An offer's name inside its provider's entry: "GLM 5.3 Flash (Particle)" is "GLM 5.3 Flash" there.
+export function includedRowName(offer: Pick<IncludedOffer, "name" | "provider">): string {
+  const suffix = ` (${offer.provider})`;
+  return offer.name.endsWith(suffix) && offer.name.length > suffix.length
+    ? offer.name.slice(0, -suffix.length)
+    : offer.name;
+}
+
+/// The offer for `model` on `agent`, if the plan includes it.
+export function includedOfferFor(
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+): IncludedOffer | undefined {
+  return agent && model ? offers.find((offer) => offer.agent === agent && offer.model === model) : undefined;
+}
+
+/// The picker entry that shows `model` on `agent` as running: the included entry when the plan's offer names it,
+/// else the agent's own.
+export function includedEntryOf(
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+): string | undefined {
+  const offer = includedOfferFor(offers, agent, model);
+  return offer ? includedEntryId(offer.provider) : agent;
+}
+
+/// What a New Tab's Ask row names for a new Cloud chat (`onCloud`: Cloud v2 is where it starts) whose pick is one of
+/// the plan's included models: the model's provider and its mark, as the chip and the picker show it, in place of
+/// the agent that runs it. Undefined for any other pick.
+export function includedAsk(
+  tiers: InferenceTiers | undefined,
+  onCloud: boolean,
+  agent: string | undefined,
+  model: string | undefined,
+): { agent: string; mark: string; model: string } | undefined {
+  const offer = onCloud ? includedOfferFor(includedOffers(tiers), agent, model) : undefined;
+  return offer ? { agent: INCLUDED_NAME, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
+}
+
+/// What a pick in the picker starts: an included entry is a view, so its pick is the agent that runs it with the
+/// picked model (the entry's first when the entry alone was picked). Any other pick is itself.
+export function includedPick(
+  offers: readonly IncludedOffer[],
+  entry: string,
+  model?: string,
+): { harness: string; model?: string; offer?: IncludedOffer } {
+  const listed = offers.filter((offer) => includedEntryId(offer.provider) === entry);
+  const offer = model ? listed.find((candidate) => candidate.model === model) : listed[0];
+  if (!offer) return { harness: entry, ...(model ? { model } : {}) };
+  return { harness: offer.agent, model: offer.model, offer };
+}
+
+/// The row's second line: the plan covers it, and which data tier it runs in.
+export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
+  tier === "retained" ? "cloudIncluded.noteShared" : "cloudIncluded.noteZdr";
+
+/// Whether picking `offer` must ask first: a shared-data model the person has not agreed to (or whose team has it off).
+export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: IncludedOffer | undefined): boolean {
+  return offer?.tier === "retained" && consentView(tiers).show;
+}
+
+type PickerModel = { id: string; name?: string; shortName?: string; included?: string; includedTitle?: string };
+/// A row's note: its words, and their long form where the words are short (the tooltip).
+export type IncludedNote = string | { text: string; title?: string };
+type PickerEntry<M> = {
+  id: string;
+  name: string;
+  models: M[];
+  mark?: string;
+  accountName?: string;
+  pickable?: boolean;
+  top?: readonly string[];
+  topModels?: readonly string[];
+};
+
+/// The Cloud picker's entries with the plan's included models listed first, under an entry of their provider's own
+/// (its name, its mark): that entry leads the rail, and its rows are named as the backend names them, each with its
+/// own tier's `note` beside it. The agent that runs them lists none of them. An offer whose agent the picker does not
+/// list is left out (the offer is the machine's agent's; nothing starts it otherwise).
+export function withIncludedEntries<M extends PickerModel, E extends PickerEntry<M>>(
+  entries: readonly E[],
+  offers: readonly IncludedOffer[],
+  note: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  /// What the entry's account corner names in place of a harness login ("Included with your plan").
+  account?: string,
+): E[] {
+  const runs = offers.filter((offer) => entries.some((entry) => entry.id === offer.agent));
+  if (runs.length === 0) return [...entries];
+  const led = new Map<string, E>();
+  for (const offer of runs) {
+    const id = includedEntryId(offer.provider);
+    const name = includedRowName(offer);
+    const said = note(offer.tier, offer.more);
+    // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    const row = {
+      id: offer.model,
+      name,
+      shortName: name,
+      included: typeof said === "string" ? said : said.text,
+      ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+      ...levels,
+    } as unknown as M;
+    const entry =
+      led.get(id) ??
+      ({
+        id,
+        name: INCLUDED_NAME,
+        mark: INCLUDED_MARK,
+        ...(account ? { accountName: account } : {}),
+        pickable: true,
+        models: [],
+      } as unknown as E);
+    led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
+  }
+  const rest = entries
+    .filter((entry) => !led.has(entry.id))
+    .map((entry) => {
+      const own = new Set(runs.filter((offer) => offer.agent === entry.id).map((offer) => offer.model));
+      if (!entry.models.some((model) => own.has(model.id))) return entry;
+      return {
+        ...entry,
+        models: entry.models.filter((model) => !own.has(model.id)),
+        ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
+        ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
+      };
+    });
+  return [...led.values(), ...rest];
+}
+
+/// A started Cloud chat's picker: what a new Cloud chat lists (`fresh`, withIncludedEntries), with the chat's own
+/// entry (`own`, the bridge's, with the models its thread can run) standing where its agent's would. A chat on one
+/// of the plan's included models (`agent`/`model` name an offer) is that provider's: its own entry takes the
+/// provider's name and mark and keeps only the included models its thread lists, and the agent that runs it is
+/// listed like any other. Every other entry's pick opens a new Cloud chat (ComposerPickers `cloudSwitch`).
+export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEntry<M>>(
+  own: readonly E[],
+  fresh: readonly E[],
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+  /// Each included row's data tier note, as a new chat's picker says it (withIncludedEntries).
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+): E[] {
+  const offer = includedOfferFor(offers, agent, model);
+  const stands = offer ? includedEntryId(offer.provider) : agent;
+  const offerOf = (row: M) =>
+    offers.find((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id);
+  const lead = offer
+    ? own.map((entry) => ({
+        ...entry,
+        name: INCLUDED_NAME,
+        mark: INCLUDED_MARK,
+        // The thread's list names each model as it was named when the list was read. The offer is the backend's
+        // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
+        // person in shared-data mode sees it on every row.
+        models: entry.models.flatMap((row) => {
+          const listed = offerOf(row);
+          if (!listed) return [];
+          const name = includedRowName(listed);
+          const said = note?.(listed.tier, listed.more);
+          return [
+            {
+              ...row,
+              name,
+              shortName: name,
+              ...(said ? { included: typeof said === "string" ? said : said.text } : {}),
+              ...(said && typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+            } as M,
+          ];
+        }),
+      }))
+    : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
+      // thread started on a login is pinned to it, so it cannot move to them in place).
+      own.map((entry) => ({
+        ...entry,
+        models: entry.models.filter((row) => !offers.some((listed) => `${listed.agent}/${listed.model}` === row.id)),
+      }));
+  if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
+  return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
+}
+
+/// The ids the "cmux models" endpoint takes when a person adds it (Settings > Agents > Add > Endpoint, the cmux
+/// Models preset: its name's slug), built-in auto-discovery adds it, or a person names it cmux.
+const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
+
+/// The id of the built-in one (acpmux `config/discover.rs` CMUX_MODELS_PROFILE).
+const BUILT_IN_CMUX_ID = "cmux";
+
+export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_CMUX_IDS.has(id);
+
+/// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
+/// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (under Antigravity,
+/// over OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
+/// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
+/// when `offers` is empty, keeping deployments without included models clean).
+export function withLocalCmuxEntry<
+  E extends { id: string; name: string; endpoint?: true; models?: readonly PickerModel[] },
+>(
+  entries: readonly E[],
+  account?: string,
+  offers?: readonly IncludedOffer[],
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+): E[] {
+  const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
+  const offerRow = (offer: IncludedOffer): PickerModel => {
+    const name = includedRowName(offer);
+    const said = note?.(offer.tier, offer.more);
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    return {
+      id: offer.model,
+      name,
+      shortName: name,
+      ...(said
+        ? {
+            included: typeof said === "string" ? said : said.text,
+            ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+          }
+        : {}),
+      ...levels,
+    } as PickerModel;
+  };
+  return entries.flatMap((entry) => {
+    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    // cmux's own hosted models ride on included inference: none while its release flag is off.
+    if (!releaseFlagOn("particleInferenceRelease")) return [];
+    // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
+    // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
+    const base = {
+      ...entry,
+      name: INCLUDED_NAME,
+      mark: INCLUDED_MARK,
+      ...(account ? { accountName: account } : {}),
+    };
+    if (!offers) return [base];
+    const existing = entry.models ?? [];
+    if (existing.length === 0) {
+      if (offers.length === 0) return [];
+      return [{ ...base, models: offers.map(offerRow) }];
+    }
+    const models = existing.map((row) => {
+      const offer = byModel?.get(row.id);
+      if (!offer) return row;
+      const enriched = offerRow(offer);
+      return {
+        ...row,
+        name: enriched.name,
+        shortName: enriched.shortName,
+        ...(enriched.included ? { included: enriched.included } : {}),
+        ...(enriched.includedTitle ? { includedTitle: enriched.includedTitle } : {}),
+        ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
+      };
+    });
+    return [{ ...base, models }];
+  });
+}
+
+/// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
+/// top for the ones that are set up if users select cloud machines").
+export function includedFirst<T extends { included?: string }>(shown: readonly T[], more: readonly T[]) {
+  const led = [...shown, ...more].filter((choice) => choice.included);
+  if (led.length === 0) return { shown: [...shown], more: [...more] };
+  return {
+    shown: [...led, ...shown.filter((choice) => !choice.included)],
+    more: more.filter((choice) => !choice.included),
+  };
+}
+
+/// Whether the included model is what a new Cloud chat starts on: the backend's default (`preselect`) for everyone
+/// it is offered to, with or without a model login of their own (Austin 2026-12-06: "we should put particle as the
+/// top as the first default model when people are using cloud stuff"). Only the person's own Cloud pick comes
+/// before it: `picked` is the pick made on this page, else Cloud's remembered one (cloudAgentPick.ts). What This
+/// Mac last used is neither, so it never holds the default back.
+export function includedIsDefault(
+  offer: IncludedOffer | undefined,
+  picked: { harness: string; model?: string } | undefined,
+): boolean {
+  return !!offer?.preselect && !picked;
+}
+
+/// The bridge, as the pane reaches it (App.tsx gives it; a test gives a fake). `ask` sets `cloud_inference` to
+/// `value` on a session nobody sees and answers the bridge's whole reply; `pressed` is a ticket taken at a press.
+export type InferenceBridge = {
+  ask(value: string, pressed?: string): Promise<unknown>;
+  ticket(value: string): Promise<string | undefined>;
+};
+
+export type ConsentAsk = {
+  tiers: InferenceTiers;
+  /// The agreement is recorded.
+  onAgreed?(tiers: InferenceTiers | undefined): void;
+  /// "Not now", Escape or a press outside.
+  onClosed?(): void;
+};
+
+export class CloudInferenceStore {
+  private tiers: InferenceTiers | undefined;
+  private asked: ConsentAsk | undefined;
+  private bridge: InferenceBridge | undefined;
+  private reading: Promise<InferenceTiers | undefined> | undefined;
+  private failures = 0;
+  private readonly listeners = new Set<() => void>();
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    // A live release flag change reaches every reader of the store (`get` and `consent` read it).
+    const unflag = subscribeExperimentSwitches(listener);
+    return () => {
+      unflag();
+      this.listeners.delete(listener);
+    };
+  };
+  /// Nothing while included inference (Particle) is off by release flag, even an answer heard before it turned off.
+  readonly get = () => (releaseFlagOn("particleInferenceRelease") ? this.tiers : undefined);
+  readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
+
+  private changed() {
+    for (const listener of [...this.listeners]) listener();
+  }
+  connect(bridge: InferenceBridge | undefined) {
+    this.bridge = bridge;
+    this.follow(bridge !== undefined && this.kept);
+  }
+  /// While a chat page is connected: another page of the app heard a newer answer (Settings turned shared-data
+  /// mode on or off, another chat asked), and this page takes it as it is written (cloudIncludedKept.ts).
+  private unfollow: (() => void) | undefined;
+  private follow(on: boolean) {
+    this.unfollow?.();
+    this.unfollow = undefined;
+    if (!on || typeof globalThis.addEventListener !== "function") return;
+    const written = (event: Event) => {
+      const { key, newValue } = event as StorageEvent;
+      if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
+      const tiers = lastKept();
+      if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+      this.tiers = tiers;
+      this.heardAt = Date.now();
+      this.changed();
+    };
+    globalThis.addEventListener("storage", written);
+    this.unfollow = () => globalThis.removeEventListener("storage", written);
+  }
+  /// Takes the status from a bridge answer or `_meta`; true when it carried one.
+  hear(answer: unknown): boolean {
+    const tiers = cloudInferenceOf(answer);
+    if (!tiers) return false;
+    this.tiers = tiers;
+    this.heardAt = Date.now();
+    if (this.kept) keepLast(tiers);
+    this.changed();
+    return true;
+  }
+  private heardAt: number | undefined;
+  /// Whether the answer held is one the backend gave while this page was open (heard here, or by another page of
+  /// the app meanwhile), never the first guess kept from an earlier page. What the page says about the data tier
+  /// (the zero data retention hint, the chip's shared-data tag) waits for it: a guess may be of a mode the person
+  /// has since changed (2026-12-06: a chat said zero data retention was on after it had been turned off).
+  readonly known = () => this.heardAt !== undefined;
+  /// Asks again when the answer held is older than `ms` (or a guess): on a press in the chips row, so a mode
+  /// changed in Settings or another window shows at the next look at the picker.
+  refreshIfOlder(ms: number): Promise<InferenceTiers | undefined> {
+    if (this.heardAt !== undefined && Date.now() - this.heardAt < ms) return Promise.resolve(this.tiers);
+    return this.refresh(true);
+  }
+  /// Starts from the answer the last page of this launch heard and keeps each new one for the next, so a new
+  /// page knows the included models as it opens: its chip draws the default at once instead of the agent This
+  /// Mac last used and then switching. It is a first guess only: every read replaces it, and the backend decides
+  /// each start whatever the page drew.
+  keepAcrossPages(): this {
+    this.kept = true;
+    this.tiers ??= lastKept();
+    return this;
+  }
+  private kept = false;
+  /// Asks the bridge for the status. The host lets the ask through on a press (Cloud picked, the picker opened, a
+  /// card's button); with none it is refused and the store keeps what it had.
+  /// An ask that failed twice running (a bridge that does not know the option) is not made again by itself:
+  /// each ask is a session of the bridge's. `force`: the person asked (a button), so it is always made.
+  refresh(force = false): Promise<InferenceTiers | undefined> {
+    const bridge = this.bridge;
+    if (!bridge || (!force && this.failures >= 2)) return Promise.resolve(this.tiers);
+    this.reading ??= bridge
+      .ask("status")
+      .then(
+        (answer) => {
+          this.failures = this.hear(answer) ? 0 : this.failures + 1;
+        },
+        () => {
+          this.failures += 1;
+        },
+      )
+      .then(() => {
+        this.reading = undefined;
+        return this.tiers;
+      });
+    return this.reading;
+  }
+  /// The consent sheet's port: tickets at the press, the option set on a session nobody sees, the new status kept.
+  port(): ConsentPort {
+    return {
+      ticket: (_configId, value) => this.bridge?.ticket(value) ?? Promise.resolve(undefined),
+      set: async (_configId, value, to) => {
+        // l10n-allow: never shown (the sheet says its own words).
+        if (!this.bridge) throw new Error("no bridge");
+        const answer = await this.bridge.ask(value, to.ticket);
+        this.hear(answer);
+        return { inference: cloudInferenceOf(answer) };
+      },
+    };
+  }
+  /// Opens the consent sheet. Answers "shown", "agreed" (nothing to ask: `onAgreed` ran) or "unavailable" (the mode
+  /// is not offered: nothing shows). "unknown": the backend's answer could not be read (no press to ask with):
+  /// nothing shows, and the caller keeps a button whose press asks again.
+  ///
+  /// When the store already holds an answer that needs the person's agreement (always so where a button offered
+  /// it: the composer's hint, a picker row) the sheet shows at once, on the same press, and the fresh read runs
+  /// behind it (Austin 2026-12-06, on "See how": "i have to click it a few times and wait for the modal to
+  /// appear"; the read is a round trip on a session of the bridge's, seconds long). That read still decides: an
+  /// agreement made elsewhere (Settings, another window) closes the sheet as agreed, a mode no longer offered
+  /// closes it, and a changed answer (the team's switch) redraws it. Only with nothing known is the read awaited,
+  /// and presses during it share that one read: one sheet, never two.
+  ///
+  /// The status read takes no ticket, so it spends nothing the sheet's own buttons need: "Agree and use" takes its
+  /// ticket at its own press (`port`).
+  askConsent(ask: Omit<ConsentAsk, "tiers"> = {}): Promise<"shown" | "agreed" | "unavailable" | "unknown"> {
+    // Included inference off by release flag: there is nothing to agree to.
+    if (!releaseFlagOn("particleInferenceRelease")) return Promise.resolve("unavailable");
+    const known = this.tiers;
+    if (known && consentView(known).show) {
+      if (!this.asked) {
+        this.asked = { ...ask, tiers: known };
+        this.changed();
+      }
+      const shown = this.asked;
+      void this.refresh(true).then((fresh) => this.settleAsked(shown, fresh));
+      return Promise.resolve("shown");
+    }
+    this.asking ??= this.refresh(true)
+      .then((fresh) => {
+        const tiers = fresh ?? this.tiers;
+        if (!tiers) return "unknown" as const;
+        const view = consentView(tiers);
+        if (!view.show) {
+          if (view.reason === "agreed") ask.onAgreed?.(tiers);
+          return view.reason;
+        }
+        if (!this.asked) {
+          this.asked = { ...ask, tiers };
+          this.changed();
+        }
+        return "shown" as const;
+      })
+      .finally(() => {
+        this.asking = undefined;
+      });
+    return this.asking;
+  }
+  /// One read for every press made while nothing was known.
+  private asking: Promise<"shown" | "agreed" | "unavailable" | "unknown"> | undefined;
+  /// The fresh read behind a sheet shown from what was known: it closes a sheet with nothing left to ask and
+  /// redraws one whose answer changed. A sheet the person already answered (or another ask's) is left alone.
+  private settleAsked(shown: ConsentAsk, fresh: InferenceTiers | undefined) {
+    if (this.asked !== shown || !fresh) return;
+    const view = consentView(fresh);
+    if (!view.show) {
+      if (view.reason === "agreed") this.closeConsent({ tiers: fresh });
+      else this.closeConsent();
+      return;
+    }
+    if (JSON.stringify(fresh) === JSON.stringify(shown.tiers)) return;
+    this.asked = { ...shown, tiers: fresh };
+    this.changed();
+  }
+  /// What the start card's consent does with the answer (App.tsx gives it while the card shows): the card's own
+  /// Review button and the app's first ask both go through `reviewForStart`.
+  private startHandlers: (Omit<ConsentAsk, "tiers"> & { onUnavailable?(): void }) | undefined;
+  setStartHandlers(handlers: (Omit<ConsentAsk, "tiers"> & { onUnavailable?(): void }) | undefined) {
+    this.startHandlers = handlers;
+  }
+  async reviewForStart(): Promise<"shown" | "agreed" | "unavailable" | "unknown"> {
+    const handlers = this.startHandlers;
+    const outcome = await this.askConsent(handlers ?? {});
+    if (outcome === "unavailable") handlers?.onUnavailable?.();
+    return outcome;
+  }
+  /// The sheet closed: by its "Not now" (`agreed` undefined) or with the agreement recorded.
+  closeConsent(agreed?: { tiers: InferenceTiers | undefined }) {
+    const asked = this.asked;
+    if (!asked) return;
+    this.asked = undefined;
+    this.changed();
+    if (agreed) asked.onAgreed?.(agreed.tiers ?? this.tiers);
+    else asked.onClosed?.();
+  }
+  /// Turns shared-data mode off at once, on the person's press (the ticket is taken before anything is awaited).
+  async revoke(): Promise<InferenceTiers | undefined> {
+    const bridge = this.bridge;
+    // l10n-allow: never shown.
+    if (!bridge) throw new Error("no bridge");
+    const ticket = await bridge.ticket("revoke");
+    this.hear(await bridge.ask("revoke", ticket));
+    return this.tiers;
+  }
+  /// A team admin's switch: the mode on or off for the whole team.
+  async team(on: boolean): Promise<InferenceTiers | undefined> {
+    const bridge = this.bridge;
+    // l10n-allow: never shown.
+    if (!bridge) throw new Error("no bridge");
+    const value = on ? "team:on" : "team:off";
+    const ticket = await bridge.ticket(value);
+    this.hear(await bridge.ask(value, ticket));
+    return this.tiers;
+  }
+  /// A checkout page for credits, when the backend sells them here: the bridge answers
+  /// `_meta["cmux.cloud"].checkout.url` to `cloud_inference checkout`. Rejects when it does not (today's
+  /// bridge refuses the value: purchases are not available here).
+  /// `kind`: only what an older backend still names; credits are one balance.
+  async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+    // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
+    if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
+    const bridge = this.bridge;
+    // l10n-allow: never shown (the card says its own words).
+    if (!bridge) throw new Error("no bridge");
+    const answer = record(await bridge.ask(kind ? `checkout:${kind}` : "checkout"));
+    const cloud = record((record(answer?._meta) ?? answer)?.["cmux.cloud"]);
+    const url = record(cloud?.checkout)?.url;
+    // Only a web page over TLS is ever handed to the host to open.
+    // l10n-allow: never shown.
+    if (typeof url !== "string" || !/^https:\/\//i.test(url)) throw new Error("no checkout");
+    return url;
+  }
+  resetForTests() {
+    this.follow(false);
+    this.tiers = undefined;
+    this.heardAt = undefined;
+    this.asked = undefined;
+    this.bridge = undefined;
+    this.reading = undefined;
+    this.asking = undefined;
+    this.failures = 0;
+    this.startHandlers = undefined;
+    if (this.kept) keepLast(undefined);
+    this.changed();
+  }
+}
+
+function lastKept(): InferenceTiers | undefined {
+  try {
+    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(keptCloudIncluded() ?? "null") } });
+  } catch {
+    return undefined;
+  }
+}
+const keepLast = keepCloudIncluded;
+
+/// The page's one store.
+export const cloudInference = new CloudInferenceStore().keepAcrossPages();
+export { CLOUD_INFERENCE_OPTION };
+
+/// Whether the page's answer is the backend's own while it was open (`CloudInferenceStore.known`).
+export function useCloudInferenceKnown(store: CloudInferenceStore = cloudInference): boolean {
+  return useSyncExternalStore(store.subscribe, store.known, store.known);
+}
+export function useCloudInference(store: CloudInferenceStore = cloudInference): InferenceTiers | undefined {
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
+  return useSyncExternalStore(store.subscribe, store.consent, store.consent);
+}

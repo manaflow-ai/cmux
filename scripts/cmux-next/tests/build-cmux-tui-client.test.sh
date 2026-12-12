@@ -18,8 +18,9 @@ git_q init "$src"
 detector="cmux-tui/bindings/examples/rust-agent-screen-detection"
 mkdir -p "$src/cmux-tui/crates/cmux-app-host" "$src/cmux-tui/crates/cmux-holder" "$src/$detector" "$src/scripts/cmux-next" "$src/scripts/ci" "$TMP/bin"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/build-cmux-tui-client.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
+mkdir -p "$src/scripts/lib"; cp "$ROOT/scripts/lib/cargo-heal.sh" "$src/scripts/lib/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
 echo '[package]' > "$src/cmux-tui/crates/cmux-app-host/Cargo.toml"
@@ -73,6 +74,38 @@ grep -qx "cmux-agent-screen-detection $src/$detector" "$TMP/cargo.log" \
 
 again=$(run NX_JOB_ID=job bash scripts/cmux-next/build-cmux-tui-client.sh --print-path 2>/dev/null)
 [[ "$again" == "$path" && "$(builds)" == 3 ]] || fail "a clean tree rebuilt its set"
+
+# A failed/invalid key lookup must never authorize reuse of a local executable.
+# Exercise the real pin command with its key process fault-injected, independently
+# of the build cache and without network access.
+key_script="$src/scripts/ci/cmux_tui_tree_key.py"
+cp "$key_script" "$TMP/real-key.py"
+cat > "$key_script" <<'PY'
+import os
+import sys
+
+case = os.environ["KEY_CASE"]
+head = sys.argv[-1] == "HEAD"
+if case == "both-error":
+    sys.exit(1)
+if case == "both-empty":
+    sys.exit(0)
+if case == "malformed":
+    print("garbage")
+    sys.exit(0)
+if case == "head-error" and head:
+    sys.exit(1)
+print("b" * 40 if case == "different" and head else "a" * 40)
+if case == "error-with-output":
+    sys.exit(1)
+PY
+run KEY_CASE=same bash scripts/cmux-next/pin-cmux-tui.sh local-build "$path" || fail "valid equal keys refused"
+for key_case in both-error both-empty malformed head-error different error-with-output; do
+  if run KEY_CASE="$key_case" bash scripts/cmux-next/pin-cmux-tui.sh local-build "$path" >/dev/null 2>&1; then
+    fail "local-build accepted $key_case"
+  fi
+done
+cp "$TMP/real-key.py" "$key_script"
 
 echo edit >> "$src/cmux-tui/a"
 run NX_JOB_ID=job bash scripts/cmux-next/build-cmux-tui-client.sh --print-path >/dev/null 2>&1 || fail "a dirty tree did not build"

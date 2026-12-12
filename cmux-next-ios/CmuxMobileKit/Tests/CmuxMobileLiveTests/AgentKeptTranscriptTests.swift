@@ -35,6 +35,56 @@ import Testing
         return hub
     }
 
+    // MARK: Reading a kept file
+
+    /// A reopened chat's head file is read on the main actor for its first frame. It went through
+    /// `JSONDecoder` into `JSONValue`, whose `Decodable` tries each JSON type in turn at every
+    /// value: 240 ms of an iPhone 16 Plus's main thread for one open (2026-12-07). It is parsed by
+    /// `JSONSerialization` now: the same entry, each string in Swift's own UTF-8 storage.
+    @MainActor @Test func aKeptFileReadsTheSameEntryWithoutTheDecoder() throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))
+        let text = String(repeating: "A dash \u{2014} a quote \u{201C}here\u{201D}, an emoji \u{1F600}, a slash / and a \\\\ backslash.\\n", count: 40)
+        var records: [JSONValue] = []
+        // Each prompt carries its `msg`, as acpmux's records do: `AgentTranscriptCache.isPrompt` starts a turn only at a
+        // `user_message` with one, and a head with no prompt in it is not written (kit run 48238525992: no head file).
+        for turn in 0 ..< 60 {
+            records.append(.object(["seq": .number(Double(turn * 3 + 1)), "kind": .string("user_message"), "at": .number(1_796_600_000_123.5),
+                                    "msg": .object(["turnId": .string("t\(turn)")]),
+                                    "text": .string("prompt \(turn)"), "flags": .array([.bool(true), .bool(false), .null])]))
+            records.append(.object(["seq": .number(Double(turn * 3 + 2)), "kind": .string("agent_message"),
+                                    "msg": .object(["params": .object(["update": .object(["sessionUpdate": .string("agent_message_chunk"),
+                                                                                           "content": .object(["text": .string(text)])])])]),
+                                    "big": .number(9_007_199_254_740_993), "small": .number(-0.000125), "zero": .number(0)]))
+            records.append(.object(["seq": .number(Double(turn * 3 + 3)), "kind": .string("turn_result"), "empty": .object([:]), "none": .array([])]))
+        }
+        let writer = Self.cache(directory)
+        writer.save(key, sessionID: "s1", earlier: true, records: records)
+        writer.flush()
+
+        for url in [writer.file(for: key), writer.headFile(for: key)] {
+            let data = try Data(contentsOf: url)
+            var start = ContinuousClock.now
+            let viaDecoder = try JSONDecoder().decode(AgentTranscriptEntry.self, from: data)
+            let decoderTime = start.duration(to: .now)
+            start = .now
+            let read = try #require(AgentTranscriptEntry.decoded(data))
+            let readTime = start.duration(to: .now)
+            #expect(read == viaDecoder, "\(url.lastPathComponent) reads as the decoder read it")
+            #expect(!read.records.isEmpty && read.earlier && read.sessionID == "s1")
+            let texts = read.records.compactMap { $0["msg"]?["params"]?["update"]?["content"]?["text"]?.stringValue }
+            #expect(!texts.isEmpty && texts.allSatisfy { $0.isContiguousUTF8 && $0 == text }, "its text is native UTF-8")
+            print("KEPTREAD \(url.lastPathComponent) bytes=\(data.count) records=\(read.records.count) decoder=\(decoderTime) read=\(readTime)")
+        }
+        // What is not a kept entry reads as nothing, as before.
+        #expect(AgentTranscriptEntry.decoded(Data("[1,2]".utf8)) == nil)
+        #expect(AgentTranscriptEntry.decoded(Data("{\"sessionID\":\"s\",\"earlier\":1,\"records\":[]}".utf8)) == nil)
+        // A relaunch (a new cache, nothing in memory) draws the head in its first turn.
+        let head = try #require(Self.cache(directory).firstScreen(key))
+        #expect(head.sessionID == "s1" && head.lastSeq == 180 && head.records.first.map(AgentTranscriptCache.isPrompt) == true)
+    }
+
     // MARK: Store load state
 
     /// A chat whose history is on its way is not a new chat: before any record arrives the store
@@ -104,7 +154,7 @@ import Testing
         #expect(attach.params["maxBytes"] == nil)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
     /// faster/percievably load faster". A relaunch (a fresh cache, only the disk holds the chat)
     /// restores the kept turns in the source's init, in the same turn, so the reopened chat's
     /// first frame draws them. Before, they came from a disk read off the main thread and the
@@ -123,6 +173,35 @@ import Testing
         let store = AgentChatStore(source: source)
         await Long.waitUntil { store.turns.count == 5 }
         #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"])
+    }
+
+    /// The store applies the kept turns the source holds in its own init, so the reopened chat's
+    /// first frame draws them whatever else waits on the main queue. Read from the source's stream,
+    /// the batch came a main-queue turn later (each read of an `AsyncStream` leaves the main actor
+    /// and comes back), and in 2 of 3 runs of KeptChatFirstFrameReadBackTests alone the first
+    /// frame drew "Loading chat…" over 121 held events (T54). The stream still brings what
+    /// comes after: the catch-up adds the Mac's newer turns once, after the kept ones.
+    @Test func aReopenedChatsStoreHoldsTheKeptTurnsWhenItsInitReturns() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))
+        let writer = Self.cache(directory)
+        writer.save(key, sessionID: "s1", earlier: false, records: Self.json((0..<5).flatMap(Long.turnRecords)))
+        writer.flush()
+
+        let hub = Self.hub(Self.cache(directory))
+        let source = hub.source(sessionID: "s1", summary: Self.summary)
+        let store = AgentChatStore(source: source)
+        #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"], "in the store's init, before any await")
+        #expect(store.isLoadingHistory, "still catching up: the link is not up")
+        let second = AgentChatStore(source: source)
+        #expect(second.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"], "a second reader starts from the same turns")
+
+        let requests = Long.Requests()
+        await hub.bind(try await Long.fakeAcpmux((0..<7).flatMap(Long.turnRecords), requests).openChannel(service: "acpmux", args: [:]))
+        await Long.waitUntil { store.turns.last?.id == "t6" && !store.isLoadingHistory }
+        #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6"], "the kept turns once, then the Mac's newer ones")
+        withExtendedLifetime(second) {}
     }
 
     /// The first frame reads only the head: the newest turns, bounded, from a prompt, marked

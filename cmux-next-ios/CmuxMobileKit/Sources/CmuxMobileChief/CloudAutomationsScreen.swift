@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -20,7 +21,7 @@ public struct CloudAutomationsScreen: View {
         content
             .navigationTitle("Automations")
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await model.load(reportFailure: true) }
+            .cmuxRefreshable { await model.load() }
             .task { await model.load() }
             .modifier(CloudAutomationAlerts(model: model, deleting: $deleting, showsFailure: !model.showsDetail))
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
@@ -29,11 +30,9 @@ public struct CloudAutomationsScreen: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            // placeholder-ok: This personal Cloud list has never answered for this account.
             CmuxSpinner(label: Text("Loading automations…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("automations.loading")
-                .placeholderBound("cloud.automations.loading", .milliseconds(2000))
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't load automations", systemImage: "exclamationmark.triangle")

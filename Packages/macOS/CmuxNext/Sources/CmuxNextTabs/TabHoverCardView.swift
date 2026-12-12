@@ -179,7 +179,7 @@ final class TabHoverCardView: NSView {
             self.item = item
             titleTwoLines.isActive = true
             // The tab under the card already draws its spinner: the card says the state once, as its status row's dot
-            // (Leo 2026-11-27, a chat tab's card with a second spinner by its title: "this hover preview is a bit shit").
+            // (Leo 2026-11-27, a chat tab's card with a second spinner by its title: "this hover preview is a bit stuff").
             setActivity(.idle, style: nil)
             render()
             // The thumbnail frame is the controller's: it shows or hides once the tab's own is known.

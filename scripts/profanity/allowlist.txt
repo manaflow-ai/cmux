@@ -1,0 +1,53 @@
+# Allowlist for scripts/check-profanity.py. Keep it short; each entry needs a reason.
+#
+#   path <glob>            skip files whose repository path matches the glob
+#   match <glob> <text>    allow lines in matching files that contain <text>
+#
+# Globs use fnmatch: `*` also matches `/`.
+
+# Third-party and generated files: their authors own the wording.
+path *.min.js
+path *.min.css
+path vendor/*
+path Resources/markdown-viewer/webviews-app/chunks/*
+path tests/browser-parity/fixtures/corpus/*
+
+# WTF is WebKit's Web Template Framework (C++ namespace and frames).
+match *.swift WTF lives
+match *.swift WTF::
+match *.mm WTF::
+match *.cpp WTF::
+match *.h WTF::
+
+# A contributor's GitHub user name in release notes.
+match CHANGELOG.md @WTF-Am-ID
+
+# Third-party data and license texts.
+path *PublicSuffixList.dat
+# Generated from the Public Suffix List (backend/scripts/update-public-suffix.ts): real suffixes, one long line.
+path backend/apps/api/src/domains/public-suffix-data.ts
+# The IANA root zone list: real top-level domains, refreshed whole.
+path Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/TopLevelDomains.txt
+path cmux-tui/crates/cmux-browser-rules/data/top-level-domains.txt
+# A minified bundle (first-party-apps/codemirror/build-web.ts) of third-party editor code.
+path first-party-apps/codemirror/web/main.js
+path */generated/emoji-data.json
+path THIRD_PARTY_LICENSES.md
+
+# Not English, in translation catalogs: French "retard" (delay), Danish,
+# Norwegian and Swedish "slut" (end).
+match *.xcstrings retard
+match *.xcstrings slut
+match *.xcstrings Slut
+match *strings.json "da": "Slut"
+match *.patch "Slut MessagesLab"
+
+# The license's own name, used to recognize it in third-party notices.
+match cmux-tui/build-support/notices/* "WTFPL"
+
+# The name of a real programming language, in the markdown highlighter showcase.
+match webviews/src/gallery/fixtures/markdown-showcase.md Brainfuck
+match webviews/src/gallery/fixtures/markdown-showcase.md brainfuck
+
+# Synthetic chat-simulator replays: random word fragments, not prose.
+path webviews/test/fixtures/chat-sim/*

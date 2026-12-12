@@ -193,3 +193,30 @@ async fn a_view_far_behind_the_log_answers_as_a_plain_open() {
     assert_eq!(seqs(&reply).last().copied(), Some(last), "the page is the newest");
     view_written(&hub, last).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unread_zero_delta_settled_open_serves_view_and_clears_unread() {
+    let dir =
+        std::env::temp_dir().join(format!("acpmux-settled-unread-zero-{}", uuid::Uuid::now_v7()));
+    let hub = hub(&dir.join("sessions"));
+    for n in 1..=3 {
+        turn(&hub, n);
+    }
+    let s = hub.resolve(ID).unwrap();
+    // Mark unread before writing the settled view, mirroring a turn that finished unread.
+    // Opening visibly calls `mark_seen`, which appends one skipped `mux/status` record
+    // (`last_seq == saved_last + 1`) and still takes the zero-delta settled fast path.
+    hub.mark_unread(&s);
+    let key = crate::hub::settled_view::SettledKey::of_attach(&open(true)).unwrap();
+    assert!(hub.write_settled_view(&s, &key));
+    let saved_last = s.meta().last_seq;
+    let mut params = open(true);
+    params["visible"] = json!(true);
+    params["attending"] = json!(true);
+    let (_, reply) = attach(&hub, params).await;
+    assert_eq!(reply["settled"]["lastSeq"], saved_last, "{reply}");
+    assert_eq!(reply["session"]["unread"], json!(false));
+    assert_eq!(reply["lastSeq"], saved_last + 1);
+    assert_eq!(crate::hub::settled_view::seen_status_seq(&s), Some(saved_last + 1));
+    assert_eq!(seqs(&reply).last().copied(), Some(saved_last - 1));
+}

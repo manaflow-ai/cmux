@@ -39,8 +39,6 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.headerBreadcrumb", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         // "Subagent of <chat>" beside a subagent's name in its own pane's header: off, the name alone.
         Row(key: "agentPane.display.subagentOf", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
-        // The prompt coach card after a chat that took several corrections (webviews PromptCoachCard.tsx).
-        Row(key: "agentPane.display.promptCoach", fallback: .bool(true), accepted: [.bool(false)], refused: [.string("off")]),
         // A sent prompt pops in and settles (webviews conversation.css SEND-POP): off unless switched on.
         Row(key: "agentPane.display.compactShortTurns", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         Row(key: "agentPane.display.sendPop", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
@@ -85,8 +83,11 @@ struct AgentPaneDisplaySettingTests {
             refused: [.string("on")]),
         Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
-        Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off"), .string("full")],
-            refused: [.bool(true), .string("left")]),
+        // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
+        Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off")],
+            refused: [.bool(true), .string("left"), .string("full")]),
         // The chat detail ladder (Messages, Normal, Thinking, Verbose) of a chat without its own level.
         Row(key: "agentPane.display.detail", fallback: .string("normal"),
             accepted: [.string("messages"), .string("thinking"), .string("verbose")], refused: [.string("loud"), .bool(true)]),
@@ -197,17 +198,19 @@ struct AgentPaneDisplaySettingTests {
         #expect(AgentPaneDisplaySetting(fileRoot: .object([:])) == .fallback)
     }
 
-    /// `agentPane.display.minimap` was an on/off toggle before it was the Rail / Full Map / Off choice.
-    /// A settings file the toggle wrote keeps its meaning on the way to the page: `true` (the full
-    /// map) arrives as `"full"`, and `false` (the experiment decides) arrives as no value at all,
-    /// as it did before. Without this the choice row refused `true`, the page got nothing, and a
-    /// person who had turned the map on lost it.
+    /// `agentPane.display.minimap` was an on/off toggle before it was the Rail / Off choice, and Full
+    /// Map was a choice until 2026-12-08 (Leo: "let's get rid of it for now as a setting"). A file
+    /// either wrote keeps a minimap on the way to the page: `true` and `"full"` arrive as the rail
+    /// (`"compact"`), and `false` (the experiment decides) arrives as no value at all, as before.
+    /// Without this the choice row refused them, the page got nothing, and a person who had the
+    /// map on lost the rail too.
     @Test func theOldMinimapToggleKeepsItsMeaning() {
         func page(_ value: JSONValue) -> JSONValue? {
             let root: JSONValue = .object(["agentPane": .object(["display": .object(["minimap": value])])])
             return AgentPaneDisplaySetting(fileRoot: root).values["agentPane.display.minimap"]
         }
-        #expect(page(.bool(true)) == .string("full"))
+        #expect(page(.bool(true)) == .string("compact"))
+        #expect(page(.string("full")) == .string("compact"))
         #expect(page(.bool(false)) == nil)
         #expect(page(.string("compact")) == .string("compact"))
         #expect(page(.string("off")) == .string("off"))

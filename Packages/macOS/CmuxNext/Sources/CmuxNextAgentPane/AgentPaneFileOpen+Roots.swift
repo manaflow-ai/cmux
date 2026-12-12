@@ -26,12 +26,12 @@ extension AgentPaneModel {
     }
 
     /// The active session's own folder (the cwd the daemon reported for it), when the session is
-    /// in the pane's scope (the pane started it or the user opened it here). Never `/` or the home
-    /// folder, which would make every file a root.
+    /// in the pane's scope (the pane started it or the user opened it here). Never the home folder,
+    /// any ancestor above home (such as `/Users` or `/`), or an un-granted sensitive home folder.
     func sessionRoots() -> [String] {
-        guard let id = sessionId, transport.sessions.contains(id), let folder = transport.sessions.folder(of: id),
-              let canonical = AcpmuxPathPolicy.canonical(folder), canonical != "/",
-              canonical != (AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()) else { return [] }
+        guard let id = sessionId, transport.sessions.contains(id), let canonical = transport.sessions.canonicalFolder(of: id),
+              !isHomeOrAbove(canonical),
+              !AgentPaneTransport.isSensitiveHomeFolder(canonical, home: transport.homeFolder) else { return [] }
         return [canonical]
     }
 
@@ -41,12 +41,15 @@ extension AgentPaneModel {
     /// `experiments.writtenHTMLOpenBeside` on (off by default), an HTML file also opens in a tab as the
     /// rendered page (``AgentPaneFileOpen/opensAsPageOnClick(_:)``): the gesture makes it the person's
     /// click, as `cmux file open` already renders it for an agent.
+    /// The gesture is spent by every open the page asks for, refused or not: a click whose open was
+    /// refused (a type the tab may not show) cannot be held by the page for a later open it was not for.
     func checkedFileOpen(_ path: String, target: AgentPaneFileTarget) -> Result<URL, AgentPaneTransportError> {
-        AgentPaneFileOpen.resolve(path, roots: fileOpenRoots()).flatMap { url in
+        let clicked = transport.gestures.consume()
+        return AgentPaneFileOpen.resolve(path, roots: fileOpenRoots()).flatMap { url in
             guard target != .tab || AgentPaneFileOpen.showsInTab(url) || opensWrittenPageBeside(url) else {
                 return .failure(.pathInvalid)
             }
-            return transport.gestures.consume() ? .success(url) : .failure(.gestureRequired)
+            return clicked ? .success(url) : .failure(.gestureRequired)
         }
     }
 

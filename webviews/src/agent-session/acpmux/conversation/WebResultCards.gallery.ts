@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 // Web search and fetch rows as result cards (WebSources.tsx). Leo, 2026-11-08: "The little minor
-// things where it's like, oh, f***. Like, just because of this, I'm out." A search keeps its one
+// things where it's like, oh, ugh. Like, just because of this, I'm out." A search keeps its one
 // 24px Sources line under the row; each named site now shows its icon, and the list it opens is a
 // row per page (icon, title, site). A fetch is one link card: icon, page title, site. Icons are
 // what cmux has from its browser (link.inspect); a site it has none for keeps the globe in the same

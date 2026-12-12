@@ -11,14 +11,16 @@
      start edge, each the whole height, and one under the search row across the whole width. They are
      inset shadows, so no column loses width to them. */
   --acpmux-cols-side-fill: var(--ds-surface-card);
+  /* Concentric Quiet Footer Swap geometry: 12 px outer popup, 4 px pad, 8 px inner rows. */
+  --ui-popup-radius: var(--menu-radius, var(--ds-radius-xl, 12px));
   --acpmux-cols-pad: var(--ui-popup-padding, 4px);
+  --ui-row-radius: var(--menu-hover-radius, max(4px, calc(var(--ui-popup-radius) - var(--acpmux-cols-pad))));
   --acpmux-cols-inline: var(--ui-row-padding-inline, 8px);
   /* 48 px at 13 px type, exactly: a rounded em (3.6923em, 47.98 px) put the rail's tiles on a
      fractional x, so a tile could draw a device pixel narrower than tall. */
   --acpmux-cols-rail-width: calc(48em / 13);
-  /* The default height's cap (Lucas 2026-11-12: smaller by default); a drag on the edge away from
-     the chip sets a height of the person's own (QuickModelColumns startResizeHeight). */
-  --acpmux-cols-max-height: 16em;
+  /* Default height cap sized for models + bottom profile footer. */
+  --acpmux-cols-max-height: 19em;
   /* Follow chrome type as well as interface scale. The model column gets most of the room. The
      menu grows to fit its longest model or provider name, up to 40em, then names wrap: a name is
      never clipped (Lawrence 2026-11-05: "cant see full model name"). It only grows while open
@@ -41,6 +43,10 @@
   background: var(--acpmux-cols-side-fill);
   border-radius: var(--ui-popup-radius, var(--ds-radius-popup));
   max-height: min(var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)));
+}
+.acpmux-cols-frame[data-panel="accounts"],
+.acpmux-cols-frame[data-panel="add"] {
+  overflow: hidden;
 }
 .acpmux-cols-sep {
   flex: 0 0 auto;
@@ -100,99 +106,444 @@
   box-shadow: inset calc(-1 * var(--cmux-hairline, 0.5px)) 0 0 var(--acpmux-cols-line);
 }
 
-/* The account avatar: a round face with the family's mark at its corner. */
-.acpmux-cols-profile {
+/* Quiet Footer Strip (36 px total, 4 px pad, 28 px buttons with 8 px concentric radius).
+   In single-account split mode, the right cell shares the Reasoning column's grid track
+   (--acpmux-cols-tune-fit) so the hairline divider and "+ Add account" align cleanly with Fast. */
+.acpmux-cols-profile-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1, 4px);
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 36px;
+  padding: var(--acpmux-cols-pad, 4px);
+}
+.acpmux-cols-profile-foot[data-split] {
   display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(max-content, var(--acpmux-cols-tune-fit, max-content));
+  gap: 0;
   padding: 0;
+}
+.acpmux-cols-profile-foot-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: var(--acpmux-cols-pad, 4px);
+}
+.acpmux-cols-profile-foot-add {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--acpmux-cols-pad, 4px);
+}
+.acpmux-cols-profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2, 8px);
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ds-control-row, 28px);
+  padding: 0 var(--acpmux-cols-inline, 8px);
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: var(--ui-row-radius, 8px);
   background: transparent;
+  color: var(--agent-text);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  text-align: start;
   cursor: default;
 }
-button.acpmux-cols-profile:hover,
-.acpmux-cols-profile[aria-expanded="true"] { background: var(--ds-surface-hover); }
-.acpmux-cols-profile:focus-visible {
-  outline: var(--cmux-focus-ring-width, 2px) solid var(--cmux-focus-ring-color, var(--agent-accent));
+button.acpmux-cols-profile-bar:hover {
+  background: var(--ds-surface-hover);
 }
-.acpmux-cols-avatar-wrap { position: relative; display: inline-grid; flex: 0 0 auto; }
-.acpmux-cols-avatar {
-  display: inline-grid;
-  place-items: center;
-  border-radius: var(--ds-radius-full, 999px);
-  color: var(--agent-accent-text, white);
-  font-weight: 600;
-  line-height: 1;
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, black 15%, transparent);
+.acpmux-cols-profile-bar:focus-visible,
+.acpmux-cols-profile-add:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: -1px;
 }
-.acpmux-cols-avatar[data-empty] {
+.acpmux-cols-profile-bar[data-placeholder] {
   color: var(--agent-muted);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 30%, transparent);
 }
-.acpmux-cols-avatar-badge {
-  position: absolute;
-  /* Past the avatar's corner by 3 px, off the spacing scale on purpose: a nudge, not a gap. */
-  right: 0;
-  bottom: 0;
-  translate: 3px 3px;
+.acpmux-cols-profile-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.acpmux-cols-profile-icon {
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: var(--ds-radius-full, 999px);
-  background: var(--surface-popup, var(--cmux-surface-solid, #1e1e1e));
-  box-shadow:
-    0 0 0 1.5px var(--surface-popup, var(--cmux-surface-solid, #1e1e1e)),
-    inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 18%, transparent);
+  width: 14px;
+  height: 14px;
+  color: var(--agent-muted);
+}
+.acpmux-cols-profile-harness {
+  flex: none;
+  color: var(--ds-color-faint, var(--agent-muted));
+  font-size: var(--text-detail, 12px);
+  white-space: nowrap;
+}
+.acpmux-cols-profile-name {
+  color: var(--agent-text);
+  font-size: var(--text-detail, 12px);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-cols-profile-bar[data-placeholder] .acpmux-cols-profile-name {
+  color: var(--agent-muted);
+  font-weight: 400;
+}
+.acpmux-cols-profile-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--agent-muted);
+  font-size: var(--text-detail, 12px);
+}
+.acpmux-cols-profile-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.acpmux-cols-profile-chev {
+  flex: none;
+  color: var(--ds-color-faint, var(--agent-muted));
+  transition:
+    transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
+  transform: translateX(1px);
+  color: var(--agent-text);
+}
+.acpmux-cols-profile-divider {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  width: var(--cmux-hairline, 0.5px);
+  height: 100%;
+  background: var(--acpmux-cols-line);
+  pointer-events: none;
+}
+.acpmux-cols-profile-add {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  height: var(--ds-control-row, 28px);
+  padding: 0 6px 0 var(--acpmux-cols-inline, 8px);
+  border: 0;
+  border-radius: var(--ui-row-radius, 8px);
+  background: transparent;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-cols-profile-add > svg {
+  flex: none;
+  transform: translateY(-0.5px);
+}
+.acpmux-cols-profile-foot[data-unsigned] .acpmux-cols-profile-name {
+  color: var(--agent-muted);
+  font-weight: 400;
+}
+.acpmux-cols-profile-foot[data-unsigned] .acpmux-cols-profile-add {
+  color: var(--agent-text);
+  font-weight: 500;
+}
+.acpmux-cols-profile-add:hover {
+  background: var(--ds-surface-hover);
+  color: var(--agent-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-cols-profile-chev,
+  .acpmux-cols-back {
+    transition: none;
+  }
+  button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
+    transform: none;
+  }
 }
 
-/* The account card: its own popover right under the avatar, over the menu (QuickModelColumns,
-   cmux#66053). In the menu's flow it took the lists' room and cut the models and the rail off. It
-   brings the menu's tokens, since it is not inside it, and scrolls inside itself past the room the
-   window has. */
-.acpmux-cols-card.ui-popup {
-  --acpmux-cols-line: var(--ui-line, color-mix(in srgb, var(--agent-text) 11%, transparent));
-  --acpmux-cols-pad: var(--ui-popup-padding, 4px);
-  --acpmux-cols-inline: var(--ui-row-padding-inline, 8px);
-  /* Its frame follows Text Size as the names in it do (--ui-px, ui/popupSurface.css). */
-  width: calc(250 * var(--ui-px, 1px));
-  max-width: var(--available-width, calc(100vw - 24px));
-  max-height: var(--available-height, calc(100vh - 24px));
-  padding: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  font-size: var(--text-body);
-  line-height: 1.4;
+/* Inline accounts swap view rendered directly inside the model picker frame. */
+.acpmux-cols-accounts {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
-.acpmux-cols-card-head { display: flex; align-items: center; gap: var(--ds-space-3); padding: var(--ds-space-2) var(--ds-space-3); }
-.acpmux-cols-card-who { display: flex; flex-direction: column; min-width: 0; }
-.acpmux-cols-card-name { color: var(--agent-text); font-weight: 600; }
-.acpmux-cols-card-who > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acpmux-cols-card-who .acpmux-cols-detail { font-size: var(--text-caption); }
-.acpmux-cols-card-list { padding: var(--ds-space-1); }
-.acpmux-cols-card-list .acpmux-cols-row { gap: var(--ds-space-2); }
-.acpmux-cols-card-cta { padding: 0 var(--ds-space-3) var(--ds-space-3); }
+.acpmux-cols-subhead {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 var(--ds-space-2, 8px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--acpmux-cols-line);
+}
+.acpmux-cols-back {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--ds-control-row, 28px);
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--ui-row-radius, 8px);
+  background: transparent;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+.acpmux-cols-back:hover {
+  background: var(--ds-surface-hover);
+  color: var(--agent-text);
+}
+.acpmux-cols-back:active {
+  background: var(--ds-surface-pressed);
+}
+.acpmux-cols-back:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: -1px;
+}
+.acpmux-cols-subhead-center {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.acpmux-cols-subhead-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--agent-text);
+}
+.acpmux-cols-subhead-label {
+  min-width: 0;
+  color: var(--agent-text);
+  font-size: var(--text-body, 13px);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-cols-subhead-spacer {
+  display: block;
+}
+.acpmux-cols-accounts-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--acpmux-cols-pad, 4px);
+}
+.acpmux-cols-accounts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.acpmux-cols-accounts .acpmux-cols-acct-row {
+  padding: 6px var(--acpmux-cols-inline, 8px);
+  gap: 10px;
+  border-radius: var(--ui-row-radius, 8px);
+}
+.acpmux-cols-accounts .acpmux-cols-acct-row[data-selected],
+.acpmux-cols-accounts .acpmux-cols-acct-row[data-selected]:hover {
+  background: var(--ds-surface-inset);
+}
+.acpmux-cols-acct-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ds-radius-md, 6px);
+  background: light-dark(var(--ds-color-hover), var(--ds-surface-card));
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-cols-line);
+  color: var(--agent-muted);
+  font-size: var(--text-caption, 11px);
+  font-weight: 600;
+  line-height: 1;
+}
+.acpmux-cols-acct-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.acpmux-cols-acct-main .acpmux-cols-name {
+  font-size: var(--text-body, 13px);
+  font-weight: 500;
+  line-height: 17px;
+  color: var(--agent-text);
+}
+.acpmux-cols-acct-sub {
+  font-size: var(--text-caption, 11px);
+  line-height: 14px;
+  color: var(--agent-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-cols-acct-trail {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+}
+.acpmux-cols-acct-tag {
+  font-size: var(--text-caption, 11px);
+  color: var(--agent-muted);
+  font-variant-numeric: tabular-nums;
+}
+.acpmux-cols-accounts .acpmux-cols-acct-row .acpmux-cols-check {
+  flex: 0 0 14px;
+  width: 14px;
+  color: var(--agent-text);
+}
+.acpmux-cols-subfoot {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 36px;
+  padding: var(--acpmux-cols-pad, 4px);
+  display: flex;
+  align-items: center;
+}
+.acpmux-cols-card-cta {
+  padding: var(--ds-space-2, 8px) var(--acpmux-cols-inline);
+}
+.acpmux-cols-acct-empty {
+  flex: 1 1 auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+}
+.acpmux-cols-acct-empty-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--ui-row-radius, 8px);
+  background: var(--ds-surface-hover);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-cols-line);
+  color: var(--agent-muted);
+  display: grid;
+  place-items: center;
+}
+.acpmux-cols-acct-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 260px;
+}
+.acpmux-cols-acct-empty-title {
+  font-size: var(--text-body, 13px);
+  font-weight: 500;
+  color: var(--agent-text);
+}
+.acpmux-cols-acct-empty-sub {
+  font-size: var(--text-detail, 12px);
+  line-height: 16px;
+  color: var(--agent-muted);
+}
 .acpmux-cols-signin {
   width: 100%;
   height: var(--ds-control-row);
   border: 0;
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--ds-radius-control, 6px);
   background: var(--agent-accent);
   color: var(--agent-accent-text, #fff);
   font: inherit;
   font-weight: 600;
   cursor: default;
 }
-.acpmux-cols-signin:hover { background: color-mix(in srgb, var(--agent-accent) 88%, var(--agent-text)); }
-.acpmux-cols-add { color: var(--agent-muted); }
-.acpmux-cols-addicon {
-  display: grid;
-  place-items: center;
-  width: var(--ds-control-icon);
-  height: var(--ds-control-icon);
-  border-radius: var(--ds-radius-full, 999px);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 25%, transparent);
+.acpmux-cols-signin:hover { background: var(--ds-surface-hover-layer), var(--agent-accent); }
+.acpmux-cols-acct-empty .acpmux-cols-signin {
+  width: auto;
+  height: var(--ds-control-row, 28px);
+  padding: 0 11px;
+  border-radius: 7px;
+  background: var(--ds-color-fg);
+  color: var(--ds-color-surface);
+  font-size: var(--text-detail, 12px);
+  font-weight: 500;
+}
+.acpmux-cols-acct-empty .acpmux-cols-signin:hover {
+  background: var(--ds-color-fg);
+  opacity: 0.88;
+}
+.acpmux-cols-add {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ds-control-row, 28px);
+  padding: 0 var(--acpmux-cols-inline, 8px);
+  border-radius: var(--ui-row-radius, 8px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2, 8px);
+  color: var(--agent-text);
+  font-size: var(--text-detail, 12px);
+  cursor: default;
+  user-select: none;
+}
+.acpmux-cols-add .acpmux-cols-profile-lead {
+  gap: 10px;
+}
+.acpmux-cols-add .acpmux-cols-profile-icon {
+  width: 24px;
+  height: 24px;
+}
+.acpmux-cols-add .acpmux-cols-profile-icon > svg {
+  transform: translateY(-0.5px);
+}
+.acpmux-cols-add:hover {
+  background: var(--ds-surface-hover);
+}
+.acpmux-cols-add-label {
+  color: var(--agent-text);
+  font-size: var(--text-detail, 12px);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acpmux-cols-add-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-detail, 12px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The rail keeps its width and the effort column takes one width for every model: the widest row any
@@ -241,6 +592,8 @@ button.acpmux-cols-profile:hover,
 }
 .acpmux-cols-lists > .acpmux-cols-list:not(.acpmux-cols-rail) {
   grid-area: 2 / 2;
+  /* Rows' offsetTop is their place in the list's scroll (ModelRowWindow measures where they start). */
+  position: relative;
 }
 .acpmux-cols-list {
   min-width: 0;
@@ -328,6 +681,7 @@ button.acpmux-cols-profile:hover,
   flex-direction: column;
   align-items: center;
   gap: var(--ds-space-1);
+  padding: 6px var(--ds-space-2, 8px);
   /* The rail scrolls by wheel and trackpad with no scrollbar: under the pointer, or with "Show
      scroll bars: Always", WebKit drew a wide track and thumb over the tiles' right edge (Lucas
      2026-11-22: "remove this scrollbar when hovering over it"). No thumb draws and none takes
@@ -346,7 +700,7 @@ button.acpmux-cols-profile:hover,
   flex: 0 0 calc(32em / 13);
   width: calc(32em / 13);
   height: calc(32em / 13);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-md, 6px);
   color: var(--agent-muted);
   cursor: default;
 }
@@ -480,7 +834,16 @@ button.acpmux-cols-profile:hover,
   place-items: center;
   flex: 0 0 14px;
   width: 14px;
-  color: var(--agent-accent);
+  color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text)));
+}
+/* The running model's mark in the check's slot (QuickModelColumns): no margin of its own, so it sits where the check
+   does, and the check's 1.6 px stroke weight. The undo glyph has more ink than the check, so 1.4 px reads as the same
+   weight (an icon's own stroke at 12 px is 0.94 px). */
+.acpmux-cols-check > .acpmux-used-mark {
+  margin: 0;
+}
+.acpmux-cols-check > .acpmux-used-glyph svg [stroke] {
+  stroke-width: 2.8;
 }
 /* A note never widens its column: it adds no width of its own and wraps inside it. */
 .acpmux-cols-note {
@@ -514,7 +877,7 @@ button.acpmux-cols-profile:hover,
   font-weight: 600;
 }
 .acpmux-cols-group:first-child { padding-top: var(--ds-space-1); }
-/* A row that stays through a search or a tab and moves two rows at most glides from its old slot to
+/* A row that stays through a keystroke of the search and moves two rows at most glides from its old slot to
    its new one (QuickModelColumns flipSlots): one keyframe on one clock, instead of the one-frame jump
    when rows above it leave. A row a keystroke brings in, or moves further, fades in where it lands. */
 @keyframes acpmux-cols-flip { from { transform: translateY(var(--flip-dy, 0)); } to { transform: none; } }
@@ -771,7 +1134,9 @@ button.acpmux-cols-profile:hover,
   flex: 0 0 auto;
   width: auto;
   margin-inline-end: auto;
-  color: var(--agent-muted);
+  /* The chosen model's check takes the theme's lit accent, as the effort column's check and every other menu's
+     do (Austin 2026-12-07: the model column's check stayed gray beside an accent effort check). */
+  color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text)));
 }
 /* The star takes no room: it draws at the row's end. Where the name and check leave no room for it
    (QuickModelColumns markStarRoom, data-star-cover), it takes the check's place under the pointer, or the
@@ -797,6 +1162,37 @@ button.acpmux-cols-profile:hover,
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-star-cover="check"] > :is(.acpmux-cols-name, .acpmux-cols-text) {
   margin-inline-end: var(--acpmux-cols-mark);
 }
+/* A row with a note beside its name (the plan's included models, "Included · ZDR"). The name keeps one line and
+   its own width; the note takes what the row has left and ends in an ellipsis, so a narrow menu cuts the note
+   first and only then the name (Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside
+   a note that never shrank: "if the model picker isn't that wide it needs to ellipsis"). The check keeps the
+   row's end, clear of the note. */
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-tag {
+  contain: inline-size;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-check {
+  position: static;
+  flex: none;
+  width: var(--ds-control-icon);
+  margin: 0;
+  translate: none;
+}
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged][data-star-cover] > :is(.acpmux-cols-name, .acpmux-cols-text) {
+  margin-inline-end: 0;
+}
 .acpmux-cols .acpmux-cols-row[data-star-cover="check"]:is(:hover, :has([data-popup-open])) > .acpmux-cols-check {
   visibility: hidden;
 }
@@ -809,4 +1205,8 @@ button.acpmux-cols-profile:hover,
 .acpmux-cols .acpmux-cols-star[data-on] svg path { fill: currentColor; }
 .acpmux-cols .acpmux-cols-row:not(:hover, :has([data-popup-open])) .acpmux-cols-star {
   opacity: 0;
+}
+/* The footer's chevron sits right after the account's name: it opens the accounts view. */
+.acpmux-cols-profile-lead > .acpmux-cols-profile-chev {
+  margin-inline-start: -3px;
 }

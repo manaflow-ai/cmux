@@ -259,7 +259,10 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     assert!(crate::codex_app_server::is_profile_launch(&argv), "{argv:?}");
     // The start carried them: nothing is owed to a message.
     let mut blocks = Vec::new();
-    assert!(!append_owed_rules(Some(&parts), Some(argv.as_slice()), &mut blocks), "{blocks:?}");
+    assert!(
+        !append_owed_rules(Some(&parts), Some(argv.as_slice()), false, &mut blocks),
+        "{blocks:?}"
+    );
     // The person's own developer instructions are never replaced, nor read into cmux's
     // value (a project's config may not be one Codex trusts): a new chat keeps the first
     // message, and a start that finds theirs (its real `CODEX_HOME`) carries no rules and
@@ -267,12 +270,12 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     std::fs::write(home.path().join("config.toml"), "developer_instructions = \"mine\"\n").unwrap();
     assert_eq!(rules_channel(&cfg, home.path(), "codex"), USER_CONTEXT);
     assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
-    assert!(append_owed_rules(Some(&parts), Some(codex.argv.as_slice()), &mut blocks));
+    assert!(append_owed_rules(Some(&parts), Some(codex.argv.as_slice()), false, &mut blocks));
     assert_eq!(blocks.len(), 2, "{blocks:?}");
     assert!(blocks[0]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
     // A moved chat's start (no command line recorded): owed too.
     let mut blocks = Vec::new();
-    assert!(append_owed_rules(Some(&parts), None, &mut blocks));
+    assert!(append_owed_rules(Some(&parts), None, false, &mut blocks));
     // Codex's compact `-ckey=value` form counts as their own too.
     let mut compact = codex.clone();
     std::fs::remove_file(home.path().join("config.toml")).unwrap();
@@ -291,6 +294,45 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     assert_eq!(blocks[0]["text"], "my words");
     assert!(blocks[1]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
     assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
+}
+
+#[test]
+fn antigravity_gets_the_rules_with_its_new_session_and_none_in_a_message() {
+    let agy = profile(json!({"argv":["agy","acp"]}));
+    let mut cfg = Config::default();
+    cfg.harnesses.insert("antigravity".into(), agy.clone());
+    assert_eq!(rules_channel(&cfg, Path::new("/repo"), "antigravity"), SESSION_SYSTEM_PROMPT);
+    let parts = rules_on(SESSION_SYSTEM_PROMPT);
+    assert!(parts.iter().all(|p| p.label.ends_with("(system prompt)")), "{parts:?}");
+    // Nothing goes beside the person's first prompt: `agy` draws a message as it was sent,
+    // so a chat handed to a terminal would show the rules there.
+    let mut blocks = Vec::new();
+    append_snapshot(Some(&parts), &mut blocks);
+    assert!(blocks.is_empty(), "{blocks:?}");
+    assert!(launch_args(Some(&parts), &agy, Path::new("/repo")).is_empty());
+    // The new session takes them as its system prompt addition, as one text.
+    let rules = session_rules(Some(&parts), "antigravity", &agy).unwrap();
+    assert!(rules.starts_with(crate::agent_tools::CONCURRENT_WORK_RULE), "{rules}");
+    assert!(rules.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{rules}");
+    let mut params = json!({"cwd": "/repo", "mcpServers": []});
+    assert!(!sends_session_rules(&params));
+    send_session_rules(&mut params, rules.clone());
+    assert_eq!(params["_meta"]["antigravity"]["systemPrompt"]["append"], rules);
+    assert!(sends_session_rules(&params));
+    // The session that carried them owes nothing. One this chat did not make (a conversation
+    // taken from a terminal) gets them once, in its next message.
+    let mut blocks = Vec::new();
+    assert!(!append_owed_rules(Some(&parts), None, true, &mut blocks), "{blocks:?}");
+    assert!(append_owed_rules(Some(&parts), None, false, &mut blocks));
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    // Rules longer than a launch argument may carry still go with the session: it has no bound.
+    cfg.context_overrides.user = Some("x".repeat(MAX_LAUNCH_RULES_BYTES + 1));
+    let long = snapshot_for(&cfg, Path::new("/repo"), "antigravity", false);
+    let channels: Vec<_> = long.iter().filter_map(|p| p.channel.as_deref()).collect();
+    assert!(channels.iter().all(|c| *c == SESSION_SYSTEM_PROMPT), "{channels:?}");
+    // Another agent takes no session rules, whatever its chat captured.
+    let other = profile(json!({"argv":["python3","agent.py"]}));
+    assert_eq!(session_rules(Some(&parts), "fake", &other), None);
 }
 
 #[test]

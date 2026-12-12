@@ -17,6 +17,9 @@ use cmux_signed_envelope::Key;
 thread_local! {
     /// The keys [`super::trusted_keys`] answers on this test thread.
     pub(crate) static TEST_KEYS: RefCell<Option<Vec<Key>>> = const { RefCell::new(None) };
+    /// Optional ML-DSA-87 partners override for [`super::trusted_partners`].
+    pub(crate) static TEST_PARTNERS: RefCell<Option<Result<Vec<cmux_signed_envelope::hybrid::Partner>, String>>> =
+        const { RefCell::new(None) };
 }
 
 struct TempDir(PathBuf);
@@ -48,6 +51,7 @@ fn keypair() -> (Ed25519KeyPair, Key) {
 
 fn trust(keys: Vec<Key>) {
     TEST_KEYS.with(|cell| *cell.borrow_mut() = Some(keys));
+    TEST_PARTNERS.with(|cell| *cell.borrow_mut() = None);
 }
 
 /// A valid store package `id` in `root/<dir>`, as sync-app-runtime.sh copies one.
@@ -208,4 +212,46 @@ fn the_shipped_store_keys_hold_the_store_signing_key() {
     let ids: Vec<&str> = shipped.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["6c9ede9a09079fd3"], "{shipped:?}");
     assert_ne!(ids[0], "e5d7bbcacc70703d", "the store key is not the web update key");
+    assert!(super::trusted_partners().is_ok());
+}
+
+#[test]
+fn a_store_package_enforces_ml_dsa_87_partners_and_fails_closed() {
+    let root = temp_dir();
+    let (pair, key) = keypair();
+    trust(vec![key.clone()]);
+    let app = write_package(&root.0, "hello", "cmux/hello");
+    let doc = payload(&app, "cmux/hello", PURPOSE);
+    sign(&app, &doc, &pair, &key.0);
+    // Load real ML-DSA-87 public key from the signed-envelope KAT fixture.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json");
+    let parsed: Value = serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
+    let pq_b64 = parsed["public_key"].as_str().unwrap();
+    let pq_raw = base64::engine::general_purpose::STANDARD.decode(pq_b64).unwrap();
+    let pq_id = cmux_signed_envelope::hybrid::key_id(&pq_raw);
+    let required_partner =
+        cmux_signed_envelope::hybrid::Partner::new(key.0.clone(), pq_raw.clone(), true);
+    // Classical-only STORE.sig must stay Unverified when a store ML-DSA-87 partner is required.
+    TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Ok(vec![required_partner])));
+    assert_eq!(tier_of(&root.0, "cmux/hello"), Tier::Unverified);
+    // Malformed partner metadata must also fail closed to Unverified.
+    TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Err("malformed ml_dsa_87".to_owned())));
+    assert_eq!(tier_of(&root.0, "cmux/hello"), Tier::Unverified);
+    // Optional partner + tampered ML-DSA-87 signature must fail closed to Unverified (no fall-through).
+    let optional_partner = cmux_signed_envelope::hybrid::Partner::new(key.0.clone(), pq_raw, false);
+    TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Ok(vec![optional_partner])));
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let tampered = json!({
+        "schema": 1,
+        "payload": b64.encode(&bytes),
+        "signatures": [
+            { "key_id": key.0, "sig": b64.encode(pair.sign(&bytes).as_ref()) },
+            { "key_id": pq_id, "alg": "ml-dsa-87", "sig": b64.encode(vec![0u8; 4627]) },
+        ],
+    });
+    std::fs::write(app.join(SIGNATURE_FILE), tampered.to_string()).unwrap();
+    assert_eq!(tier_of(&root.0, "cmux/hello"), Tier::Unverified);
+    TEST_PARTNERS.with(|cell| *cell.borrow_mut() = None);
 }

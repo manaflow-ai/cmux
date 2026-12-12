@@ -62,6 +62,11 @@
 #     acpmux-abi.surface.json, written by acpmux's own protocol tests with ACPMUX_PROTOCOL_BLESS=1
 #     (with --acpmux-ir). The surface is written only when every ABI break has a rule in
 #     acpmux-abi.compat.json; when the tests still fail both files are put back and the run reports it.
+#     The same flag regenerates the wire manifests (cmux-tui/spec/wire: acpmux.json, cmux-remote.json,
+#     relay-frame.json) with each protocol's own manifest test and CMUX_UPDATE_WIRE_MANIFEST=1.
+#   - the CLI request fixture: cmux-tui/spec/fixtures/cli-action-requests.json, the action.run requests the CLI
+#     encodes for each CLI action in plans/cmux-next/action-surfaces.json, written by cmux-tui's own contract test
+#     with CMUX_UPDATE_CLI_ACTION_REQUESTS=1 (with --cli-requests). The app's ArgumentActionContractTests read it.
 #   - the phone's app-level API contract: cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json and
 #     phone-api.surface.json, written by cmux-mobile-host's phone_api_contract test with CMUX_UPDATE_PHONE_API=1
 #     (with --phone-api), after the SDK schema and acpmux IR it reads. A break with no rule in
@@ -99,10 +104,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 cli_requests=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -120,6 +125,7 @@ while (( $# > 1 )); do
     --webviews-fmt-patch) webviews_patch="$2"; shift 2 ;;
     --locks) locks=1; shift ;;
     --acpmux-ir) acpmux_ir=1; shift ;;
+    --cli-requests) cli_requests=1; shift ;;
     --phone-api) phone_api=1; shift ;;
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
@@ -127,10 +133,10 @@ while (( $# > 1 )); do
     --cargo-only) cargo_only=1; shift ;;
     --api-compat) api_compat=1; shift ;;
     --no-api-compat) api_compat=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
 # The daemon ABI surface follows --sdk unless --api-compat or --no-api-compat says otherwise.
 [[ -n "$api_compat" ]] || api_compat=$sdk
@@ -276,6 +282,45 @@ for id in sorted(n for n in os.listdir(d) if not n.startswith(".")) if os.path.i
     else:
         for p in settled:
             print(f"edit\t{rel}\t{p}")
+# An aliases/<id> marker marks changed palette.aliases[<id>] awaiting the FFI re-pin.
+def palette_aliases(text):
+    try:
+        aliases = json.loads(text)["palette"]["aliases"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return aliases if isinstance(aliases, dict) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_aliases = palette_aliases(f.read())
+    old_aliases = palette_aliases(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                                 check=True).stdout)
+except (OSError, subprocess.CalledProcessError):
+    new_aliases = old_aliases = None
+if new_aliases is not None and old_aliases is not None:
+    ad = os.path.join(repo, markers, "aliases")
+    for id in sorted(n for n in os.listdir(ad) if not n.startswith(".")) if os.path.isdir(ad) else []:
+        if new_aliases.get(id) != old_aliases.get(id):
+            print(f"rm\t{markers}/aliases/{id}\t")
+# A tier/<list>/<id> marker marks an id added to palette.daily or palette.niche awaiting the FFI re-pin.
+def palette_tier(text, list_name):
+    try:
+        items = json.loads(text)["palette"][list_name]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return set(items) if isinstance(items, list) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_export_text = f.read()
+except OSError:
+    new_export_text = None
+if new_export_text is not None:
+    for list_name in ("daily", "niche"):
+        items = palette_tier(new_export_text, list_name)
+        td = os.path.join(repo, markers, "tier", list_name)
+        if items is not None and os.path.isdir(td):
+            for id in sorted(n for n in os.listdir(td) if not n.startswith(".")):
+                if id in items:
+                    print(f"rm\t{markers}/tier/{list_name}/{id}\t")
 FIELDS
   )
 fi
@@ -287,8 +332,17 @@ if [[ -n "$package_dump" ]]; then
     echo "skipped (frozen): $graph"
   else
     before="$(cksum < "$repo/$graph" 2>/dev/null || true)"
-    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null
-    [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    graph_status=0
+    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null || graph_status=$?
+    if ((graph_status == 3)); then
+      # The dump lacks a target the manifest still declares (it read another manifest): keep the
+      # committed graph, never a graph without it (0355502c4020 dropped CmuxNextFeedbackTests).
+      echo "left: $graph (the package dump drops a target Package.swift still declares; see the error above)"
+    elif ((graph_status != 0)); then
+      exit "$graph_status"
+    else
+      [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    fi
   fi
 fi
 
@@ -312,7 +366,7 @@ if (( sdk )); then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -363,7 +417,7 @@ if (( docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" ]]; the
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -409,7 +463,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
   # The copies the app bundles (sync-app-runtime.sh): app platform checks them against generated/,
   # and a regeneration without them left it red on base (f2a158b55281, f7fd559f9).
@@ -425,7 +479,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
         else
           echo "fixed: synced $rel"
         fi
-      done <<<"$changed"
+      done < <(printf '%s\n' "$changed")
     fi
   fi
 fi
@@ -518,7 +572,7 @@ if (( cloud_clients )) && [[ -f "$repo/$protocol/scripts/export-rust-client.ts" 
     else
       echo "fixed: regenerated $rel"
     fi
-  done <<<"$(sort -u <<<"$changed")"
+  done < <(printf '%s\n' "$(sort -u < <(printf '%s\n' "$changed"))")
 fi
 
 # 1h. Webviews formatting and the inspector page, from the read-only job's patch.
@@ -559,7 +613,7 @@ missing=""
 (( cargo_only )) || missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
 while IFS= read -r entry; do
   [[ -n "$entry" ]] && echo "left: cmux-tui tree input $entry (add it to scripts/cmux-next/cmux-tui-tree-inputs.txt by hand)"
-done <<<"$missing"
+done < <(printf '%s\n' "$missing")
 
 # 3. The app FFI pin (reported only: Package.swift is frozen).
 if (( !cargo_only )) && [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
@@ -677,17 +731,94 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
   fi
 fi
 
+# 5b'. The wire manifests (cmux-tui/spec/wire/*.json, RFD 0048: derived from the code, so the bot writes them), from
+# the same registries as the IR: acpmux's protocol and capabilities, cmux-remote-protocol's frames, cmux-transport's
+# relay frame. Each protocol's own `manifest_is_current` test writes its file with CMUX_UPDATE_WIRE_MANIFEST=1. Those
+# tests run only in the post-merge batch (RFD 0200 tier 3), so a pull request that adds a method or a capability
+# leaves its manifest stale: #73930, #74929, d94c509488 and 162b23975c did between 12-04 and 12-06, and the batch's
+# acpmux and cmux-remote-protocol manifest tests stayed red until #76146 regenerated them by hand. Writing a manifest
+# judges nothing: whether a new name sits behind a new capability stays wire-lockstep's (push tier) on this commit.
+wire_dir=cmux-tui/spec/wire
+if (( acpmux_ir )) && [[ -d "$repo/$wire_dir" ]]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $wire_dir not regenerated (no cargo on PATH)"
+  else
+    # package, test target (--lib or --test NAME), the test that writes the manifest, the file it writes
+    wire_repairs=(
+      "acpmux|--test wire_lockstep|manifest_is_current|acpmux.json"
+      "cmux-remote-protocol|--lib|wire_lockstep::wire_lockstep_manifest_is_current|cmux-remote.json"
+      "cmux-transport|--test wire_lockstep|wire_lockstep_manifest_is_current|relay-frame.json"
+    )
+    for repair in "${wire_repairs[@]}"; do
+      IFS='|' read -r wire_pkg wire_target wire_test wire_file < <(printf '%s\n' "$repair")
+      rel="$wire_dir/$wire_file"
+      [[ -f "$repo/$rel" && -f "$repo/cmux-tui/crates/$wire_pkg/Cargo.toml" ]] || continue
+      wire_log="$(mktemp)"
+      # shellcheck disable=SC2086 # wire_target is one or two words
+      if (cd "$repo/cmux-tui" && CMUX_UPDATE_WIRE_MANIFEST=1 cargo_step test --locked -p "$wire_pkg" $wire_target -- --exact "$wire_test" >"$wire_log" 2>&1); then
+        if ! git -C "$repo" diff --quiet -- "$rel" 2>/dev/null; then
+          if frozen "$rel"; then
+            git -C "$repo" checkout --quiet -- "$rel"
+            echo "skipped (frozen): $rel (stale; CMUX_UPDATE_WIRE_MANIFEST=1 cargo test -p $wire_pkg $wire_target $wire_test in cmux-tui)"
+          else
+            echo "fixed: regenerated $rel"
+          fi
+        fi
+      else
+        git -C "$repo" checkout --quiet -- "$rel" 2>/dev/null || true
+        echo "left: $rel not regenerated (CMUX_UPDATE_WIRE_MANIFEST=1 cargo test -p $wire_pkg $wire_target $wire_test failed; see the job log): $(grep -m1 -E 'panicked at|ran past its [0-9]+s budget|^error' "$wire_log" || tail -n 1 "$wire_log")"
+      fi
+      rm -f "$wire_log"
+    done
+  fi
+fi
+
+# 5b1. The CLI request fixture, from the action export the CLI encodes its requests by. The base autofix regenerates
+# that export on a Mac (--generated) and lands it; this repair sees the landed export on the next run's tree, whose
+# areas name it. 0ed36ace9d18 regenerated the export after #61161 dropped accounts.connect and accounts.remove, nothing
+# rewrote the fixture, and ArgumentActionContractTests and `the_cli_request_fixture_is_what_the_cli_encodes` stayed
+# red on feat-cmux-next. The test's writer only reads the export and the CLI's own grammar: no break to judge.
+if (( cli_requests )) && [[ -f "$repo/cmux-tui/crates/cmux-tui-lib/Cargo.toml" ]]; then
+  cli_requests_file=cmux-tui/spec/fixtures/cli-action-requests.json
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $cli_requests_file not rewritten (no cargo on PATH)"
+  else
+    cli_log="$(mktemp)"
+    if (cd "$repo/cmux-tui" && CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo_step test --locked -p cmux-tui-lib --lib \
+      action_argument_contract::the_cli_request_fixture_is_what_the_cli_encodes >"$cli_log" 2>&1); then
+      if ! git -C "$repo" diff --quiet -- "$cli_requests_file"; then
+        if frozen "$cli_requests_file"; then
+          git -C "$repo" checkout --quiet -- "$cli_requests_file"
+          echo "skipped (frozen): $cli_requests_file (stale; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract in cmux-tui)"
+        else
+          echo "fixed: regenerated $cli_requests_file"
+        fi
+      fi
+    else
+      git -C "$repo" checkout --quiet -- "$cli_requests_file" 2>/dev/null || true
+      echo "left: $cli_requests_file not rewritten (the contract test did not run; see the job log): $(grep -m1 -E 'panicked at|^error' "$cli_log" || tail -n 1 "$cli_log")"
+    fi
+    rm -f "$cli_log"
+  fi
+fi
+
 # 5b2. The phone's app-level API contract, after the SDK schema (1d) and the acpmux IR (5b) it is built from, and
 # hostd's allow lists (cmux-mobile-host). The pull request tier skips rust-workspaces on a head its previous head
 # proved (scripts/ci/head_tier.py), so #54186 changed the acpmux protocol, never ran phone_api_contract and left
 # phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
 # by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
 # (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
-# both files are put back and the break is left to a person.
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+# both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
+# target, so the step is gated on its file, not only the crate: else every run printed "no test target named
+# `phone_api_contract`" as a left (base autofix run 48353199152).
+if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
-  if ! command -v cargo >/dev/null 2>&1; then
+  if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+    # #73277 put cmux-mobile-host back to 11-22, before this test: asking cargo for it failed the step ("no test
+    # target named phone_api_contract", run 48434772571). The repair comes back with the test.
+    echo "left: $phone_api_dir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)"
+  elif ! command -v cargo >/dev/null 2>&1; then
     echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
   else
     phone_log="$(mktemp)"
@@ -755,7 +886,7 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
   else
     ffi_log="$(mktemp)"
     if out="$(bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
-      grep '^fixed: ' <<<"$out" || true
+      grep '^fixed: ' < <(printf '%s\n' "$out") || true
     else
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"
     fi
@@ -765,13 +896,13 @@ fi
 
 # 6. Undeclared pull request jobs (scripts/ci/job_inputs.py fix): a job no router declares is recorded in
 # scripts/ci/job-inputs-always.json as running on every pull request, with the paths its steps read, never refused.
-# The fixer writes only that file. Leo, 2026-11-21: "we have auto fixers and we have the fucking like proper fucking
+# The fixer writes only that file. Leo, 2026-11-21: "we have auto fixers and we have the like proper
 # routers ourselves."
 if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
   if out="$(python3 -I "$script_dir/../ci/job_inputs.py" --root "$repo" fix 2>&1)"; then
-    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' <<<"$out"
+    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' < <(printf '%s\n' "$out")
   else
-    echo "left: job_inputs.py fix failed: $(tail -n 1 <<<"$out")"
+    echo "left: job_inputs.py fix failed: $(tail -n 1 < <(printf '%s\n' "$out"))"
   fi
 fi
 exit 0

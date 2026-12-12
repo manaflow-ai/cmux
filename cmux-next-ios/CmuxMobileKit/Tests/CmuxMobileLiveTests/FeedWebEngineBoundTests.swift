@@ -52,7 +52,7 @@ import UIKit
         let make = item ?? { mathItem($0, salt: $1) }
         list.update(items: (0 ..< n).map { make($0, salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
-        await FeedVisibleRowsTests.settle(window, list, rows: shown ?? n)
+        await FeedListSettle.settle(window, list, rows: shown ?? n)
         if waitsForRest { await settled(window, list) }
         return Rig(list: list, window: window)
     }
@@ -80,12 +80,14 @@ import UIKit
     }
 
     /// Waits up to `seconds` for `done`, checking it every display frame (laying `window` out first when given).
+    /// The bound counts time the test process was awake (``AwakeDeadline``): a stall of the whole process does not
+    /// spend it.
     static func wait(seconds: Double, in window: UIWindow? = nil, until done: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
+        var deadline = AwakeDeadline(.seconds(seconds))
+        while deadline.hasTimeLeft() {
             window?.layoutIfNeeded()
             if done() { return }
-            if let window { await frames(window, 1) } else { try? await Task.sleep(for: .milliseconds(16)) }
+            if let window { await frames(window, 1) } else { try? await Task.sleep(for: .milliseconds(16)) } // test: one display frame between two looks
         }
     }
 
@@ -319,6 +321,16 @@ import UIKit
     /// waiting, in the same process, is not this Feed's).
     static var feedWaiting: Int { renderer.waitingHosts.filter(inRigTable).count }
 
+    /// Web views made for `hosts` (each once) since the census's `created` was `since` (`madeWebViews`): one WebContent
+    /// process each. The census counts every web view the process makes, and other suites run beside this one: their
+    /// Feeds, transcripts and the Feed screen's warm-up (`prewarm`) make theirs meanwhile (T43: a walk "made 1", a
+    /// ready web view another suite's Feed screen warmed up, and failed only beside the other Feed suites).
+    static func made(for hosts: [WebMarkdownUIView], since: Int) -> Int {
+        var seen = Set<ObjectIdentifier>()
+        return hosts.filter { seen.insert(ObjectIdentifier($0)).inserted }
+            .reduce(0) { total, host in total + host.madeWebViews.filter { $0 > since }.count }
+    }
+
     /// The host sits in a table this suite made.
     static func inRigTable(_ host: WebMarkdownUIView) -> Bool {
         let tables = rigTables.allObjects
@@ -403,6 +415,8 @@ import UIKit
             let rested = rest.rested
             Self.renderer.resetPeak()
             let before = Self.renderer.census
+            // This Feed's hosts before the walk, kept to its end: one that leaves the table still counts below.
+            let hostsBefore = Self.webHosts(in: rig.table)
             let holdingBefore = Set(Self.onScreenCells(rig.table).filter(Self.holdsWebView).compactMap(Self.rowID))
             var kept: [UITableViewCell] = []
             // A cell the walk is handed holds no web view, then or later: each one made starts a WebContent
@@ -450,17 +464,21 @@ import UIKit
             // walk gave a new cell, which took a new web view, held one before: it is not counted.
             let tookOnScreen = Set(Self.onScreenCells(rig.table).filter(Self.holdsWebView).compactMap(Self.rowID))
                 .subtracting(holdingBefore).count
-            let made = after.created - before.created
+            // Web views made for this Feed's rows during the walk: its hosts before it, the walk's cells' and the
+            // table's now. Not the census's `created`: other suites' Feeds and the Feed screen's warm-up make theirs in
+            // the same process meanwhile (T43: `made=1` beside the Feed suites, a ready web view, no row's).
+            let made = Self.made(for: hostsBefore + Self.webHosts(in: rig.table) + kept.flatMap(Self.webHosts), since: before.created)
+            let madeInProcess = after.created - before.created
             let rows = Self.holders(rig.table)
             // "rest=none": the Feed was not at rest within 30 s, and the walk was judged by `tookOnScreen`.
-            Self.report("ax-walk", "rows=\(n) rest=\(rest.line) restWhy=[\(rest.why)] restTimeline=[\(rest.rested ? "" : rest.timeline.joined(separator: " | "))] restLoad=[\(rest.load)] heights=[\(rest.rested ? "" : rig.list.heightReports.joined(separator: " "))] visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) offScreenAttached=\(offScreenAttached.count) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            Self.report("ax-walk", "rows=\(n) rest=\(rest.line) restWhy=[\(rest.why)] restTimeline=[\(rest.rested ? "" : rest.timeline.joined(separator: " | "))] restLoad=[\(rest.load)] heights=[\(rest.rested ? "" : rig.list.heightReports.joined(separator: " "))] visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) madeInProcess=\(madeInProcess) offScreenHolders=\(offScreenHolders) offScreenAttached=\(offScreenAttached.count) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
             Self.expectRest(rest, "before the walk, the Feed was not at rest within 30 s")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
             #expect(offScreenAttached.isEmpty, "\(offScreenAttached.count) cells the walk was handed for rows off screen took a web view after it")
             // At rest the walk makes none. Not at rest, at most one for each row on screen that took one during it.
             #expect(rested ? made == 0 : made <= tookOnScreen,
-                    "the walk made \(made) web views (one WebContent process each); rows on screen took \(tookOnScreen) (rest=\(rest.line))")
+                    "the walk made \(made) web views for the Feed's rows (one WebContent process each); rows on screen took \(tookOnScreen) (rest=\(rest.line); \(madeInProcess) made in the process)")
             #expect(offScreenHolders == 0, "\(offScreenHolders) cells the walk built for rows off screen hold a web view")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
             #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
@@ -490,6 +508,41 @@ import UIKit
             let after = rig.list.shownCellCount
             Self.report("ax-walk-shown", "rows=\(n) onScreen=\(onScreen) nearScreen=\(near) shownBefore=\(before) shownAfter=\(after)")
             #expect(after <= 2 * near, "after a walk of \(n) rows the list records \(after) cells as shown, \(near) rows within a screen")
+        }
+    }
+
+    // MARK: Counting a test's own web views
+
+    /// A test counts the web views made for its own hosts (`made(for:since:)`), never the process's census: other
+    /// suites run beside this one in the same process and make theirs meanwhile. Beside the other Feed suites the
+    /// accessibility walk read the census and failed when another suite's Feed screen warmed up a ready web view
+    /// (`prewarm`, as FeedScreen.init does) during the walk: "made 1 web views; rows on screen took 0" (T43). Here that
+    /// warm-up lands inside the count every time: two hosts take a web view made for each, then the warm-up makes a
+    /// third. The hosts count two; the census, three.
+    @Test func aTestCountsTheWebViewsMadeForItsOwnHostsNotTheProcesss() async {
+        // No ready web view: each host's comes from a new one made for it, not from the pool.
+        Self.dropReadyWebViews()
+        let (window, hosts) = Self.standaloneHosts(2, tag: String(UUID().uuidString.prefix(8)))
+        defer { Self.tearDown(window, hosts) }
+        // No await from here to the last count: nothing else on the main actor (no other suite) runs between them.
+        let before = Self.renderer.census
+        for host in hosts { Self.setNeed(host, .visible) }
+        let lent = Self.renderer.census
+        Self.renderer.prewarm(count: 1)
+        let after = Self.renderer.census
+        let made = Self.made(for: hosts, since: before.created)
+        let madeWhileTheyAsked = lent.created - before.created
+        let madeInProcess = after.created - before.created
+        // Room under the cap for both hosts and the warm-up; at the cap (other suites' rows hold the rest) the hosts
+        // wait or take a web view from a holder with less need, and nothing is made.
+        let room = before.live + 3 <= Self.bound
+        Self.report("own-count", "made=\(made) madeWhileTheyAsked=\(madeWhileTheyAsked) madeInProcess=\(madeInProcess) room=\(room) before{\(before)} lent{\(lent)} after{\(after)}")
+        #expect(made == madeWhileTheyAsked, "the hosts count \(made) web views made for them; \(madeWhileTheyAsked) were made while they asked: \(lent)")
+        if room {
+            let showing = hosts.filter(\.isShowing).count
+            #expect(showing == 2, "\(showing) of 2 hosts hold a web view with room under the cap: \(lent)")
+            #expect(made == 2, "the hosts count \(made) web views made for them, not 2: \(after)")
+            #expect(madeInProcess == 3, "the process made \(madeInProcess) web views, not the hosts' 2 and the warm-up's 1: \(after)")
         }
     }
 
@@ -763,6 +816,7 @@ import UIKit
     @Test func measuringAheadUsesOneWebView() async throws {
         Self.renderer.resetPeak()
         let before = Self.renderer.census
+        let measurersBefore = Self.renderer.measurersMade
         let width: CGFloat = 342
         let bodies = (0 ..< 24).map { "Measure \($0) (\(UUID().uuidString)): $x_\($0) = \\frac{a}{b}$ and some words after it." }
         Self.renderer.prefetchHeights(bodies, style: .body, width: width)
@@ -772,9 +826,12 @@ import UIKit
             return measured == bodies.count
         }
         let after = Self.renderer.census
-        Self.report("measure", "queued=\(bodies.count) measured=\(measured) before{\(before)} after{\(after)}")
+        // Web views made to measure, not the census's peak: other suites' Feeds and transcripts in the same process
+        // take theirs meanwhile (T43). The 24 bodies queue at once, so the one measurer runs through them all.
+        let measurers = Self.renderer.measurersMade - measurersBefore
+        Self.report("measure", "queued=\(bodies.count) measured=\(measured) measurersMade=\(measurers) before{\(before)} after{\(after)}")
         #expect(measured == bodies.count, "measured \(measured) of \(bodies.count) bodies")
-        #expect(after.peak - before.live <= 1, "measuring made \(after.peak - before.live) web views: \(after)")
+        #expect(measurers <= 1, "measuring made \(measurers) web views: \(after)")
     }
 }
 #endif

@@ -802,6 +802,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             if case let .threadPreview(pv) = spec.kind, pv.isText {
                 var again = ThreadPreview.make(root: pv.root, part: pv.part, count: pv.count, outgoing: pv.outgoing, width: width)
                 again.cmuxGroup = pv.cmuxGroup; again.cmuxSender = pv.cmuxSender; again.cmuxLineBelow = pv.cmuxLineBelow
+                again.cmuxSkipStub = pv.cmuxSkipStub
                 spec.kind = .threadPreview(again)
                 spec.height = again.height(scale: renderScale)
             }
@@ -1574,9 +1575,13 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             // A reply re-derives its root and the message above it: a root's first reply moves the root into its
             // own thread (RowBuilder: the gap above the root, and the tail of the bubble above).
             // cmux: and the root's other replies (each quote of the root counts its replies, RowDrawing).
-            if let m = msgs.last, let r = m.replyTo, let i = index(r.messageId) {
-                local.append(i); local.append(max(0, i - 1))
-                for (j, x) in msgs.enumerated().dropFirst(i + 1).dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+            if let m = msgs.last, let r = m.replyTo {
+                if let i = index(r.messageId) {
+                    local.append(i); local.append(max(0, i - 1))
+                    for (j, x) in msgs.enumerated().dropFirst(i + 1).dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+                } else {
+                    for (j, x) in msgs.enumerated().dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+                }
             }
         case .typing, .setNotice: idx.append(max(0, msgs.count - 1))
         // A stream's rows follow the newest loaded message (which may lose its tail to it); a final message is new.
@@ -1807,8 +1812,10 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             let key = row.spec.key
             let rel = Double((deltas[root] ?? topDelta) - (deltas[key] ?? 0))
             guard abs(rel) > 0.01 else { continue }
-            ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
-            ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
+            if p.connectorStyle == .topLeft {
+                ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
+                ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
+            }
         }
         // Fades and pops.
         let newKeys = Set(band.compactMap { model.rows[checked: $0]?.spec.key }) // checked
@@ -1897,7 +1904,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
                     if p.connectorRoot != nil {
                         let draw = p.outgoing ? Springs.connectorDraw : Springs.connectorDrawOnReceive
                         ledger.add(key, .connector, "strokeEnd", from: 0, to: 1, draw, begin: begin)
-                        ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
+                        if p.connectorStyle == .topLeft || p.connectorStyle == .topLeftLoop {
+                            ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
+                        }
                     }
                 } else if case .send = action {
                     // Hidden while the morph flies (text rows); see startMorph.
@@ -2343,14 +2352,30 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         cell.windowY = windowY(contentY: layout.frame(for: i).minY)
         // A display scale change or a reused cell of the other side: the snap follows (no-op otherwise).
         cell.refreshSnap()
-        // Connector from the root's vertical center down to this bubble.
+        // Connector from the root down to this bubble (top-left elbow, loop-de-loop, vertical loop, or bottom-left elbow).
         if case let .part(p) = r.spec.kind, let rootKey = p.connectorRoot {
             let cellTop = layout.frame(for: i).minY
-            let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
             let myTop = layout.contentTop(i)
-            cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil, bottom: myTop - 8.5 - cellTop, mirrored: p.outgoing)
+            let loopY: CGFloat? = p.connectorLoopKey.flatMap { loopKey in
+                model.index.value(for: loopKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) - cellTop }
+            }
+            switch p.connectorStyle {
+            case .topLeft, .topLeftLoop:
+                let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
+                cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil,
+                                  bottom: myTop - 8.5 - cellTop, style: p.connectorStyle, loopY: loopY)
+            case .verticalLoop:
+                let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
+                cell.setConnector(top: myTop - 8.5 > rootBottom ? rootBottom - cellTop : nil,
+                                  bottom: myTop - 8.5 - cellTop, style: .verticalLoop, loopY: loopY)
+            case .bottomLeft:
+                let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
+                let myCenter = myTop + r.spec.connectorAnchorY
+                cell.setConnector(top: myCenter > rootBottom ? rootBottom - cellTop : nil,
+                                  bottom: myCenter - cellTop, style: .bottomLeft)
+            }
         } else {
-            cell.setConnector(top: nil, bottom: 0, mirrored: false)
+            cell.setConnector(top: nil, bottom: 0, style: .topLeft)
         }
         step(1)
         defer { CustomRows.host?.decorated(cell); onCellDecorated(cell) }

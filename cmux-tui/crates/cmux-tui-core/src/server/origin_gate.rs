@@ -53,7 +53,11 @@ pub(super) fn handle_resource_line(
         .and_then(|actor| crate::resource_router::validate_resource_envelope(envelope, actor));
     crate::debug_spans::mark("origin.admitted");
     match admitted {
-        Ok(request) => handle_resource_connection_message(mux, client, request, writer),
+        Ok(mut request) => {
+            // A paired phone's daemon lane: what the request hands an acpmux chat goes as the phone.
+            request.phone_lane = mux.control_clients().phone_lane_device(client);
+            handle_resource_connection_message(mux, client, request, writer)
+        }
         Err(error) => {
             if operation == ResourceOperation::HistoryTrailRecord {
                 // The trail's failure log (cx-hnmbt.14): an origin refusal
@@ -234,9 +238,14 @@ pub(super) const PAIRING_APPROVAL_NEEDS_HUMAN: &str =
 /// surface: the in-process TUI (which calls `Mux::respond_pairing` and never
 /// reaches this check) or the verified cmux app, the `frontend` actor. Any
 /// other local connection (an agent in a pane, a script, the CLI) is the
-/// plain local user to the daemon and may only deny.
+/// plain local user to the daemon and may only deny. So is a remote device
+/// (`incognito_remote::is_remote_device`), though the app's own connection
+/// carries it: a phone sends anything the app sends but this, approving a
+/// device as a remote control of this Mac (T45, Aziz: "except for the act of
+/// approving a phone to be a remote control to the mac").
 pub(super) fn may_approve_pairing(mux: &Mux, client: u64) -> bool {
     matches!(connection_actor(mux, client), Actor::Frontend { .. })
+        && !incognito_remote::is_remote_device(mux, client)
 }
 
 /// Whether `client` derives origin `user` (the verified cmux app). On every
@@ -258,8 +267,9 @@ pub(super) fn derived_origin(mux: &Mux, client: u64) -> RequestOrigin {
 }
 
 /// The v2 form of [`may_approve_pairing`]: `pairing_request.resolve` with
-/// `decision: accept` needs the `frontend` actor. A connection that is not a
-/// local Unix one is left to the trusted-local refusal.
+/// `decision: accept` needs the `frontend` actor, never a remote device's. A
+/// connection that is not a local Unix one is left to the trusted-local
+/// refusal.
 fn check_pairing_accept(
     mux: &Mux,
     client: u64,
@@ -268,8 +278,9 @@ fn check_pairing_accept(
 ) -> Result<(), ResourceError> {
     let accept = envelope.operation == ResourceOperation::PairingRequestResolve
         && envelope.params.get("decision").and_then(Value::as_str) == Some("accept");
-    if !accept || !mux.control_clients().is_unix(client) || matches!(actor, Actor::Frontend { .. })
-    {
+    let app =
+        matches!(actor, Actor::Frontend { .. }) && !incognito_remote::is_remote_device(mux, client);
+    if !accept || !mux.control_clients().is_unix(client) || app {
         return Ok(());
     }
     let derived = {

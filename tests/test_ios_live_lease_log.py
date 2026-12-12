@@ -23,8 +23,9 @@ class IosLiveLeaseLog(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
 
     def host(self, *args: str, slot: str = "1", ok: bool = True) -> subprocess.CompletedProcess:
+        # IOS_LIVE_MIN_FREE_GIB=0: no Data floor, so a test Mac with little disk free still takes slots here.
         env = dict(os.environ, HOME=str(self.root / "home"), IOS_LIVE_ROOT=str(self.root), IOS_LIVE_SLOT=slot,
-                   IOS_LIVE_SUPERVISE="0", IOS_LIVE_SLOTS_PER_HOST="2")
+                   IOS_LIVE_SUPERVISE="0", IOS_LIVE_SLOTS_PER_HOST="2", IOS_LIVE_MIN_FREE_GIB="0")
         env.pop("IOS_LIVE_PERSON", None)
         p = subprocess.run(["bash", str(HOST_SH), *args], env=env, capture_output=True, text=True, timeout=60)
         if ok:

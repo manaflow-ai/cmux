@@ -35,7 +35,7 @@ pub(super) fn stands_by(launchd_label: Option<&str>, parent_pid: u32, take_over:
 /// acpmux's own daemon job labels: `host setup`'s LaunchAgent and the per-home login-session
 /// job (`login_placement::LABEL_PREFIX`), which a fleet Mac may also run as a LaunchDaemon.
 fn is_daemon_job_label(label: &str) -> bool {
-    label == crate::cli::daemon_service::LAUNCHD_LABEL
+    label == crate::daemon_service::LAUNCHD_LABEL
         || label.starts_with(super::login_placement::LABEL_PREFIX)
 }
 
@@ -58,7 +58,7 @@ pub(super) fn this_start_stands_by(take_over: bool) -> bool {
 /// identity of that file and every folder above it (`home_watch::Owned`, as the serving daemon's
 /// own update watch reads them in `exe_swap.rs`).
 ///
-/// Leo, 2026-11-30: "clearly our restart to update is just retarded and we have no sense of garbage
+/// Leo, 2026-11-30: "clearly our restart to update is just broken and we have no sense of garbage
 /// collcetion". cosmic-gray: a `com.cmux.acpmux.daemon.<hash>` login job started at 11-26 18:55Z
 /// found `~/.acpmux` held by the app's daemon and stood by. A standby holds no lock and serves
 /// nothing, so the update watch that swaps a serving daemon never ran in it: ten updates later it

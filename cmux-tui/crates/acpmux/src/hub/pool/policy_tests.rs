@@ -21,6 +21,7 @@ fn key(cwd: &str, harness: &str) -> PoolKey {
         model: None,
         effort: None,
         binding: None,
+        session_rules: None,
     }
 }
 

@@ -79,7 +79,7 @@ rm -f rewrite && git checkout -q HEAD -- . && git reset -q
 # this run's (newer than a marker taken before it), which base-autofix-exports-pack.sh checks: base-tier run
 # 45805125044 made no pack because the current action-catalog.json kept its old mtime. swift and the catalog
 # build are faked; the fake tool rewrites only action-surfaces.json.
-cp "$here/regenerate-action-exports-linux.sh" scripts/cmux-next/
+cp "$here/regenerate-action-exports-linux.sh" "$here/check-linux-export-sources.py" scripts/cmux-next/
 printf '#!/usr/bin/env bash\nmkdir -p "$1/include"\n' > scripts/cmux-next/build-action-catalog-linux.sh
 mkdir -p Packages/macOS/CmuxNext/LinuxActionExports "$tmp/bin" && : > Packages/macOS/CmuxNext/LinuxActionExports/sources.txt
 cat > "$tmp/bin/swift" <<'SH'
@@ -94,7 +94,7 @@ for f in action-surfaces.json action-catalog.json actions.md links.json; do echo
 git add -A && git commit -qm actions
 marker="$tmp/action-marker" && : > "$marker" && sleep 1 # sleep-ok: an mtime-granularity tick before the export
 out="$(PATH="$tmp/bin:$PATH" scripts/cmux-next/regenerate-action-exports-linux.sh "$tmp/o8")" || fail "the action export failed"
-grep -qx 'regenerated: plans/cmux-next/action-surfaces.json' <<<"$out" || fail "the action export printed: $out"
+grep -qx 'regenerated: plans/cmux-next/action-surfaces.json' < <(printf '%s\n' "$out") || fail "the action export printed: $out"
 for f in action-surfaces.json action-catalog.json actions.md links.json; do
   [[ "plans/cmux-next/$f" -nt "$marker" ]] || fail "an unchanged action export kept its old mtime: $f"
 done

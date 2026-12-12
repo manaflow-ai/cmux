@@ -20,7 +20,7 @@ export const TRANSCRIPT_FOOTER_GAP = gridLength("gap-footer");
 export const TRANSCRIPT_FOOTER_CONTROL = gridLength("transcript-footer-control");
 /// Air a one-line row gets over its 22 line of words, split evenly above and below: one token for every
 /// activity, tool, notice and message row (conversation.css `--cv-row-air`). Leo, 2026-11-22 10:55Z: "it's just too much
-/// fucking text crammed together. let's just follow the newer chatgpt that his this sort of spacing ... just add some
+/// text crammed together. let's just follow the newer chatgpt that his this sort of spacing ... just add some
 /// more. our is too much of a dense eyesore right now." Gallery `agent-pane.row-air` (`<html data-row-air>`); `shipped` is the default.
 export const ROW_AIR_LOOKS = {
   /// Before: the 22 pitch (#29965), rows flush.
@@ -225,6 +225,8 @@ type MarkedRow = {
   githubConnect?: unknown;
   /// What the live line says the turn does (model.ts `liveState`).
   liveState?: string;
+  /// A footer the turn that just ended keeps at the live line's slot (conversation/turnEndKeep.ts).
+  turnEndKept?: true;
 };
 export function rowMark(row: MarkedRow): number {
   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
@@ -242,11 +244,12 @@ export function rowMark(row: MarkedRow): number {
   if (row.kind === "working" || row.kind === "thinking" || (row.kind === "worked" && row.turnPhase === "running"))
     return MARK_INDICATOR;
   if (row.kind === "turnSummary")
-    // Inverse of turns.ts isEmptyFooter, inline to stay import-free.
+    // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
+    // is never empty).
     return row.status !== "failed" &&
       row.status !== "error" &&
       !row.githubConnect &&
-      ((row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
+      (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
       ? MARK_FOOTER_ROW
       : MARK_FOOTER;
   return MARK_OTHER;

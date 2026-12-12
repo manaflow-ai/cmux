@@ -15,6 +15,8 @@ to a peer), `server/local_app.rs` (the LocalApp origin), `server/redact.rs` (rep
 
 `--allow-dev-origin` is honored only in a debug build or with `--dev`, which release launchers never pass.
 
+**The owner's paired phone (T45, 2026-12-06).** A connection on a phone credential (`ConnAuth::Device`, pairing role `phone`, issued only by the person) that `Pairing::own_phone` accepts, with that phone's Full access on (the default; Settings > Devices on the Mac), is served with LocalApp's rights: none of the Web-only rules below apply to it (modes, policies, rules, roots, refused families, lasting grants, trust answers, tools, transcripts). Its allows still carry its signed approver decision, a permission group's allow from it counts only as an enrolled Mac's signed one-time allow of every member (no group "allow for this chat"), it cannot change who may sign an allow or the Web roots, `pair_set` and `pair_issue` stay the local socket's, and an MDM or team `sessions.allowFullAccess = false` still binds it as it binds the app. acpmux reads its pairing record and setting again on every request (`server/remote_guard/owner_phone_app.rs`). A phone whose Full access the person turned off, and every other Web connection (the dashboard token, browsers and `/app/ws` devices, read-only machines, Cloud teammates, a peer forwarding for its own Web client), keep every rule below. Policy: cmux-next-ios/SECURITY.md "An approved phone has the Mac app's rights".
+
 ## Refused for Web and LocalApp
 
 - `mcpServers` with any entry, in any request (top level or `_meta.acpmux`). acpmux never passes a caller's MCP servers to a harness and has no daemon-side named servers.
@@ -25,6 +27,7 @@ to a peer), `server/local_app.rs` (the LocalApp origin), `server/redact.rs` (rep
 - Setting a preset's harness args or system prompt; a LocalApp `session/new` that names a preset refuses args, systemPrompt, env, argv, command, harness and harnessCommand.
 - No reply carries a token: `webUrl`, peer URL userinfo, query and fragment, preset args, env and system prompt (`hasArgs`/`hasEnv`/`hasSystemPrompt` instead) are removed (`redact.rs`).
 - Folder fields (`cwd`, `additionalDirectories`) of `session/new`, `session/fork`, `session/load`, `session/resume` and `acp.trust.set` must be absolute existing directories; the request goes on with the canonical path.
+- An `acp.trust.set` that trusts `/` or a folder above this user's home folder (`trust.above_home`), or the home folder without `homeConfirmed: true` (`trust.home_unconfirmed`), from LocalApp on a phone credential (the owner's phone, `ConnAuth::Device`) or the person's own peer daemon (`cancel_owner::owner`). LocalApp on this launch's app token (the Mac app's own pane) is not held: its relay holds the same line with its roots. Any other Web or Peer connection keeps the roots refusal (`remote.cwd_outside_roots`; no root is home or above it), so no answer tells it which folder is home. Only the phone is told the folder its answer resolved to (`data.cwd`). (T45, `server/remote_guard/home_rule.rs`, the daemon's `agent-session-trust` rule.)
 
 ## Web only
 
@@ -56,9 +59,9 @@ approval `untrusted`, workspace-write: Codex asks before every command that is
 not a known-safe read and before every file change), also as a new handoff
 target, and `_acpmux/harnesses` reports per profile what a remote device may start
 (`remote: {startable, modes}` or a reason). The cmux-next iOS app's link
-(cmux-mobile-host) narrows further: a phone sets only asking modes and drives only
-sessions whose current mode asks (cmux-next-ios/SECURITY.md, round 2). Tests:
-`tests/remote_guard_codex_bridge.rs`.
+(cmux-mobile-host) used to narrow further (a phone set only asking modes); since T45
+(2026-12-06) it forwards the owner's phone as is, and the phone's own credential gets the
+app's rights (above). Tests: `tests/remote_guard_codex_bridge.rs`.
 
 #### Update 2026-10-31: any agent on the person's own Cloud VM
 

@@ -1,0 +1,33 @@
+# Main-thread work for a change is proportional to what changed, never to the size of the session
+# (plans/cmux-next/main-thread-scheduling.md 1.4). guardrails.py's session-scale rules ran only in the pre-push hook,
+# which judges the lines a push adds and which a push can skip; one unguarded `fronts.removeValue(forKey:)` in
+# CloudFrontedChats.rekey still landed and stalled main 0.7 to 1.3 s per new agent chat tab at 1,451 workspaces
+# (2026-12-05). This runs the same rules over the whole tree on every pull request that touches Mac Swift and fails on
+# a hit scripts/cmux-next/main-thread-ratchet.tsv does not hold; per rule that file may not grow over the base
+# (HEAD^1, the merge commit's first parent). reuse = false: the verdict reads the base's ratchet, which the step key
+# does not hash. A `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.main-thread-ratchet]
+job = "linux"
+timeout = 300
+title = "Main-thread work proportional to the change (ratchet)"
+about = "main-thread-ratchet.py check: no new quiet-write, observable-generic, per-call-formatter, hot-path-ffi, store-scan, item-shared-read, nested-tracking, main-hop-per-item or observation-scope hit in Mac Swift, and the ratchet only shrinks, red only when this change adds it"
+land_gate = true
+pr_scope = false
+reuse = false
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/**.swift",
+  "Packages/macOS/CmuxNext/Package.swift",
+  "plans/cmux-next/threading-model.md",
+  "scripts/cmux-next/main-thread-ratchet.py",
+  "scripts/cmux-next/main-thread-ratchet.tsv",
+  "scripts/cmux-next/guardrails.py",
+  "scripts/cmux-next/swift_scope.py",
+  "scripts/cmux-next/git_batch.py",
+  "scripts/cmux-next/crash_ratchet.py",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+base="$(git rev-parse HEAD^1)"
+git cat-file -e "$base^{commit}"
+scripts/ci/new_red_only.sh "Main-thread ratchet" -- python3 -I scripts/cmux-next/main-thread-ratchet.py check --base-rev "$base"
+'''

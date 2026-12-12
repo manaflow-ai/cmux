@@ -18,6 +18,10 @@ from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 spec = importlib.util.spec_from_file_location("ui_preview_worker", ROOT / "scripts/cmux-next/ui-preview-worker.py")
 w = importlib.util.module_from_spec(spec)
 sys.modules["ui_preview_worker"] = w
@@ -73,10 +77,11 @@ class PlanTests(unittest.TestCase):
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/MenuBarMenuBuilder.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings"):
             p = w.plan([f])
-            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus"], []), f)
+            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus", "menu-bar"], []), f)
         self.assertEqual(w.HEAVY_SCENES["action-menus"], "cmux-ui-actions")
+        self.assertEqual(w.HEAVY_SCENES["menu-bar"], "cmux-ui-actions")
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
-                         ["action-menus"])
+                         ["action-menus", "menu-bar"])
 
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
@@ -241,6 +246,27 @@ class FakeWorker(w.Worker):
 
 
 class HeavyHostTests(unittest.TestCase):
+    def test_shoot_product_requests_and_keeps_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            worker.shell_binary = lambda product: Path("/bin/cmux-ui-layer")
+            out = Path(tmp) / "out"
+            receipt = {"shots": [
+                {"scene": "tabs", "appearance": "light", "files": ["tabs-light.png"]},
+                {"scene": "tabs", "appearance": "dark", "files": ["tabs-dark.png"]},
+            ]}
+            completed = mock.Mock(returncode=0, stderr="", stdout="")
+            def run_shell(*args, **kwargs):
+                for name in ("tabs-light.png", "tabs-dark.png"):
+                    (out / name).write_bytes(b"png")
+                (out / "receipt.json").write_text(json.dumps(receipt))
+                return completed
+
+            with mock.patch.object(w.subprocess, "run", side_effect=run_shell) as run:
+                got = worker.shoot_product("cmux-ui-layer", ["tabs"], out)
+            self.assertEqual(got, {"tabs": {"light": "tabs-light.png", "dark": "tabs-dark.png"}})
+            self.assertEqual(run.call_args.args[0][-2:], ["--appearance", "light,dark"])
+
     def test_scenes_shoot_by_their_host_and_only_heavy_hosts_build_here(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
@@ -527,6 +553,53 @@ class SwiftLateTests(unittest.TestCase):
             self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
             self.assertEqual([s["kind"] for s in receipt["scenes"]], ["swift"])
             self.assertEqual(worker.follow_ups, [])
+
+    def test_a_new_swift_scene_shoots_after_only_when_the_base_host_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            calls = []
+
+            def swift_side(sha, scenes, branch=None):
+                calls.append((sha, tuple(scenes), branch))
+                if sha == BASE:
+                    raise w.LookError("cmux-ui-agentpane is not at this commit")
+                out = Path(tmp) / sha
+                out.mkdir(parents=True, exist_ok=True)
+                shots = {}
+                for scene in scenes:
+                    path = out / f"{scene}.png"
+                    path.write_bytes(b"png")
+                    shots[scene] = path
+                return shots
+
+            worker.swift_side = swift_side
+            stages = w.Stages()
+            run = w.SwiftRun(worker, request(), ["agentpane-native"], stages)
+            self.assertTrue(run.done.wait(2))
+            self.assertIsNone(run.error)
+            self.assertEqual(run.pairs[0][2], None)
+            self.assertTrue(run.pairs[0][3].is_file())
+            rows = worker.scene_rows("new-scene", run.pairs)
+            self.assertTrue(rows[0]["before_absent"])
+            self.assertEqual(calls, [(BASE, ("agentpane-native",), None),
+                                     (BASE, ("agentpane-native",), None),
+                                     (HEAD, ("agentpane-native",), "lane/x")])
+
+    def test_both_swift_appearances_are_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.SWIFT_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("both", [("swift", "tabs", appearance, before[appearance], after[appearance])
+                                               for appearance in w.SWIFT_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual({Path(row["after_path"]).name for row in rows},
+                             {"swift-tabs-light.png", "swift-tabs-dark.png"})
 
 
 class SwiftPeerTests(unittest.TestCase):
@@ -859,6 +932,25 @@ class FollowTests(unittest.TestCase):
             self.assertEqual(w.follow_once(FakeWorker(Path(tmp)), w.queue.Queue(), 90, call), 3)
 
 
+class WarmBaseTests(unittest.TestCase):
+    def test_warm_bases_fetches_under_the_per_ref_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            stop = threading.Event()
+            fetched = []
+            worker.fetch_branches = lambda *branches: fetched.append(branches)
+            worker.warm_tips = lambda: []
+
+            def warm_base(tip, should_stop):
+                stop.set()
+                return {"shot": 0}
+
+            worker.warm_base = warm_base
+            with mock.patch.object(w, "git", return_value=HEAD):
+                worker.warm_bases(w.queue.Queue(), stop)
+            self.assertEqual(fetched, [(w.BASE_BRANCH,)])
+
+
 class SpeedTests(unittest.TestCase):
     """The look's waits that were not the look's (the first real post took 126 s): the receipt publish, the fetch,
     a cold chromium per shot, one look at a time, requests no look shows."""
@@ -892,7 +984,7 @@ class SpeedTests(unittest.TestCase):
             env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                    "GIT_COMMITTER_EMAIL": "t@t"}
             mirror = Path(tmp) / "mirror.git"
-            subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+            git_fixture_env.init_repo(mirror, "--bare")
             blob = subprocess.run(["git", "-C", str(mirror), "hash-object", "-w", "--stdin"], input=b"x",
                                   capture_output=True, check=True).stdout.decode().strip()
             tree = subprocess.run(["git", "-C", str(mirror), "mktree"], input=f"100644 blob {blob}\ta\n".encode(),
@@ -901,7 +993,7 @@ class SpeedTests(unittest.TestCase):
                                  check=True, env=env).stdout.decode().strip()
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = mirror
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             self.assertFalse(worker.has_commit(sha))
             worker.ensure_clone()  # a clone already there: only the alternates line
             worker.ensure_clone()
@@ -911,7 +1003,7 @@ class SpeedTests(unittest.TestCase):
             self.assertTrue(worker.has_commit(sha))
             no_mirror = w.Worker(Path(tmp) / "state2", None, None, None, host="t")
             no_mirror.mirror = None
-            subprocess.run(["git", "init", "-q", "--bare", str(no_mirror.clone)], check=True)
+            git_fixture_env.init_repo(no_mirror.clone, "--bare")
             no_mirror.ensure_clone()
             self.assertFalse((no_mirror.clone / "objects/info/alternates").exists())
             with self.assertRaises(w.LookError):  # GitHub's turn (here: no origin)
@@ -1003,11 +1095,29 @@ for line in sys.stdin:
             (worker.web_tree / "webviews").mkdir(parents=True)
             worker.bun = lambda: str(fake)
             try:
-                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"), {"a.b": "a.b.png"})
-                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"), {"c": "c.png"})
+                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"),
+                                 {"a.b": {"light": "light.a.b.png", "dark": "dark.a.b.png"}})
+                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"),
+                                 {"c": {"light": "light.c.png", "dark": "dark.c.png"}})
                 self.assertEqual(launches.read_text(), "x")
             finally:
                 worker.stop_shooter()
+
+    def test_web_scene_rows_keep_light_and_dark_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.WEB_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("look", [("web", "entry.a", appearance,
+                                                before[appearance], after[appearance])
+                                               for appearance in w.WEB_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual([row["scene"] for row in rows], ["entry.a", "entry.a"])
 
 
 
@@ -1042,10 +1152,10 @@ class StallTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(src), "checkout", "-q", "-b", "side", landed], check=True)
             fork = commit(src, {"b": "x"})
             mirror = Path(tmp) / "mirror.git"
-            subprocess.run(["git", "clone", "-q", "--mirror", str(src), str(mirror)], check=True)
+            git_fixture_env.clone_repo(src, mirror, "--mirror")
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = mirror
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             worker.ensure_clone()
             asked = []
             real_git = w.git
@@ -1075,7 +1185,7 @@ class StallTests(unittest.TestCase):
             other = commit(src, {"c": "z"})  # on no branch the look names, never landed
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = None
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             subprocess.run(["git", "-C", str(worker.clone), "remote", "add", "origin", str(src)], check=True)
             fetches = []
             real_git = w.git
@@ -1201,9 +1311,15 @@ class ConfigPushTests(unittest.TestCase):
                 if len(events) <= 2:
                     both_shooting.wait()  # the first look: both sides must be shooting at once
                 out.mkdir(parents=True, exist_ok=True)
+                result = {}
                 for e in entries:
-                    (out / f"{e}.png").write_bytes(g.key.encode())
-                return {e: f"{e}.png" for e in entries}
+                    names = {}
+                    for appearance in w.WEB_APPEARANCES:
+                        name = f"{appearance}.{e}.png"
+                        (out / name).write_bytes(g.key.encode())
+                        names[appearance] = name
+                    result[e] = names
+                return result
 
             w.Gallery.install = lambda g: False
             w.Gallery.start = lambda g: events.append(("start", g.name))
@@ -1261,9 +1377,15 @@ class ContentCacheTests(unittest.TestCase):
             sha = git_out(g.tree, "rev-parse", "HEAD")
             shots.append(sha)
             out.mkdir(parents=True, exist_ok=True)
+            result = {}
             for e in entries:
-                (out / f"{e}.png").write_bytes(b"png-" + sha.encode())
-            return {e: f"{e}.png" for e in entries}
+                names = {}
+                for appearance in w.WEB_APPEARANCES:
+                    name = f"{appearance}.{e}.png"
+                    (out / name).write_bytes(b"png-" + sha.encode())
+                    names[appearance] = name
+                result[e] = names
+            return result
 
         w.Gallery.shoot = shoot
         self.addCleanup(lambda: [setattr(w.Gallery, k, v) for k, v in saved.items()])
@@ -1272,6 +1394,21 @@ class ContentCacheTests(unittest.TestCase):
         receipt = worker.look(request(head_sha=head, base_sha=base, ui_files=["webviews/src/a.tsx"]))
         self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
         return receipt
+
+    def test_a_web_side_cache_needs_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            cache = worker.shot_dir("web", BASE)
+            cache.mkdir(parents=True)
+            light = cache / "entry.a.light.png"
+            dark = cache / "entry.a.dark.png"
+            light.write_bytes(b"light")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name}}))
+            self.assertFalse(worker.is_cached("web", BASE, ["entry.a"]))
+            dark.write_bytes(b"dark")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name,
+                                                                                "dark": dark.name}}))
+            self.assertTrue(worker.is_cached("web", BASE, ["entry.a"]))
 
     def test_a_base_that_draws_the_entry_alike_is_not_shot(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1291,7 +1428,7 @@ class ContentCacheTests(unittest.TestCase):
             self.assertEqual(shots, [head2], "the base drawn alike was shot again")
             self.assertEqual((second["web_cache"]["before_hits"], second["web_cache"]["before_misses"]), (1, 0))
             self.assertNotIn("web_before", second["stages"])
-            shown = worker.state / "looks" / second["look"] / "before" / "web-entry.a.png"
+            shown = worker.state / "looks" / second["look"] / "before" / "web-entry.a-light.png"
             self.assertEqual(shown.read_bytes(), b"png-" + base1.encode())
 
     def test_a_changed_input_an_everything_file_or_a_new_config_misses(self):
@@ -1432,9 +1569,15 @@ class SameConfigSidesTests(unittest.TestCase):
                 shots.append(g.name)
                 both.wait()  # raises BrokenBarrierError (no shot) unless both sides shoot at once
                 out.mkdir(parents=True, exist_ok=True)
+                result = {}
                 for e in entries:
-                    (out / f"{e}.png").write_bytes(g.name.encode())
-                return {e: f"{e}.png" for e in entries}
+                    names = {}
+                    for appearance in w.WEB_APPEARANCES:
+                        name = f"{appearance}.{e}.png"
+                        (out / name).write_bytes(g.name.encode())
+                        names[appearance] = name
+                    result[e] = names
+                return result
 
             receipt = self.run_look(worker, base, head, shoot)
             self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
@@ -1453,9 +1596,15 @@ class SameConfigSidesTests(unittest.TestCase):
                 def shoot(g, entries, out, absent=None):
                     shots.append(g.name)
                     out.mkdir(parents=True, exist_ok=True)
+                    result = {}
                     for e in entries:
-                        (out / f"{e}.png").write_bytes(str(len(shots)).encode())
-                    return {e: f"{e}.png" for e in entries}
+                        names = {}
+                        for appearance in w.WEB_APPEARANCES:
+                            name = f"{appearance}.{e}.png"
+                            (out / name).write_bytes(str(len(shots)).encode())
+                            names[appearance] = name
+                        result[e] = names
+                    return result
 
                 receipt = self.run_look(worker, base, head, shoot)
                 self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
@@ -1473,7 +1622,7 @@ class FetchPathTests(unittest.TestCase):
         base = commit(src, {"a": "1"})
         worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
         worker.mirror = None
-        subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+        git_fixture_env.init_repo(worker.clone, "--bare")
         subprocess.run(["git", "-C", str(worker.clone), "remote", "add", "origin", str(src)], check=True)
         return src, worker, base
 

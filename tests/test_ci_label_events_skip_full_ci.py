@@ -57,7 +57,7 @@ GUARDED: dict[str, tuple[str, ...]] = {
         "auth-refresh-tests.yml", "backend.yml", "billing.yml", "chat-open-perf-report.yml",
         "cloud-chief-machine.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
         "cloudflare-relay.yml", "cmux-cloud-cli.yml", "cmux-next-car-guards.yml",
-        "cmux-next-guards.yml", "cmux-next-hot-verify.yml",
+        "cmux-next-hot-verify.yml",
         "cmux-next-pr-autofix.yml", "cmux-next-shell-integration.yml",
         "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vnc.yml", "ios-e2e.yml",
         "iroh-v2.yml", "measure-swift-typecheck.yml", "relay-tls.yml", "release-rails.yml",
@@ -84,8 +84,6 @@ UNGUARDED_JOBS: dict[tuple[str, str], str] = {
 
 # Label-triggered workflows that may run on any label, and why.
 REACTS: dict[str, str] = {
-    "classic-frozen-guard.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
-    "passing, and only the classic-migration label it judges may let a frozen change through",
     "language-boundaries.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
     "passing, and only the leo-approved-port label it judges may let a port through",
     "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
@@ -93,8 +91,6 @@ REACTS: dict[str, str] = {
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
     "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
     "label added, and any other label's run takes a concurrency group of its own",
-    "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
-    "non-label event); every other job needs plan",
 }
 
 
@@ -198,8 +194,9 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule', 'check_run', 'check_suite',
+# 'workflow_run') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 

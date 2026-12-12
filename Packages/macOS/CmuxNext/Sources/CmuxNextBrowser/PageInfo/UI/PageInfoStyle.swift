@@ -8,12 +8,8 @@ import CmuxNextIcons
 /// cmux has no accent color, so "on" toggles and links use the foreground ink; the one saturated
 /// hue stays reserved for driver state.
 enum PageInfoStyle {
-    /// Whether the bubble draws Google Chrome 156's page info bubble (the omnibar's standard look; Chrome parity program
-    /// 2026-12-02): Chrome's opaque `kColorBubbleBackground` surface, its ink and focus colours, 320 wide, 12 corners.
-    @MainActor static var drawsChromeMaterial: Bool { OmnibarStyle.drawsChromeMaterial }
-    /// The page info bubble is at least 320 points wide: Chrome's `PageInfoViewFactory::kMinBubbleWidth` (320) at every
-    /// density with Chrome's colours.
-    @MainActor static var bubbleWidth: CGFloat { drawsChromeMaterial || Metrics.density == .compact ? 320 : 344 }
+    /// The page info bubble is at least 320 points wide.
+    static var bubbleWidth: CGFloat { Metrics.density == .compact ? 320 : 344 }
     /// A one-line row: the menu row (28) at every density.
     static var rowHeight: CGFloat { GlassMenuMaterial.rowHeight }
     static var rowHeightWithSubtitle: CGFloat { Metrics.sidebarRowHeightWithSubtitle + Metrics.panelInset }
@@ -29,11 +25,13 @@ enum PageInfoStyle {
     static var iconGap: CGFloat { MenuMetrics.iconGap }
     /// How far left of the omnibar chip the bubble opens (its anchor, unchanged by the menu grid).
     static var anchorInset: CGFloat { Metrics.panelInset }
-    /// Chrome's dialog corner (`ShapeContextTokens::kDialogRadius`, kMediumSmall 12), else the menu glass's.
-    @MainActor static var cornerRadius: CGFloat { drawsChromeMaterial ? 12 : GlassMenuMaterial.cornerRadius }
-    /// A small icon button's corner (close, back; `PageInfoIconButton`, ``iconButtonSide`` tall): the chrome's
-    /// small-button roundness, as the bubble's chips round.
-    static var buttonCornerRadius: CGFloat { Metrics.buttonCornerRadius(proportionalTo: iconButtonSide) }
+    static var cornerRadius: CGFloat { GlassMenuMaterial.cornerRadius }
+    /// A row highlight's corner: concentric with the bubble across the menu highlight inset.
+    static var rowCornerRadius: CGFloat { Metrics.cornerRadius(nestedIn: cornerRadius, inset: MenuMetrics.highlightInset) }
+    /// A small icon button's corner (close, back; `PageInfoIconButton`): concentric with the bubble across the highlight inset.
+    static var buttonCornerRadius: CGFloat {
+        min(Metrics.buttonCornerRadius(nestedIn: cornerRadius, inset: MenuMetrics.highlightInset), iconButtonSide / 2)
+    }
     /// The side of a square icon button: a row less two points each side.
     static var iconButtonSide: CGFloat { rowHeight - 4 }
     static var spacing: CGFloat { MenuMetrics.iconGap }
@@ -43,17 +41,12 @@ enum PageInfoStyle {
     static var titleFont: NSFont { Typography.bodyEmphasized }
     static var captionFont: NSFont { Typography.caption }
 
-    // With Chrome's colours: `kColorBubbleBackground` = SysSurface, text `kColorPrimaryForeground` = SysOnSurface,
-    // subtitles and icons SysOnSurfaceSubtle (`kColorPageInfoSubtitleForeground`, `kColorIcon`), row hover
-    // SysStateHoverOnSubtle, focus SysStateFocusRing (ui/color/material_ui_color_mixer.cc:44, :87, :124-133).
-    /// The bubble's opaque surface with Chrome's colours (nil: the menu glass alone).
-    @MainActor static var chromeSurface: NSColor? { drawsChromeMaterial ? BrowserMaterial.current.surface.nsColor : nil } // theme-scoped
-    @MainActor static var background: NSColor { drawsChromeMaterial ? BrowserMaterial.current.surface.nsColor : Palette.elevatedBackground } // theme-scoped
-    @MainActor static var text: NSColor { drawsChromeMaterial ? BrowserMaterial.current.onSurface.nsColor : Palette.textPrimary } // theme-scoped
-    @MainActor static var secondaryText: NSColor { drawsChromeMaterial ? BrowserMaterial.current.onSurfaceSubtle.nsColor : Palette.textSecondary } // theme-scoped
-    @MainActor static var hover: NSColor { drawsChromeMaterial ? BrowserMaterial.current.toolbarInkDropHover.nsColor : Palette.hoverFill } // theme-scoped
-    @MainActor static var pressed: NSColor { drawsChromeMaterial ? BrowserMaterial.current.toolbarInkDropRipple.nsColor : Palette.pressedFill } // theme-scoped
-    @MainActor static var focusRing: NSColor { drawsChromeMaterial ? BrowserMaterial.current.focusRing.nsColor : Palette.focusRing } // theme-scoped
+    static var background: NSColor { Palette.elevatedBackground } // theme-scoped
+    static var text: NSColor { Palette.textPrimary } // theme-scoped
+    static var secondaryText: NSColor { Palette.textSecondary } // theme-scoped
+    static var hover: NSColor { Palette.hoverFill } // theme-scoped
+    static var pressed: NSColor { Palette.pressedFill } // theme-scoped
+    static var focusRing: NSColor { Palette.focusRing } // theme-scoped
     static var danger: NSColor { Palette.danger } // theme-scoped
 
     /// The pack icon for SF Symbol `name` (else the symbol), `size` points square (the menu icon box by default).

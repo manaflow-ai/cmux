@@ -8,6 +8,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-05: "i think default roundness is too round now btw" / "maybe default roundness
@@ -18,7 +19,7 @@ import Testing
 /// keeps that radius: the default is the omnibar's corner, not a rounder one the omnibar nests in.
 /// A sidebar workspace row (and the pinned rows and group headers that share its fill) has the tab
 /// pill's radius at every setting: one token, read by both.
-@MainActor @Suite(.serialized, .closesItsWindows) struct DefaultCornerRadiusTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct DefaultCornerRadiusTests {
     private func load(radius: Double?, padding: Double?, style: ChromeStyle? = nil, density: Density = .compact) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
@@ -44,12 +45,10 @@ import Testing
         let corner = (Self.omnibarRadius * CGFloat(density.scaleFactor) * 2).rounded() / 2
         #expect(Metrics.cornerRadius == corner, "\(density): the default radius is \(Metrics.cornerRadius) pt")
         // Lawrence 2026-11-11, "same roundness as chrome": the bar takes the tab's radius, or at a browser density Helium's
-        // 8 on 28 on its own bar, the same roundness at every density (Lucas 2026-11-14). Default's bar is Chrome 156's
-        // pill (Chrome parity program 2026-12-02).
-        let bar: CGFloat = density == .cozy ? 17 : corner
-        #expect(OmnibarStyle.barCornerRadius == bar,
-                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt, want \(bar) pt")
-        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == bar)
+        // 8 on 28 on its own bar, the same roundness at every density (Lucas 2026-11-14).
+        #expect(OmnibarStyle.barCornerRadius == corner,
+                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt, want \(corner) pt")
+        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == corner)
     }
 
     /// A set radius moves the omnibar with it.

@@ -4,7 +4,7 @@ Self-hosted runners keep the repository checkout between jobs while they empty
 RUNNER_TEMP, so a worktree an earlier job added at "$RUNNER_TEMP/build-src" stays
 registered after its folder is gone, and a plain `git worktree add` there fails
 ("is a missing but already registered worktree", exit 128). That failed the
-cmux NIGHTLY-identity sign job of run 41250681368 on cmux14-glaeda-2, so the
+cmux NIGHTLY-identity sign job of run 41250681368 on a fleet mini's runner, so the
 legacy NIGHTLY feed (the one com.cmuxterm.app.nightly installs read) missed
 build 4125068136801. Every such add must prune stale registrations first.
 """

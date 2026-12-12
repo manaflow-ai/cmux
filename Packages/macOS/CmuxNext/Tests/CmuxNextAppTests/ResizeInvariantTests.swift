@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
-import CmuxNextHome
+@testable import CmuxNextHome
 import CmuxNextLayout
 import CmuxNextTestSupport
 import Foundation
@@ -64,6 +64,7 @@ import Testing
         let sidebar = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
         sidebar.update(HomeLoneChiefRailTests.model(chiefs: 2))
         let split = HomeSidebarSplitView(sidebar: sidebar, content: NSView(), widths: HomeSidebarWidth(defaults: defaults))
+        split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
         split.showsList = true // the person showed the list (folded by default: ChiefReplacesHomeTests)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)

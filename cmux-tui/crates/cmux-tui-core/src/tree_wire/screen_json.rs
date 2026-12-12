@@ -52,6 +52,7 @@ pub(crate) fn screen_layout_json(
     let mut value = json!({
         "active_pane": screen.active_pane,
         "zoomed_pane": screen.zoomed_pane,
+        "layout_revision": screen.layout_revision,
         "layout": node_json(&screen.root, screen.active_pane, split_ids),
     });
     if !screen.viewport_splits.is_empty() {

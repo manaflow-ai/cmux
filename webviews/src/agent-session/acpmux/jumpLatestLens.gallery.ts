@@ -1,6 +1,6 @@
 // l10n-allow-file: sample transcript and comparison labels, not shipped UI.
 // Jump to latest as a fisheye lens (ui/glass/Fisheye.tsx, glass.css FISHEYE). Leo, 2026-10-21:
-// "I want, like glassier stuff. I want it to be like a fucking glass, like a lens thing, like a
+// "I want, like glassier stuff. I want it to be like a glass, like a lens thing, like a
 // fisheye. I want more fisheye!" Then, 2026-11-03: "this is a little too transparent maybe don't we
 // inherit off the macos glass levels?" (the level-* variants). Each variant parks the reader mid-chat, lifts the button into the
 // prose so words sit under it, then sets one strength; medium is the one that ships.

@@ -86,6 +86,18 @@ oom_kills() {
 
 if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  # SLOT_AFFINITY: an owned elastic slot is pinned to a share of the host's threads, and getconf counts every online
+  # thread. On a 96-thread host with the slot pinned to 16 (the job-start hook's `cmux-cargo-jobs: ... threads=16`)
+  # the darwin cross leg ran 96 + 9 x 20 = 276 jobserver tokens on 16 CPUs, group 1 took 1551-1773 s and
+  # acpmux-standalone's group 1228-1719 s (cmux jobs 148557810599, 148582367709, 2026-12-09), and run 48409134344
+  # passed the tree's 1798 s limit. `nproc` counts the CPUs this process may run on
+  # (sched_getaffinity, the cgroup's cpuset); the smaller of the two wins. A Mac has no nproc and keeps getconf.
+  # CARGO_GROUPS_NPROC moves nproc for tests.
+  affinity=$("${CARGO_GROUPS_NPROC:-nproc}" 2>/dev/null || true)
+  if [[ "$affinity" =~ ^[0-9]+$ ]] && ((affinity >= 1 && affinity < cores)); then
+    echo "cargo groups: this process may run on ${affinity} of ${cores} online cores"
+    cores=$affinity
+  fi
   # A runner whose memory is capped below its CPU count (a pool slot: every host thread visible, MemoryMax 24G)
   # counts one core per CARGO_GROUPS_GIB_PER_CORE (3) GiB of its cgroup's memory.max. The tokens below come to
   # about 3 x cores, and on a 96-thread host 96 + 9 x 20 of them in a 24 GiB slot had the kernel SIGKILL the
@@ -186,7 +198,7 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # runs 46161165035 and 46161772976, both musl legs, 2026-11-28, after #64863), and on an uncapped 30 GiB VM
   # groups 1 and 5 at once ended in a runner shutdown (run 46157448774 attempt 2). Unless the budget holds
   # CARGO_GROUPS_HEAVY_GIB (16) per heavy group, they run one after another; light groups start meanwhile.
-  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w <<<"${CARGO_GROUPS_HEAVY:-}")
+  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w < <(printf '%s\n' "${CARGO_GROUPS_HEAVY:-}"))
   if ((heavy_n > 1)) && [[ -n "$budget" ]] && ((budget < heavy_n * heavy_gib)); then
     heavy_serial=1
     echo "cargo groups: $source ${budget} GiB holds fewer than ${heavy_n} heavy groups (${CARGO_GROUPS_HEAVY}) at ${heavy_gib} GiB each: one at a time"
@@ -208,7 +220,17 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # GIANT_LOCK_ON_REQUEST: CARGO_GROUPS_LOCK_GIANTS=1 takes the lock whatever the budget, over the caller's
   # CARGO_GROUPS_GIANTS. The shipped fat-LTO musl legs build acpmux-standalone in group 1 beside cmux-tui (acpmux
   # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
-  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
+  # GIANT_LOCK_ROOM: a budget of CARGO_GROUPS_UNLOCK_GIB (64) or more holds both bins' fat-LTO rustc with room to
+  # spare (peak RSS 7.6-8.3 GiB for cmux_tui and 11.7-16.9 GiB for acpmux_standalone, about 25 GiB together), so
+  # the requested lock is skipped there: on the 103 GiB MemAvailable musl legs acpmux_standalone waited 14-15 s for
+  # cmux_tui every run (cmux-tui-artifacts jobs 146355483096, 146358238893, 146358238973, 2026-12-07), and the
+  # bytes are the same either way. Below it (the 51 GiB memory.max leg, job 146348820375) the lock stays.
+  unlock_gib=${CARGO_GROUPS_UNLOCK_GIB:-64} lock_requested=${CARGO_GROUPS_LOCK_GIANTS:-}
+  if [[ -n "$lock_requested" && -n "$budget" ]] && ((budget >= unlock_gib)); then
+    lock_requested=""
+    echo "cargo groups: $source ${budget} GiB holds the giants (${CARGO_GROUPS_GIANTS:-}) at once (at least ${unlock_gib} GiB): no giant lock"
+  fi
+  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "$lock_requested" ]]; } &&
     [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
     export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"

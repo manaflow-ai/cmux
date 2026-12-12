@@ -11,7 +11,18 @@
 
 NOTARY_AUTH_ARGS=()
 
+# xtrace is off while the key is decoded (a `bash -x` run printed it, 2026-12-10) and the caller's comes back after:
+# this file is sourced, so it must not switch the caller's trace off for good (tests/test_secret_scripts_never_trace.py).
 notary_auth_init() {
+  local rc=0 xtrace=""
+  case $- in *x*) xtrace=1 ;; esac
+  { set +x; } 2>/dev/null
+  _notary_auth_init "$@" || rc=$?
+  [ -z "$xtrace" ] || set -x
+  return "$rc"
+}
+
+_notary_auth_init() {
   local key_dir="${1:-}" key_path
   if [ -z "$key_dir" ] || [ ! -d "$key_dir" ]; then
     echo "notary_auth_init needs an existing private directory" >&2

@@ -70,40 +70,21 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     }
 
     /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
-    /// A look change can switch Chrome's colours on or off, which also moves the label font and the corner: re-apply all.
-    func repaintInk() { apply() }
-
-    /// Chrome's dangerous chip (a red pill with white text, `kColorOmniboxSecurityChipDangerousBackground`): only when the
-    /// label is "Dangerous" (location_icon_view.cc:336-355, `is_text_dangerous`); a certificate error keeps the icon circle
-    /// with red "Not secure" text. The standard look only; with the theme's ink the label and icon turn red instead.
-    private var drawsDangerChip: Bool { indicator.label == .dangerous && !collapsesLabel && OmnibarStyle.drawsChromeMaterial }
+    func repaintInk() { applyTint() }
 
     private func applyTint() {
         performWithTheme {
-            if drawsDangerChip {
-                let ink = OmnibarStyle.material.omniboxSecurityChipText.nsColor
-                (icon.contentTintColor, text.textColor) = (ink, ink)
-                return
-            }
-            let danger = indicator.tone == .danger
-                ? (OmnibarStyle.drawsChromeMaterial ? OmnibarStyle.material.omniboxSecurityChipDangerous.nsColor : PageInfoStyle.danger)
-                : nil
-            icon.contentTintColor = danger ?? OmnibarStyle.iconInk
-            text.textColor = danger ?? OmnibarStyle.textPrimary
+            let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
+            let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
+            icon.contentTintColor = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
+            text.textColor = tint
         }
-        refreshFill()
-    }
-
-    /// The label's font: Chrome's `STYLE_BODY_4_EMPHASIS` (12 px medium, location_bar_view.cc:337-340) with Chrome's
-    /// colours, else the bar's own text.
-    private var labelFont: NSFont {
-        OmnibarStyle.drawsChromeMaterial ? Typography.system(size: Metrics.scale(12), weight: .medium) : OmnibarStyle.font
     }
 
     private func apply() {
         icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
         applyTint()
-        text.font = labelFont
+        text.font = OmnibarStyle.font
         text.stringValue = labelText ?? ""
         text.isHidden = labelText == nil || collapsesLabel
         themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
@@ -125,9 +106,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override func layout() {
         super.layout()
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
-        // Chrome's location icon and its chips are pills (`kLocationBarChildCornerRadius` 12 on the 24 pt decoration).
-        layer?.cornerRadius = OmnibarStyle.drawsChromeMaterial ? min(bounds.width, bounds.height) / 2
-            : Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
+        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = icon.intrinsicContentSize
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
@@ -244,10 +223,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         layer?.borderWidth = Metrics.lineWidth(showsFocus ? 1.5 : 0)
         guard let layer else { return }
         performWithTheme {
-            let rest: NSColor? = drawsDangerChip ? OmnibarStyle.material.omniboxSecurityChipDangerousBackground.nsColor
-                : OmnibarStyle.chipRestFill
-            let fill: NSColor? = isPressed ? (drawsDangerChip ? rest : OmnibarStyle.chipPressedFill ?? PageInfoStyle.pressed)
-                : (isHovering && !drawsDangerChip ? OmnibarStyle.chipHoverFill : rest)
+            let fill: NSColor? = isPressed ? PageInfoStyle.pressed : (isHovering ? OmnibarStyle.chipHoverFill : nil)
             ChromeHover.paint(layer, fill, animated: animated && window != nil, pressed: isPressed)
             layer.borderColor = PageInfoStyle.focusRing.cgColor
         }

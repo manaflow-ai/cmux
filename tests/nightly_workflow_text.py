@@ -1,7 +1,7 @@
 """nightly.yml with its moved step scripts put back inline, for workflow tests.
 
 To stay under GitHub's workflow file size limit, some nightly.yml steps run
-`bash scripts/ci/nightly-steps/<step>.sh` (`bash -e` for a block that ran under GitHub's
+`bash scripts/ci/nightly-steps/<step>.sh` (cmux-owned ones: `bash .github/scripts/nightly/<step>.sh`; `bash -e` for a block that ran under GitHub's
 default `bash -e {0}` without its own `set -e`; or the same path under
 .publish-tooling/, or build-sign-notarize-nightly's
 `s=<path>; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"` for an
@@ -9,9 +9,13 @@ unsigned resume of an older tree, with a further `.publish-tooling/` fallback wh
 reuses the step) instead of an inline `run: |` block. Tests that read the
 workflow's text or YAML read this expansion, so they keep checking those
 steps' commands in place.
+
+A github-script step can move the same way: its `script:` becomes
+`return await require('./scripts/ci/nightly-steps/<step>.cjs')({...})`, and the module
+holds the inline script verbatim inside `module.exports = async ({...}) => {` ... `};`.
 """
 from __future__ import annotations
-# guard-inputs: scripts/ci/nightly-steps/ .github/workflows/nightly.yml
+# guard-inputs: scripts/ci/nightly-steps/ scripts/nightly/ .github/scripts/nightly/ .github/workflows/nightly.yml
 
 from pathlib import Path
 import re
@@ -19,12 +23,27 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 STEP_CALL = re.compile(
-    r"^(?P<indent> *)run: (?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh)"
+    r"^(?P<indent> *)run: (?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
     r"|s=(?P<signing_path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh); "
     r'\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; '
     r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
     re.MULTILINE,
 )
+
+
+SCRIPT_CALL = re.compile(
+    r"^(?P<indent> *)script: return await require\('\./(?P<path>(?:scripts/ci/nightly-steps|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def script_body(path: str) -> str:
+    """A moved github-script module's inline script: without its `//` header and its module.exports wrapper."""
+    lines = (ROOT / path).read_text().splitlines()
+    while lines and lines[0].startswith("//"):
+        lines.pop(0)
+    assert lines[0].startswith("module.exports = async (") and lines[-1] == "};", path
+    return "\n".join(lines[1:-1])
 
 
 def step_body(path: str) -> str:
@@ -41,7 +60,17 @@ def expand(text: str) -> str:
         body = "\n".join(f"{indent}  {line}" if line else "" for line in step_body(match.group("path") or match.group("signing_path")).split("\n"))
         return f"{indent}run: |\n{body}"
 
-    return STEP_CALL.sub(inline, text)
+    return inline_scripts(STEP_CALL.sub(inline, text))
+
+
+def inline_scripts(text: str) -> str:
+    """TEXT with only its moved github-script modules put back inline (moved `run:` steps stay calls)."""
+    def inline_script(match: re.Match[str]) -> str:
+        indent = match.group("indent")
+        body = "\n".join(f"{indent}  {line}" if line else "" for line in script_body(match.group("path")).split("\n"))
+        return f"{indent}script: |\n{body}"
+
+    return SCRIPT_CALL.sub(inline_script, text)
 
 
 def nightly_text() -> str:

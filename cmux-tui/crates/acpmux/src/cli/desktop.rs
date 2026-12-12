@@ -37,7 +37,7 @@ pub fn run(cmd: DesktopCmd, json_out: bool) -> Result<()> {
     let (rows, verb) = match cmd {
         DesktopCmd::Link { app, dry_run } => {
             let rows: Vec<Row> = desktop_link::apps(app.as_deref())
-                .map_err(|e| crate::cli::errors::AppError::usage(e.to_string()))?
+                .map_err(|e| crate::errors::AppError::usage(e.to_string()))?
                 .into_iter()
                 .map(|a| desktop_link::link(&env, a, dry_run))
                 .collect();
@@ -45,7 +45,7 @@ pub fn run(cmd: DesktopCmd, json_out: bool) -> Result<()> {
         }
         DesktopCmd::Unlink { app, dry_run } => {
             let rows: Vec<Row> = desktop_link::apps(app.as_deref())
-                .map_err(|e| crate::cli::errors::AppError::usage(e.to_string()))?
+                .map_err(|e| crate::errors::AppError::usage(e.to_string()))?
                 .into_iter()
                 .map(|a| desktop_link::unlink(&env, a, dry_run))
                 .collect();
@@ -58,7 +58,7 @@ pub fn run(cmd: DesktopCmd, json_out: bool) -> Result<()> {
     };
     if json_out {
         let apps: Vec<Value> = rows.iter().map(Row::to_json).collect();
-        crate::cli::output::print_json(&json!({"apps": apps}));
+        crate::output::print_json(&json!({"apps": apps}));
     } else {
         for row in &rows {
             println!("{}", line(row));

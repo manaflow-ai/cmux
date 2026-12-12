@@ -28,7 +28,7 @@ if ! areas="$(git diff --no-renames --name-only 'HEAD^1' HEAD | "$here/autofix-a
   echo "the changed areas are unreadable: stale files are red"
   exit 1
 fi
-if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
+if ! grep -qE '^(actions|settings)=true$' < <(printf '%s\n' "$areas"); then
   echo "this pull request changes no action or settings export input: the stale files come from the base (the base autofix's)"
   exit 1
 fi

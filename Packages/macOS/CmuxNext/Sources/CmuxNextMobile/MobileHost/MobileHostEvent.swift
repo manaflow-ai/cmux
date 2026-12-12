@@ -26,14 +26,15 @@ public enum MobileHostEvent: Sendable, Equatable {
     case phoneMedia(sessionID: String, mediaPath: String?)
     /// A phone's link ended.
     case phoneDown(sessionID: String, reason: String)
+    /// The host's durable per-chat Remote Control policy, including sessions blocked by a
+    /// malformed or unavailable policy read.
+    case sessionExposureState(available: Bool, configured: Bool, sessions: [String], blockedSessions: [String])
+    /// The host could not apply a per-chat Remote Control intent.
+    case sessionExposureError(sessionID: String, allowed: Bool, reason: String)
     /// A phone proved keys this Mac has not approved: ask the user (``MobileHostPairedDevices``).
     case pairRequest(MobileHostPairRequest)
     /// A paired phone signed out and asks this Mac to forget it.
     case unpaired(phoneDeviceID: String)
-    /// Another of the person's paired devices (`byDeviceID`) answered the waiting request of
-    /// `phoneDeviceID` with these keys (`pair_requests.rs`): answer it as the person's Allow or
-    /// Don't Allow, only while that request with the same keys still waits.
-    case pairAnswer(phoneDeviceID: String, identityKey: String, approvalKey: String, allow: Bool, byDeviceID: String)
     /// A phone opened a streamed browser tab: start a browser host for `tab`
     /// on `url` and answer `request` (``MobileHostLaunch/browserLine(request:port:secret:)``).
     case needBrowser(request: UInt64, tab: String, url: String)
@@ -47,9 +48,16 @@ public enum MobileHostEvent: Sendable, Equatable {
     /// The owner removed this Mac from the account's devices; hostd exits and must not
     /// be restarted until the person allows iPhone connections again.
     case removed
+    /// Where starting cmux from a phone stands (`standby_state`, cmux-next-ios PROTOCOL.md
+    /// "Starting cmux from a phone").
+    case standbyState(MobileHostStandby)
     /// The service answered `not_owner` for this Mac's device id (another account registered it);
     /// hostd exits (status 79) so the app can start it again with a new id for this account.
     case deviceIDTaken
+    /// hostd said why this Mac goes offline on its signaling socket (the app's `going_offline`);
+    /// `noted`: the service kept it. False: no socket open, an older service, or no answer within
+    /// hostd's wait (`host.rs` `OFFLINE_WAIT`).
+    case wentOffline(reason: MobileHostOfflineReason, noted: Bool)
 
     /// Parses one stdout line; nil for anything that is not a known event.
     public init?(line: some StringProtocol) {
@@ -87,6 +95,16 @@ public enum MobileHostEvent: Sendable, Equatable {
         case "phone_down":
             guard let session = wire.sessionId else { return nil }
             self = .phoneDown(sessionID: session, reason: wire.reason ?? "")
+        case "session_exposure_state":
+            guard let available = wire.available, let configured = wire.configured, let sessions = wire.sessions,
+                  let blockedSessions = wire.blockedSessions else { return nil }
+            self = .sessionExposureState(available: available, configured: configured,
+                                         sessions: sessions,
+                                         blockedSessions: blockedSessions)
+        case "session_exposure_error":
+            guard let sessionID = wire.sessionId, let allowed = wire.allowed else { return nil }
+            self = .sessionExposureError(sessionID: sessionID, allowed: allowed,
+                                         reason: wire.reason ?? "unknown error")
         case "pair_request":
             guard let phone = wire.phoneDeviceId, let identity = wire.identityKey, let approval = wire.approvalKey else { return nil }
             let registered = wire.registeredAtMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
@@ -96,11 +114,6 @@ public enum MobileHostEvent: Sendable, Equatable {
         case "unpaired":
             guard let phone = wire.phoneDeviceId else { return nil }
             self = .unpaired(phoneDeviceID: phone)
-        case "pair_answer":
-            guard let phone = wire.phoneDeviceId, let identity = wire.identityKey, let approval = wire.approvalKey,
-                  let allow = wire.allow, let by = wire.byDeviceId else { return nil }
-            self = .pairAnswer(phoneDeviceID: phone, identityKey: identity, approvalKey: approval, allow: allow,
-                               byDeviceID: by)
         case "need_browser":
             guard let request = wire.request, let tab = wire.tab else { return nil }
             self = .needBrowser(request: request, tab: tab, url: wire.url ?? "about:blank")
@@ -117,6 +130,12 @@ public enum MobileHostEvent: Sendable, Equatable {
             self = .removed
         case "device_not_owned":
             self = .deviceIDTaken
+        case "standby_state":
+            guard let state = wire.state.flatMap(MobileHostStandby.State.init(rawValue:)) else { return nil }
+            self = .standbyState(MobileHostStandby(state: state, reason: wire.reason, lastWake: wire.lastWake))
+        case "went_offline":
+            guard let reason = wire.reason.flatMap(MobileHostOfflineReason.init(rawValue:)) else { return nil }
+            self = .wentOffline(reason: reason, noted: wire.noted ?? false)
         default:
             return nil
         }
@@ -134,6 +153,11 @@ public enum MobileHostEvent: Sendable, Equatable {
         var transport: String?
         var path: String?
         var mediaPath: String?
+        var configured: Bool?
+        var available: Bool?
+        var allowed: Bool?
+        var sessions: [String]?
+        var blockedSessions: [String]?
         var name: String?
         var identityKey: String?
         var approvalKey: String?
@@ -145,7 +169,22 @@ public enum MobileHostEvent: Sendable, Equatable {
         var site: String?
         var tab: String?
         var url: String?
-        var allow: Bool?
-        var byDeviceId: String?
+        var state: String?
+        var lastWake: MobileHostStandby.Wake?
+        var noted: Bool?
     }
+}
+
+/// Why the app lets hostd go: hostd says it on its signaling socket, so phones say why this Mac is
+/// offline instead of only that it is (cmux-next-ios/PROTOCOL.md "Why a Mac is offline"; `control.rs`
+/// `going_offline`). The same four words as the service's `OFFLINE_REASONS`.
+public enum MobileHostOfflineReason: String, Sendable, CaseIterable {
+    /// cmux quits.
+    case quit
+    /// The Mac goes to sleep; its signaling socket stays half open while it sleeps.
+    case sleep
+    /// The person turned Settings > Mobile > Allow iPhone Connections off.
+    case connectionsOff = "connections_off"
+    /// The person signed out of cmux on this Mac (or another account signed in).
+    case signedOut = "signed_out"
 }

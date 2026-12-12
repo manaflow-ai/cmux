@@ -41,7 +41,7 @@ const TOOLTIP = /tooltip|\.ui-hint\b|\.ui-card\b|hover-?card|\[role=["']?tooltip
 // (Leo 2026-10-21: "STOP DOING SOLID. WE HAVE GLASS, SO JUST USE GLASS.").
 // The hover previews, suggestion lists, hover action bars, toasts and the thread minimap's card that
 // still drew their own or the solid popup surface a month after that ask (Leo 2026-10-21: "WHERE IS
-// THE GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT") are named
+// the glass everywhere all these stupid hover tooltips and hover preview stuff") are named
 // here too, so none goes solid again. The model picker's account card is not on the list: it is a
 // ui/Popover (#66084), whose popup draws `ui-popup ui-glass` itself, so its own className names no glass.
 const REQUIRED_GLASS_CLASSES = new Set([
@@ -470,8 +470,8 @@ const ROLE_TOOLTIP_ALLOWED = new Map<string, string>([
 
 /** Every hover surface a page draws by hand (a JSX element with `role="tooltip"`) whose class list
  * has no `ui-glass`, as `file:line: <the tag's className>`. The header icons' preview drew the solid
- * elevated surface this way (Leo, 2026-11-20: "WHERE IS THE GLASS EVERYWHERE ALL THESE STUPID
- * F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT"): neither the class check above nor the CSS check
+ * elevated surface this way (Leo, 2026-11-20: "Where is the glass everywhere all these stupid
+ * hover tooltips and hover preview stuff"): neither the class check above nor the CSS check
  * saw it, since its class named no tooltip and its sheet set no blur. */
 export function findSolidRoleTooltips(srcDir: string = SRC): string[] {
   const found: string[] = [];

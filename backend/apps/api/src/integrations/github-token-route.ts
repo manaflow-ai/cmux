@@ -118,8 +118,8 @@ const teamAdmin = async (env: Env, p: Principal, team: string): Promise<boolean 
   return stub.memberRole(team, p.user!).then((role) => roleHas(role ?? undefined, "team.manage"), () => null)
 }
 
-/** How a request reached the route: `edgeService` only from edgeGithubToken (the platform's named entrypoint), never HTTP. */
-type RouteCall = { readonly edgeService?: true }
+/** How a request reached the route: `edgeService` / `asUser` / `forceRefresh` only from edgeGithubToken (the platform's named entrypoint), never HTTP. */
+type RouteCall = { readonly edgeService?: true; readonly asUser?: true; readonly forceRefresh?: true }
 
 export const handleGithubToken = async (request: Request, env: Env, sub: string, call: RouteCall = {}): Promise<Response> => {
   // The machine-only seam answers in MACHINE_TOKEN_ENVIRONMENTS (not the test runner's own `test`). Repository
@@ -218,7 +218,18 @@ export const handleGithubToken = async (request: Request, env: Env, sub: string,
       return failed(no(403, "auth.forbidden", "this install's grant does not cover write access", "grant_no_write"))
     }
     const ttlSec = sub === "machine-token" ? (body as typeof GitHubMachineTokenRequest.Type).ttlSec : undefined
-    const ask: TokenAsk = { repo: body.repo, permissions: body.permissions as Record<string, "read" | "write">, ...(body.connection ? { connection: body.connection } : {}), ...(body.label ? { label: body.label } : {}), ...(ttlSec === undefined ? {} : { ttlSec }), ...(who.machine ? { machine: who.machine } : {}) }
+    // Edge-only (PlatformEdge via MachineEdgeSignin.githubToken): never honored on HTTP /token or /machine-token.
+    const edgeEligible = call.edgeService === true && who.platformEdge === true && sub === "token" && who.p.kind === "install" && who.p.install_kind === "vm" && who.p.edge === true
+    const ask: TokenAsk = {
+      repo: body.repo,
+      permissions: body.permissions as Record<string, "read" | "write">,
+      ...(body.connection ? { connection: body.connection } : {}),
+      ...(body.label ? { label: body.label } : {}),
+      ...(ttlSec === undefined ? {} : { ttlSec }),
+      ...(who.machine ? { machine: who.machine } : {}),
+      ...(edgeEligible && call.asUser === true ? { as_user: true as const } : {}),
+      ...(edgeEligible && call.forceRefresh === true ? { force_refresh: true as const } : {}),
+    }
     let r: TokenReply | null = await connections(env, who.team).githubToken(who.team, who.p, ask).catch(() => null)
     // The team has nothing on the repository's owner: the person's own connection, linked in another of their teams,
     // may. Its answer wins when it says more than the team's: a token, a refusal about a connection that covers the
@@ -288,6 +299,17 @@ export interface EdgeGithubTokenRequest {
   readonly sso_team?: string | null
   readonly repo: string
   readonly permissions: Record<string, "read" | "write">
+  /**
+   * Edge-only (PlatformEdge GitHubEgress / GitHubApiEgress): when true, after every authorization, policy,
+   * repository coverage, allowlist, workflow policy, and SSO gate passes, prefer the linking user's user-to-server
+   * token (`actor: "user"`), seamlessly falling back to the scoped installation token (`actor: "app"`).
+   */
+  readonly as_user?: boolean
+  /**
+   * Edge-only (PlatformEdge): when true (e.g. after GitHub answered 401), bypass cached user/installation tokens
+   * and force a fresh refresh via the sealed refresh token (or mint a fresh installation token on fallback).
+   */
+  readonly force_refresh?: boolean
 }
 
 /** The /token route's answer, as data: its HTTP status and JSON body (a token reply, or `{error}`). */
@@ -315,6 +337,8 @@ export const edgeGithubToken = async (env: Env, input: EdgeGithubTokenRequest): 
     return refuse(no(400, "request.invalid", "invalid edge token request"))
   }
   if (input.sso_team !== undefined && input.sso_team !== null && (typeof input.sso_team !== "string" || !EDGE_ID.test(input.sso_team))) return refuse(no(400, "request.invalid", "invalid edge token request"))
+  if (input.as_user !== undefined && typeof input.as_user !== "boolean") return refuse(no(400, "request.invalid", "invalid edge token request"))
+  if (input.force_refresh !== undefined && typeof input.force_refresh !== "boolean") return refuse(no(400, "request.invalid", "invalid edge token request"))
   const r = await env.USER_DO.get(env.USER_DO.idFromName(input.creator)).edgeRedeem(input.creator, input.install, input.grant, input.team, input.machine).catch(() => null)
   if (!r) return refuse(unreachable("the machine's install"))
   if (!r.ok) return refuse(no(403, "auth.forbidden", r.message, "edge_redeem_refused"))
@@ -326,5 +350,9 @@ export const edgeGithubToken = async (env: Env, input: EdgeGithubTokenRequest): 
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify({ team: input.team, repo: input.repo, permissions: input.permissions })
   })
-  return reply(await handleGithubToken(request, env, "token", { edgeService: true }))
+  return reply(await handleGithubToken(request, env, "token", {
+    edgeService: true,
+    ...(input.as_user === true ? { asUser: true as const } : {}),
+    ...(input.force_refresh === true ? { forceRefresh: true as const } : {}),
+  }))
 }

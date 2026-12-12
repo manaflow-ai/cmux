@@ -3,6 +3,7 @@ import { commandPlace } from "./commandPlace";
 import { cloudChatHome } from "./folderlessCloud";
 import type { StringKey } from "./i18n";
 import { goesAsText, type SlashCommand } from "./slashCommands";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** Commands owned by cmux and available in every harness chat. Their description is a pane string. */
 export type CmuxCommand = SlashCommand & {
@@ -24,6 +25,7 @@ export type CmuxCommand = SlashCommand & {
     | "resume"
     | "login"
     | "customize"
+    | "appTry"
     | "help";
   descriptionKey?: SlashCommand["descriptionKey"];
 };
@@ -190,6 +192,17 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     source: "cmux",
     action: "customize",
   },
+  // Another build of cmux in this app, or in another copy on this Mac (`cmux app try`, run by the
+  // chat's agent: appTryCommand.ts). Leo (2026-12-01): "what is the / command in the composer in the
+  // app for stuff like that".
+  {
+    name: "try",
+    description: "",
+    descriptionKey: "composer.slashTry",
+    hint: "<PR|branch|sha|.|undo|status> [--app PATH]",
+    source: "cmux",
+    action: "appTry",
+  },
   // Every command, skill and key in one searchable sheet (composerHelp.ts, HelpSheet.tsx), for
   // every harness: Claude Code's own /help needs its terminal (Leo 2026-11-22: "is there a /help?
   // apparently not").
@@ -222,6 +235,12 @@ const PASS_THROUGH_FALLBACKS: readonly CmuxCommand[] = [
   },
 ];
 
+/// A command's argument hint without `--on=cloud` while cmux Cloud is off by release flag (cmuxCommandRefusal refuses it).
+function withoutCloudHint(command: CmuxCommand): CmuxCommand {
+  if (releaseFlagOn("cloudRelease") || !command.hint?.includes("--on=cloud")) return command;
+  return { ...command, hint: command.hint.replace(/\[--on=cloud\]\s*/, "") };
+}
+
 /** cmux commands come first, while a harness keeps the order it advertised. A command of the
  *  harness's own with a cmux name gives way to cmux's; a skill or prompt with one stays: mid-prompt
  *  it is the only meaning (slashCommands.ts goesAsText), and at the start cmux's still runs. */
@@ -231,7 +250,7 @@ export function mergedCommands(
 ): SlashCommand[] {
   const seen = new Set<string>();
   const merged = [
-    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)),
+    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)).map(withoutCloudHint),
     ...(agent ?? []),
   ].filter((command) => {
     const name = command.name.trim().toLowerCase();
@@ -282,8 +301,17 @@ export function continueTargets<T extends HarnessTarget>(
 /// every one but the chat's own that can run here, another account or launch profile of its own
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
+/// A harness whose last model probe went stale or failed but that still lists models is a target too: the
+/// picker shows those models, so a pick of one starts the harness and acpmux reports a start that fails
+/// (Leo 2026-12-11: "i cant switch to gemini right now": a Gemini 4 Neon pick under Antigravity drew
+/// its check, and the chat stayed on GPT-6.2 Sol because the stale Antigravity entry was no target).
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
+  catalog: readonly (T & {
+    pickable?: boolean;
+    unavailable?: string;
+    probeFailed?: boolean;
+    models?: readonly unknown[];
+  })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
@@ -291,7 +319,7 @@ export function switchTargets<T extends HarnessTarget>(
     (target) =>
       target.id !== currentHarness &&
       target.pickable !== false &&
-      (!target.unavailable || target.probeFailed === true),
+      (!target.unavailable || target.probeFailed === true || (target.models?.length ?? 0) > 0),
   );
 }
 
@@ -368,6 +396,8 @@ export function cmuxCommandRefusal(
 ): StringKey | undefined {
   const placed = PLACED_ACTIONS.has(command.action) ? commandPlace(typedArgs) : undefined;
   if (placed && "refused" in placed) return "composer.cmuxOnPlace";
+  // cmux Cloud off by release flag: `--on cloud` starts nothing; the place it names is unknown here.
+  if (placed?.place === "cloud" && !state.inCloud && !releaseFlagOn("cloudRelease")) return "composer.cmuxOnPlace";
   if (placed?.place === "cloud" && !state.inCloud) {
     // `/cd --on cloud`: a chat with no turn yet picks the folder and Cloud in this composer; a
     // started one opens New Cloud Chat in the folder. `/side --on cloud` opens New Cloud Chat with the
@@ -397,6 +427,9 @@ export function cmuxCommandRefusal(
       // The agent edits this machine's cmux: a chat on a Cloud machine would change that machine's,
       // and so would the chat a New Tab with Cloud or Sandboxed picked is about to start.
       return state.inCloud || state.startsElsewhere ? "composer.cmuxCustomizeHere" : undefined;
+    case "appTry":
+      // `cmux app try` changes a cmux app on this Mac: a chat elsewhere has none to change.
+      return state.inCloud || state.startsElsewhere ? "composer.cmuxTryHere" : undefined;
     case "status":
       return state.summary ? undefined : "composer.cmuxStatusUnavailable";
     case "mcp":

@@ -20,3 +20,8 @@ scripts/ci/deadline_http.py
 # The gate's generated-file check (GENERATED_CHECK) runs the guard, which imports its process helper from beside itself.
 scripts/ci/generated_files_guard.py
 scripts/ci/ci_process_tree.py
+# The pre-push hook's profanity phase runs the check from the copy; it reads its word list and allowlist from beside
+# itself. File entries, not a folder: a folder entry copies tracked files only.
+scripts/check-profanity.py
+scripts/profanity/words.rot13 -> profanity/words.rot13
+scripts/profanity/allowlist.txt -> profanity/allowlist.txt

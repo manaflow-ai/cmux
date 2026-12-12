@@ -3,25 +3,35 @@
 //!
 //! A phone reaches this socket through a splice (the Mac app's daemon lane,
 //! cmux-mobile-host), which marks its `set-client-info` `remote: true`
-//! (`ClientRecord::remote_device`). For such a connection the daemon:
+//! (`ClientRecord::remote_device`). It sends any command or `cmux.protocol/2`
+//! operation the Mac app sends (T45, Aziz: "remove every single thing that
+//! blocks the phone from doing something on the mac"). For such a connection
+//! the daemon only keeps the incognito workspaces from it:
 //!
-//! - takes only the `cmux.protocol/2` operations both splices allow
-//!   ([`REMOTE_RESOURCE_OPERATIONS`]), so no resource read lists an
-//!   incognito workspace;
 //! - refuses a request that names an object of an ephemeral workspace (the
-//!   workspace, its key or name, a screen, pane, tab or terminal of it), or
-//!   names a target by `current` or `name:` while one exists, with the answer
-//!   an unknown object gets, so its existence is not revealed;
-//! - refuses a command that names no target at all while the Mac's current
-//!   workspace is incognito, unless the command never acts on the current
-//!   workspace ([`NO_CURRENT_TARGET`]);
+//!   workspace, its key or name, a screen, pane, tab or terminal of it, its
+//!   sidebar item), or names a target by `current` or `name:` while one
+//!   exists, with the answer an unknown object gets, so its existence is not
+//!   revealed;
+//! - refuses a command, or an operation that would act on the current
+//!   workspace ([`defaults_to_current`]), that names no target at all while
+//!   the Mac's current workspace is incognito, unless the command never acts
+//!   on the current workspace ([`NO_CURRENT_TARGET`]);
+//! - refuses, while a workspace is incognito, every operation the
+//!   connection's own handler answers without pruning it, but the reviewed
+//!   few that answer nothing of the session's workspaces or whose stream is
+//!   filtered item by item ([`held_while_incognito`]);
 //! - leaves the rows that name such an object out of a reply, at any depth
 //!   (`list-workspaces`, `ids`, `list-terminals`, `list-clients`, ...);
-//! - drops the subscription events that name such an object.
+//! - drops the subscription events that name such an object, and leaves out
+//!   of every `cmux.protocol/2` stream item the rows that name one, judged
+//!   again at each item ([`StreamFilter`]), so a stream opened before a
+//!   workspace turned incognito never carries it; a stream that cannot be
+//!   pruned (a rendered sidebar) ends instead.
 //!
 //! The Mac app's own connections are not remote devices and see everything.
 //! Nothing here allows a command, operation or field: it only narrows what a
-//! remote device is answered (remote-relay-authorization.md: deny by default).
+//! remote device is answered.
 
 use std::collections::HashSet;
 
@@ -30,20 +40,7 @@ use serde_json::json;
 
 use crate::Mux;
 use crate::panic_free::RecoverPoison;
-
-/// The `cmux.protocol/2` operations a remote device may send: exactly the
-/// ones the daemon-lane splice (`DaemonLanePolicy.allowedResourceOperations`)
-/// and cmux-mobile-host (`policy.rs` `ALLOWED_RESOURCE_OPERATIONS`) forward.
-/// None of them lists workspaces or their content.
-const REMOTE_RESOURCE_OPERATIONS: [&str; 7] = [
-    "notification.clear",
-    "sidebar_layout.get",
-    "sidebar_layout.update",
-    "workspace_group.create",
-    "workspace_group.update",
-    "workspace_group.delete",
-    "workspace.place",
-];
+use crate::resource::ResourceOperation;
 
 /// Commands that never act on the Mac's current workspace when they name no
 /// target: reads of the whole session, the connection's own settings, and
@@ -115,6 +112,112 @@ const SPLIT_KEYS: [&str; 3] = ["column", "row", "after_column"];
 /// (`list-clients`' `attached`): their hidden ids are left out.
 const SURFACE_LIST_KEYS: [&str; 1] = ["attached"];
 
+/// The prefix of a workspace's sidebar item id (`itm_w_<session>_<workspace>`).
+const ITEM_PREFIX: &str = "itm_w_";
+
+/// The operations of `cmux.protocol/2` a connection's own handler answers
+/// (`resource_trust.rs` `handles_resource_connection_operation`) that a
+/// remote device is still answered while a live
+/// workspace is incognito: each acts on the connection itself, on what it
+/// names (which [`refuse_line`] judges first) or on a conversation, and its
+/// reply is pruned or names nothing else; or it is a stream whose every item
+/// leaves out what names a hidden object ([`StreamFilter`]). Reviewed one by
+/// one: every other operation those handlers answer leaves them without
+/// `prune_reply`, so [`held_while_incognito`] refuses it.
+const ANSWERED_WHILE_INCOGNITO: [ResourceOperation; 26] = [
+    // Filtered item by item (`session_event_stream.rs`, `journal_stream.rs`,
+    // `conversation_events.rs`).
+    ResourceOperation::SessionEvents,
+    ResourceOperation::SessionJournalSubscribe,
+    ResourceOperation::ConversationEvents,
+    ResourceOperation::TerminalAttach,
+    ResourceOperation::BrowserAttach,
+    // Their replies, a client's snapshot or one terminal's, are pruned
+    // (`resource_connection.rs`), as `list-clients`' is.
+    ResourceOperation::ClientList,
+    ResourceOperation::ClientGet,
+    ResourceOperation::ClientMetadataUpdate,
+    ResourceOperation::ClientSizingSet,
+    ResourceOperation::ClientSizingRelease,
+    ResourceOperation::ClientCellPixelsSet,
+    ResourceOperation::TerminalRendererGrantCreate,
+    ResourceOperation::TerminalViewerResize,
+    ResourceOperation::TerminalViewerRelease,
+    ResourceOperation::BrowserViewerResize,
+    ResourceOperation::BrowserViewerRelease,
+    // A client by its id; the reply is empty.
+    ResourceOperation::ClientDetach,
+    ResourceOperation::RequestCancel,
+    ResourceOperation::StreamCancel,
+    // A conversation's reads and writes, their replies pruned
+    // (`conversation_resource.rs`).
+    ResourceOperation::ConversationList,
+    ResourceOperation::ConversationGet,
+    ResourceOperation::ConversationHistory,
+    ResourceOperation::ConversationSearch,
+    ResourceOperation::ConversationSend,
+    ResourceOperation::ConversationTyping,
+    ResourceOperation::ConversationDraft,
+];
+
+/// Whether a remote device is refused `operation` while a live workspace is
+/// incognito: the connection's own handler answers it from the session's
+/// state, its answer or stream leaves that handler without `prune_reply`,
+/// and it is none of [`ANSWERED_WHILE_INCOGNITO`]: the journal's reads and
+/// writes (but its filtered stream) and the rendered sidebar. None of them
+/// was ever answered to a phone before T45 (the old remote allowlist named
+/// seven operations, none of them). Everything else is answered through
+/// `prune_reply` (the router, `git_lane.rs`, the commands) and named objects
+/// are judged by [`Hidden::refusal`].
+pub(super) fn held_while_incognito(operation: ResourceOperation) -> bool {
+    super::resource_trust::handles_resource_connection_operation(operation)
+        && !ANSWERED_WHILE_INCOGNITO.contains(&operation)
+        && !reads_no_workspace(operation)
+}
+
+/// Whether the connection's own handler answers `operation` from a service
+/// that never reads the session's workspaces: the Cloud API (the request's
+/// own credential), the Chief's brain and registry, participant avatars,
+/// language packs, and the pairing and origin steps (which a remote device
+/// may not take: `origin_gate.rs`). Its answer names no workspace.
+fn reads_no_workspace(operation: ResourceOperation) -> bool {
+    super::cloud_api::handles(operation)
+        || super::chief_control::handles(operation)
+        || super::chief_registry_resource::handles(operation)
+        || super::participant_avatars::handles(operation)
+        || matches!(
+            operation,
+            ResourceOperation::LanguagePacksEnsure
+                | ResourceOperation::PairingRequestList
+                | ResourceOperation::PairingRequestResolve
+                | ResourceOperation::OriginConfirmationIssue
+        )
+}
+
+/// Whether the `cmux.protocol/2` operation named `operation` acts on the
+/// Mac's current workspace when its request names no target: the catalog
+/// gives it an optional workspace, screen, pane, tab or terminal selector
+/// (`pane.create`, `terminal.list`, `git.status`, ...). Such a request from a
+/// remote device is refused while the current workspace is incognito, as a
+/// command that names no target is ([`NO_CURRENT_TARGET`]).
+fn defaults_to_current(operation: &str) -> bool {
+    static OPERATIONS: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    let operations = OPERATIONS.get_or_init(|| {
+        let catalog = crate::apps::envelope::catalog();
+        let operations = catalog["operations"].as_object().into_iter().flatten();
+        operations
+            .filter(|(_, descriptor)| {
+                let selectors = descriptor["params"]["selectors"].as_object();
+                selectors.into_iter().flatten().any(|(selector, need)| {
+                    REF_KINDS.contains(&selector.as_str()) && need == "optional"
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    });
+    operations.contains(operation)
+}
+
 /// The kinds an object names by its `value` (a sidebar item's `ref`) or,
 /// in an `ids` row, its `id` and `short_id`.
 const REF_KINDS: [&str; 6] = ["workspace", "screen", "pane", "surface", "tab", "terminal"];
@@ -172,6 +275,9 @@ pub(super) struct Hidden {
     /// so matched in any field): a terminal-less one names its workspace
     /// only in state a reply row leaves out.
     notifications: HashSet<String>,
+    /// The hidden workspaces' public ids, which their sidebar items' ids end
+    /// in ([`Hidden::is_hidden_item`]).
+    workspaces: HashSet<String>,
     /// The Mac's current workspace is incognito.
     current_hidden: bool,
     /// The registry could not say which workspaces are ephemeral: hide
@@ -199,19 +305,51 @@ fn for_client(mux: &Mux, client: u64) -> Option<Hidden> {
     hidden(mux)
 }
 
+/// The sessions whose reads of the ephemeral workspaces fail, as a registry error does, and
+/// how many reads failed since: a test's own mux, read on any thread (a subscription's too).
+#[cfg(test)]
+static FAIL_EPHEMERAL_READ_FOR_TEST: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Make `mux`'s reads of the ephemeral workspaces fail (`fail`) or answer again.
+#[cfg(test)]
+pub(super) fn fail_ephemeral_reads_for_test(mux: &Mux, fail: bool) {
+    let mut failing = FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison();
+    if fail {
+        failing.insert(mux.session.clone(), 0);
+    } else {
+        failing.remove(&mux.session);
+    }
+}
+
+/// How many of `mux`'s reads failed since [`fail_ephemeral_reads_for_test`].
+#[cfg(test)]
+pub(super) fn failed_ephemeral_reads_for_test(mux: &Mux) -> usize {
+    FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison().get(&mux.session).copied().unwrap_or(0)
+}
+
 /// The objects of the live ephemeral workspaces, or None when there are none.
 pub(super) fn hidden(mux: &Mux) -> Option<Hidden> {
     // The registry lock is released before the state lock is taken.
-    let ephemeral: HashSet<String> =
-        match mux.read_registry_state(crate::state::store::ephemeral_workspaces) {
-            Ok(ephemeral) => ephemeral.into_iter().collect(),
-            Err(error) => {
-                eprintln!(
-                    "cmux-tui: could not list incognito workspaces for a remote device: {error:#}"
-                );
-                return Some(Hidden { all: true, current_hidden: true, ..Hidden::default() });
-            }
-        };
+    let read = mux.read_registry_state(crate::state::store::ephemeral_workspaces);
+    #[cfg(test)]
+    let read = read.and_then(|ephemeral| {
+        let mut failing = FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison();
+        if let Some(failed) = failing.get_mut(&mux.session) {
+            *failed += 1;
+            anyhow::bail!("a failed read (test)");
+        }
+        Ok(ephemeral)
+    });
+    let ephemeral: HashSet<String> = match read {
+        Ok(ephemeral) => ephemeral.into_iter().collect(),
+        Err(error) => {
+            eprintln!(
+                "cmux-tui: could not list incognito workspaces for a remote device: {error:#}"
+            );
+            return Some(Hidden { all: true, current_hidden: true, ..Hidden::default() });
+        }
+    };
     let saved = crate::state::store::incognito_saved();
     if ephemeral.is_empty() && saved.is_empty() {
         return None;
@@ -231,6 +369,7 @@ pub(super) fn hidden(mux: &Mux) -> Option<Hidden> {
             }
             hidden.current_hidden |= index == state.active_workspace;
             hidden.names.insert(workspace.public_id.as_str().to_string());
+            hidden.workspaces.insert(workspace.public_id.as_str().to_string());
             hidden.names.insert(workspace.key.clone());
             hidden.labels.insert(workspace.name.clone());
             numbers.push(workspace.id);
@@ -322,12 +461,28 @@ impl Hidden {
         }
     }
 
-    /// Whether `text` is the id of a hidden saved group or notification.
-    /// Failing closed, any saved group's id (`saved_...`, `ssaved_...`) is.
+    /// Whether `text` is the id of a hidden saved group, notification or
+    /// workspace sidebar item ([`Hidden::is_hidden_item`]). Failing closed,
+    /// any saved group's id (`saved_...`, `ssaved_...`) is.
     fn is_saved(&self, text: &str) -> bool {
         self.saved.contains(text)
             || self.notifications.contains(text)
+            || self.is_hidden_item(text)
             || (self.all && (text.starts_with("saved_") || text.starts_with("ssaved_")))
+    }
+
+    /// Whether `text` is the sidebar item of a hidden workspace:
+    /// `itm_w_<session>_<workspace public id>` (cmux-layout-reducer
+    /// `sidebar_doc/model.rs`), which `sidebar.move` and other item operations
+    /// name in a field no family names. Its prefix names nothing else, so it
+    /// is matched in any field; failing closed, any workspace item is.
+    fn is_hidden_item(&self, text: &str) -> bool {
+        text.strip_prefix(ITEM_PREFIX).is_some_and(|rest| {
+            self.all
+                || self.workspaces.iter().any(|workspace| {
+                    rest.strip_suffix(workspace.as_str()).is_some_and(|at| at.ends_with('_'))
+                })
+        })
     }
 
     /// Whether `value` holds, at any depth and in any field, a hidden saved
@@ -372,18 +527,26 @@ impl Hidden {
     /// pruned row by row). An `ids` row names its object by `kind`, `id` and
     /// `short_id`; a sidebar item's `ref` by `kind` and `value`.
     fn row_named(&self, object: &serde_json::Map<String, Value>) -> bool {
-        let id_row = object
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| REF_KINDS.contains(&kind));
-        object.iter().any(|(key, value)| {
-            ((is_target_key(key) && self.names(key, value))
-                || (id_row
-                    && matches!(key.as_str(), "id" | "short_id" | "value")
-                    && (self.names(key, value) || self.names(key, &unqualified(value)))))
-                || self.mentions_saved(value)
-                || value.as_object().is_some_and(|inner| self.row_named(inner))
-        })
+        // An `ids` row or sidebar ref names its kind in `kind`; a
+        // `session.events` change in `resource`.
+        let kinds = ["kind", "resource"].map(|key| object.get(key).and_then(Value::as_str));
+        let id_row = kinds.iter().flatten().any(|kind| REF_KINDS.contains(kind));
+        // A closed incognito workspace's late row (a delta's delete) names it
+        // by an id only this process's note of it knows.
+        let closed = kinds.contains(&Some("workspace"))
+            && object
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(crate::state::store::was_ephemeral);
+        closed
+            || object.iter().any(|(key, value)| {
+                ((is_target_key(key) && self.names(key, value))
+                    || (id_row
+                        && matches!(key.as_str(), "id" | "short_id" | "value")
+                        && (self.names(key, value) || self.names(key, &unqualified(value)))))
+                    || self.mentions_saved(value)
+                    || value.as_object().is_some_and(|inner| self.row_named(inner))
+            })
     }
 
     /// The target field and value anywhere in a request (a v2 line's
@@ -462,6 +625,8 @@ impl Hidden {
                         let ids = is_target_key(key) || SURFACE_LIST_KEYS.contains(&key);
                         rows.retain(|row| match row {
                             Value::Object(row) => !self.row_named(row),
+                            // A hidden workspace's sidebar item id, in any list.
+                            Value::String(id) if self.is_hidden_item(id) => false,
                             scalar => !(ids && self.names(key, scalar)),
                         });
                     }
@@ -485,6 +650,7 @@ impl Hidden {
         self.splits.extend(other.splits);
         self.names.extend(other.names);
         self.saved.extend(other.saved);
+        self.workspaces.extend(other.workspaces);
         self.labels = other.labels;
         self.current_hidden = other.current_hidden;
         self.all = other.all;
@@ -513,9 +679,10 @@ fn kind_of(key: &str) -> &'static str {
 }
 
 /// Answer a remote device's line before it is parsed or dispatched when it
-/// is not for a remote device: a resource operation the splices do not
-/// forward, or a request about an incognito workspace (answered as an
-/// unknown object). Some(keep_open) when answered, None to go on.
+/// is a request about an incognito workspace (answered as an unknown
+/// object), or, while one is incognito, an operation whose answer is not
+/// pruned ([`held_while_incognito`]). Some(keep_open) when answered, None to
+/// go on.
 pub(super) fn refuse_line(
     mux: &Mux,
     client: u64,
@@ -527,23 +694,24 @@ pub(super) fn refuse_line(
     }
     let request = serde_json::from_str::<Value>(message).ok()?;
     let resource = request.get("protocol").is_some();
-    if resource {
-        let operation = request.get("operation").and_then(Value::as_str).unwrap_or_default();
-        if !REMOTE_RESOURCE_OPERATIONS.contains(&operation) {
-            let error = crate::resource::ResourceError::new(
-                "origin.forbidden",
-                format!("{operation} is not available to a phone"),
-                json!({
-                    "derived": super::origin_gate::derived_origin(mux, client).wire_name(),
-                    "reason": "phone_policy",
-                }),
-                false,
-            );
-            let response = crate::resource_router::malformed_resource_response(message, error);
-            return Some(writer.send_control(&response).is_ok());
-        }
-    }
     let hidden = hidden(mux)?;
+    let operation = request.get("operation").and_then(Value::as_str).unwrap_or_default();
+    let held = serde_json::from_value(Value::from(operation)).is_ok_and(held_while_incognito);
+    if resource && held && hidden.hides_a_workspace() {
+        let error = crate::resource::ResourceError::new(
+            "origin.forbidden",
+            format!(
+                "{operation} is not available to a remote device while a workspace is incognito"
+            ),
+            json!({
+                "derived": super::origin_gate::derived_origin(mux, client).wire_name(),
+                "reason": "incognito_unpruned",
+            }),
+            false,
+        );
+        let response = crate::resource_router::malformed_resource_response(message, error);
+        return Some(writer.send_control(&response).is_ok());
+    }
     let (kind, selector) = hidden.refusal(&request, resource)?;
     if resource {
         let scope = match kind {
@@ -566,6 +734,13 @@ impl Hidden {
         self.all || self.names.contains(public_id)
     }
 
+    /// Whether a live workspace is kept from the device (or, failing closed,
+    /// every one is): what the [`held_while_incognito`] operations would
+    /// carry. A saved group alone is not; those reads list no saved group.
+    fn hides_a_workspace(&self) -> bool {
+        self.all || !self.workspaces.is_empty()
+    }
+
     /// Whether this view keeps from the device everything `later` keeps
     /// from it: a reply read with it leaves out all that `later` would.
     fn covers(&self, later: &Hidden) -> bool {
@@ -586,15 +761,24 @@ impl Hidden {
                 },
             ),
             // `reopen-saved-tab-group`, `delete-saved-screen-group`, ... by a
-            // saved group of an incognito workspace.
-            None if saved.is_some() => ("saved group", saved.unwrap_or_default()),
+            // saved group of an incognito workspace; `sidebar.move` by its item.
+            None if saved.is_some() => {
+                let saved = saved.unwrap_or_default();
+                let item = saved.starts_with(ITEM_PREFIX);
+                (if item { "workspace" } else { "saved group" }, saved)
+            }
             None => {
-                let command = request.get("cmd").and_then(Value::as_str).unwrap_or_default();
-                if resource
-                    || !self.current_hidden
-                    || NO_CURRENT_TARGET.contains(&command)
-                    || Hidden::names_a_target(request)
-                {
+                let acts_on_current = if resource {
+                    // A request's `idempotency_key` names no object: only its params are read.
+                    let operation =
+                        request.get("operation").and_then(Value::as_str).unwrap_or_default();
+                    defaults_to_current(operation)
+                        && !request.get("params").is_some_and(Hidden::names_a_target)
+                } else {
+                    let command = request.get("cmd").and_then(Value::as_str).unwrap_or_default();
+                    !NO_CURRENT_TARGET.contains(&command) && !Hidden::names_a_target(request)
+                };
+                if !self.current_hidden || !acts_on_current {
                     return None;
                 }
                 ("workspace", "current".to_string())
@@ -718,7 +902,12 @@ impl EventFilter {
             self.hidden.absorb(hidden(mux));
         }
         if self.hidden.hides_event(value) || names_an_ephemeral_workspace(value) {
-            self.hidden.learn(value, false);
+            // A fail-closed view (`all`) hides every event: learning from it would keep a normal
+            // workspace's objects hidden once the registry answers again. An event of a
+            // workspace noted incognito is learned either way.
+            if !self.hidden.all || names_an_ephemeral_workspace(value) {
+                self.hidden.learn(value, false);
+            }
             return true;
         }
         // An event about shared state (a sidebar layout, a group) keeps only
@@ -794,6 +983,10 @@ impl Hidden {
         }
     }
 }
+
+#[path = "incognito_stream.rs"]
+mod stream;
+pub(super) use stream::StreamFilter;
 
 #[cfg(test)]
 #[path = "incognito_remote_tests.rs"]

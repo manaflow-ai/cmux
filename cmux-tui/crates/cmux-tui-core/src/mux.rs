@@ -12,8 +12,8 @@ pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tap
 pub(crate) use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
-    render_terminal_output_plain, run_placement_for_surface, terminal_exit_snapshot_in_state,
-    terminal_output_read_result,
+    ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
+    run_placement_for_surface, terminal_exit_snapshot_in_state, terminal_output_read_result,
 };
 mod terminal_records;
 #[cfg(test)]
@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-mod tree_edit;
+pub(crate) mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,
@@ -236,7 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
-mod program_resume;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -371,9 +371,11 @@ mod terminal_reap;
 pub(crate) use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
 pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
+pub(crate) use hookless_agent::HooklessProbe;
 pub(crate) mod terminal_respawn;
 mod terminal_sizing;
 pub(crate) use terminal_sizing::host_policy;
@@ -835,7 +837,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)
@@ -938,6 +940,8 @@ pub struct Mux {
     pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
     /// The Linux and Windows Computer Use worker (computer_use_host.rs).
     pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
+    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
     /// paths read published facts and routes instead of taking the registry and session locks.
     pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,

@@ -36,7 +36,7 @@ ab_plan() {
     esac
   done
   [[ -n "$merge" ]] || { echo "relaunch-shift-ab: --merge=BRANCH[,BRANCH...] is required (the after arm)" >&2; return 2; }
-  IFS=, read -r -a branches <<<"$merge"
+  IFS=, read -r -a branches < <(printf '%s\n' "$merge")
   for b in ${branches[@]+"${branches[@]}"}; do
     [[ "$b" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "relaunch-shift-ab: bad branch name '$b'" >&2; return 2; }
   done
@@ -85,7 +85,7 @@ ab_heartbeat() {
   shift
   "$@" &
   pid=$!
-  ( while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
+  ( trap '' PIPE; while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
   beat=$!
   wait "$pid"; status=$?
   kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null
@@ -178,9 +178,9 @@ main() {
   # shellcheck source=scripts/measure/fetch-commit.sh
   . "$root/scripts/measure/fetch-commit.sh"
   plan="$(ab_plan "$@")" || return 2
-  before="$(sed -n 's/^before=//p' <<<"$plan")"
-  read -r -a merge <<<"$(sed -n 's/^merge=//p' <<<"$plan")"
-  read -r -a bench <<<"$(sed -n 's/^bench=//p' <<<"$plan")"
+  before="$(sed -n 's/^before=//p' < <(printf '%s\n' "$plan"))"
+  read -r -a merge < <(printf '%s\n' "$(sed -n 's/^merge=//p' < <(printf '%s\n' "$plan"))")
+  read -r -a bench < <(printf '%s\n' "$(sed -n 's/^bench=//p' < <(printf '%s\n' "$plan"))")
   out="$root/artifacts/relaunch-shift-ab"
   mkdir -p "$out"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/rshift-ab.XXXXXX")"

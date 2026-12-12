@@ -11,12 +11,14 @@ import Foundation
 /// its handler is closed by Chromium's own beforeunload timeout.
 extension CEFTab: BrowserUserClosing {
     public func beginUserClose() -> Bool {
-        // A page not created yet, or whose renderer ended, has no handler to run. A tab whose flow handed back to the
-        // app closes as the flow's end, not as a person's close (``closeAfterHandoff()``).
-        guard !isClosed, !handedOff, let browserID, let shim = runtime.shim, state.processExit == nil else { return false }
+        // A page not created yet, with no committed document, or whose renderer ended has no handler to run.
+        // A tab whose flow handed back to the app closes as the flow's end, not as a person's close (``closeAfterHandoff()``).
+        guard !isClosed, !handedOff, committedURL != nil, let browserID, let shim = runtime.shim, state.processExit == nil else { return false }
         // A second close while the page asks: the question stays, and so does the tab.
         if asksBeforeUnload { return true }
-        return shim.tryClose(browserID) == 0
+        let waits = shim.tryClose(browserID) == 0
+        if waits { runtime.pump?.scheduleRunIfDue() }
+        return waits
     }
 
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed its return to the app

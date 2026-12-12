@@ -308,13 +308,59 @@ pub fn validate_mirror_view(view: Option<ListView>) -> Result<(), FrameError> {
     Ok(())
 }
 
+/// The newest v2 wire protocol this build speaks.
+pub const PROTOCOL: u16 = 2;
+/// The oldest v2 wire protocol this build still speaks.
+pub const MIN_PROTOCOL: u16 = 2;
+/// The optional v2 features this build serves or uses. A name the other side does not know is
+/// ignored, never refused, so either side can add one without a lockstep release.
+pub const CAPABILITIES: &[&str] = &[];
+
+/// The protocol both sides speak: the newest one in both `[min, max]` ranges, or `None` when the
+/// ranges do not meet. A peer from before ranges sent only `protocol`, which is then both ends.
+pub fn negotiate_protocol(peer_min: Option<u16>, peer_max: u16) -> Option<u16> {
+    let peer_min = peer_min.unwrap_or(peer_max).min(peer_max);
+    let chosen = peer_max.min(PROTOCOL);
+    (chosen >= peer_min.max(MIN_PROTOCOL)).then_some(chosen)
+}
+
+/// The capabilities in `theirs` that this build also has, in this build's order.
+pub fn shared_capabilities(theirs: &[String]) -> Vec<String> {
+    CAPABILITIES
+        .iter()
+        .filter(|ours| theirs.iter().any(|t| t == *ours))
+        .map(|ours| (*ours).to_owned())
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     pub client_kind: String,
+    /// The newest protocol the client speaks.
     pub protocol: u16,
+    /// The oldest protocol the client speaks; absent from clients built before ranges, which
+    /// speak only `protocol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_protocol: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// Optional features the client can use; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl Hello {
+    /// This build's hello: its whole protocol range and capabilities.
+    pub fn ours(client_kind: impl Into<String>, identity: Option<String>) -> Self {
+        Self {
+            client_kind: client_kind.into(),
+            protocol: PROTOCOL,
+            min_protocol: Some(MIN_PROTOCOL),
+            identity,
+            capabilities: CAPABILITIES.iter().map(|c| (*c).to_owned()).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -344,6 +390,25 @@ impl Default for Limits {
 pub struct HelloReply {
     pub daemon_id: String,
     pub limits: Limits,
+    /// The protocol the daemon chose from the client's range; a daemon from before ranges sends
+    /// none, and speaks only 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<u16>,
+    /// The capabilities both sides have; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl HelloReply {
+    /// A reply that names no protocol or capability, as a daemon from before ranges sent.
+    pub fn new(daemon_id: impl Into<String>, limits: Limits) -> Self {
+        Self { daemon_id: daemon_id.into(), limits, protocol: None, capabilities: Vec::new() }
+    }
+
+    /// The protocol the connection speaks: the one named, else 2.
+    pub fn protocol(&self) -> u16 {
+        self.protocol.unwrap_or(2)
+    }
 }
 
 /// A request to perform one idempotent action on a chat.

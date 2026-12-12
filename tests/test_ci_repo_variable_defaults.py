@@ -115,8 +115,6 @@ PAID_OVERFLOW_GATE_PREFIX = re.compile(
 GATE_EXEMPT_REPORTING_READS = {
     ("ci-health-report.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "reports each runner variable's value; gating would report empty",
-    ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
-        "the overflow switch records each value to put back; gating would record empty",
 }
 
 
@@ -320,10 +318,20 @@ FORK_WRAP = re.compile(
 # vars.CI_SIDE_LANE_RUNNER, so for an unset variable it falls back exactly as that one read does.
 SIDE_LANE_LABELS_READ = ("(vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || "
                          "vars.CI_SIDE_LANE_RUNNER)")
+# An env value restating that read (CMUX_PRODUCT_RUNNER) names the array's first label, the side pool label.
+SIDE_LANE_FIRST_LABEL_READ = SIDE_LANE_LABELS_READ.replace("fromJSON(vars.CI_SIDE_LANE_LABELS)",
+                                                           "fromJSON(vars.CI_SIDE_LANE_LABELS)[0]")
+
+
+def side_lane_view(text: str) -> str:
+    """Each side lane array read as the one label read it falls back to."""
+    for read in (SIDE_LANE_LABELS_READ, SIDE_LANE_FIRST_LABEL_READ):
+        text = text.replace(read, "vars.CI_SIDE_LANE_RUNNER")
+    return text
 
 
 def fork_view(text: str) -> str:
-    return FORK_WRAP.sub(r"\1", text.replace(SIDE_LANE_LABELS_READ, "vars.CI_SIDE_LANE_RUNNER"))
+    return FORK_WRAP.sub(r"\1", side_lane_view(text))
 
 
 def check_runs_on(path: Path, errors: list[str]) -> None:
@@ -419,8 +427,9 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
     for number, line in enumerate(lines, start=1):
         if line.lstrip().startswith("#"):
             continue
-        # The fallback a run that is not a fork's takes: each fork-wrapped pool read is its read.
-        line = unwrap_fork_pool_reads(line)
+        # The fallback a run that is not a fork's takes: each fork-wrapped pool read is its read, and each side
+        # lane array read the one label read it falls back to.
+        line = unwrap_fork_pool_reads(side_lane_view(line))
         for name, free_label in PAID_CAPABLE_RUNNER_VARS.items():
             for read in re.finditer(rf"vars\.{name}\b", line):
                 if not PAID_OVERFLOW_GATE_PREFIX.search(line[: read.start()]):

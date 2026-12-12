@@ -32,6 +32,11 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
+    /// Move to… filters out legacy Cloud v1 machine rows; SSH machines stay.
+    public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
+        targets.filter { $0.kind != "cloud" }
+    }
+
     /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
     /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
     public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
@@ -137,6 +142,10 @@ public struct AgentPaneHeaderHooks {
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
     /// (`pane.tabState {terminalSwitch: true}`'s `terminalSwitch`, read as the menu opens). None by default.
     public var switchesToTerminal: @MainActor () -> Bool
+    /// Whether a terminal of this app runs the chat's conversation now (`pane.tabState {terminalSwitch: true}`'s
+    /// `terminalRuns`): the chat that follows it takes over through the app, which ends that terminal's agent
+    /// (webviews direct.ts `takeOver`). None by default.
+    public var runsInTerminal: @MainActor () -> Bool = { false }
 
     public init(run: @escaping @MainActor (String, String?) -> Void,
                 toggle: (@MainActor (String, String?) -> Void)? = nil,
@@ -241,6 +250,12 @@ extension AgentPaneModel {
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action preview")
             }
+            if let url {
+                guard !chatIsElsewhere, URL(string: url)?.isAgentPanePreview == true else {
+                    return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+                }
+                guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            }
             header.preview(url, toggle)
             return AgentPaneReply.success()
         case .setQuickActions(let list):
@@ -334,6 +349,9 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
             }
             return AgentPaneReply.success()
+        case .tabRowToolsPopupClosed(let id, let reason):
+            tabRowPopups.closed?(id, reason)
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
@@ -347,7 +365,7 @@ extension AgentPaneModel {
             state["moves"] = moves.ids
             state["moveReasons"] = moves.reasons
             state["moveTargets"] = header.moveTargets().map(\.reply)
-            if terminalSwitch { state["terminalSwitch"] = header.switchesToTerminal() }
+            if terminalSwitch { (state["terminalSwitch"], state["terminalRuns"]) = (header.switchesToTerminal(), header.runsInTerminal()) }
             return AgentPaneReply.success(state)
         case .sideChat(let fork, let splitRight):
             return await AgentPaneSideChat.open(fork, splitRight: splitRight, in: self)
@@ -370,7 +388,14 @@ extension AgentPaneModel {
             guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
-            header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)
+            // Preserve the parent chat's collision-avoided tone when recorded, so a fresh subagent page
+            // cannot recolor the tab to an uncoordinated hash tone.
+            let resolvedTone: Int? = agent.flatMap { id in
+                tone.flatMap { received in
+                    sessionId.flatMap { SubagentTabTitles.shared.tone(of: id, of: $0) } ?? received
+                }
+            }
+            header.showsSubagent(agent == nil ? nil : title, resolvedTone, agent != nil && title == nil, agent == nil ? nil : mark)
             // Its hover card and spinner say the subagent's own state, not its chat's.
             header.showsSubagentFacts(agent == nil ? nil : facts)
             return AgentPaneReply.success()

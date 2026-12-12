@@ -12,6 +12,9 @@ import Testing
     static let chunks = 25
     static let tail = 3
     static var total: Int { chunks * chunk + tail }
+    /// Free space these tests report. None of them is about the reserve (PreviewStorageTests
+    /// is), and the host's real probe can read near zero under a fleet guest account.
+    static let plentyOfSpace: @Sendable (URL) throws -> Int64 = { _ in Int64.max }
 
     /// Sends `chunks` messages of `chunk` bytes, then `tail` bytes, then ends with `eof`. Before
     /// each message it reads how much of the earlier ones reached `destination` on disk.
@@ -73,7 +76,8 @@ import Testing
         let destination = folder.appendingPathComponent("big.bin")
         let channel = FloodChannel(destination: destination)
 
-        let written = try await LinkFileArtifactSource.download(channel, to: destination, path: "/Users/me/big.bin", macName: "Studio")
+        let written = try await LinkFileArtifactSource.download(channel, to: destination, path: "/Users/me/big.bin", macName: "Studio",
+                                                                capacity: Self.plentyOfSpace)
 
         #expect(written == Int64(Self.total))
         let size = try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber
@@ -100,13 +104,13 @@ import Testing
 
         await #expect(throws: ArtifactUnavailable.self) {
             try await LinkFileArtifactSource.download(channel, to: destination, path: "/Users/me/shrunk.bin", macName: "Studio",
-                                                      expectedSize: Int64(Self.total + 1), capacity: { _ in Int64.max })
+                                                      expectedSize: Int64(Self.total + 1), capacity: Self.plentyOfSpace)
         }
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
     @Test func aLargeFilePreviewsFromItsLocalCopy() async throws {
-        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { FloodLink() }
+        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me", availableCapacity: Self.plentyOfSpace) { FloodLink() }
         let content = try await source.load(TerminalArtifact(reference: "/Users/me/huge-\(UUID().uuidString).zip", kind: .binary))
         guard case .ownedFile(let file, isVideo: false) = content else { Issue.record("not an owned local copy: \(content)"); return }
         defer { withExtendedLifetime(file) {} }
@@ -118,7 +122,7 @@ import Testing
 
     /// Text past what the phone decodes in memory opens in Quick Look from its local copy.
     @Test func largeTextOpensFromItsLocalCopyInsteadOfMemory() async throws {
-        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { FloodLink() }
+        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me", availableCapacity: Self.plentyOfSpace) { FloodLink() }
         let content = try await source.load(TerminalArtifact(reference: "/Users/me/huge-\(UUID().uuidString).log", kind: .text))
         guard case .ownedFile(let file, isVideo: false) = content else { Issue.record("not an owned local copy: \(content)"); return }
         defer { withExtendedLifetime(file) {} }

@@ -2248,6 +2248,17 @@
      "nullable": false,
      "since": 12,
      "description": "quick-terminal-v1: the screen's quick terminal."
+    },
+    "layout_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "layout-revision-fence-v1",
+     "description": "Monotonic layout revision incremented on structural or ratio changes to this screen."
     }
    },
    "additional_properties": false
@@ -2701,6 +2712,66 @@
      "nullable": false,
      "since": 12,
      "description": "How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks."
+    },
+    "snapshot": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page."
+     ]
+    },
+    "page_tree_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one."
+     ]
+    },
+    "snapshot_expired": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page."
+     ]
+    },
+    "since_stale": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
+     ]
+    },
+    "too_large": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+     ]
     }
    },
    "additional_properties": false
@@ -2795,6 +2866,10 @@
     }
    },
    "additional_properties": false
+  },
+  "ListWorkspacesSnapshot": {
+   "kind": "opaque_json",
+   "reason": "true to take a snapshot on the first page, false for none, or the snapshot id string the first page named."
   },
   "SelectionPane": {
    "kind": "object",
@@ -6633,7 +6708,7 @@
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+     "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
     },
     "state": {
      "type": {
@@ -11005,6 +11080,17 @@
      "default": null,
      "capability": "split-around-v1",
      "description": "The split the new split wraps whole, as split-around-v1 on split: pane must be that split's last pane and direction right or down."
+    },
+    "sizing": {
+     "type": {
+      "kind": "ref",
+      "name": "SplitSizingPolicy"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null,
+     "capability": "split-sizing-policy-v1",
+     "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
     }
    },
    "additional_properties": false
@@ -13062,6 +13148,39 @@
     }
    },
    "additional_properties": false
+  },
+  "SplitSizingPolicy": {
+   "kind": "enum",
+   "values": [
+    "even",
+    "halve"
+   ]
+  },
+  "CloseSizingPolicy": {
+   "kind": "object",
+   "fields": {
+    "even": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal."
+    },
+    "fit_columns": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Rescale surviving scrolling columns equally across the viewport when they fit before the close."
+    }
+   },
+   "additional_properties": false
   }
  },
  "commands": {
@@ -13676,6 +13795,19 @@
       "capability": "workspace-list-delta-v1",
       "constraints": [
        "The cursor of the last reply the client applied. When the daemon still holds every change past it, the result is delta: true with only the changed workspace entries (changed, keyed by id) and the ids that went away (removed); otherwise the whole tree. Both carry the epoch and seq to send next. Takes precedence over known, limit and after."
+      ]
+     },
+     "snapshot": {
+      "type": {
+       "kind": "ref",
+       "name": "ListWorkspacesSnapshot"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-snapshot-v1",
+      "constraints": [
+       "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
       ]
      }
     },
@@ -17308,6 +17440,17 @@
       "default": false,
       "since": 12,
       "capability": "split-before-v1"
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false,
@@ -17415,6 +17558,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17509,6 +17663,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17549,6 +17714,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -18305,6 +18481,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -18341,6 +18528,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -20743,6 +20941,19 @@
       "constraints": [
        "Stop only while no other client is connected and no terminal is launching, adopting or running; otherwise refuse with error_code daemon_busy, error_details {clients:[{client,name,kind}],terminals}, and keep serving. Checked under the handoff reservation, which refuses new clients, so none can start work between the check and the stop."
       ]
+     },
+     "hand_listener_to": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "since": 12,
+      "capability": "daemon-takeover-v1",
+      "constraints": [
+       "A replacement owner's private side socket path, next to the session socket: once the handoff commits, the daemon hands its listening socket there instead of closing it, so the socket file never goes missing (RFD 0082 path 4). An older daemon ignores the field. Clients must require daemon-takeover-v1 before sending it."
+      ]
      }
     },
     "additional_properties": false
@@ -22177,6 +22388,16 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "engine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "frontend-browser-tab-engine-v1: move the tab to this engine in place, \"webkit\" or \"cef\"; the tab keeps its id, place, URL and profile."
      }
     },
     "additional_properties": false
@@ -22706,6 +22927,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -22918,6 +23150,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -23049,6 +23292,17 @@
       "aliases": [
        "expected_terminal_revision"
       ]
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false,
@@ -23485,6 +23739,17 @@
       "since": 12,
       "capability": "tab-split-keep-focus-v1"
      },
+     "pane_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "tab-split-client-pane-v1"
+     },
      "transaction": {
       "type": {
        "kind": "scalar",
@@ -23493,6 +23758,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -27617,6 +27893,17 @@
        "kind": "scalar",
        "name": "uint64"
       }
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "kind": "object"
@@ -31304,7 +31591,7 @@
       "presence": "optional",
       "nullable": false,
       "since": 12,
-      "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+      "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
      },
      "state": {
       "type": {
@@ -32384,6 +32671,17 @@
       "nullable": false,
       "since": 12,
       "capability": "layout-delta-v1"
+     },
+     "layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "layout-revision-fence-v1",
+      "description": "Monotonic layout revision of the screen after this layout change."
      }
     },
     "additional_properties": false
@@ -33447,6 +33745,16 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "transaction": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one."
      }
     },
     "additional_properties": false

@@ -143,9 +143,15 @@ Mechanics:
   RIS-plus-replay, the `pending` escape tail and the separate Kitty replay
   restore of today's byte attach.
 - Drift repair: after output goes idle for 2 s, the host sends a digest of
-  its active screen (hash of its own READY encoding). When the phone's
-  snapshot encoder has the same format version, the phone hashes its own
-  READY encoding; on mismatch it asks for a snapshot. With different
+  its active screen. Its `sha256` hashes the host's READY encoding, which a
+  view that applies its own colors cannot reproduce; its `screen` (since
+  ghostty-next eec9bac44, `src/terminal/screen_digest.zig`) is policy-free:
+  active screen, grid, cursor and one hash per active row over codepoints,
+  width markers and wrap flags. The Mac compares `screen` with its own
+  surface's (`ghostty_surface_screen_digest`) on the output lane and, on a
+  mismatch, logs the differing rows and asks for a `digest_mismatch`
+  snapshot (at most once per 5 s; gives up for the session when a repair
+  does not converge; switch `terminal.digestRepair`). With different digest
   versions the check is skipped and only attach/resize snapshots repair.
 - The host needs the snapshot encoder in its libghostty-vt. cmux-tui builds
   ghostty-vt from the cmux `ghostty` submodule (`manaflow-ai/ghostty`), which
@@ -473,6 +479,27 @@ reattaches only on a user tap.
 - Copy of a selection that reaches beyond the local window asks the host
   for the text of that range (`terminal.read_range`), so copy is never
   silently truncated.
+- A change of the row count keeps the scrollback of a program that draws
+  its whole picture on the primary screen and repaints only the visible
+  rows after a resize (an agent's inline renderer: the cursor waits on the
+  input line, status rows and one blank row are below it). The program
+  counts on every row above the visible ones being in scrollback once.
+  ghostty-next 75b1fa096 has the rule as an option
+  (`GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM`, 1029, default off):
+  with text below the cursor row, fewer rows never trim the first blank row
+  below that text, and more rows pull scrollback when at most one blank row
+  is below the text. The pull stops below the last shell prompt row (OSC
+  133), so rows older than the running command stay in scrollback and a
+  repaint from the top cannot erase them. The daemon turns it on for every
+  terminal (`ghostty-vt` `Terminal::new`) and the fork turns it on for a
+  MANUAL surface, so the owner, its mirrors and the reflow preview apply
+  one rule. They give the same rows when they hold the same prompt marks:
+  a terminal built again from a VT replay (a daemon restart, a parked
+  mirror) holds none until the shell's next prompt, and then pulls as a
+  shell without OSC 133 does. Before, a split and its close left 49 rows
+  twice and ten single-row steps of a divider drag dropped ten rows. A
+  change of the column count is not covered: the program lays its picture
+  out again, and rows of the old layout stay in scrollback.
 
 ## 8. Latency budget
 

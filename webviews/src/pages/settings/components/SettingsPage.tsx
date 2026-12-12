@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import { UiProvider } from "../../../ui/UiProvider";
 import { SettingsContext } from "../context";
 import { createSettingsRouter } from "../router";
+import { exposeRouteDrawn, finishAnimations, type RoutedRouter } from "../../shared/routeDrawn";
 import type { SettingsStore } from "../store";
 import { locale, subscribeLocale } from "../strings";
 import { drawNextCategoryWhole } from "./GroupList";
@@ -22,12 +23,16 @@ const SCROLLERS = [".settings .content", ".settings .sidebar-scroll-viewport"];
  * routes again under a new key. The route, the search text (the URL's), the store and its query
  * cache stay; each column keeps its scroll offset and the category draws whole, so nothing jumps. */
 export function SettingsPage({ store, history }: { store: SettingsStore; history?: RouterHistory }) {
-  const [router] = useState(() =>
-    createSettingsRouter(
+  const [router] = useState(() => {
+    const router = createSettingsRouter(
       { layout: SettingsApp, section: SectionRoute, context: { queryClient: store.queryClient, store } },
       history,
-    ),
-  );
+    );
+    // The host shows a kept page on another section once that section is drawn (shared/routeDrawn.ts); the
+    // reader did not watch it arrive, so its entrance (layout.css, settings-enter and settings-pop) is ended.
+    exposeRouteDrawn(router as unknown as RoutedRouter, () => finishAnimations(/^settings-(enter|pop)$/));
+    return router;
+  });
   const offsets = useRef<number[] | null>(null);
   const subscribe = useCallback((changed: () => void) => {
     return subscribeLocale(() => {

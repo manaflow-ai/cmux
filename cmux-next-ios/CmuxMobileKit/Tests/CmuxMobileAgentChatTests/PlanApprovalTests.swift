@@ -39,10 +39,12 @@ import Testing
     @Test func planAnswersReadApprovePlanAndKeepPlanning() throws {
         let toolCall = try JSONDecoder().decode(ACPToolCall.self, from: Data(#"{"toolCallId":"t","title":"Approve plan","kind":"other"}"#.utf8))
         let allow = ACPPermissionOption(id: "allow_once", name: "Allow", kind: .allowOnce)
+        let always = ACPPermissionOption(id: "allow_always", name: "Always allow", kind: .allowAlways)
         let reject = ACPPermissionOption(id: "reject_once", name: "Reject", kind: .rejectOnce)
         let planAsk = ACPPermissionRequest(id: "p", toolCall: toolCall, options: [allow, reject], plan: Self.plan)
-        #expect(planAsk.phoneOptions.map(planAsk.label(for:)) == ["Approve plan", "Keep planning"])
-        let plain = ACPPermissionRequest(id: "q", toolCall: toolCall, options: [allow, reject])
-        #expect(plain.phoneOptions.map(plain.label(for:)) == ["Allow once", "Deny"])
+        #expect(planAsk.options.map(planAsk.label(for:)) == ["Approve plan", "Keep planning"])
+        // T45: every answer the Mac offers shows, Always allow too.
+        let plain = ACPPermissionRequest(id: "q", toolCall: toolCall, options: [allow, always, reject])
+        #expect(plain.options.map(plain.label(for:)) == ["Allow once", "Always allow", "Deny"])
     }
 }

@@ -13,7 +13,7 @@ use std::time::Duration;
 const TOKEN: &str = "sk-ant-oat01-resume-token-value";
 
 fn hub_at(root: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg = serde_json::from_value::<Config>(json!({
         "harnesses": {"claude-fake": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude-fake"
@@ -78,6 +78,10 @@ async fn paused_and_resumed(
     first.store.flush_session(&session.id).unwrap();
     first.shutdown_all().await;
     drop(first);
+    // A daemon that ends keeps the chat's credential in the kernel keyring (#68092), and the next
+    // one holds it again. This is the restart that lost the keyring too (a reboot, a new
+    // machine): only the Mac's re-send can bring the credential back.
+    crate::kept_credential::forget(&session.id);
     let resumed = hub_at(dir.path());
     let restored = resumed.resolve(&session.id).unwrap();
     assert!(

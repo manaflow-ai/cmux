@@ -39,15 +39,14 @@ public final class FindPillView: NSView {
         return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
-    /// Whether `responder` is the field editor currently editing a find field: this pill's query, or another
-    /// ``FindFieldOwner``'s (the browser pane's Chrome find bar).
+    /// Whether `responder` is the field editor currently editing this pill's query.
     public static func ownsFieldEditor(_ responder: NSResponder?) -> Bool {
         guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
-        if editor.delegate is any FindFieldOwner { return true }
+        if editor.delegate is FindPillView { return true }
         guard let field = editor.delegate as? NSTextField else { return false }
         var view: NSView? = field
         while let current = view {
-            if current is any FindFieldOwner { return true }
+            if current is FindPillView { return true }
             view = current.superview
         }
         return false
@@ -98,6 +97,7 @@ public final class FindPillView: NSView {
     private(set) var showsNoMatches = false
     /// The pill is shown or fading in (it stays unhidden while fading out).
     public private(set) var isPresented = false
+    private var fadeGeneration = 0
 
     /// - Parameters:
     ///   - labels: The localized placeholder and button labels; a nil ``FindPillLabels/matchCase``
@@ -299,13 +299,15 @@ public final class FindPillView: NSView {
     public func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
+        fadeGeneration &+= 1
+        let gen = fadeGeneration
         if presented {
             isHidden = false
             Motion.overlays.animate(.fadeIn, in: self) { animator().alphaValue = 1 }
         } else {
             Motion.overlays.animate(.fadeOut, in: self, { animator().alphaValue = 0 }, completion: { [weak self] in
-                // Reopened while fading out: stay visible.
-                guard let self, !self.isPresented else { return }
+                // Reopened (or closed again) while fading out: leave the newer fade alone.
+                guard let self, self.fadeGeneration == gen, !self.isPresented else { return }
                 self.isHidden = true
             })
         }
@@ -369,12 +371,6 @@ public final class FindPillView: NSView {
         onQueryChange?(field.stringValue)
     }
 }
-
-/// A view that owns a find field whose arrows go to its field editor (``FindPillView/forwardArrowKeyDown(_:in:)``):
-/// the find pill, and the browser pane's Chrome find bar.
-public protocol FindFieldOwner: AnyObject {}
-
-extension FindPillView: FindFieldOwner {}
 
 extension FindPillView: NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) {

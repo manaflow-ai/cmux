@@ -598,7 +598,7 @@ elif args[0] == "api":
         if state.get("base_checks_read" if base else "checks_read") == "fail":
             server_error()
         # A check given as [name, conclusion] keeps its name.
-        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"check-{i}", "conclusion": c}
+        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"cmux-next check-{i}", "conclusion": c}
                 for i, c in enumerate(state.get("base_checks" if base else "checks", []))]
         query = dict(part.split("=", 1) for part in endpoint.split("?", 1)[1].split("&") if "=" in part)
         size, number = int(query.get("per_page", 30)), int(query.get("page", 1))
@@ -1116,6 +1116,10 @@ class RePinPublication(unittest.TestCase):
             # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
             # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
             "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
+            # 2026-12-01: cmux#70721 was moved again and again for "pr pipeline / linux", red on the base's
+            # bench-relevance-map drift: a PR-only check the pin cannot fail, and no base push runs it.
+            "a failure in a check the pin cannot reach, far behind": {
+                "checks": ("success", ["pr pipeline / linux", "failure"]), "behind": 39},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1140,6 +1144,26 @@ class RePinPublication(unittest.TestCase):
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
 
+    def test_a_head_past_the_hold_with_checks_still_running_and_none_failed_is_kept_to_the_bound(self):
+        # 2026-11-30: #68891 was moved 12 times in 20 hours, each move cancelling checks that had not failed.
+        result, state = self.run_repin(head_age_min=95, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+        # Past REPIN_HOLD_MAX_MIN (240) it moves even with checks running.
+        result, state = self.run_repin(head_age_min=245, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+
+    def test_a_head_past_the_hold_with_a_failed_check_and_checks_still_queued_is_kept_to_two_hours(self):
+        # 2026-12-06: #75338 was moved at 90 min with its linux jobs still queued; each move restarted its CI.
+        result, state = self.run_repin(head_age_min=95, checks=("failure", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+
     def test_the_hold_holds_without_the_pull_request_token(self):
         # #39645 F1: the hold read the open PR with the pull-request token, so a
         # failed mint of that token turned the hold off and every publish moved
@@ -1163,8 +1187,8 @@ class RePinPublication(unittest.TestCase):
             "a failed check run": {"head_age_min": 20, "checks": ("success", "failure")},
             "a failed check run, and only an advisory one still running": {
                 "head_age_min": 20, "checks": ("failure", ["nightly app compile arm64 fleet job (advisory)", None])},
-            "a failed check with checks still running, past the hold": {"head_age_min": 95,
-                                                                       "checks": ("failure", None)},
+            "a failed check with checks still running, past the running hold": {"head_age_min": 125,
+                                                                               "checks": ("failure", None)},
             "a timed-out check run": {"head_age_min": 20, "checks": ("timed_out",)},
             "a check run that never started": {"head_age_min": 20, "checks": ("startup_failure",)},
             "a stale check run": {"head_age_min": 20, "checks": ("stale",)},
@@ -1221,7 +1245,12 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release["steps"]])
+        # The release workflow also configures the host-mirror checkout with
+        # its push credential. The dispatched re-pin workflow only reads the
+        # base and has no corresponding step, so compare the shared steps.
+        release_shared_steps = [s for s in release["steps"]
+                                if s.get("name") != "Give the mirror checkout the release App's push credential"]
+        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release_shared_steps])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2009,7 +2038,7 @@ class PortableUnitTests(unittest.TestCase):
         for attempt in (1, 3):
             runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
                                                         "run_attempt": attempt}})
-            self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
+            self.assertIn(runner, ("cmux-linux", "cmux-need-xl"))
         self.assertFalse(job.get("continue-on-error", False))
         # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
         suites = {(step.get("working-directory"), line.strip())
@@ -2033,12 +2062,18 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
 
     NIGHTLY_SLOT = "mac-nightly"  # #61222 (RFD 0185): workflows read the unified mac-* labels
 
+    BOT = "github-actions[bot]"
+
     def runner(self, promote: str, event: str = "push", attempt: int = 1, slot: str = "off",
-               owner: str = "manaflow-ai") -> str:
-        """The build's runs-on; `slot` is vars.CI_RELEASE_PIN_SLOT (`off` here reads the routes behind the slot)."""
+               owner: str = "manaflow-ai", actor: str = "someone", promote_runner: str = "") -> str:
+        """The build's runs-on. vars.CI_RELEASE_PIN_SLOT and vars.CI_NEXT_PROMOTE_POOL are unset on the repository
+        and the workflow no longer reads them (the routing variables set nowhere were folded out, as cmux#75070 did
+        for cmux-next.yml): `slot` and `promote` are passed to show that nothing they say moves the build."""
         build = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
         return evaluate(workflow_jobs.single_runs_on(build), {
-            "github": {"repository_owner": owner, "event_name": event, "run_attempt": attempt},
+            "github": {"repository_owner": owner, "event_name": event, "run_attempt": attempt,
+                       "triggering_actor": actor},
+            "needs": {"placement": {"outputs": {"placed_attempt": str(attempt), "promote_runner": promote_runner}}},
             "vars": {"CI_NEXT_PROMOTE_POOL": promote, "MACOS_RUNNER_26": self.SMALL, "CI_RELEASE_PIN_SLOT": slot,
                      "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL})}})
 
@@ -2052,35 +2087,17 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
                     with self.subTest(event=event, attempt=attempt, promote=promote):
                         self.assertEqual(self.runner(promote, event, attempt, slot=""), self.NIGHTLY_SLOT)
 
-    def test_the_slot_switch_off_and_a_fork_keep_their_routes(self):
-        self.assertEqual(self.runner(self.PROMOTE, slot="off"), self.PROMOTE)
+    def test_the_slot_takes_the_build_whatever_the_folded_switches_say_and_a_fork_keeps_its_route(self):
+        self.assertEqual(self.runner(self.PROMOTE, slot="off"), self.NIGHTLY_SLOT)
         self.assertEqual(self.runner(self.PROMOTE, slot="", owner="someone"), "macos-26")
 
-    def snapshot(self, path: str) -> dict:
-        janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
-        runs = [{"id": 1, "name": "app FFI release", "path": path}]
-        jobs = {1: [{"labels": [self.SMALL], "status": "queued", "created_at": "2026-11-10T14:21:18Z",
-                     "name": "build xcframework"}]}
-        now = dt.datetime(2026, 11, 10, 14, 30, tzinfo=dt.timezone.utc)
-        return janitor.pool_load_snapshot(runs, jobs, now=now)["pools"][self.SMALL]
-
-    def test_a_push_takes_the_promote_pool_once_it_is_set(self):
-        self.assertEqual(self.runner(self.PROMOTE), self.PROMOTE)
-
-    def test_with_no_promote_pool_a_push_takes_blacksmith(self):
-        self.assertEqual(self.runner(""), self.SMALL)
-
-    def test_a_rerun_or_a_dispatch_takes_blacksmith_even_with_the_promote_pool_set(self):
-        self.assertEqual(self.runner(self.PROMOTE, attempt=2), self.SMALL)
-        self.assertEqual(self.runner(self.PROMOTE, event="workflow_dispatch"), self.SMALL)
-
-    def test_its_queued_build_holds_the_label_against_pull_request_placements(self):
-        held = self.snapshot(".github/workflows/app-ffi-release.yml")
-        self.assertEqual((held["queued"], held["reserved_queued"]), (1, 1))
-        # Only this workflow's path: a look-alike file name reserves nothing.
-        for path in (".github/workflows/my-app-ffi-release.yml", ".github/workflows/app-ffi-release-shadow.yml",
-                     ".github/workflows/app-ffi-repin.yml"):
-            self.assertEqual(self.snapshot(path)["reserved_queued"], 0, path)
+    def test_a_bots_rerun_past_attempt_2_leaves_the_slot_for_the_placements_promote_runner(self):
+        # The owned-pool rescue's move: it cannot loop on the minis (tests/test_seed_derived_data.py).
+        self.assertEqual(self.runner("", attempt=3, actor=self.BOT, promote_runner=self.PROMOTE), self.PROMOTE)
+        self.assertEqual(self.runner("", attempt=3, actor=self.BOT), self.SMALL)
+        self.assertEqual(self.runner("", attempt=2, actor=self.BOT), self.NIGHTLY_SLOT)
+        # A person's re-run keeps the slot.
+        self.assertEqual(self.runner("", attempt=3), self.NIGHTLY_SLOT)
 
     def test_the_cascade_gives_a_held_label_to_a_nightly_feed_not_to_a_pull_request_job(self):
         cascade = load_module("next_macos_cascade", ROOT / "scripts/ci/next_macos_cascade.py")
@@ -2123,15 +2140,15 @@ class BuildRescueToBlacksmith(unittest.TestCase):
     def test_a_rescued_run_takes_the_placements_blacksmith_slot_ahead_of_every_owned_route(self):
         self.assertEqual(self.runner("blacksmith"), self.SMALL)
         self.assertEqual(self.runner("blacksmith", twelve=True), self.LARGE)
-        # No live slot (BuildRescueNeverToAnOffOrDeadBlacksmith): no Blacksmith label.
-        self.assertEqual(self.runner("blacksmith", six=False), self.SIDE)
+        # No live slot (BuildRescueNeverToAnOffOrDeadBlacksmith): no Blacksmith label, the nightly slot.
+        self.assertEqual(self.runner("blacksmith", six=False), "mac-nightly")
 
-    def test_an_ordinary_run_keeps_its_owned_route(self):
-        self.assertEqual(self.runner(""), self.SIDE)
-        self.assertEqual(self.runner("something-else"), self.SIDE)
-        # with the switch unset the ordinary run takes the nightly slot; a rescue still goes first
-        self.assertEqual(self.runner("", pin_slot=""), "mac-nightly")
-        self.assertEqual(self.runner("blacksmith", pin_slot=""), self.SMALL)
+    def test_an_ordinary_run_takes_the_nightly_slot_and_a_rescue_still_goes_first(self):
+        # vars.CI_RELEASE_PIN_SLOT is folded out (unset on the repository): no `off` restores the owned routes.
+        for pin_slot in ("off", ""):
+            self.assertEqual(self.runner("", pin_slot=pin_slot), "mac-nightly")
+            self.assertEqual(self.runner("something-else", pin_slot=pin_slot), "mac-nightly")
+            self.assertEqual(self.runner("blacksmith", pin_slot=pin_slot), self.SMALL)
 
     POOL = "glaeda-promote-trusted-light-xcode-26.6"
 
@@ -2147,31 +2164,24 @@ class BuildRescueToBlacksmith(unittest.TestCase):
                      "CI_NEXT_PROMOTE_POOL": "glaeda-promote-trusted-std-xcode-26.6",
                      "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL, "macos_26_large": self.LARGE})}})
 
-    def test_the_ffi_release_pool_takes_every_attempt_when_set(self):
+    def test_the_folded_ffi_release_pool_moves_no_build_and_a_rescue_still_goes_first(self):
+        # vars.CI_FFI_RELEASE_POOL is unset on the repository and the build's runs-on no longer reads it: the
+        # nightly slot takes every attempt, set or not; the rescue watch still passes it to app_ffi_rescue.py.
         for event in ("push", "workflow_dispatch"):
             for attempt in (1, 2):
                 with self.subTest(event=event, attempt=attempt):
-                    self.assertEqual(self.pool_runner(self.POOL, event=event, attempt=attempt), self.POOL)
-
-    def test_a_rescue_still_goes_first_and_unset_keeps_the_earlier_routes(self):
+                    self.assertEqual(self.pool_runner(self.POOL, event=event, attempt=attempt), "mac-nightly")
         self.assertEqual(self.pool_runner(self.POOL, rescue="blacksmith"), self.SMALL)
-        self.assertEqual(self.pool_runner(""), self.SIDE)
-        # the dedicated pool, when set, goes ahead of the nightly slot; unset, the nightly slot takes the build
-        self.assertEqual(self.pool_runner(self.POOL, pin_slot=""), self.POOL)
         self.assertEqual(self.pool_runner("", pin_slot=""), "mac-nightly")
-
-    def test_only_this_workflow_reads_the_ffi_release_pool(self):
-        readers = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
 
     def test_a_rescued_run_places_with_blacksmith_on(self):
         place = next(step for step in self.workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")
         expression = place["env"]["CI_BLACKSMITH_MACOS"]
         self.assertEqual(render(expression, {"inputs": {"rescue": "blacksmith"}, "vars": {"CI_BLACKSMITH_MACOS": ""}}),
                          "on")
+        # vars.CI_BLACKSMITH_MACOS is folded out (unset): only a rescue turns Blacksmith on for the placement.
         self.assertEqual(render(expression, {"inputs": {"rescue": ""}, "vars": {"CI_BLACKSMITH_MACOS": "pr-rescue"}}),
-                         "pr-rescue")
+                         "")
 
     def rescue_runs(self, switch: str, rescue: str = "", ref: str = "refs/heads/feat-cmux-next") -> bool:
         """Whether the watch runs; the switch no longer gates it (the script reads it)."""
@@ -2338,14 +2348,17 @@ class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
             with self.subTest(switch=switch):
                 label = self.runner("blacksmith", "promote", switch)
                 self.assertIsNone(self.BLACKSMITH.match(label), label)
-                self.assertEqual(label, self.PROMOTE)
+                # The promote pool is folded out (vars.CI_NEXT_PROMOTE_POOL unset): the nightly slot, not Blacksmith.
+                self.assertEqual(label, "mac-nightly")
                 # A live slot the placement found is still taken.
                 self.assertEqual(self.runner("blacksmith", "promote", switch, six=True), self.SMALL)
                 self.assertEqual(self.runner("blacksmith", "promote", switch, twelve=True), self.LARGE)
 
     def test_a_switch_off_rescue_takes_the_other_owned_pool(self):
         for switch in ("", "off"):
-            for pool, label in (("promote", self.PROMOTE), ("ffi-pool", self.FFI_POOL), ("side", self.SIDE)):
+            # The promote and FFI pools are folded out (their variables are unset): those rescues take the nightly
+            # slot; the side pool (vars.CI_SIDE_LANE_RUNNER, set) is still read.
+            for pool, label in (("promote", "mac-nightly"), ("ffi-pool", "mac-nightly"), ("side", self.SIDE)):
                 with self.subTest(switch=switch, pool=pool):
                     self.assertEqual(self.runner("owned", pool, switch), label)
 

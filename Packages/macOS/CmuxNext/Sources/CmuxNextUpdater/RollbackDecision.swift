@@ -10,6 +10,8 @@ nonisolated public struct KeptVersion: Equatable, Sendable {
     /// build predates rollback support.
     public var storeSchemas: [String: Int]?
     public var teamID: String?
+    /// The seal the click's check matched or took. The swap compares it again (``KeptVersionStore/stillSealed(_:)``).
+    var checkedSeal: KeptSeal?
     /// When this Mac kept it (``KeptRecord``); nil for a build kept before records.
     public var keptAt: Date?
     /// When it was built, `YYYY-MM-DD`; nil when not known.

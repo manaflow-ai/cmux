@@ -1,5 +1,101 @@
 use super::*;
 
+use tokio::io::AsyncWriteExt;
+
+use super::super::{CarrierAnswer, Tickets, Timings};
+
+/// A platform that lists no machines.
+struct NoPeers;
+
+#[async_trait::async_trait]
+impl Tickets for NoPeers {
+    async fn register(&self) -> Result<CarrierAnswer, String> {
+        Err("no peers here".into())
+    }
+
+    async fn connect(&self, _peer: &str) -> Result<CarrierAnswer, String> {
+        Err("no connect here".into())
+    }
+}
+
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl Lines {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
+    }
+}
+
+impl std::io::Write for Lines {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Fire 62, 2026-12-06: acpmux's direct port (*:47791) was open to the internet on four hosts;
+/// the Noise handshake refused every stranger, but the log said only `peer=Tcp`, never from
+/// where. Each refused or timed-out direct connection's line now names its source address.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_or_silent_direct_connection_logs_its_source_address() {
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logs = tracing::subscriber::set_default(subscriber);
+
+    let timings = Timings { handshake: Duration::from_millis(300), ..Timings::default() };
+    let carrier = HubCarrier::new(Arc::new(NoPeers), [7u8; 32], timings);
+    let websocket: SocketAddr = "127.0.0.1:1".parse().unwrap_or_else(|_| unreachable!());
+    let incoming = Arc::new(Incoming { carrier: carrier.clone(), websocket });
+    carrier.direct.set_incoming(&incoming);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let at = listener.local_addr().expect("listening address");
+    let serving = carrier.serve_direct(listener);
+
+    // An HTTP probe, as a scanner sends: refused on its first frame ("GET " read as a length).
+    let mut probe = tokio::net::TcpStream::connect(at).await.expect("connect");
+    let probe_from = probe.local_addr().expect("probe address");
+    probe.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").await.expect("probe");
+    // A connection that sends nothing: dropped at the handshake bound.
+    let silent = tokio::net::TcpStream::connect(at).await.expect("connect");
+    let silent_from = silent.local_addr().expect("silent address");
+
+    let (mut refused, mut dropped) = (false, false);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let log = loop {
+        let log = lines.text();
+        for line in log.lines() {
+            if line.contains("a circuit was refused") && line.contains(&probe_from.to_string()) {
+                refused = true;
+            }
+            if line.contains("handshake took over") && line.contains(&silent_from.to_string()) {
+                dropped = true;
+            }
+        }
+        if refused && dropped {
+            break log;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no line names {probe_from} refused and {silent_from} dropped:\n{log}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(!log.contains("was admitted"), "a stranger was admitted:\n{log}");
+    drop((probe, silent));
+    serving.abort();
+}
+
 #[test]
 fn only_private_and_loopback_addresses_take_the_direct_path() {
     for yes in [

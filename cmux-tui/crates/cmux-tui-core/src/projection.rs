@@ -1452,7 +1452,7 @@ fn attach(
         if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
             && projected.overlay.bulk_resume_after_away()
         {
-            spawn_bulk_copy(projected.overlay.clone(), projected.link.clone(), line.name);
+            spawn_bulk_copy(projected.overlay.clone(), line.name);
         }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
@@ -1583,10 +1583,16 @@ fn extend(
 /// target may be outside the head.
 fn head_files(manifest: &cmux_projection::manifest::Manifest) -> Vec<String> {
     use cmux_projection::manifest::Kind;
-    (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
-        .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
-        .map(|index| manifest.path_of(index))
-        .collect()
+    // `"/"` marks the root directory's immediate entries as present in the head mount, so shallow
+    // root listings (`LS`, `Glob("*")`) and root file reads go ahead immediately while deeper
+    // subtrees still wait for the full extend.
+    let mut lines = vec![String::from("/")];
+    lines.extend(
+        (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
+            .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
+            .map(|index| manifest.path_of(index)),
+    );
+    lines
 }
 
 /// Marks the folder's sync barrier ready, when a `"head": true` dial left it held at the head.
@@ -1916,7 +1922,7 @@ fn mount(
     // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
     // says why.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
-        spawn_bulk_copy(overlay.clone(), link.clone(), name.to_owned());
+        spawn_bulk_copy(overlay.clone(), name.to_owned());
     }
     let projected = Arc::new(Projected {
         link,

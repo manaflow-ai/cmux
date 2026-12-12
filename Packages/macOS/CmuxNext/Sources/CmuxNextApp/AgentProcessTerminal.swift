@@ -31,9 +31,12 @@ struct AgentProcessTerminal {
         let services = services
         let handle = pane.handle
         let cwd = tab.cwd
+        let targetSize = target.flatMap { services.paneController(for: $0)?.newTerminalSize }
+            ?? services.paneController(for: chatPane).flatMap { pane in pane.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: pane.layoutPaneID) } }
+            ?? servicesSinglePaneTerminalSize(services)
         services.registry.track(Task { @MainActor in
             do {
-                let surface = try await Self.spawn(viewer, in: handle, workspace: workspace, cwd: cwd, connection: connection)
+                let surface = try await Self.spawn(viewer, in: handle, workspace: workspace, cwd: cwd, size: targetSize, connection: connection)
                 // Placed once the tab exists, on the main actor: the placement closure is not Sendable.
                 if target == nil {
                     AgentBesidePlacement.placed(invocation, pane: chatPane, controller: services.paneController(for: chatPane),
@@ -52,9 +55,9 @@ struct AgentProcessTerminal {
     /// Starts `viewer` as a new tab at the end of `pane`: `create-terminal` with its argv, which
     /// lands in `workspace`'s active pane, then moved to `pane` when it landed in another one.
     private static func spawn(_ viewer: AgentPaneProcessViewer, in pane: CmuxNextDaemon.PaneID, workspace: WorkspaceKey, cwd: String?,
-                              connection: DaemonConnection) async throws -> SurfaceID {
+                              size: CellSize? = nil, connection: DaemonConnection) async throws -> SurfaceID {
         let created = try await connection.createTerminal(in: workspace, cwd: cwd, argv: viewer.argv, name: viewer.title,
-                                                          env: viewer.environment)
+                                                          size: size, env: viewer.environment)
         guard let surface = created.surface else { throw DaemonError.malformedResponse("create-terminal returned no surface") }
         if created.pane != pane { try await connection.moveTab(surface, to: pane, index: appendIndex) }
         return surface

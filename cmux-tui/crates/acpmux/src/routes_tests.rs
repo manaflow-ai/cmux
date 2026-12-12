@@ -237,3 +237,171 @@ fn replacing_direct_api_key_preserves_cloud_opt_out() {
         assert_eq!(file_from_toml(&text).unwrap().cloud_enabled, cloud_enabled);
     }
 }
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) runs its own route: a ChatGPT plan bound to
+/// it would never apply, so it is refused, as for any harness that is not a Codex app-server.
+#[test]
+fn a_chatgpt_plan_is_refused_for_a_gateway_launchers_codex() {
+    let plan = Route {
+        id: "plan".into(),
+        file: toml::from_str("kind = \"chatgpt-plan\"\nfamilies = [\"codex\"]").unwrap(),
+        path: PathBuf::from("/x/plan.toml"),
+    };
+    let profile = |argv: &[&str]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: Default::default(),
+        description: None,
+        fallback: None,
+        family: Some("codex".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    assert!(plan.check_local_harness(Some(&profile(&["codex", "app-server"]))).is_ok());
+    assert!(matches!(
+        plan.check_local_harness(Some(&profile(&["sr2", "codex", "app-server"]))),
+        Err(RouteError::ChatgptAppServerRequired)
+    ));
+}
+
+#[test]
+fn remove_protects_materialized_builtins_and_cleans_pinned_bindings() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routes");
+    let home = root.path().join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+
+    // Materialized codex-login.toml cannot be deleted via remove/remove_with.
+    let mut codex_builtin = find(Some(&dir), CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    codex_builtin.disabled = true;
+    add(Some(&dir), CODEX_LOGIN_ROUTE_ID, &codex_builtin, true).unwrap();
+    assert!(matches!(
+        remove(Some(&dir), &home, CODEX_LOGIN_ROUTE_ID),
+        Err(RouteError::BadParams(_))
+    ));
+    assert!(dir.join("codex-login.toml").exists());
+
+    // Removing a route clears both plain `{id}` and pinned `{id}:{instance}` chat bindings,
+    // without touching another route whose id shares a prefix (`work-key-2`).
+    let key = file_from_json(&json!({
+        "kind": "direct-api-key",
+        "families": ["claude"],
+        "secret": "env:WORK_KEY",
+    }))
+    .unwrap();
+    add(Some(&dir), "work-key", &key, false).unwrap();
+    update_bindings(&home, |b| {
+        b.chats.insert("c-plain".into(), "work-key".into());
+        b.chats.insert("c-pinned".into(), "work-key:inst-123".into());
+        b.chats.insert("c-sibling".into(), "work-key-2:inst-999".into());
+    })
+    .unwrap();
+
+    remove(Some(&dir), &home, "work-key").unwrap();
+    let after = bindings(&home);
+    assert!(!after.chats.contains_key("c-plain"));
+    assert!(!after.chats.contains_key("c-pinned"));
+    assert_eq!(after.chats.get("c-sibling").map(String::as_str), Some("work-key-2:inst-999"));
+}
+
+#[test]
+fn cross_device_error_detection_and_unused_account_home_cleanup() {
+    assert!(is_cross_device(&std::io::Error::from(std::io::ErrorKind::CrossesDevices)));
+    #[cfg(unix)]
+    assert!(is_cross_device(&std::io::Error::from_raw_os_error(libc::EXDEV)));
+    assert!(!is_cross_device(&std::io::Error::from(std::io::ErrorKind::NotFound)));
+
+    let root = tempfile::tempdir().unwrap();
+    let accounts_root = root.path().join(".cmux").join("accounts");
+    let dir = root.path().join("routes");
+    std::fs::create_dir_all(&accounts_root).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Unsigned-in account folder inside accounts_root is cleaned up.
+    let empty_home = accounts_root.join("claude-old");
+    std::fs::create_dir_all(&empty_home).unwrap();
+    let unsigned_route = Route {
+        id: "claude-old".into(),
+        file: file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["claude"],
+            "accountHome": empty_home.display().to_string(),
+        }))
+        .unwrap(),
+        path: dir.join("claude-old.toml"),
+    };
+    cleanup_unused_account_home(Some(&dir), &unsigned_route, Some(&accounts_root));
+    assert!(!empty_home.exists());
+
+    // Signed-in account folder inside accounts_root is preserved.
+    let signed_in_home = accounts_root.join("claude-live");
+    std::fs::create_dir_all(&signed_in_home).unwrap();
+    std::fs::write(
+        signed_in_home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"live@cmux.dev"}}"#,
+    )
+    .unwrap();
+    let live_route = Route {
+        id: "claude-live".into(),
+        file: file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["claude"],
+            "accountHome": signed_in_home.display().to_string(),
+        }))
+        .unwrap(),
+        path: dir.join("claude-live.toml"),
+    };
+    cleanup_unused_account_home(Some(&dir), &live_route, Some(&accounts_root));
+    assert!(signed_in_home.exists());
+
+    // A folder outside accounts_root (such as a built-in home) is NEVER deleted.
+    let outside = root.path().join(".claude");
+    std::fs::create_dir_all(&outside).unwrap();
+    let outside_route = Route {
+        id: "claude-ext".into(),
+        file: file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["claude"],
+            "accountHome": outside.display().to_string(),
+        }))
+        .unwrap(),
+        path: dir.join("claude-ext.toml"),
+    };
+    cleanup_unused_account_home(Some(&dir), &outside_route, Some(&accounts_root));
+    assert!(outside.exists());
+}
+
+#[test]
+fn fork_route_inheritance_keeps_an_explicit_child_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("state");
+    // A chat without a binding must not write a bindings file for its fork.
+    copy_chat_binding(&home, "unbound", "child").unwrap();
+    assert!(!bindings_path(&home).exists());
+
+    set_binding(&home, "chat:parent", Some("work:instance-a")).unwrap();
+    copy_chat_binding(&home, "parent", "child").unwrap();
+    assert_eq!(
+        bindings(&home).chats.get("child").map(String::as_str),
+        Some("work:instance-a")
+    );
+
+    // A late inheritance step must not undo the account picked on the child.
+    set_binding(&home, "chat:child", Some("personal")).unwrap();
+    copy_chat_binding(&home, "parent", "child").unwrap();
+    copy_chat_binding(&home, "child", "grandchild").unwrap();
+    copy_chat_binding(&home, "parent", "sibling").unwrap();
+
+    let saved = bindings(&home);
+    for (id, expected) in [
+        ("parent", "work:instance-a"),
+        ("sibling", "work:instance-a"),
+        ("child", "personal"),
+        ("grandchild", "personal"),
+    ] {
+        assert_eq!(saved.chats.get(id).map(String::as_str), Some(expected), "{id}");
+    }
+}

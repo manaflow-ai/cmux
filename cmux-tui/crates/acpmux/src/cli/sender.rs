@@ -19,7 +19,7 @@
 //! shows that agent's mark; both are claims.
 
 /// Names the sender of every `acpmux send` run with it set and no `--from`.
-pub const FROM_ENV: &str = "ACPMUX_FROM";
+pub use crate::sender_env::FROM_ENV;
 
 pub(crate) use crate::sender_env::japanese;
 pub use crate::sender_env::{SUBAGENT_ENV, subagent_word};
@@ -69,6 +69,10 @@ pub struct SendingAs {
     /// The subagent: the Bash hook's mark (Claude Code), else a Codex thread that is not the
     /// session's own ([`codex_thread_in`]).
     pub subagent: Option<Subagent>,
+    /// What `CODEX_THREAD_ID` tells: [`CodexThread::Lead`] only when the session's own thread id
+    /// was read and matches; [`CodexThread::Unknown`] when it could not be read (no proven
+    /// session, or the info call did not answer in time).
+    pub codex: CodexThread,
 }
 
 /// Who an agent's send on `client` goes out as: the session its caller token proved at
@@ -82,10 +86,15 @@ pub async fn sending_as_on(client: &crate::client::Client, named: Option<&str>) 
         return SendingAs {
             shown: sending_as(env, named, None, &CodexThread::None),
             subagent: None,
+            codex: CodexThread::None,
         };
     }
     let Some(id) = client.proven_caller_session() else {
-        return SendingAs { shown: Some(UNPROVEN.to_owned()), subagent: subagent_in(env) };
+        return SendingAs {
+            shown: Some(UNPROVEN.to_owned()),
+            subagent: subagent_in(env),
+            codex: codex_thread_in(env, None),
+        };
     };
     // Only the session list's fields (its name, its harness's own session id): no log wait.
     let params = serde_json::json!({"sessionId": id, "waitLogs": false});
@@ -104,7 +113,7 @@ pub async fn sending_as_on(client: &crate::client::Client, named: Option<&str>) 
         CodexThread::Subagent(sub) => Some(sub.clone()),
         _ => None,
     });
-    SendingAs { shown: sending_as(env, named, field("name"), &codex), subagent }
+    SendingAs { shown: sending_as(env, named, field("name"), &codex), subagent, codex }
 }
 
 /// `sending as` for a session whose caller token the daemon did not prove.
@@ -119,9 +128,10 @@ const UNPROVEN: &str = "no proven session: this daemon does not know this sessio
 /// lead's command printed 9862c5b9-…, its subagent's 81ef6aa6-…). acpmux knows the lead's thread
 /// as the session's own id in its harness (`agentSessionId`), so another thread is a subagent. A
 /// label within the session its caller token proves, as the hook's mark is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum CodexThread {
     /// No Codex thread runs this command (or the hook marked a Claude Code subagent).
+    #[default]
     None,
     /// The session's own thread: its lead.
     Lead,
@@ -183,7 +193,7 @@ fn sending_as(
 /// (`hub/lane_report_subagents.rs`); a Codex one has no hook to take them, so only a reply its
 /// send waits for reaches it.
 fn subagent_line(name: &str, sub: &Subagent, hooked: bool, japanese: bool) -> String {
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let (label, kind) = (sub.label(), &sub.kind);
     let id = sub.id.chars().take(8).collect::<String>();
     match (hooked, japanese) {

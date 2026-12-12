@@ -19,6 +19,7 @@ struct ProxyErrorPage {
         case .disabled: Strings.errorDisabled(machine)
         case .portNotAllowed: Strings.errorPortNotAllowed(machine)
         case .unavailable: Strings.errorUnavailable(machine)
+        case .linkDown: Strings.errorLinkDown(machine)
         case .other: Strings.errorOther(machine)
         }
     }

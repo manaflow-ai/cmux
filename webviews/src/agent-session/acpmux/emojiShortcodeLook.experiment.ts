@@ -1,7 +1,7 @@
 // l10n-allow-file: experiment descriptions are gallery/debug text, never shown in the pane.
 import { defineExperiment } from "../../experiments/experiment";
 
-/// How the prompt's `:shortcode` emoji menu draws (Leo, 2026-11-03: "yo wtf i want this kind of
+/// How the prompt's `:shortcode` emoji menu draws (Leo, 2026-11-03: "yo i want this kind of
 /// feature in cmux-next too", of Claude desktop's `:` popover). Gallery `agent-pane.composer-emoji`.
 export const emojiShortcodeLook = defineExperiment({
   id: "emoji-shortcode-look",

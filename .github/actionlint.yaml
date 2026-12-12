@@ -9,6 +9,14 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
+    # The macOS VM pool (.github/macos-vm-pool.json): nightly.yml macos-matrix-vm and macos-matrix-vm-fallback (Tart
+    # VMs of each supported macOS) only. They reach it through matrix values, listed here for the label registries.
+    - cmux-lawrence-2
+    - cmux-macos-vm-1
+    - cmux-macos-vm-2
+    - cmux-macos-vm-3
+    - cmux-macos-vm-4
+    - cmux-macos-vm-5
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest
@@ -18,6 +26,12 @@ self-hosted-runner:
     # self-hosted runner. See check_no_self_hosted_fleet_runners.
     # Linux: Blacksmith through RUNNER_POOLS and LINUX_RUNNER today; the capability
     # map (.github/runners.json `owned`) names cmux-linux.
+    - cmux-linux-2vcpu
+    - cmux-linux-4vcpu
+    - cmux-linux-8vcpu
+    - cmux-linux-16vcpu
+    - cmux-linux-32vcpu
+    - cmux-linux-nightly
     - blacksmith-4vcpu-ubuntu-2404
     - blacksmith-4vcpu-ubuntu-2404-arm
     - blacksmith-8vcpu-ubuntu-2404
@@ -26,21 +40,21 @@ self-hosted-runner:
     - blacksmith-32vcpu-ubuntu-2404
     - cmux-fleet-linux-x64
     # Literal runner labels for the PR control and CI repair JIT pools.
-    - cmux-gcp-pr-control-jit-x64
+    - cmux-need-gate-control
     # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it
     # inside an expression, which actionlint does not check; base-only jobs name it bare (#55036 and after).
     - cmux-linux
     # The nightly GCP Linux pool's label, named bare by cmux-machine-channel-thin.yml's profiles job.
-    - cmux-gcp-nightly-x64
+    - cmux-need-xl
     # One-job JIT VMs that cmuxterm-hq gha-runners makes for CI repair jobs only
     # (runner_pool.py REPAIR_JIT_LABEL, JIT_POOLS in its README); the other
-    # cmux-gcp-*-jit-x64 labels appear only inside expressions, which
+    # cmux-need-* labels appear only inside expressions, which
     # actionlint does not check.
-    - cmux-gcp-repair-jit-x64
+    - cmux-need-secret-repair
     # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
-    - cmux-gcp-nightly-jit-x64
+    - cmux-need-secret-nightly
     # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
-    - cmux-gcp-perf-jit-x64
+    - cmux-need-quiet-m
     # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
     # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
     - mac-gateway
@@ -74,6 +88,8 @@ paths:
       # brings the live approval back, and tests/test_nightly_promotion_admission.py
       # pins that shape. Deleting them is a cross-branch decision, not a lint fix.
       - 'constant expression "false" in condition'
+      # GitHub supports queue: max on the Nightly source admission job.
+      - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/backend.yml:
     ignore:
       # `concurrency.queue: max` keeps every pending run of a group in order instead of

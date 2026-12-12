@@ -49,6 +49,11 @@ public struct TerminalFloodBenchRoot: View {
     public var body: some View {
         NavigationStack {
             TerminalScreen(model: bench.model)
+                // The page is on screen for the whole run, as a tab page says it is (TerminalTabPage):
+                // a page that never says so gives its size claim up after a second, and an attach
+                // slower than that held the Mac's grid as if hidden for the whole run (nothing drawn).
+                .onAppear { bench.model.setPageShown(true) }
+                .onDisappear { bench.model.setPageShown(false) }
         }
         .overlay(alignment: .top) {
             // Only once the bench is done: the UI test (TerminalTypingWhileStreamingUITests) waits for it.
@@ -695,6 +700,9 @@ final class FloodChannel: LinkChannel, @unchecked Sendable {
             if let ready { continuation.resume(returning: ready) }
         }
     }
+
+    /// The app closed this channel (a reattach, a stopped session).
+    var isClosed: Bool { lock.withLock { closed } }
 
     func close(code: String, reason: String) async {
         let waiter: CheckedContinuation<Data?, any Error>? = lock.withLock {

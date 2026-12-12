@@ -38,8 +38,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setChromePolicyID: @convention(c) (UnsafePointer<CChar>?) -> Void
     /// The folder of downloaded Chromium locale paks, read before the framework's (`ChromiumLocalePaks`).
     let setLocalesDir: @convention(c) (UnsafePointer<CChar>?) -> Void
-    /// cmux's own Safe Storage keychain item (`CEFKeychainItem`); nil in a shim without it.
-    let setKeychainItem: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
+    /// cmux's own Safe Storage keychain item (`CEFKeychainItem`) and DBSC access group (`CEFShimDBSC`).
+    let setKeychainItem: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?; let dbsc: CEFShimDBSC
     let setBackgroundColor: @convention(c) (UInt32) -> Void
     let browserSetBackgroundColor: @convention(c) (Int32, UInt32) -> Int32
     /// A see-through page (fork API 17, `CEFTab.pageSeeThrough`); 0 when the fork lacks it.
@@ -75,6 +75,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let browserSetInTreeHosting: (@convention(c) (Int32, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?)?
     let browserInTreeContentView: (@convention(c) (Int32) -> UnsafeMutableRawPointer?)?
     let browserInTreeWidgetDrawing: (@convention(c) (Int32) -> Int32)?
+    /// Fork API 40, an in-tree page's frame at its new size now (``CEFInTreeCalls/drawNow``): nil in an older shim.
+    let browserInTreeDrawNow: (@convention(c) (Int32) -> Int32)?
     let initialize: @convention(c) (
         UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
         UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
@@ -374,7 +376,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setDefaultSearch = try r("cmux_shim_set_default_search")
         setChromePolicyID = try r("cmux_shim_set_chrome_policy_id")
         setLocalesDir = try r("cmux_shim_set_locales_dir")
-        setKeychainItem = r.optional("cmux_shim_set_keychain_item")
+        setKeychainItem = r.optional("cmux_shim_set_keychain_item"); dbsc = CEFShimDBSC(r)
         setBackgroundColor = try r("cmux_shim_set_background_color")
         browserSetBackgroundColor = try r("cmux_shim_browser_set_background_color")
         tabSetTransparentBackground = try r("cmux_shim_tab_set_transparent_background")
@@ -392,6 +394,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         browserSetInTreeHosting = r.optional(CEFInTreeCalls.Symbol.setInTreeHosting)
         browserInTreeContentView = r.optional(CEFInTreeCalls.Symbol.contentView)
         browserInTreeWidgetDrawing = r.optional(CEFInTreeCalls.Symbol.widgetDrawing)
+        browserInTreeDrawNow = r.optional(CEFInTreeCalls.Symbol.drawNow)
         initialize = try r("cmux_shim_initialize")
         doWork = try r("cmux_shim_do_work")
         createWindow = try r("cmux_shim_create_window")

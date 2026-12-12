@@ -50,7 +50,7 @@ import Testing
         defer { harness.window.closeAfterTest() }
         let m = harness.strip.metrics
         // Lawrence msg 19596: plus a few title characters, so a crowded tab never reads as "…".
-        let expected = faviconAndCloseWidth(m) + TabStripMetrics.crowdedTitleRoom
+        let expected = faviconAndCloseWidth(m) + m.crowdedTitleRoom
         #expect(m.minInactiveTabWidth == expected, "minimum \(m.minInactiveTabWidth), favicon + title + x need \(expected)")
         #expect(m.crowdedMinimumWidth == expected)
         #expect(m.faviconCloseWidth == faviconAndCloseWidth(m))
@@ -83,16 +83,30 @@ import Testing
     }
 
     /// Leo 2026-11-27 (ask-3729c9c563): "why dont your tabs have any names/letters showing up?" The x or a status mark
-    /// takes the trailing slot, so the room left must still pass the 3-character floor that hides a sliver.
-    @Test func aHoveredTabAtTheMinimumKeepsRoomForThreeTitleCharacters() {
-        DesignSettings.shared.tabOverflow = .shrink
-        DesignSettings.shared.setOverride(.tabMinInactiveWidth, nil)
-        let m = Harness().strip.metrics
+    /// takes the trailing slot, so the room left must still pass the 3-character floor that hides a sliver. At every
+    /// density: a flat 32 pt room left Comfortable's hovered tab 24.5 pt under a 26 pt floor, and its title went blank
+    /// on hover (Lucas 2026-12-03).
+    @Test(arguments: DensityPreset.allCases)
+    func aHoveredTabAtTheMinimumKeepsRoomForThreeTitleCharacters(_ preset: DensityPreset) throws {
+        let design = DesignSettings.shared
+        let before = design.densityTokens
+        design.densityTokens = preset.tokens
+        defer { design.densityTokens = before }
+        design.tabOverflow = .shrink
+        design.setOverride(.tabMinInactiveWidth, nil)
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let m = harness.strip.metrics
         let titleX = m.tabBackgroundInset + m.contentLeadingInset + m.iconSize + m.iconTitleSpacing
         let closeX = m.minInactiveTabWidth - m.tabBackgroundInset - m.contentTrailingInset - m.closeButtonSize
         let room = closeX - m.titleCloseSpacing - titleX
         let floor = max(m.titleMinVisibleWidth, ceil(Typography.tabTitle.pointSize * 0.55 * 3))
-        #expect(room >= floor, "\(room) pt of title beside the x, the floor is \(floor)")
+        #expect(room >= floor, "\(preset): \(room) pt of title beside the x, the floor is \(floor)")
+        // The real cell: hovered at the minimum, it shows its x (Default and roomier: the reported case) and keeps its title.
+        let cell = try #require(harness.strip.cells[TabID("tab3")])
+        cell.isHovered = true
+        if preset.scaleFactor >= 1 { #expect(cell.visibility.showsClose, "\(preset): \(cell.visibility)") }
+        #expect(cell.titleLayer.opacity == 1, "\(preset): a hovered tab at the minimum hid its title")
     }
 
     @Test func minimumTabWidthSettingOverridesTheDefault() {

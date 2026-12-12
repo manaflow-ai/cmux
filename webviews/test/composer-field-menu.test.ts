@@ -113,10 +113,7 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
         "Select All",
         "Attach Files…",
         "Insert Mention",
-        "✓Scroll to bottom when I send",
-        // Attachments at Top (`strip`) is the default since #55723 ("an attachment shows once, in the tray").
-        "Attachments Inline",
-        "✓Attachments at Top",
+        "✓Scroll to Bottom When I Send",
       ],
       selected: "Rename the retry helper",
       undone: true,
@@ -128,30 +125,26 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
 
   test("the composer menu toggles send-to-bottom and keeps its checked state", async () => {
     const page = await stage();
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("Scroll to bottom when I send");
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to bottom when I send" });
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("Scroll to Bottom When I Send");
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to Bottom When I Send" });
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
     expect(await toggle.getAttribute("aria-checked")).toBe("true");
     await page.close();
   });
 
-  // Leo, 2026-11-09 (ask-bdaa08fba5): "In the right-click menu for the composer ... all attachments
-  // in line, or all attachments at the top like normal." The two items set agentPane.attachmentView,
-  // which the composer box draws at once.
-  test("the composer menu picks Attachments at Top and back to Attachments Inline", async () => {
+  // Attachment View (`agentPane.attachmentView`) stays in Settings > Chats and is omitted from the composer right-click menu.
+  test("the composer menu omits Attachments Inline and Attachments at Top", async () => {
     const page = await stage();
-    const view = () => page.locator(".acpmux-composer-box").first().getAttribute("data-attachment-view");
-    expect(await view()).toBe("strip");
-    expect(await openMenu(page)).toEqual(expect.arrayContaining(["Attachments Inline", "✓Attachments at Top"]));
-    await pick(page, "Attachments Inline");
-    expect(await view()).toBe("inline");
-    expect(await openMenu(page)).toEqual(expect.arrayContaining(["✓Attachments Inline", "Attachments at Top"]));
-    await pick(page, "Attachments at Top");
-    expect(await view()).toBe("strip");
+    const rows = await openMenu(page);
+    expect(rows).toContain("✓Scroll to Bottom When I Send");
+    expect(rows).not.toContain("Attachments Inline");
+    expect(rows).not.toContain("✓Attachments Inline");
+    expect(rows).not.toContain("Attachments at Top");
+    expect(rows).not.toContain("✓Attachments at Top");
     await page.close();
   });
 });

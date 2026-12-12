@@ -58,6 +58,14 @@ TABLE = (
 
 # Steps that read needs results but are not a merge gate's summary, each with why the rule does not apply.
 NOT_MERGE_GATES = {
+    ("backend.yml", "vitest-affected-shadow"): "a measurement shadow: it always exits 0 and only writes the step summary",
+    ("cmux-next-fast-gates.yml", "merged-past-red"): "a kick: when a merged PR's gates went red it dispatches the "
+                                                     "post-merge batch; it judges nothing",
+    ("cmux-next-post-merge.yml", "judge"): "its needs read only picks which suites to skip (judge-early success); the "
+                                           "verdict is post_merge_batch.py judge's own, so its job `if:` on "
+                                           "needs.plan.result skips no verdict",
+    ("cmux-tui-artifacts.yml", "notify-unpublished-tree"): "a tree-key hand-off to a deferred run "
+                                                           "(cmux_tui_tree_handoff.py --fault-result), not a gate",
     ("ci-macos.yml", "macos-status"): "classic main CI only (called from ci.yml); classic is frozen",
     ("ci.yml", "macos-admission-gate"): "an admission, not a verdict: only a concluded failure declines",
     ("ci.yml", "linux-preflight"): "classic main CI only; skips feat-cmux-next",
@@ -70,7 +78,6 @@ NOT_MERGE_GATES = {
     ("cmux-next-perf-budgets.yml", "report"): "a perf report, not a merge gate",
     ("cmux-next.yml", "compile-status-handoff"): "a status poster: cmux-next/compile carries the fallback's verdict; "
                                                  "no fallback run posts error with the no-verdict marker (exit 3)",
-    ("cmux-tui-artifacts.yml", "coalesce-failed"): "re-opens the coalescing window after a failed run; it passes publish-tree's result as `held`, never judges the change",
     ("cmux-next.yml", "generated-verdict"): "its own no-verdict line (base_red_excuse GENERATED_NO_VERDICT)",
     ("cmux-next.yml", "same-tree-status-daemon"): "a status poster: scripts/ci/cmux_next_same_tree_status.py judges "
                                                   "toJSON(needs) with needs_verdict.judge; no verdict posts error",
@@ -113,6 +120,8 @@ NOT_MERGE_GATES = {
     ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
                                           "never failure",
     ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
+    ("nightly.yml", "nightly-next-one"): "nightly, not a merge gate: its slot step reads nightly-next-build's "
+                                         "result only to reuse a prebuilt app",
     ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
     ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }
@@ -375,7 +384,7 @@ class Summaries(unittest.TestCase):
             with self.subTest(protocol=protocol, ios=ios), tempfile.TemporaryDirectory() as tmp:
                 done = subprocess.run(["bash", "-e", "-c", body], cwd=tmp, capture_output=True, text=True,
                                       env={**os.environ, "GITHUB_STEP_SUMMARY": str(Path(tmp) / "s"),
-                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios})
+                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios}, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
                 self.assertEqual("::error::no verdict: " in done.stdout, code == 3)
 

@@ -8,7 +8,10 @@
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 
+#include <algorithm>
 #include <cstring>
 #include <strings.h>
 
@@ -23,15 +26,18 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_command_line.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_find_handler.h"
 #include "include/cef_frame_handler.h"
 #include "include/cef_jsdialog_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_parser.h"
+#include "include/cef_registration.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_context_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_sandbox_mac.h"
 #include "include/cef_task.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
@@ -39,6 +45,12 @@
 #include "include/wrapper/cef_library_loader.h"
 
 #include "rb_shim.h"
+// Self-contained copy of the app's switch filter (kept byte-identical to
+// Packages/macOS/CmuxNext/CEFShim/src/command_line_{apply,switches}.h by
+// scripts/cmux-next/test-shim-switches-cpp.sh so sparse-checkout publish
+// builds and crate_tree hashes include every input): every sandbox-weakening
+// switch is dropped, cmux's and the process's own.
+#include "command_line_apply.h"
 
 @interface RbShimApplication : NSApplication <CefAppProtocol> {
  @private
@@ -107,6 +119,25 @@ struct Rp {
                                    const int*),
                           void*) = nullptr;
 } g_rp;
+
+// Resolves symlinks to a kernel-canonical path via POSIX realpath(3).
+// Unlike NSString's -stringByResolvingSymlinksInPath, realpath preserves the
+// /private prefix under /tmp and /var/tmp, which macOS Seatbelt subpath rules
+// require. Returns empty on nil/unresolvable input.
+std::string CanonicalPath(NSString* ns_path) {
+  if (!ns_path) {
+    return "";
+  }
+  const char* raw = [ns_path fileSystemRepresentation];
+  if (!raw || raw[0] == '\0') {
+    return "";
+  }
+  char resolved[PATH_MAX];
+  if (!realpath(raw, resolved)) {
+    return "";
+  }
+  return std::string(resolved);
+}
 
 bool BindRp(const std::string& framework_binary) {
   void* image = dlopen(framework_binary.c_str(), RTLD_NOLOAD | RTLD_LAZY);
@@ -324,8 +355,369 @@ void DropDialogs(int browser_id, Gone gone) {
   }
 }
 
+// --- the page's own background (rb.page `background`) ------------------------
+// The browser process reads the page's background facts in the page itself
+// over the DevTools protocol (the helper processes run CEF's own subprocess
+// binary, so no renderer code of ours runs there): Page.getFrameTree, then
+// Page.createIsolatedWorld for the main frame (the page's own scripts never
+// see this one's globals, and it never touches the page's), then a long
+// Runtime.evaluate of kPageColorScript there. Runtime.enable is never sent.
+// The script answers at once when the facts differ from the last ones
+// reported, else when the page changes them (its html, head or body
+// attributes, a theme-color, the color scheme, a stylesheet or transition
+// that ends), and at the latest after 30 s; each answer is evaluated again.
+// So the page is read at load and on change, never per frame, and a page
+// that scrolls, or whose header or images change, reports nothing new.
+// src/page_color.rs turns the facts into the color.
+
+// The long-poll, called with the last facts reported ("" before any).
+const char kPageColorScript[] = R"JS(async (LAST) => {
+  try {
+    const d = document;
+    if (d.readyState === 'loading') {
+      await new Promise((r) => d.addEventListener('DOMContentLoaded', r, { once: true }));
+    }
+    // The page's stylesheets first (at most 1.5 s), so a dark page never reports its
+    // unstyled white before its own color.
+    const sheetsLoading = () => Array.from(d.querySelectorAll('link[rel~="stylesheet" i]')).some(
+      (l) => !l.disabled && !l.sheet && (!l.media || matchMedia(l.media).matches));
+    if (sheetsLoading()) {
+      await new Promise((r) => {
+        const end = () => {
+          clearTimeout(cap);
+          d.removeEventListener('load', settle, true);
+          d.removeEventListener('error', settle, true);
+          r();
+        };
+        const settle = () => { if (!sheetsLoading()) end(); };
+        const cap = setTimeout(end, 1500);
+        d.addEventListener('load', settle, true);
+        d.addEventListener('error', settle, true);
+      });
+    }
+    let ctx = null;
+    try { ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }); } catch (e) {}
+    const legacy = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i;
+    // Any CSS color as sRGB [r, g, b] (0...255) and alpha (0...1).
+    const rgba = (c) => {
+      if (!c) return null;
+      const m = legacy.exec(c.trim());
+      if (m) {
+        let a = m[4] === undefined ? 1 : Number(m[4]);
+        if (m[5]) a /= 100;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), a];
+      }
+      if (!ctx) return null;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#0000';
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      const p = ctx.getImageData(0, 0, 1, 1).data;
+      return [p[0], p[1], p[2], p[3] / 255];
+    };
+    const theme = () => {
+      for (const m of d.querySelectorAll('meta[name="theme-color" i]')) {
+        const c = (m.getAttribute('content') || '').trim();
+        const media = (m.getAttribute('media') || '').trim();
+        if (c && CSS.supports('color', c) && (!media || matchMedia(media).matches)) return rgba(c);
+      }
+      return null;
+    };
+    const dark = () => {
+      const h = d.documentElement;
+      let scheme = h ? (getComputedStyle(h).colorScheme || 'normal') : 'normal';
+      if (scheme === 'normal') {
+        const m = d.querySelector('meta[name="color-scheme" i]');
+        scheme = (m && m.getAttribute('content')) || '';
+      }
+      const words = scheme.toLowerCase().split(/[\s,]+/);
+      return words.includes('dark') &&
+        (!words.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+    };
+    const read = () => {
+      const h = d.documentElement;
+      const b = d.body;
+      const hs = h ? getComputedStyle(h) : null;
+      return JSON.stringify({
+        html: hs ? rgba(hs.backgroundColor) : null,
+        html_image: !!hs && hs.backgroundImage !== 'none',
+        body: b ? rgba(getComputedStyle(b).backgroundColor) : null,
+        theme: theme(),
+        dark: dark(),
+      });
+    };
+    const first = read();
+    if (first !== LAST) return first;
+    return await new Promise((resolve) => {
+      const offs = [];
+      let timer = 0;
+      let over = false;
+      const finish = () => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        for (const off of offs) { try { off(); } catch (e) {} }
+        let out = null;
+        try { out = read(); } catch (e) {}
+        resolve(out);
+      };
+      // A background mid-transition is not the page's color yet: read it when it ends.
+      const moving = () => [d.documentElement, d.body].some((el) => el && el.getAnimations &&
+        el.getAnimations().some((a) => a.playState === 'running'));
+      const check = () => {
+        if (timer || over) return;
+        timer = setTimeout(() => {
+          timer = 0;
+          let changed = true;
+          try {
+            if (moving()) { check(); return; }
+            changed = read() !== LAST;
+          } catch (e) {}
+          if (changed) finish();
+        }, 120);
+      };
+      const watch = new MutationObserver(check);
+      if (d.documentElement) watch.observe(d.documentElement, { attributes: true, childList: true });
+      if (d.head) watch.observe(d.head, { attributes: true, childList: true, subtree: true, characterData: true });
+      if (d.body) watch.observe(d.body, { attributes: true });
+      offs.push(() => watch.disconnect());
+      const scheme = matchMedia('(prefers-color-scheme: dark)');
+      scheme.addEventListener('change', check);
+      offs.push(() => scheme.removeEventListener('change', check));
+      for (const type of ['transitionend', 'animationend', 'load']) {
+        d.addEventListener(type, check, true);
+        offs.push(() => d.removeEventListener(type, check, true));
+      }
+      const tick = setInterval(check, 2000);
+      offs.push(() => clearInterval(tick));
+      const cap = setTimeout(finish, 30000);
+      offs.push(() => clearTimeout(cap));
+    });
+  } catch (e) {
+    return null;
+  }
+})JS";
+
+// One browser's reader: a new generation starts at each main-frame load, and
+// a reply of an older generation is dropped.
+struct PageColorWatch {
+  int generation = 0;
+  // The isolated world's execution context (0: the main world's, when the
+  // world could not be made).
+  int context = 0;
+  int failures = 0;
+  // The facts last reported to the host ("" before the first).
+  std::string last;
+  CefRefPtr<CefRegistration> registration;
+};
+std::map<int, PageColorWatch>& PageColorWatches() {
+  static std::map<int, PageColorWatch> watches;
+  return watches;
+}
+
+enum class PageColorStep { kFrameTree, kWorld, kEvaluate };
+struct PageColorCall {
+  int browser_id;
+  int generation;
+  PageColorStep step;
+};
+std::map<int, PageColorCall>& PageColorCalls() {
+  static std::map<int, PageColorCall> calls;
+  return calls;
+}
+int g_next_devtools_id = 0;
+
+// A failed step tries the whole chain again after a backoff (250 ms,
+// doubling, at most 5 s), at most this many times per generation; the next
+// load starts over.
+constexpr int kPageColorMaxFailures = 12;
+
+void PageColorChain(int browser_id);
+
+bool PageColorSend(int browser_id,
+                   PageColorStep step,
+                   const char* method,
+                   CefRefPtr<CefDictionaryValue> params) {
+  CefRefPtr<CefBrowser> browser = BrowserFor(browser_id);
+  auto it = PageColorWatches().find(browser_id);
+  if (!browser || it == PageColorWatches().end()) {
+    return false;
+  }
+  if (g_next_devtools_id >= (1 << 30)) {
+    g_next_devtools_id = 0;
+  }
+  const int id = ++g_next_devtools_id;
+  PageColorCalls()[id] = {browser_id, it->second.generation, step};
+  if (browser->GetHost()->ExecuteDevToolsMethod(id, method, params) == 0) {
+    PageColorCalls().erase(id);
+    return false;
+  }
+  return true;
+}
+
+void PageColorFailed(int browser_id, int generation) {
+  auto it = PageColorWatches().find(browser_id);
+  if (it == PageColorWatches().end() || it->second.generation != generation) {
+    return;
+  }
+  PageColorWatch& watch = it->second;
+  if (++watch.failures > kPageColorMaxFailures) {
+    return;
+  }
+  const int64_t delay =
+      std::min<int64_t>(5000, int64_t{250} << std::min(watch.failures - 1, 5));
+  CefPostDelayedTask(
+      TID_UI,
+      base::BindOnce(
+          [](int id, int gen) {
+            auto watch = PageColorWatches().find(id);
+            if (watch == PageColorWatches().end() ||
+                watch->second.generation != gen) {
+              return;
+            }
+            watch->second.context = 0;
+            PageColorChain(id);
+          },
+          browser_id, generation),
+      delay);
+}
+
+void PageColorEvaluate(int browser_id) {
+  auto it = PageColorWatches().find(browser_id);
+  if (it == PageColorWatches().end()) {
+    return;
+  }
+  CefRefPtr<CefValue> last = CefValue::Create();
+  last->SetString(it->second.last);
+  const std::string literal = CefWriteJSON(last, JSON_WRITER_DEFAULT).ToString();
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetString("expression", std::string("(") + kPageColorScript + ")(" +
+                                      literal + ")");
+  params->SetBool("awaitPromise", true);
+  params->SetBool("returnByValue", true);
+  params->SetBool("silent", true);
+  if (it->second.context > 0) {
+    params->SetInt("contextId", it->second.context);
+  }
+  if (!PageColorSend(browser_id, PageColorStep::kEvaluate, "Runtime.evaluate",
+                     params)) {
+    PageColorFailed(browser_id, it->second.generation);
+  }
+}
+
+// Starts the chain in the current generation.
+void PageColorChain(int browser_id) {
+  auto it = PageColorWatches().find(browser_id);
+  if (it == PageColorWatches().end()) {
+    return;
+  }
+  if (!PageColorSend(browser_id, PageColorStep::kFrameTree, "Page.getFrameTree",
+                     CefDictionaryValue::Create())) {
+    PageColorFailed(browser_id, it->second.generation);
+  }
+}
+
+// A new document in the main frame: a new generation reads it.
+void PageColorBegin(int browser_id) {
+  auto it = PageColorWatches().find(browser_id);
+  if (it == PageColorWatches().end()) {
+    return;
+  }
+  ++it->second.generation;
+  it->second.failures = 0;
+  it->second.context = 0;
+  PageColorChain(browser_id);
+}
+
+void PageColorForget(int browser_id) {
+  PageColorWatches().erase(browser_id);
+  for (auto it = PageColorCalls().begin(); it != PageColorCalls().end();) {
+    if (it->second.browser_id == browser_id) {
+      it = PageColorCalls().erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+// A DevTools reply: the next step of its browser's chain.
+void PageColorResult(int message_id,
+                     bool success,
+                     const void* result,
+                     size_t result_size) {
+  auto call_it = PageColorCalls().find(message_id);
+  if (call_it == PageColorCalls().end()) {
+    return;
+  }
+  const PageColorCall call = call_it->second;
+  PageColorCalls().erase(call_it);
+  auto it = PageColorWatches().find(call.browser_id);
+  if (it == PageColorWatches().end() ||
+      it->second.generation != call.generation) {
+    return;
+  }
+  CefRefPtr<CefValue> value =
+      success && result && result_size > 0
+          ? CefParseJSON(result, result_size, JSON_PARSER_RFC)
+          : nullptr;
+  CefRefPtr<CefDictionaryValue> dict =
+      value && value->GetType() == VTYPE_DICTIONARY ? value->GetDictionary()
+                                                    : nullptr;
+  switch (call.step) {
+    case PageColorStep::kFrameTree: {
+      CefRefPtr<CefDictionaryValue> tree =
+          dict ? dict->GetDictionary("frameTree") : nullptr;
+      CefRefPtr<CefDictionaryValue> frame =
+          tree ? tree->GetDictionary("frame") : nullptr;
+      const std::string frame_id =
+          frame ? frame->GetString("id").ToString() : std::string();
+      if (frame_id.empty()) {
+        PageColorEvaluate(call.browser_id);
+        return;
+      }
+      CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+      params->SetString("frameId", frame_id);
+      params->SetString("worldName", "cmux-page-color");
+      params->SetBool("grantUniveralAccess", false);
+      if (!PageColorSend(call.browser_id, PageColorStep::kWorld,
+                         "Page.createIsolatedWorld", params)) {
+        PageColorEvaluate(call.browser_id);
+      }
+      return;
+    }
+    case PageColorStep::kWorld:
+      // No world: the main world's context (Runtime.evaluate's default).
+      it->second.context = dict && dict->GetType("executionContextId") == VTYPE_INT
+                               ? dict->GetInt("executionContextId")
+                               : 0;
+      PageColorEvaluate(call.browser_id);
+      return;
+    case PageColorStep::kEvaluate: {
+      CefRefPtr<CefDictionaryValue> out =
+          dict && !dict->HasKey("exceptionDetails") ? dict->GetDictionary("result")
+                                                    : nullptr;
+      if (!out || out->GetType("value") != VTYPE_STRING) {
+        // A navigation destroyed the world, or the script failed.
+        PageColorFailed(call.browser_id, call.generation);
+        return;
+      }
+      const std::string facts = out->GetString("value").ToString();
+      it->second.failures = 0;
+      if (facts != it->second.last) {
+        it->second.last = facts;
+        if (g_cb.on_page_colors) {
+          g_cb.on_page_colors(g_cb.context, call.browser_id, facts.c_str());
+        }
+      }
+      PageColorEvaluate(call.browser_id);
+      return;
+    }
+  }
+}
+
 class Client : public CefClient,
                public CefContextMenuHandler,
+               public CefDevToolsMessageObserver,
                public CefDisplayHandler,
                public CefFindHandler,
                public CefFrameHandler,
@@ -521,6 +913,24 @@ class Client : public CefClient,
     }
   }
 
+  // A new document in the main frame: its background is read again (the
+  // last one stays in rb.page until it reports).
+  void OnLoadStart(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefFrame> frame,
+                   cef_transition_type_t) override {
+    if (frame && frame->IsMain()) {
+      PageColorBegin(browser->GetIdentifier());
+    }
+  }
+
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,
+                              int message_id,
+                              bool success,
+                              const void* result,
+                              size_t result_size) override {
+    PageColorResult(message_id, success, result, result_size);
+  }
+
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
                             bool isLoading,
                             bool canGoBack,
@@ -593,6 +1003,12 @@ class Client : public CefClient,
     if (g_rp.text_input_watch) {
       g_rp.text_input_watch(browser->GetIdentifier(), &OnTextInput, nullptr);
     }
+    // The reader starts at the first main-frame load (OnLoadStart): the
+    // browser's initial empty document would report a white that no page has.
+    if (g_cb.on_page_colors) {
+      PageColorWatches()[browser->GetIdentifier()].registration =
+          browser->GetHost()->AddDevToolsMessageObserver(this);
+    }
     if (g_cb.on_tab_created) {
       g_cb.on_tab_created(g_cb.context, request_, browser->GetIdentifier());
     }
@@ -602,6 +1018,7 @@ class Client : public CefClient,
     const int id = browser->GetIdentifier();
     // The tab's dialogs close with it, unanswered.
     DropDialogs(id, [](PendingDialog&) { return true; });
+    PageColorForget(id);
     Browsers().erase(id);
     Windows().erase(id);
     if (g_cb.on_tab_closed) {
@@ -707,9 +1124,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (!process_type.empty()) {
       return;
     }
-    command_line->AppendSwitch("cmux-remote-presentation");
+    std::vector<std::string> switches = {"cmux-remote-presentation"};
     if (g_external_begin_frames) {
-      command_line->AppendSwitch("cmux-remote-begin-frames");
+      switches.push_back("cmux-remote-begin-frames");
     }
     // No login Keychain. Without this the network service waits for the
     // "Chromium Safe Storage" key before it reads cookies, so every http(s)
@@ -718,9 +1135,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // app made it, so this background host, which can show no prompt, never
     // gets it. Its profile is fresh per launch and removed on exit, so there
     // is nothing at rest worth the Keychain.
-    command_line->AppendSwitch("use-mock-keychain");
-    command_line->AppendSwitch("no-first-run");
-    command_line->AppendSwitch("disable-field-trial-config");
+    switches.push_back("use-mock-keychain");
+    switches.push_back("no-first-run");
+    switches.push_back("disable-field-trial-config");
+    // Through the app's filter, as the app's own hosts do (shim_client.mm,
+    // browser_host_main.mm): a --no-sandbox or --single-process the host was
+    // started with is dropped here, before Chromium reads it.
+    for (const std::string& name : cmux_shim::ApplySwitches(command_line, switches)) {
+      NSLog(@"cmux remote browser host: Chromium switch refused (weakens the sandbox): %s",
+            name.c_str());
+    }
   }
   void OnContextInitialized() override {
     if (g_rp.set_needs_begin_frames_handler) {
@@ -756,14 +1180,31 @@ int rb_shim_run(int argc,
       helper = true;
     }
   }
+  if (helper) {
+    // A Chromium subprocess when the helper apps hold copies of this binary
+    // (remote-browser-host-layout.sh; the small helper is
+    // rb_host_helper_main.mm). It enters Chromium's sandbox before the
+    // framework loads, as the app's helpers do (helper_main.mm): the
+    // renderer, GPU and utility processes run under their Seatbelt profiles.
+    CefScopedSandboxContext sandbox_context;
+    if (!sandbox_context.Initialize(argc, argv)) {
+      return 1;
+    }
+    CefScopedLibraryLoader helper_loader;
+    if (!helper_loader.LoadInHelper()) {
+      return 1;
+    }
+    CefMainArgs helper_args(argc, argv);
+    return CefExecuteProcess(helper_args, nullptr, nullptr);
+  }
   CefScopedLibraryLoader loader;
-  if (helper ? !loader.LoadInHelper() : !loader.LoadInMain()) {
+  if (!loader.LoadInMain()) {
     return 1;
   }
-  CefMainArgs main_args(argc, argv);
-  if (helper) {
-    return CefExecuteProcess(main_args, nullptr, nullptr);
-  }
+  // Do not forward the host process's raw argv into Chromium (matches
+  // shim_process.mm and browser_host_main.mm); OnBeforeCommandLineProcessing
+  // supplies every Chromium switch through cmux_shim::ApplySwitches.
+  CefMainArgs main_args(0, nullptr);
   if (!callbacks || !cache_dir) {
     return 2;
   }
@@ -774,15 +1215,29 @@ int rb_shim_run(int argc,
     // A background app: no Dock icon, no menu bar (the server's console
     // belongs to whoever sits there).
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSString* framework = [[[NSBundle mainBundle] privateFrameworksPath]
-        stringByAppendingPathComponent:
-            @"Chromium Embedded Framework.framework/"
-            @"Chromium Embedded Framework"];
-    if (!BindRp(framework.UTF8String)) {
+    NSString* bundle_path = [[NSBundle mainBundle] bundlePath];
+    NSString* private_frameworks = [[NSBundle mainBundle] privateFrameworksPath];
+    if (!bundle_path || !private_frameworks) {
+      return 3;
+    }
+    const std::string main_bundle_real = CanonicalPath(bundle_path);
+    NSString* framework_bundle = [private_frameworks
+        stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
+    const std::string framework_bundle_real = CanonicalPath(framework_bundle);
+    if (main_bundle_real.empty() || framework_bundle_real.empty()) {
+      return 3;
+    }
+    const std::string framework_binary =
+        framework_bundle_real + "/Chromium Embedded Framework";
+    if (!BindRp(framework_binary)) {
       return 3;  // Not a remote presentation framework (API < 19).
     }
     CefSettings settings;
-    settings.no_sandbox = true;
+    // Chromium's sandbox stays on, as in Chrome and the app's own hosts
+    // (shim_process.mm, browser_host_main.mm): each helper enters it before
+    // CEF loads. tests/test_cef_sandbox_guard.py fails a host that turns it
+    // off; tests/sandbox_cef.rs checks the running helpers.
+    settings.no_sandbox = false;
     CefString(&settings.root_cache_path) = cache_dir;
     CefString(&settings.cache_path) = std::string(cache_dir) + "/profile";
     settings.log_severity = LOGSEVERITY_WARNING;
@@ -790,9 +1245,12 @@ int rb_shim_run(int argc,
     // path. A DEV cmux-next app embeds the host at
     // Contents/Helpers/cmux-remote-browser-host.app, so without this CEF looks
     // for the host's helper apps in the outer app and every child process
-    // fails to launch. Our own bundle holds the helpers and the framework.
-    CefString(&settings.main_bundle_path) =
-        std::string([[[NSBundle mainBundle] bundlePath] UTF8String]);
+    // fails to launch. Pass canonical paths for both the main bundle and the
+    // framework bundle so CEF's macOS Seatbelt FRAMEWORK_PATH rule (API 44)
+    // grants child processes read-only access when the framework is symlinked
+    // into the outer app (including under /private/tmp).
+    CefString(&settings.main_bundle_path) = main_bundle_real;
+    CefString(&settings.framework_dir_path) = framework_bundle_real;
     CefRefPtr<App> app(new App());
     if (!CefInitialize(main_args, settings, app, nullptr)) {
       return 4;

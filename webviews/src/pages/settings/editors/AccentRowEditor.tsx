@@ -3,7 +3,7 @@ import type { GhosttyTheme } from "../../../theme/ghosttyTheme";
 import { withAllEdits, type ThemeEditMap } from "../../../theme/themeEdits";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
-import { accentChoices } from "../accentChoices";
+import { accentChoices, distinctSwatches } from "../accentChoices";
 import { useColorScheme } from "../colorScheme";
 import { useSettingsSelector, useStore } from "../context";
 import { valueOf } from "../store";
@@ -47,8 +47,14 @@ export function AccentRowEditor({ row, value, disabled, labelId }: EditorProps) 
     const colors = withAllEdits(themeColors, edits);
     return (name ? colors?.get(name) : undefined) ?? config ?? undefined;
   }, [name, themeColors, edits, config]);
-  const choices = useMemo(() => accentChoices(row, source).filter((choice) => !choice.art), [row, source]);
   const current = typeof value === "string" ? value : String(row.default ?? "");
+  // Each color once: Theme is the palette's magenta, blue or cyan, so it repeats one named hue. A
+  // theme with its own accent gives every choice that one color: then all choices stay, so the
+  // value that applies after a theme change can still be set.
+  const choices = useMemo(() => {
+    const all = accentChoices(row, source).filter((choice) => !choice.art);
+    return source?.accent ? all : distinctSwatches(all, current);
+  }, [row, source, current]);
   const pick = (next: string) => void (next === row.default ? store.reset(row.key) : store.set(row.key, next));
 
   return (

@@ -22,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "oops"))
 import fixit_handoff as fh  # noqa: E402
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 FAKE_CHECK = "! grep -rq BROKEN ."
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -73,6 +81,10 @@ class FakeApi:
                 raise RuntimeError("HTTP 502")
             return {"author": {"login": self.commit_author} if self.commit_author else None,
                     "committer": {"login": "web-flow"}}
+        if method == "GET" and "/issues?" in path:
+            return getattr(self, "open_issues", [])
+        if method == "POST" and path.endswith("/issues"):
+            return {"html_url": "https://github.com/o/r/issues/9"}
         if method == "POST" and path.endswith("/pulls"):
             return {"html_url": "https://github.com/o/r/pull/9"}
         return None
@@ -175,13 +187,13 @@ class LandTest(unittest.TestCase):
         self.culprit = self.h.commit("webviews/turns.ts", "BROKEN\n", "Agent chat: header (#49052)")
         self.tip = self.h.commit("webviews/b.ts", "fine\n", "later (#49060)")
         self.remote = root / "remote.git"
-        git(root, "clone", "-q", "--bare", str(self.h.repo), str(self.remote))
+        git_fixture_env.clone_repo(self.h.repo, self.remote, "--bare", cwd=root, env=ENV)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def args(self, **over) -> Namespace:
-        base = dict(repo="o/r", repo_dir=str(self.h.repo), branch="feat-cmux-next", check="webviews",
+        base = dict(repo="o/r", repo_dir=str(self.h.repo), branch="feat-cmux-next", check="cargo",
                     culprit=self.culprit, tip=self.tip, good=self.h.shas[1], clear="true", verified="true",
                     reason="its revert on the tip is green", origin="https://example/run/1", push_url=str(self.remote),
                     github_output=None, summary=None)
@@ -204,6 +216,34 @@ class LandTest(unittest.TestCase):
 
     def remote_head(self, ref: str = "feat-cmux-next") -> str:
         return git(self.remote, "rev-parse", ref)
+
+    def test_a_nonblocking_red_opens_a_fix_forward_issue_not_a_revert(self) -> None:
+        api = FakeApi(author="alice")
+        with mock.patch.dict(os.environ, {"FIXIT_HANDOFF": "1"}):
+            out = self.land(api, check="webviews")
+        self.assertEqual(out["action"], "fix-forward")
+        self.assertEqual(self.remote_head(), self.tip)  # nothing pushed
+        self.assertEqual(out["_branch_calls"], [])  # no revert branch
+        posts = [(p, f) for m, p, f in api.calls if m == "POST"]
+        self.assertEqual([p for p, _ in posts], ["repos/o/r/issues"])
+        fields = posts[0][1]
+        self.assertEqual(fields["assignees"], ["alice"])
+        self.assertIn("nonblocknig", fields["body"])
+        self.assertIn("#49052", fields["title"])
+
+    def test_a_fix_forward_issue_is_not_opened_twice(self) -> None:
+        api = FakeApi()
+        api.open_issues = [{"title": "fixit-handoff: fix forward the webviews type check on feat-cmux-next (#49052)",
+                            "html_url": "https://github.com/o/r/issues/3"}]
+        with mock.patch.dict(os.environ, {"FIXIT_HANDOFF": "1"}):
+            out = self.land(api, check="webviews")
+        self.assertEqual(out["action"], "exists")
+        self.assertFalse(any(m == "POST" for m, _, _ in api.calls))
+
+    def test_revert_nonblocking_switch_restores_the_revert(self) -> None:
+        with mock.patch.dict(os.environ, {"FIXIT_HANDOFF": "1", "FIXIT_REVERT_NONBLOCKING": "1"}):
+            out = self.land(FakeApi(), check="webviews")
+        self.assertEqual(out["action"], "pushed")
 
     def test_clear_fix_is_pushed_directly(self) -> None:
         api = FakeApi()
@@ -234,6 +274,8 @@ class LandTest(unittest.TestCase):
         self.assertIn("GH013", posts[0]["body"])
         self.assertEqual(out["_branch_calls"], [f"start revert/pr-49052 {self.tip[:7]}",
                                                 "+HEAD:refs/heads/revert/pr-49052"])
+        # the revert unblocks the NIGHTLY: labelled so an App approves it at compile-green
+        self.assertIn(("POST", "repos/o/r/issues/9/labels", {"labels": ["nightly-blocker"]}), api.calls)
 
     def test_teammate_culprit_opens_a_held_pr(self) -> None:
         api = FakeApi(author="lawrencecchen")
@@ -357,7 +399,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 
     def test_cargo_option(self) -> None:
-        # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        # Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
         wf = self.load(fh.WORKFLOW)
         dispatch = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["check"]
         self.assertEqual(sorted(dispatch["options"]), sorted(fh.CHECKS))

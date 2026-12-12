@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 
@@ -53,8 +54,10 @@ extension SidebarUpdatedCardHost {
                 guard let self, !Task.isCancelled, drawn, let key = pictureKey, key != keptPictureKey,
                       let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
                       !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
+                // The PNG encodes off the main thread (hang-watch 3cbda935f7; PNGEncodeCallSiteTests).
+                guard let png = await image.pngDataOffMain(), !Task.isCancelled, key == pictureKey else { return }
                 keptPictureKey = key
-                pictures.save(image, for: key)
+                pictures.save(png: png, for: key)
             }
         }
     }
