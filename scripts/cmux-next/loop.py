@@ -2998,7 +2998,7 @@ def remote_apply(args) -> int:
         if lease and owner not in NOT_USE_OWNERS:
             touch_lease(p)  # the push's end is use: the idle bound counts from here, not from its start
         if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
-            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
+            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}", out["rung"], out.get("phases"))
     print(json.dumps(out))
     if out.get("needs_clean"):
         return EXIT_CLEAN
@@ -3013,12 +3013,20 @@ UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/sp
 UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
-def ui_ledger(seconds: float, source: str) -> None:
+def ui_ledger(seconds: float, source: str, rung: str | None = None, phases: dict | None = None) -> None:
+    """One row per shown push. `rung` names the series (swift-live, web-live, swift-web-live) and `phases` the
+    stage seconds the push already measured (patch, web_server, web, web_fresh, launch, swap), so one slow row
+    says which stage was slow (a 26.4 s web-live row could not be split)."""
     try:
         UI_LEDGER.parent.mkdir(parents=True, exist_ok=True)
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        row = {"at": at, "seconds": round(float(seconds), 3), "source": source}
+        if rung:
+            row["rung"] = rung
+        if phases:
+            row["phases"] = {k: v for k, v in phases.items() if isinstance(v, (int, float))}
         with UI_LEDGER.open("a") as fh:
-            fh.write(json.dumps({"at": at, "seconds": round(float(seconds), 3), "source": source}) + "\n")
+            fh.write(json.dumps(row) + "\n")
     except OSError:
         pass
 
@@ -3491,6 +3499,43 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
     return None if res["ok"] else f"WindowServer: {res['detail']}"
 
 
+LOOP_REPO_PATH = "scripts/cmux-next/loop.py"
+
+
+def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | None = None) -> str | None:
+    """Make ~/.cache/cmux-loop/loop.py, the copy the keep-warm agent runs, the feat-cmux-next copy a slot checkout
+    has already fetched. Only `loop setup` (install_keep_warm) wrote it, and `remote` ships each caller's copy as
+    loop-HASH.py beside it, so the agent kept running the setup-day code (2026-12-12: two slot Macs kept a 39 GiB slot
+    because their loop.py predated #81579's trim, until it was copied by hand). A copy that does not compile is
+    never installed (a broken tip would stop the very agent that installs its fix). Takes effect on the next tick."""
+    stable = stable or Path.home() / ".cache/cmux-loop/loop.py"
+    if checkouts is None:
+        checkouts = sorted((Path.home() / "Projects/cmux-warm").glob("slot-*"))
+    for co in checkouts:
+        try:
+            got = subprocess.run(["git", "-C", str(co), "show", f"refs/remotes/origin/{BASE_BRANCH}:{LOOP_REPO_PATH}"],
+                                 capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if got.returncode != 0 or not got.stdout:
+            continue
+        try:
+            compile(got.stdout, str(stable), "exec")
+        except (SyntaxError, ValueError):
+            continue
+        try:
+            if stable.is_file() and stable.read_bytes() == got.stdout:
+                return None
+            stable.parent.mkdir(parents=True, exist_ok=True)
+            tmp = stable.with_name(stable.name + ".tmp")
+            tmp.write_bytes(got.stdout)
+            os.replace(tmp, stable)
+        except OSError:
+            continue
+        return f"{stable.name} refreshed from {co.name} origin/{BASE_BRANCH}"
+    return None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3502,6 +3547,9 @@ def remote_keep_warm(args) -> int:
         pass  # launchd already made it a session leader
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
+    refreshed = refresh_stable_script()
+    if refreshed:
+        report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
     cpu = host_capacity()["cpu"]
