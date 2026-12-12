@@ -94,6 +94,9 @@ ALLOWED = {
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
+    # A cancelled run's check stays on the head beside the newer run's success, and the bot-approve gate and the land
+    # queue read it as a red (#76115, #76273); each run is a ~10 s read of its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as a red to the approve gate and land queue; each run is ~10 s",
 
 }
 
