@@ -40,6 +40,23 @@ if (!entry || !shikiAlias || !outfile) {
 const reportIndex = rest.indexOf("--report");
 const reportFile = reportIndex >= 0 ? rest[reportIndex + 1] : undefined;
 const split = rest.includes("--split");
+// --no-shiki-langs makes `shiki/langs` an empty registry, for Pierre's highlight worker: it gets
+// every grammar resolved from the page, and @pierre/diffs 1.6's worker only imports `shiki/langs`
+// on a path that throws in a worker, which would otherwise inline every grammar into it.
+const noShikiLangs = rest.includes("--no-shiki-langs");
+const emptyShikiLangsPlugin = {
+  name: "empty-shiki-langs",
+  setup(build) {
+    build.onResolve({ filter: /^shiki\/langs$/ }, () => ({
+      path: "shiki/langs",
+      namespace: "empty-shiki-langs",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "empty-shiki-langs" }, () => ({
+      contents: "export const bundledLanguages = {};",
+      loader: "js",
+    }));
+  },
+};
 // --classic (with --split): the entry and the chunks it imports statically become one classic script, and only
 // the lazy chunks stay ES modules (classicScript.mjs): V8 serves a classic script from its code cache on a
 // warm load and an ES module never. The page loads pane.js with <script src>, and there is nothing to preload.
@@ -123,6 +140,7 @@ const result = await build({
         katexStylePlugin({ split }),
       ]
     : [
+        ...(noShikiLangs ? [emptyShikiLangsPlugin] : []),
         reactCompiler,
         artifactRuntimePlugin({ metafile: artifactMetafile }),
         tailwindPlugin,
@@ -154,7 +172,12 @@ if (frameSitesFile && !cssInputsOnly) {
   const outputs = Object.keys(result.metafile.outputs)
     .filter((output) => !output.endsWith(".map"))
     .map((output) => path.relative(outdir, path.resolve(output)));
-  await writeFrameSites({ outdir, outputs, file: frameSitesFile, webviewsRoot: path.dirname(srcRoot) });
+  await writeFrameSites({
+    outdir,
+    outputs,
+    file: frameSitesFile,
+    webviewsRoot: path.dirname(srcRoot),
+  });
 }
 if (metafileOut) await writeFile(metafileOut, JSON.stringify(result.metafile));
 if (preloadFile) {
