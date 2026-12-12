@@ -571,5 +571,28 @@ for (const list of LISTS) {
         await view.unmount();
       }
     });
+
+    test("a typed disclosure ask is canceled for both opening and closing", async () => {
+      const view = mount("typed-collapse");
+      try {
+        await view.render([
+          old("p1", "user", "First"),
+          old("r1", "assistant", "First reply"),
+          old("p2", "user", "Second"),
+        ]);
+        const inRow = view.node("r1")!.firstElementChild ?? view.node("r1")!;
+        for (const opening of [true, false]) {
+          const event = new dom.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, {
+            bubbles: true,
+            cancelable: true,
+            detail: opening,
+          });
+          inRow.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(true);
+        }
+      } finally {
+        await view.unmount();
+      }
+    });
   });
 }
