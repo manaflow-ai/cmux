@@ -34,6 +34,9 @@ public struct ChatFollowChase: Sendable, Equatable {
         case settle
         /// Jump to bottom: moves to the target from wherever the reader was.
         case jump
+        /// The person sent a message: the transcript moves to where the message rests (the top of
+        /// the view, room for its answer under it: `ChatSendMotion`), either way, however far.
+        case send
     }
 
     /// The follow's spring response, seconds: a line of streamed text rises in about a quarter of a
@@ -43,6 +46,8 @@ public struct ChatFollowChase: Sendable, Equatable {
     public static let settleResponse: Double = 0.3
     /// Jump to bottom's spring (the 0.4 s spring the jump always had).
     public static let jumpResponse: Double = 0.4
+    /// A sent message's scroll (`ChatSendMotion.scrollResponse`).
+    public static let sendResponse: Double = ChatSendMotion.scrollResponse
     /// How long the content stays the same height before held room goes, seconds (the Mac's
     /// `HELD_ROOM_QUIET_MS`): past a tool row's swap for its result, short of a turn waiting.
     public static let quietSeconds: Double = 0.6
@@ -58,6 +63,8 @@ public struct ChatFollowChase: Sendable, Equatable {
     /// A frame gap longer than this (a hitch) advances the chase as if it were this long, so the
     /// motion goes on from where it was drawn instead of jumping ahead.
     public static let maxFrameSeconds: Double = 1.0 / 30
+    /// The most a move's first frame makes up for (`step`'s `late`), seconds.
+    public static let maxLateSeconds: Double = 0.1
     /// At rest: within this of the target (points) and slower than `restSpeed` (points a second).
     public static let restDistance: CGFloat = 0.25
     public static let restSpeed: CGFloat = 4
@@ -76,6 +83,7 @@ public struct ChatFollowChase: Sendable, Equatable {
         case .rise: Self.riseResponse
         case .settle: Self.settleResponse
         case .jump: Self.jumpResponse
+        case .send: Self.sendResponse
         }
     }
 
@@ -89,7 +97,11 @@ public struct ChatFollowChase: Sendable, Equatable {
     ///   - maxLag: the most the drawn offset may trail the target after this frame (points); a
     ///     larger trail moves the excess at once. Jump to bottom passes `.infinity`.
     /// - Returns: the offset to draw this frame.
-    public mutating func step(from y: CGFloat, toward target: CGFloat, dt: Double, maxLag: CGFloat = .infinity) -> CGFloat {
+    ///   - late: the move began this long before its first drawn frame (a sent message's rows land a
+    ///     frame or two after the tap): the frame is drawn where the move would be by now. Only for the
+    ///     first step of a move from rest.
+    public mutating func step(from y: CGFloat, toward target: CGFloat, dt: Double, maxLag: CGFloat = .infinity,
+                              late: Double = 0) -> CGFloat {
         var x = Double(y - target)
         // A follow never moves down: rows that drew shorter keep their room until it is given back.
         if mode == .rise, x >= 0 {
@@ -97,7 +109,7 @@ public struct ChatFollowChase: Sendable, Equatable {
             return y
         }
         if abs(x) > Double(maxLag) { x = x < 0 ? -Double(maxLag) : Double(maxLag) }
-        let dt = min(max(dt, 0), Self.maxFrameSeconds)
+        let dt = min(max(dt, 0), Self.maxFrameSeconds) + min(max(late, 0), Self.maxLateSeconds)
         let omega = 2 * Double.pi / response
         // A target that moved back behind the drawn offset (rows measured shorter under a jump) leaves
         // the speed pointing away from it. Carried on, it moved the drawn offset further past the target
