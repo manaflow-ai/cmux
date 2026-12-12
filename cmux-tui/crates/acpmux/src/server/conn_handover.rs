@@ -158,6 +158,7 @@ impl Movable {
     /// makes the connection no longer plain. A plain one is not counted: its reply is the
     /// replay's, which never reaches the client, so [`Self::settled`] would wait for it.
     pub(crate) fn replayed(&self, line: &str) {
+        RESTORED_DBG.store(true, Ordering::SeqCst);
         if !plain_request(line) {
             self.plain.store(false, Ordering::SeqCst);
         }
@@ -246,6 +247,10 @@ impl Movable {
 
     pub(crate) fn hello(&self) -> Option<serde_json::Value> {
         self.hello.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn is_restored_dbg(&self) -> bool {
+        RESTORED_DBG.load(Ordering::SeqCst)
     }
 
     /// Resolves once the reader parked this initialized connection.
@@ -472,3 +477,5 @@ mod tests {
         }
     }
 }
+
+static RESTORED_DBG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

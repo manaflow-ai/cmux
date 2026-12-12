@@ -216,6 +216,7 @@ pub(crate) use panic_hook::test_panic;
 use panic_hook::test_panic_in;
 
 mod socket_glue;
+pub(crate) use socket_glue::mark as trace_mark;
 use socket_glue::{
     BoundSocketCleanup, narrow_to_owner, remove_bound_socket, socket_handed, write_ready,
 };
@@ -250,6 +251,7 @@ pub(crate) fn shutdown_budget(ends_agents: bool) -> Duration {
 pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<()> {
     stop_watchdog::reset();
     tracing::debug!(target: HANDOFF_TIMING, "handoff timing: run");
+    socket_glue::mark("run");
     // The start of every startup phase in `daemon status` is timed from (`gauges.rs`).
     let gauges = crate::gauges::global();
     // Memory stall as PSI from reclaim counters, warm by the time `machine load` asks (RFD 0182 B1).
@@ -376,6 +378,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             }
         },
     };
+    socket_glue::mark("lock held");
     // config.json again, now that this daemon holds the home: the lock wait has no limit (launchd's
     // start waits for the app's daemon for as long as the app runs), and the copy read before it
     // could carry a token rotated since or settings changed since, which the listener would serve
@@ -657,6 +660,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     tracing::debug!(target: HANDOFF_TIMING, "handoff timing: store open");
     #[cfg(unix)]
     hung_holder::step("store");
+    trace_mark("store open");
     crate::mcp_gateway::start(&home()).await; // before any session starts
     #[cfg(unix)]
     hung_holder::step("mcp gateway");
@@ -849,6 +853,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     };
     #[cfg(unix)]
     hung_holder::step("hub");
+    trace_mark("hub built");
     #[cfg(unix)]
     term_backstop::attach(&hub);
     if let Some(v2) = v2.as_ref() {
@@ -1132,6 +1137,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let carrier_file = crate::server::carrier::start(&hub, &home()).await;
     #[cfg(unix)]
     hung_holder::step("carrier");
+    trace_mark("carrier started");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
@@ -1176,6 +1182,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     });
     gauges.mark("requests ready");
     tracing::debug!(target: HANDOFF_TIMING, "handoff timing: requests ready");
+    socket_glue::mark("requests ready");
     // The web URL carries the token; the log (often a 0644 file) never does.
     tracing::info!(
         "acpmux ready pid={} socket={} listen={}",
@@ -1514,6 +1521,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     tracing::info!("shutting down");
     tracing::debug!(target: HANDOFF_TIMING, "handoff timing: stop");
+    socket_glue::mark("stop");
     // Handed its listeners to the daemon that takes over (`daemon/listener_handover.rs`): it
     // stops accepting now, so every connect from here on waits in the queue the new daemon
     // serves; the connections it has are answered (`shutdown_drain`) and closed as a restart
@@ -1645,6 +1653,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         Err(_) => tracing::warn!("embedded tailnet did not close within {SHUTDOWN_BUDGET:?}"),
     }
     hub.stop_idle_reaper();
+    socket_glue::mark("cleanup done");
     let cleanup_took = shutdown_started.elapsed();
     // New clients get "connection refused" instead of a dying daemon. Only the socket this
     // daemon bound: one replaced since is another daemon's.
@@ -1688,6 +1697,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         tracing::warn!("agents did not stop within {SHUTDOWN_BUDGET:?}; exiting anyway");
         // Persistence still runs below, even when session cleanup used its whole grace.
     }
+    socket_glue::mark("sessions done");
     let sessions_took = sessions_started.elapsed();
     // A take-over that asked for them gets the connections that hold no state
     // (`server/conn_handover.rs`): their readers stop, what each already read is answered, and
@@ -1698,12 +1708,15 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let parked = crate::server::conn_handover::park();
         let moved = listener_handover::hand_connections(parked).await;
         tracing::info!(moved, "handed the connections that hold no state to the next daemon");
+        socket_glue::mark("connections handed");
     }
     // The requests still in flight are answered as restarting before the close cancels their
     // connections, within a bound inside the deadline (`server/shutdown_drain.rs`).
     crate::server::shutdown_drain::drain_in_flight(&hub, cleanup_deadline).await;
     // The hub's own tasks after its agents: cancelled and joined, any left named (`hub/shutdown.rs`).
+    socket_glue::mark("drained");
     hub.close_owned_tasks_until(cleanup_deadline).await;
+    socket_glue::mark("owned closed");
     let persistence_started = tokio::time::Instant::now();
     let (cleanup_done, cleanup_finished) = tokio::sync::oneshot::channel::<()>();
     let mut persistence = {
@@ -1715,6 +1728,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 let _ = sessions.await;
             }
             hub.persist_for_handoff(shutdown_deadline).await;
+            socket_glue::mark("persisted");
             // PID and token removal also belongs to this owner, before the next daemon may
             // acquire the lock and write its own files with the same names.
             let _ = cleanup_finished.await;
@@ -1776,6 +1790,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         tokio::task::spawn_blocking(cmux_usage_patterns::flush),
     )
     .await;
+    socket_glue::mark("cleanup_done send");
     let _ = cleanup_done.send(());
     // The CLI exits the process once this returns, which would end a writer mid-write and lose
     // what it had yet to write (recent transcript, metadata, ledger and audit lines). So the
@@ -1788,6 +1803,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let _ = persistence.await;
     }
     // Where the handover's dark time went (the successor binds once the lock goes, right here).
+    socket_glue::mark("persistence joined");
     let took = shutdown_started.elapsed();
     let phases = format!(
         "shutdown took {} ms: cleanup {} ms, agents {} ms, persistence and release {} ms",

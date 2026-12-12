@@ -35,17 +35,30 @@ async fn status_pid(conn: &mut Rpc) -> Option<u64> {
         conn.next
     };
     let line = json!({"jsonrpc": "2.0", "id": id, "method": "_acpmux/status", "params": {}});
-    conn.wr.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+    if let Err(e) = conn.wr.write_all(format!("{line}\n").as_bytes()).await {
+        eprintln!("ASKERR write {e}");
+        return None;
+    }
     let read = async {
         loop {
-            let text = conn.lines.next_line().await.ok()??;
+            let text = match conn.lines.next_line().await {
+                Ok(Some(t)) => t,
+                o => {
+                    eprintln!("ASKERR read {:?}", o);
+                    return None;
+                }
+            };
             let v: Value = serde_json::from_str(&text).ok()?;
             if v.get("id") == Some(&json!(id)) {
                 return v["result"]["pid"].as_u64();
             }
         }
     };
-    tokio::time::timeout(READ_BOUND, read).await.ok()?
+    let r = tokio::time::timeout(READ_BOUND, read).await;
+    if r.is_err() {
+        eprintln!("ASKERR timeout");
+    }
+    r.ok()?
 }
 
 async fn dial(socket: &Path) -> Option<Rpc> {
@@ -251,18 +264,45 @@ async fn ask(
     conn.next += 1;
     let id = conn.next;
     let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    conn.wr.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+    if let Err(e) = conn.wr.write_all(format!("{line}\n").as_bytes()).await {
+        eprintln!("ASKERR write {method} {e}");
+        return None;
+    }
     let read = async {
         loop {
-            let text = conn.lines.next_line().await.ok()??;
+            let text = match conn.lines.next_line().await {
+                Ok(Some(t)) => t,
+                o => {
+                    {
+                        let n = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos();
+                        use std::io::Write;
+                        if let Ok(p) = std::env::var("ACPMUX_TRACE_FILE") {
+                            let mut f = std::fs::OpenOptions::new().append(true).open(p).unwrap();
+                            writeln!(f, "{} 0 client eof", n).unwrap();
+                        }
+                        eprintln!("ASKERR read {method} {:?}", o)
+                    };
+                    return None;
+                }
+            };
             let v: Value = serde_json::from_str(&text).ok()?;
             if v.get("id") == Some(&json!(id)) {
+                if v.get("result").is_none() {
+                    eprintln!("ASKERR {method} {v}");
+                }
                 return v.get("result").cloned();
             }
             note_event(&v, session, seqs);
         }
     };
-    tokio::time::timeout(READ_BOUND, read).await.ok()?
+    let r = tokio::time::timeout(READ_BOUND, read).await;
+    if r.is_err() {
+        eprintln!("ASKERR timeout {method}");
+    }
+    r.ok()?
 }
 
 /// Dials, says `initialize` and attaches `session` with its event stream: after the last record
@@ -362,7 +402,15 @@ async fn reached(heard: &AtomicU64, pid: u64) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn handoff_gap_initialized_across_take_overs_under_load() {
-    let mut daemon = Daemon::new("hgapi", "approve-all");
+    let trace = std::env::var("ACPMUX_TRACE_FILE")
+        .unwrap_or_else(|_| format!("/tmp/acpmux_trace_{}.txt", std::process::id()));
+    let trace_path = trace.clone();
+    let (t0, w0) = (Instant::now(), std::time::SystemTime::now());
+    let mut daemon = if trace.is_empty() {
+        Daemon::new("hgapi", "approve-all")
+    } else {
+        Daemon::with_env("hgapi", "approve-all", &[("ACPMUX_TRACE_FILE", trace.as_str())])
+    };
     let (running, idle) = start_load(&daemon).await;
     let watched = new_session(&daemon).await;
     let prompter = tokio::spawn(hold_prompt(daemon.socket.clone(), watched.clone()));
@@ -405,6 +453,22 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
             None => eprintln!("handoff_gap_initialized: take-over {n}: not heard from both"),
         }
     }
+    if !trace.is_empty() {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&trace).unwrap();
+        let ns = |i: Instant| {
+            w0.duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+                + i.duration_since(t0).as_nanos()
+        };
+        for pair in pids.windows(2) {
+            let last_old = seen.answers.iter().filter(|a| a.1 == pair[0]).map(|a| a.0).max();
+            let first_new = seen.answers.iter().filter(|a| a.1 == pair[1]).map(|a| a.0).min();
+            if let (Some(a), Some(b)) = (last_old, first_new) {
+                writeln!(f, "{} {} client last_old_answer", ns(a), pair[0]).unwrap();
+                writeln!(f, "{} {} client first_new_answer", ns(b), pair[1]).unwrap();
+            }
+        }
+    }
     assert!(!gaps.is_empty(), "the client heard no take-over through");
     let mut sorted = gaps.clone();
     sorted.sort_unstable();
@@ -443,6 +507,11 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
         })
         .sum::<usize>();
 
+    if let Ok(t) = std::fs::read_to_string(&trace_path) {
+        for l in t.lines() {
+            eprintln!("TR {l}");
+        }
+    }
     println!(
         "handoff-gap-initialized: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} lost_events={lost} \
          dup_events={duplicated} unknown_turns={unknown_turns} n={}",

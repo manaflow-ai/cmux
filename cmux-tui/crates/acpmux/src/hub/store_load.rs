@@ -114,6 +114,7 @@ impl Hub {
         self.watch_orphans();
         self.store_load.ready.send_replace(true);
         tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store loaded");
+        crate::daemon::trace_mark("store loaded");
         // Chats read now get the synced winners kept for them (`synced.rs`).
         self.synced_after_start();
         // Chats with no agent may leave memory (`evict.rs`): the reaper runs for them too.

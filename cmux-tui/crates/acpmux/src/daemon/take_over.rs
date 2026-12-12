@@ -298,7 +298,9 @@ async fn take_over_holder(
         map.insert(listener_handover::PARAM_INIT.to_owned(), serde_json::json!(true));
         map.insert(listener_handover::PARAM_PROMPTS.to_owned(), serde_json::json!(true));
     }
+    super::socket_glue::mark("ask shutdown");
     let answer = client.request(crate::rpc::method::MUX_SHUTDOWN, params).await;
+    super::socket_glue::mark("shutdown answered");
     #[cfg(unix)]
     if let (Some(side), Ok(answer)) = (side, &answer) {
         let kinds: Vec<String> = answer
@@ -309,6 +311,7 @@ async fn take_over_holder(
             .filter_map(|k| k.as_str().map(str::to_owned))
             .collect();
         let _ = tokio::task::spawn_blocking(move || side.receive(&kinds, pid)).await;
+        super::socket_glue::mark("side received");
     }
     #[cfg(not(unix))]
     let _ = answer;

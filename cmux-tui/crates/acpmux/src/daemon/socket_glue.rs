@@ -49,6 +49,19 @@ pub(crate) fn keeps_listeners() -> bool {
 /// turns it on and times each mark as its line arrives.
 pub(crate) const HANDOFF_TIMING: &str = "handoff_timing";
 
+/// Test profiling: with `ACPMUX_TRACE_FILE` set, appends `<unix ns> <pid> <label>`.
+pub(crate) fn mark(label: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("ACPMUX_TRACE_FILE")
+        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let _ = writeln!(f, "{ns} {} {label}", std::process::id());
+    }
+}
+
 /// How many restarts this process came through as an exec in place (`_acpmux/status`
 /// `handoffs`): 0 on a normal start, and always off Unix.
 pub(crate) fn handoffs() -> u32 {

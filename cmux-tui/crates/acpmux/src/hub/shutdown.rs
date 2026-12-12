@@ -208,6 +208,7 @@ impl Hub {
                 let mut steps = Vec::with_capacity(6);
                 let mut at = std::time::Instant::now();
                 let mut lap = |name: &'static str| {
+                    crate::daemon::trace_mark(name);
                     steps.push((name, at.elapsed()));
                     at = std::time::Instant::now();
                 };

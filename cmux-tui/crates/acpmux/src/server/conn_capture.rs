@@ -154,17 +154,21 @@ pub(super) async fn capture(
     inbound: &mpsc::Receiver<String>,
 ) -> bool {
     if !movable.begin() {
+        crate::daemon::trace_mark("capture: begin refused");
         return false;
     }
+    crate::daemon::trace_mark("capture: begin");
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
+            crate::daemon::trace_mark("capture: settle timeout");
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     if frame(conn, movable).is_none() {
+        crate::daemon::trace_mark("capture: frame refused");
         movable.refuse();
         return false;
     }
@@ -175,6 +179,7 @@ pub(super) async fn capture(
         movable.refuse();
         return true;
     };
+    crate::daemon::trace_mark("capture: kept state");
     movable.keep_state(state);
     conn.raise_gate();
     conn.out.push(FENCE.to_owned());
@@ -324,6 +329,11 @@ pub(super) fn filter(
                 continue;
             };
             waiting.swap_remove(at);
+            crate::daemon::trace_mark(if id == INIT_ID {
+                "replay: init reply"
+            } else {
+                "replay: attach reply"
+            });
             let Some(result) = reply.get("result").filter(|_| reply.get("error").is_none()) else {
                 tracing::warn!(id, "a restored connection's replay was refused; ending it");
                 return;
@@ -362,12 +372,14 @@ pub(super) fn filter(
                 ready.push(Message::notification(method::MUX_EVENT, event).to_line());
             }
         }
+        crate::daemon::trace_mark("replay: flush");
         for line in ready.into_iter().chain(held.into_iter().filter(|l| !repeated(l, &through))) {
             if out.send(line).await.is_err() {
                 return;
             }
         }
         while let Some(line) = rx.recv().await {
+            crate::daemon::trace_mark("filter passthrough");
             if repeated(&line, &through) {
                 continue;
             }

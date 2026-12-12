@@ -177,9 +177,10 @@ pub(super) async fn serve_connection_from(
         let mut capture_now = false;
         let line = tokio::select! {
             biased;
-            () = conn.out.closed() => None,
+            () = conn.out.closed() => { crate::daemon::trace_mark("why: out closed"); None }
             () = &mut device_ended => None,
             ended = &mut fan => {
+                crate::daemon::trace_mark("why: fan ended");
                 fanout::ended(&conn, ended);
                 None
             }
@@ -202,7 +203,10 @@ pub(super) async fn serve_connection_from(
             }
             continue;
         }
-        let Some(line) = line else { break };
+        let Some(line) = line else {
+            crate::daemon::trace_mark("why: inbound none");
+            break;
+        };
         if line.trim().is_empty() {
             continue;
         }

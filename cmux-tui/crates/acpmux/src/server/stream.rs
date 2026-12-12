@@ -63,6 +63,9 @@ pub(super) async fn serve_stream_from(
     v2: Option<std::sync::Arc<acpmux_core::life::V2>>,
     restored: Option<Value>,
 ) {
+    if restored.is_some() {
+        crate::daemon::trace_mark("conn restored");
+    }
     let daemon_id = hub.run_id();
     let v1 = hub.clone();
     // What a take-over needs to move this connection to the next daemon (`conn_handover.rs`).
@@ -98,6 +101,17 @@ pub(super) async fn serve_stream_from(
     let reader_piped = piped.clone();
     let movable_for_loop = movable.clone();
     let reader = tokio::spawn(async move {
+        struct Gone;
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                crate::daemon::trace_mark(if std::thread::panicking() {
+                    "reader task: PANIC"
+                } else {
+                    "reader task: dropped"
+                });
+            }
+        }
+        let _gone = Gone;
         read_lines_movable(
             rd,
             in_tx,
@@ -133,6 +147,7 @@ pub(super) async fn serve_stream_from(
         None,
     )
     .await;
+    crate::daemon::trace_mark("conn loop ended");
     // Only a connection that may have been taken waits for its reader; any other ends here as
     // it always did, and its writer task drops the write half when its queue is done.
     if v2.is_none() && !piped.load(std::sync::atomic::Ordering::SeqCst) {
@@ -372,7 +387,17 @@ async fn read_lines_inner<R: AsyncRead + Unpin>(
             }
             line = lines.next() => line,
         };
-        let Some(line) = line else { break };
+        let Some(line) = line else {
+            crate::daemon::trace_mark(if movable.is_some_and(|m| m.is_restored_dbg()) {
+                "RESTORED reader: eof"
+            } else {
+                "reader: eof"
+            });
+            break;
+        };
+        if let Err(e) = &line {
+            crate::daemon::trace_mark(&format!("reader: err {e}"));
+        }
         if let Some(movable) = movable {
             movable.saw(line.as_deref().ok());
         }
@@ -409,7 +434,10 @@ async fn read_lines_inner<R: AsyncRead + Unpin>(
                 break;
             }
             // Not UTF-8, or the socket failed.
-            Err(LinesCodecError::Io(_)) => break,
+            Err(LinesCodecError::Io(e)) => {
+                crate::daemon::trace_mark(&format!("reader io err: {e}"));
+                break;
+            }
         };
         // Only the first request of a fresh local socket can upgrade. Trigger
         // admission is itself a v1 request, so an admitted trigger cannot reach

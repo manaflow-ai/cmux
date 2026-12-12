@@ -49,6 +49,20 @@ pub(crate) fn serve_accepted_restored(
 ) {
     // The socket's mode admits this user only; the peer's uid says so again (one
     // getsockopt, its pid read from the same answer below).
+    if restored.is_some() {
+        use std::os::fd::AsRawFd;
+        let mut b = [0u8; 8];
+        let n = unsafe {
+            libc::recv(
+                stream.as_raw_fd(),
+                b.as_mut_ptr().cast(),
+                8,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        let err = std::io::Error::last_os_error();
+        crate::daemon::trace_mark(&format!("restored peek n={n} err={err}"));
+    }
     let cred = stream.peer_cred();
     // On macOS tokio reads the pid (LOCAL_PEERPID) in the same call, so a pid it cannot read lost
     // the uid too and refused a peer that is this user (a Nightly's customize chat never started:
