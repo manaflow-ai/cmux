@@ -62,11 +62,18 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /.gitmodules
+            /.github/actions/ci-infra-lay/
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
             /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
+
+      # The published fleet client fetcher supports OIDC on runners without a direct controller route.
+      - uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       - uses: ./.github/actions/fleet-client
         with:
