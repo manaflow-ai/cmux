@@ -1,0 +1,44 @@
+{
+  "appearances": [
+    "light",
+    "dark"
+  ],
+  "build_s": 727.17,
+  "files": [
+    "palette-commands-light.png",
+    "palette-commands-dark.png"
+  ],
+  "host_total_ms": 4502.4,
+  "products": [
+    "cmux-ui-palette"
+  ],
+  "runner": "cmuxs-Mac-mini.local",
+  "scenes": [
+    "palette-commands"
+  ],
+  "shoot_s": 6.54,
+  "shots": [
+    {
+      "appearance": "light",
+      "files": [
+        "palette-commands-light.png"
+      ],
+      "module": "CmuxNextPalette",
+      "ms": 3341.776708,
+      "product": "cmux-ui-palette",
+      "scene": "palette-commands"
+    },
+    {
+      "appearance": "dark",
+      "files": [
+        "palette-commands-dark.png"
+      ],
+      "module": "CmuxNextPalette",
+      "ms": 1122.616583,
+      "product": "cmux-ui-palette",
+      "scene": "palette-commands"
+    }
+  ],
+  "step": "palette-command-capture-7adceef96e4c",
+  "variant": null
+}
