@@ -36,6 +36,7 @@ import {
   MARK_WORKED,
   rowMark,
   gridScale,
+  transcriptToolRowHeight,
   restBand,
   tailGap,
   TRANSCRIPT_RUN_GAP,
@@ -56,7 +57,7 @@ import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
 import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
-import { editedPaths } from "./toolPaths";
+import { editedPaths, pathKey } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
 import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
@@ -1112,11 +1113,6 @@ export type AcpmuxLocation = {
   line?: number;
   canonical?: string;
 };
-
-/// Identity of a tool call path: acpmux's canonical path (absolute; links, `.`, `..` and volume case
-/// resolved, so `./notes.txt` and `Notes.txt` on a case-insensitive volume match; in a repo the turn
-/// checkpoint's `${root}/${path}`). Without one (older log or peer) it is `path`. Rows, diffs and Undo use `path`.
-export const pathKey = (file: { path: string; canonical?: string }) => file.canonical ?? file.path;
 
 /// The canonical path this tool call recorded for `path` on a diff, location or its input.
 export function toolCanonical(tool: NonNullable<AcpmuxActivity["tool"]>, path: string): string | undefined {
@@ -4220,7 +4216,7 @@ export function layoutConversation(
 ): ConversationLayout {
   const scale = gridScale();
   chromeScale = scale;
-  lineRowPt = transcriptLineRow();
+  lineRowPt = transcriptToolRowHeight();
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
