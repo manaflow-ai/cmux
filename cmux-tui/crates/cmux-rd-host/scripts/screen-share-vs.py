@@ -1433,7 +1433,9 @@ HOST_ENV = {"CMUX_RD_SCK_QUEUE_DEPTH": r"[3-8]", "CMUX_RD_MAC_MAX_REFRESH": r"[0
             "CMUX_RD_VT_ULTRA_GUARD": r"on|off", "CMUX_RD_VT_ULTRA_MIN_QP": r"[1-9]|[1-4][0-9]|5[01]",
             # ... an ultra QP ceiling, ultra without speed over quality, and ultra's Quality hint.
             "CMUX_RD_VT_ULTRA_MAX_QP": r"[1-9]|[1-4][0-9]|5[01]", "CMUX_RD_VT_ULTRA_SPEED": r"[01]",
-            "CMUX_RD_VT_ULTRA_QUALITY": r"[01]|1\.0|0\.[0-9]{1,2}"}
+            "CMUX_RD_VT_ULTRA_QUALITY": r"[01]|1\.0|0\.[0-9]{1,2}",
+            # ... and ultra's spend ceiling on or off.
+            "CMUX_RD_VT_ULTRA_SPEND": r"on|off"}
 
 
 def checked_env(items):
@@ -1810,10 +1812,13 @@ def app_socket_paths(bundle_id, home):
         old = f"/tmp/cmux-debug-{app_slug(bundle[len(APP_DEBUG_BUNDLE) + 1:])}.sock"
     if old is None and bundle == APP_DEBUG_BUNDLE:
         old = "/tmp/cmux-debug.sock"
-    if old is None:
-        return [os.path.join(home, ".local/state/cmux/cmux.sock")]
-    moved = os.path.join(home, ".local/state/cmux", old[len("/tmp/"):])
-    return [moved, old] if len(moved.encode()) <= 103 else [old]
+    # NEXT's own state folder (since 11-24), then the /tmp link, then classic's folder, where an app
+    # from before the move put it (ControlSocketPath.stateDirectoryBefore). A stale socket left in
+    # the classic folder must not come first: the app-viewer leg waited 120 s on one (12-11).
+    fits = lambda path: len(path.encode()) <= 103  # sun_path
+    name = "cmux.sock" if old is None else old[len("/tmp/"):]
+    next_, before = (os.path.join(home, ".local/state", d, name) for d in ("cmux-next", "cmux"))
+    return [path for path in (next_, old, before) if path and (path == old or fits(path))]
 
 
 def app_bundle_id(app):
@@ -2403,13 +2408,21 @@ class Remote:
     def put(self, local, remote_path, mode="0755"):
         with open(local, "rb") as f:
             data = f.read()
-        p = subprocess.run(self.argv(f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && "
-                                     f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
-                                     f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
-                                     f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300 + self.admit_s)
-        if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+        q = shlex.quote(remote_path)
+        # The relay has dropped stdin (12-11): `cat` wrote 0 bytes and exited 0, and the run
+        # later failed far from the cause. The copy only lands at its full size; short ones retry.
+        cmd = (f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && cat > {q}.tmp && "
+               f"n=$(wc -c < {q}.tmp) && {{ [ $n -eq {len(data)} ] || "
+               f"{{ echo \"short copy: $((n)) of {len(data)} bytes\" >&2; rm -f {q}.tmp; exit 75; }}; }} && "
+               f"chmod {mode} {q}.tmp && mv {q}.tmp {q}")
+        for attempt in range(3):
+            p = subprocess.run(self.argv(cmd), input=data, capture_output=True,
+                               timeout=300 + self.admit_s)
+            if p.returncode == 0:
+                return
+            if p.returncode != 75 or attempt == 2:
+                raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+            time.sleep(2 * (attempt + 1))
 
 
 # The remote half of SpoolRemote.popen: runs CMD in its own process group with stdin fed from

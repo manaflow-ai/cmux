@@ -54,7 +54,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func beginInstantCloseWorkspaces(_ ids: [String])
     func reconcileWindowMembership()
 
-    func realAppWindow() -> NSWindow?
+    func realAppWindow() -> NSWindow?; func ensureOnboardingWindow() async -> NSWindow?
     var ownsDedicatedOnboardingWindow: Bool { get }
     var onboardingWindowID: String? { get }
     func dedicatedOnboardingWorkspaceIDs() -> [String]
@@ -123,16 +123,12 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func closeTabs(_ ids: [String], inPaneID paneID: String?)
     func openNewTabPage(inPaneID paneID: String?, reusingShown: Bool)
     func allAgentPaneViews() -> [NSView]
+    func agentChatViewportRectInWindow(inPaneID paneID: String?) -> NSRect?
     func openAgentTab(inPaneID paneID: String)
     func openTerminalTab(inPaneID paneID: String, typing command: String?)
     func isCurrentTabNewTabPage(inPaneID paneID: String) -> Bool
     func hasActiveAgentChatView() -> Bool
-    func callAgentChatScript(
-        _ script: String,
-        arguments: [String: Any],
-        inPaneID paneID: String?,
-        timeoutMs: Int
-    ) async -> Any?
+    func callAgentChatScript(_ script: String, arguments: [String: Any], inPaneID paneID: String?, timeoutMs: Int) async -> Any?
 
     func openBrowserTab(
         inPaneID paneID: String,
@@ -278,7 +274,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
 
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
-    func splashSidebarMetricsData() -> Data? { nil }
+    func splashSidebarMetricsData() -> Data? { nil }; func ensureOnboardingWindow() async -> NSWindow? { realAppWindow() }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
         daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
     }

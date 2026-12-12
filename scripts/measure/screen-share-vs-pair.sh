@@ -206,7 +206,7 @@ pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.
   # The main display's mode and every refresh rate it offers at that pixel size: a 60 Hz-only display
   # floors the key-to-frame time near 40 ms (capture plus present wait a refresh each), and max-refresh=1
   # can only raise to a rate listed here. `offered=60` on the host means a faster display, not a flag.
-  echo "SSVP display $(perl -e 'alarm 120; exec @ARGV' xcrun swift - 2>&1 <<'SWIFT' | tail -1
+  echo "SSVP display $(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 xcrun swift - 2>&1 <<'SWIFT' | tail -1
 import CoreGraphics
 import Foundation
 let id = CGMainDisplayID()

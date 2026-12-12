@@ -35,8 +35,30 @@ OVERFLOW_VAR = "vars.CI_OVERFLOW_LINUX"
 GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
 
 
+# A runs-on naming an overflow provider's label outright is overflow too, not only one reading a switch: cmux#78659 put
+# backend.yml's credentialed deploy job on the literal 'nscloud-ubuntu-24.04-amd64-8x32' and no rule here saw it.
+OVERFLOW_VARS = re.compile(r"vars\.CI_(?:OVERFLOW|GATE)_[A-Z0-9_]+")
+OVERFLOW_LITERAL = re.compile(r"(?<![\w.-])(?:nscloud-[\w.-]+|namespace-profile-[\w.-]+|blacksmith-[\w.-]+)")
+
+
 def _overflows(runs_on: str) -> bool:
-    return OVERFLOW_VAR in runs_on or GATE_VAR in runs_on
+    return bool(OVERFLOW_VAR in runs_on or GATE_VAR in runs_on or OVERFLOW_VARS.search(runs_on)
+                or OVERFLOW_LITERAL.search(runs_on))
+
+
+FROZEN_LABEL = re.compile(r"^\s*runs-on:\s*(?P<value>.*?)\s+#\s*frozen-label\b")
+
+
+# The one overflow a frozen label keeps: base's attempt-routed re-run spill of a light secret job, first attempt on
+# owned cmux-need-secret, a re-run on Namespace (cmux#80167, #80171; Leo, 2026-12-08: "I think it's fine to go to
+# blacksmith or namespace at the least"). Any other switch or provider label on a frozen line is still refused.
+RERUN_SPILL = re.compile(r"github\.run_attempt == 1 && 'cmux-need-secret' \|\| 'nscloud-[\w.-]+'")
+
+
+def frozen_on_overflow(text: str) -> list[int]:
+    """Line numbers of a `# frozen-label` runs-on that names an overflow switch or provider: frozen means owned."""
+    return [n for n, line in enumerate(text.splitlines(), 1)
+            if (m := FROZEN_LABEL.match(line)) and _overflows(RERUN_SPILL.sub("", m.group("value")))]
 # cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited while every owned
 # host was full (2026-12-09); it leaves on a re-run through CI_GATE_LINUX (attempt-routed, cmux#78052).
 OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate", "cmux-lane-host-linux")
@@ -54,6 +76,10 @@ AWAITING_OWNER: frozenset = frozenset()
 ALLOWED_RUNNER = re.compile(r"(?:cmux|glaeda|mac)-[\w.-]+|blacksmith-\d+vcpu-(?:ubuntu|macos)-[\w.-]+"
                             r"|nscloud-[\w.-]+|namespace-profile-[\w.-]+|(?:ubuntu|macos|windows)-[\w.-]+")
 RUNNER_LITERAL = re.compile(r"(?:&&|\|\||\$\{\{)\s*'([^']+)'")
+# The per-job split read (cmux#79936), `fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job']`: its `'{}'` is the JSON
+# fromJSON parses when the variable is unset, never a runner label. Only that exact default is passed over; any
+# other literal in the expression, a fromJSON label list among them, is still judged.
+JSON_DEFAULT = re.compile(r"fromJSON\(\s*vars\.[A-Za-z_][A-Za-z0-9_]*\s*\|\|\s*'\{\}'\s*\)")
 
 
 def _write_scoped(permissions) -> bool:
@@ -93,7 +119,22 @@ def kept_secret(workflow: dict, job: dict) -> str | None:
 
 def foreign_runners(runs_on: str) -> list[str]:
     """Runner labels in `runs-on` that are none of ours, Blacksmith's, Namespace's or GitHub-hosted."""
+    runs_on = JSON_DEFAULT.sub("fromJSON(vars.X)", runs_on)
     return sorted({label for label in RUNNER_LITERAL.findall(runs_on) if not ALLOWED_RUNNER.fullmatch(label)})
+
+
+# A pull_request_target job is never a secret-free gate job, whatever its steps read: the event gives it the base
+# repository's secrets context and a write-capable token while an outsider's pull request starts it. So rule 2 never
+# asks it to overflow. It stays pinned to its one-job label, as tests/test_ci_fork_runner_routing.py requires of a
+# required gate (the coordinators' call, 2026-12-10, on backend-migrations.yml plan: "If plan's wait time hurts, the
+# fix is more cmux-need-gate capacity, not spilling"). Rule 1 still applies to it unchanged.
+PULL_REQUEST_TARGET = re.compile(r"(?<![\w-])pull_request_target(?![\w-])")
+
+
+def outsider_target(workflow: dict) -> bool:
+    """The workflow runs on pull_request_target: its jobs hold the base secrets context and a write-capable token."""
+    on = workflow.get("on", workflow.get(True))
+    return bool(PULL_REQUEST_TARGET.search(json.dumps(on)))
 
 
 def jobs() -> list[tuple[str, str, str, str | None]]:
@@ -105,6 +146,20 @@ def jobs() -> list[tuple[str, str, str, str | None]]:
             runs_on = job.get("runs-on") if isinstance(job, dict) else None
             if isinstance(runs_on, str):
                 found.append((path.name, name, runs_on, secret_held(workflow, job)))
+    return found
+
+
+def secret_free_gate_candidates() -> list[tuple[str, str, str]]:
+    """(workflow, job, runs-on) for every job rule 2 asks to overflow: secret-free, not started by pull_request_target."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if outsider_target(workflow):
+            continue
+        for name, job in (workflow.get("jobs") or {}).items():
+            runs_on = job.get("runs-on") if isinstance(job, dict) else None
+            if isinstance(runs_on, str) and secret_held(workflow, job) is None:
+                found.append((path.name, name, runs_on))
     return found
 
 
@@ -125,6 +180,28 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
         self.assertEqual(bad, [], "a job that can overflow off our runners holds a release, signing or deploy "
                                   "credential; keep it on its owned label (drop the switch)")
 
+    def test_a_frozen_label_job_names_no_overflow(self) -> None:
+        bad = [f"{path.name}:{n}" for path in sorted(WORKFLOWS.glob("*.y*ml"))
+               for n in frozen_on_overflow(path.read_text(encoding="utf-8"))]
+        self.assertEqual(bad, [], "a `# frozen-label` (credentialed) runs-on names an overflow switch or a Namespace or "
+                                  "Blacksmith label; credentialed jobs stay on owned runners")
+
+    def test_a_literal_overflow_label_counts_as_overflow(self) -> None:
+        literal = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-8x32' }}"
+                   " # frozen-label: credentialed job")
+        owned = "${{ fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}"
+        self.assertTrue(_overflows(literal.split(" #")[0]))
+        self.assertTrue(_overflows("${{ 'blacksmith-4vcpu-ubuntu-2404' }}"))
+        self.assertTrue(_overflows("${{ vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}"))
+        self.assertFalse(_overflows(owned))
+        self.assertEqual(frozen_on_overflow("    runs-on: " + literal + "\n"), [1])
+        self.assertEqual(frozen_on_overflow("    runs-on: " + owned + " # frozen-label: credentialed job\n"), [])
+        spill = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && "
+                 "'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') }}")
+        self.assertEqual(frozen_on_overflow("    runs-on: " + spill + " # frozen-label: holds a secret\n"), [])
+        self.assertEqual(frozen_on_overflow("    runs-on: " + spill.replace(") }}", ") || vars.CI_OVERFLOW_LINUX }}")
+                                            + " # frozen-label: holds a secret\n"), [1])
+
     def test_a_secret_holder_names_no_other_third_party_runner(self) -> None:
         bad = [f"{wf}: {job} holds {held} and names {foreign_runners(runs_on)}" for wf, job, runs_on, held in jobs()
                if held and foreign_runners(runs_on)]
@@ -138,10 +215,21 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                                              "drop them from AWAITING_OWNER")
 
     def test_secret_free_pr_control_and_gate_jobs_overflow(self) -> None:
-        bad = [f"{wf}: {job}" for wf, job, runs_on, held in jobs()
-               if held is None and any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
+        bad = [f"{wf}: {job}" for wf, job, runs_on in secret_free_gate_candidates()
+               if any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
         self.assertEqual(bad, [], "a secret-free job on a pr-control or gate label cannot overflow while the pool is "
                                   "full; put `vars.CI_OVERFLOW_LINUX ||` (or the lane-host attempt-routed re-run) before its owned label")
+
+    def test_a_pull_request_target_workflow_is_never_secret_free(self) -> None:
+        for on in ({"pull_request_target": {"branches": ["main"]}}, ["push", "pull_request_target"],
+                   "pull_request_target"):
+            self.assertTrue(outsider_target({"on": on}), on)
+            self.assertTrue(outsider_target({True: on}), on)  # PyYAML reads a bare `on:` key as True
+        for on in ({"pull_request": {}}, ["push", "workflow_dispatch"], "pull_request_target_x", None):
+            self.assertFalse(outsider_target({"on": on}), on)
+        names = {(wf, job) for wf, job, _ in secret_free_gate_candidates()}
+        self.assertNotIn(("backend-migrations.yml", "plan"), names)
+        self.assertTrue(names, "rule 2 sees no job at all")
 
     def test_the_lane_host_rule_sees_a_bare_lane_host_job(self) -> None:
         bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
@@ -157,6 +245,13 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                          "'ubuntu-24.04' }}"), [])
         self.assertEqual(foreign_runners("${{ github.run_attempt == 1 && 'cmux-need-gate' || 'depot-ubuntu-24.04' }}"),
                          ["depot-ubuntu-24.04"])
+        split = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                 "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-batch/debounce'] || vars.CI_OVERFLOW_LINUX || "
+                 "'cmux-linux' }}")
+        self.assertEqual(foreign_runners(split), [])
+        self.assertEqual(foreign_runners(split.replace("'cmux-linux'", "'depot-ubuntu-24.04'")), ["depot-ubuntu-24.04"])
+        self.assertEqual(foreign_runners("${{ fromJSON(vars.X || '[\"depot-ubuntu-24.04\"]')[0] || 'cmux-linux' }}"),
+                         ['["depot-ubuntu-24.04"]'])
         self.assertEqual(kept_secret({}, {"env": {"K": "${{ secrets.APPLE_SIGNING_P12 }}"}}), "secrets.APPLE_SIGNING_P12")
         self.assertEqual(kept_secret({}, {"environment": "production"}), "environment production")
         self.assertIsNone(kept_secret({}, {"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}))

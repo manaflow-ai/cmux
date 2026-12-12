@@ -26,7 +26,7 @@ def pick(base: Path, job: str = "run1", **env: str) -> str:
     full.update({"GITHUB_RUN_ID": job, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "build"}, **env)
     out = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", f'source "{HELPER}"; fleet_rust_free_slot "$1"', "_", str(base)],
-        env=full, capture_output=True, text=True, check=True,
+        env=full, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
     )
     assert out.stderr == "", out.stderr
     return out.stdout.strip()

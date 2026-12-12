@@ -70,7 +70,7 @@ public enum ClassicImportEvent: Sendable {
     case decline(source: JSONValue?)
     /// A confirmed run starts: the daemon backs up `backups` (classic's files read).
     case begin(source: JSONValue, backups: [String], cloudVMKeys: [String], appVersion: String?)
-    case workspace(key: String, stage: Stage, nextWorkspace: String? = nil)
+    case workspace(key: String, stage: Stage, nextWorkspace: String? = nil, resumes: [SurfaceID: ClassicSessionAgent] = [:])
     case group(classic: String, next: String)
     case finish(source: JSONValue?, cloudVMKeys: [String], appVersion: String?)
 
@@ -87,9 +87,14 @@ public enum ClassicImportEvent: Sendable {
         case .begin(let source, let backups, let keys, let version):
             fields = ["event": .string("begin"), "source": source, "backups": texts(backups), "cloud_vm_keys": texts(keys)]
             if let version { fields["app_version"] = .string(version) }
-        case .workspace(let key, let stage, let next):
+        case .workspace(let key, let stage, let next, let resumes):
             fields = ["event": .string("workspace"), "key": .string(key), "stage": .string(stage.rawValue)]
             if let next { fields["next_workspace"] = .string(next) }
+            if !resumes.isEmpty {
+                fields["terminal_resumes"] = .array(resumes.sorted { $0.key < $1.key }.map { surface, agent in
+                    .object(["surface": .number(Double(surface.rawValue)), "agent": agent.resumeFields])
+                })
+            }
         case .group(let classic, let next):
             fields = ["event": .string("group"), "classic_group": .string(classic), "next_group": .string(next)]
         case .finish(let source, let keys, let version):
@@ -236,21 +241,20 @@ public struct ClassicMigrationPlan: Decodable, Sendable, Equatable {
     /// Why each classic workspace left out stays: `already_migrated`, `duplicate` or `cloud_vm`.
     public var skipped: [String: String]
 
-    /// One classic window's workspaces that come over, in sidebar order.
+    /// One classic window's workspaces that come over, plus its per-window Dock (cmux#74660).
     public struct Window: Decodable, Sendable, Equatable {
         public var frame: CGRect?
         public var selectedKey: String?
         public var workspaces: [ClassicSessionWorkspace]
-
-        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces }
-
+        public var dock: ClassicSessionWorkspace?
+        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces, dock }
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             frame = try container.decodeIfPresent(Rect.self, forKey: .frame).map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
             selectedKey = try container.decodeIfPresent(String.self, forKey: .selectedKey)
             workspaces = try container.decode([ClassicSessionWorkspace].self, forKey: .workspaces)
+            dock = try container.decodeIfPresent(ClassicSessionWorkspace.self, forKey: .dock)
         }
-
         private struct Rect: Decodable { var x, y, width, height: Double }
     }
 
@@ -323,7 +327,21 @@ public struct ClassicSessionAgent: Decodable, Sendable, Equatable {
     public var sessionID: String
     public var workingDirectory: String?
 
-    enum CodingKeys: String, CodingKey { case harness, sessionID = "session_id", workingDirectory = "working_directory" }
+    /// Nil from a daemon that predates terminal resume. Never submit new fields to it.
+    public var autoResume: Bool?
+    public var accountDirectory: String?
+
+    enum CodingKeys: String, CodingKey {
+        case harness, sessionID = "session_id", workingDirectory = "working_directory"
+        case autoResume = "auto_resume", accountDirectory = "account_directory"
+    }
+
+    fileprivate var resumeFields: JSONValue {
+        var fields: [String: JSONValue] = ["harness": .string(harness), "session_id": .string(sessionID),
+                                          "auto_resume": .bool(autoResume == true)]
+        if let accountDirectory { fields["account_directory"] = .string(accountDirectory) }
+        return .object(fields)
+    }
 }
 
 /// A terminal or browser tab.
@@ -377,15 +395,24 @@ public indirect enum ClassicSessionLayout: Decodable, Sendable, Equatable {
     public func keeping(_ keep: (ClassicSessionTab) -> Bool) -> ClassicSessionLayout? {
         switch self {
         case .pane(let pane):
-            let tabs = pane.tabs.filter(keep)
+            let kept = pane.tabs.enumerated().filter { keep($0.element) }
+            let tabs = kept.map(\.element)
             guard !tabs.isEmpty else { return nil }
-            let selected = pane.tabs.dropFirst(pane.selectedTab).first
-            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: selected.flatMap { tabs.firstIndex(of: $0) } ?? 0))
+            let selectedTab = kept.firstIndex { $0.offset == pane.selectedTab } ?? 0
+            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: selectedTab))
         case .split(let orientation, let ratio, let first, let second):
             switch (first.keeping(keep), second.keeping(keep)) {
             case (let a?, let b?): return .split(orientation: orientation, ratio: ratio, first: a, second: b)
             case (let a, let b): return a ?? b
             }
+        }
+    }
+
+    /// Leaves in the same order as the built split tree's pane IDs.
+    public var panes: [ClassicSessionPane] {
+        switch self {
+        case .pane(let pane): [pane]
+        case .split(_, _, let first, let second): first.panes + second.panes
         }
     }
 
