@@ -324,7 +324,7 @@ class DroppedTargetCase(unittest.TestCase):
         current.write_text(json.dumps(manifest), encoding="utf-8")
         self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
         generated = self.path.read_text(encoding="utf-8")
-        self.assertEqual(json.loads(generated)["targets"]["Core"]["targets"], [])
+        self.assertEqual(json.loads(generated)["targets"]["Core"]["targets"], ["Generator"])
         with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=[]):
             with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.assertEqual(self.graph.main(["--matrix", "--dump", str(current)]), 0)
@@ -423,7 +423,7 @@ class PluginDependencyCase(unittest.TestCase):
         ]}
         self.assertEqual(load_graph_module().build_graph(manifest, include_plugins=True)["targets"]["Core"]["targets"], [])
 
-    def test_default_graph_generation_is_unchanged_by_plugin_metadata(self):
+    def test_explicit_legacy_graph_is_unchanged_by_plugin_metadata(self):
         manifest = {"dependencies": [], "targets": [
             {"name": "Core", "type": "regular", "dependencies": [],
              "pluginUsages": [{"plugin": ["Generator", None]}]},
@@ -437,7 +437,7 @@ class PluginDependencyCase(unittest.TestCase):
             for target in manifest["targets"]
         ]}
         with mock.patch.object(module, "literal_reads", return_value=[]):
-            self.assertEqual(module.render(module.build_graph(manifest)),
+            self.assertEqual(module.render(module.build_graph(manifest, include_plugins=False)),
                              module.render(module.build_graph(without_plugins)))
             graph = module.build_graph(manifest, include_plugins=True)
         rows = {row["changed_target"]: row for row in module.change_matrix(graph, [])["cases"]}

@@ -7,7 +7,7 @@ Package.swift by eye:
 
   targets   `swift package dump-package`: each target's kind, source
             directory, the targets it depends on in this package and the local
-            packages whose products it uses
+            packages whose products or build-tool plugins it uses
   packages  each local package dependency's repository directory
   reads     for each test target, the repository files and directories its
             sources name in string literals (schemas, fixtures, plans, cmux-tui
@@ -32,8 +32,7 @@ Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --pa
   --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
   --history BASE..TIP  derive the partition's edit sets from first-parent Git history
 
-The read-only reports include local build-tool plugin edges. Graph generation and
---check retain the existing routing schema until the separate regeneration change lands.
+Both the generated routing graph and the read-only reports include local build-tool plugin edges.
 """
 
 from __future__ import annotations
@@ -252,7 +251,7 @@ def plugin_dependencies(target: dict, names: set[str], packages: dict[str, str])
     return local_targets, used_packages
 
 
-def build_graph(manifest: dict, *, include_plugins: bool = False) -> dict:
+def build_graph(manifest: dict, *, include_plugins: bool = True) -> dict:
     packages = local_packages(manifest)
     names = {target["name"] for target in manifest["targets"]}
     package_root = repo_relative(PACKAGE)
@@ -593,7 +592,7 @@ def main(argv: list[str]) -> int:
         parser.error("--history requires --partition")
 
     reporting = bool(args.matrix or args.reach or args.partition)
-    graph = build_graph(dump_package(args.dump), include_plugins=reporting)
+    graph = build_graph(dump_package(args.dump))
     missing = missing_declared(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
     if missing:
         print(
