@@ -69,6 +69,11 @@ extension RemoteTmuxSSHTransport {
     /// wording belongs to whatever the site's broker uses, and pinning a vendor's phrasing would
     /// make this stop working the day that changes.
     static func indicatesUnansweredCredentialPrompt(_ preControlOutput: String) -> Bool {
+        unansweredCredentialPrompt(in: preControlOutput) != nil
+    }
+
+    /// The prompt phrase ``indicatesUnansweredCredentialPrompt(_:)`` matched, for the debug log.
+    static func unansweredCredentialPrompt(in preControlOutput: String) -> String? {
         let haystack = preControlOutput.lowercased()
         // Trailing colon on purpose: these are prompts awaiting input, not prose mentioning them.
         // The phrases without one are instructions a prompt gives. A bare "two-factor" is not in
@@ -83,6 +88,6 @@ extension RemoteTmuxSSHTransport {
             "touch your security key",
             "confirm user presence",
         ]
-        return prompts.contains { haystack.contains($0) }
+        return prompts.first { haystack.contains($0) }
     }
 }
