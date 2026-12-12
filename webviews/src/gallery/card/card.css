@@ -1,0 +1,113 @@
+/* 1:1 in-chat interactive gallery card shell (src/gallery/card/runtime.tsx).
+   Scoped to [data-cmux-card-shell] so none of its rules affect the mounted surface inside #root. */
+html[data-cmux-card-shell],
+html[data-cmux-card-shell] body {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  background: var(--cmux-window-background, var(--cmux-bg, transparent));
+  color: var(--cmux-text-primary, var(--cmux-text, inherit));
+}
+
+[data-cmux-card-bar] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  flex-wrap: wrap;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-bottom: 1px solid var(--cmux-border-subtle, var(--cmux-border, color-mix(in srgb, currentColor 12%, transparent)));
+  background: var(--cmux-surface-elevated, var(--cmux-card, transparent));
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--cmux-text-secondary, var(--cmux-muted, inherit));
+}
+
+[data-cmux-card-bar-left],
+[data-cmux-card-bar-right] {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+[data-cmux-card-badge] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--cmux-accent, currentColor) 16%, transparent);
+  color: var(--cmux-text-primary, var(--cmux-text, inherit));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+[data-cmux-card-title] {
+  color: var(--cmux-text-primary, var(--cmux-text, inherit));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-cmux-card-log] {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-family: var(--font-mono, ui-monospace);
+}
+
+[data-cmux-card-select],
+[data-cmux-card-btn] {
+  font: inherit;
+  color: var(--cmux-text-primary, var(--cmux-text, inherit));
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: var(--ds-radius-control);
+  padding: var(--grid-half-step) var(--ds-space-2);
+  cursor: default;
+}
+
+[data-cmux-card-select]:hover,
+[data-cmux-card-btn]:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+[data-cmux-card-stage-wrap] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ds-space-3);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--cmux-window-background, var(--cmux-bg, transparent));
+}
+
+[data-cmux-card-stage-wrap][data-cmux-card-bare="1"] {
+  padding: 0;
+}
+
+[data-cmux-card-stage-wrap] > #root {
+  width: 100%;
+  min-width: 0;
+}
+
+[data-cmux-card-stage-wrap][data-cmux-card-component="1"] > #root {
+  width: auto;
+  max-width: 100%;
+}
+
+[data-cmux-card-error] {
+  margin: 0;
+  padding: var(--ds-space-3);
+  white-space: pre-wrap;
+  font-family: var(--font-mono, ui-monospace);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--cmux-color-red, currentColor);
+}

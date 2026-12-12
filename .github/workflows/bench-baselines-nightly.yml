@@ -43,13 +43,6 @@ env:
   RECORD_HOURS: "20"
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: bench-baselines-nightly
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   record:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Record per-area bench baselines
@@ -62,7 +55,6 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Is a record due
         id: due
@@ -87,14 +79,6 @@ jobs:
         if: steps.due.outputs.due == 'true'
         with:
           persist-credentials: false
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.due.outputs.due == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.due.outputs.due == 'true'
         continue-on-error: true
@@ -105,6 +89,8 @@ jobs:
         continue-on-error: true
         with:
           bun-version: "1.4.4"
+          # A Bun cache saved on the Blacksmith layout restores outside ~/.bun on an owned runner (tests/test_ci_setup_bun_cache_layout.py).
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
 
       - name: Install the webviews packages the benches import
         if: steps.due.outputs.due == 'true'
@@ -133,7 +119,8 @@ jobs:
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
     # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
     # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # A detached submit or read-back takes seconds; 25 min covers a controller that takes no check run, where the
     # client waits (20 min queue), and the upload.
     timeout-minutes: 25
@@ -142,6 +129,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     env:
       CMUX_BENCH_MACHINE_CLASS: macos-arm64-fleet-light
     steps:
