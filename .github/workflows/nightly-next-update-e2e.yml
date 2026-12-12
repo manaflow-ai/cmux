@@ -24,6 +24,11 @@ on:
         required: false
         default: ''
         type: string
+      runner:
+        description: Run on this runner label instead of the default pool (a macOS 27 runner, to test a build the default image cannot launch). Empty takes the default.
+        required: false
+        default: ''
+        type: string
   pull_request:
     paths:
       - .github/workflows/nightly-next-update-e2e.yml
@@ -50,7 +55,7 @@ jobs:
     # No secrets and no environment: it runs the published app.
     # An ephemeral Mac (tests/test_ci_paid_queue_pin.py PAID_ONLY_JOBS): the run installs a Nightly into /Applications
     # and has Sparkle replace and relaunch it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ inputs.runner || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 45
     permissions:
       contents: read
