@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from textwrap import dedent
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -338,6 +339,40 @@ class WebValidationTests(unittest.TestCase):
                 self.assertRegex(body, r"\n        if: (matrix\.shard == 1|\$\{\{ matrix\.shard == 1 && "
                                        r"steps\.receipt\.outputs\.hit != 'true'"
                                        r"( && steps\.hook-suites\.outputs\.merge_driver != 'false')? \}\})\n")
+
+    def test_the_react_probe_keeps_its_shard_and_full_shard_count(self):
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        picker = workflow.split("- name: Pick the react-apps-check shards\n", 1)[1].split("\n      - name:", 1)[0]
+        count = int(re.search(r'REACT_APPS_SHARDS: "(\d+)"', picker).group(1))
+        run = dedent(picker.split("        run: |\n", 1)[1])
+        all_shards = list(range(1, count + 1))
+        cases = (
+            (f"react-apps-check-shard-{count}", "1", "workflow_dispatch", [count]),
+            ("react-apps-check-shard", "1", "workflow_dispatch", all_shards),
+            ("", "1", "workflow_dispatch", [1, *range(2, count + 1, 2)]),
+            ("", "0", "workflow_dispatch", all_shards),
+            ("", "1", "push", all_shards),
+            (f"react-apps-check-shard-{count + 1}", "1", "workflow_dispatch", None),
+        )
+        for only, half, event, shards in cases:
+            with self.subTest(only=only, half=half, event=event), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "webviews-durations").mkdir()
+                output = root / "output"
+                result = subprocess.run(["bash", "-e", "-c", run], cwd=ROOT, capture_output=True, text=True,
+                    env={**os.environ, "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output),
+                         "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_EVENT_NAME": event,
+                         "GITHUB_RUN_NUMBER": "2", "REACT_APPS_SHARDS": str(count), "FULL_CI": "false",
+                         "CALL_ONLY": only, "CI_BATCH_REACT_HALF": half, "CI_WEBVIEWS_PUSH_CLASSES": "1"},
+                    timeout=20)
+                if shards is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("No unique react-apps-check shard", result.stdout)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(json.loads(outputs["matrix"]),
+                                 [{"shard": n, "shard_count": count} for n in shards])
 
     def test_shard_one_runs_the_git_hook_suites_a_pull_request_change_selects(self):
         """The git-hook suites ran on every web pull request head, 1.8 of shard 1's 11 min (ci-min-per-pr-30 cut G).
