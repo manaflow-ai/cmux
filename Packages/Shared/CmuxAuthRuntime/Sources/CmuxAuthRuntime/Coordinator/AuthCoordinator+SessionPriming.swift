@@ -274,6 +274,9 @@ extension AuthCoordinator {
             reason: hasCachedSession
                 ? "launch restore found no stored tokens in readable storage"
                 : "launch restore found no session",
+            // What the restore found: the token store (Keychain, then its file fallback) answered with no access
+            // and no refresh token, and whether this app's defaults still named a user or said it held tokens.
+            detail: "tokens=none cachedUser=\(cachedUser != nil) hasTokensFlag=\(sessionCache.hasTokens)",
             preservePendingCode: true
         )
     }

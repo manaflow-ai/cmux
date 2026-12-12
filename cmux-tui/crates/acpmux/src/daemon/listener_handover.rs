@@ -92,7 +92,7 @@ pub(crate) struct Received {
     pub egress: Option<std::net::TcpListener>,
     pub mcp_gateway: Option<std::net::TcpListener>,
     /// The side socket, on which the old daemon sends its plain connections before it ends.
-    pub conns: Option<UnixStream>,
+    pub conns: Option<std::sync::mpsc::Receiver<HandedConn>>,
 }
 
 /// Keep copies of the listeners this daemon serves, to hand to a successor.
@@ -343,17 +343,18 @@ pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parke
     handed
 }
 
-/// The new daemon's side, once it serves: read the connections the old daemon sends on `side`
-/// until it closes it, and give each to `serve`. A thread of its own, so a daemon that stops
-/// meanwhile never waits for it.
-pub(crate) fn receive_connections(
-    side: UnixStream,
-    serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
-) {
-    let runtime = tokio::runtime::Handle::current();
-    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
+/// A connection the previous daemon handed over, with the state its initialized client had.
+pub(crate) type HandedConn = (OwnedFd, Option<serde_json::Value>);
+
+/// The new daemon's side, from the moment the side socket is accepted: read the connections the
+/// old daemon sends on `side` until it closes it, and queue each for [`receive_connections`].
+/// The descriptors are in this process before the old daemon exits, so its exit cannot end them
+/// (a socket in flight read end of file on macOS once its sender was gone), and the new daemon's
+/// start serves them as soon as it is ready instead of reading them then.
+fn queue_connections(side: UnixStream) -> std::sync::mpsc::Receiver<HandedConn> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("conn-queue".into()).spawn(move || {
         let _ = side.set_read_timeout(Some(CONNS_WITHIN));
-        let mut served = 0usize;
         while let Ok((kind, Some(fd))) = cmux_unix_socket::descriptor::receive(&side, 4) {
             let state = if kind.as_slice() == CONN_STATE {
                 match read_state(&side) {
@@ -367,6 +368,24 @@ pub(crate) fn receive_connections(
             } else {
                 continue;
             };
+            if tx.send((fd, state)).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// The new daemon's side, once it serves: give each queued connection to `serve`. A thread of its
+/// own, so a daemon that stops meanwhile never waits for it.
+pub(crate) fn receive_connections(
+    queued: std::sync::mpsc::Receiver<HandedConn>,
+    serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
+        let mut served = 0usize;
+        while let Ok((fd, state)) = queued.recv() {
             let stream = UnixStream::from(fd);
             if stream.set_nonblocking(true).is_err() {
                 continue;
@@ -523,7 +542,7 @@ impl Side {
             let fd = fd.ok_or_else(|| io::Error::other("a handover message without a listener"))?;
             add_received(&mut received, &kind, fd);
         }
-        received.conns = Some(stream);
+        received.conns = Some(queue_connections(stream));
         Ok(received)
     }
 }

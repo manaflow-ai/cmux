@@ -77,6 +77,12 @@ final class KeyboardPinTrace: NSObject {
     /// it (`ScrollIndicatorEdges`, ComposerScrollIndicatorUITests), since that scroll view showed.
     private var indicatorMeter = ScrollIndicatorEdgeMeter()
     private var meteredScroll: ObjectIdentifier?
+    /// Each send's frames from the tap on: the person's message no later than "Working", no empty
+    /// transcript, the send button inside the composer, no jump of the older turns, no keyboard
+    /// gone in one frame (`ChatSendTransitionMeter`, ChatSendTransitionFramesUITests).
+    private var sendMeter = ChatSendTransitionMeter()
+    /// The send the meter judges: the transcript it was sent in and its number there.
+    private var meteredSend: (transcript: ObjectIdentifier, serial: Int)?
     /// `-cmux-mobile-scroll-indicator-probe`: the indicator flashes on each frame where its track or
     /// the content moved, so UIKit lays the thumb out at the new place (a faded thumb keeps that
     /// frame) and recordings show it. Never on a still screen: a thumb flashed every frame kept the
@@ -281,6 +287,9 @@ final class KeyboardPinTrace: NSObject {
                                 transcript.contentInset.bottom, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
             parts.append("fm=\(motion.rawValue)")
+            if let reading = (found.source as? any ChatSendTransitionSource)?.chatSendTransition(in: window) {
+                parts.append(sendReading(reading, transcript: id, keyboardTop: keyboardTop, in: window))
+            }
         } else if shownTranscript != nil {
             shownTranscript = nil
             opening.close()
@@ -324,6 +333,8 @@ final class KeyboardPinTrace: NSObject {
             restingParts.joined(separator: " "),
             followParts.joined(separator: " "),
             indicatorMeter.summary,
+            sendMeter.summary,
+            "strm=\(UIAccessibility.isReduceMotionEnabled ? 1 : 0)",
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,
@@ -331,6 +342,64 @@ final class KeyboardPinTrace: NSObject {
         ].joined(separator: " ")
         probe.accessibilityValue = line + " " + summary
         write(line)
+    }
+
+    /// One frame of the send that started a turn last, handed to `sendMeter` while it is judged
+    /// (`ChatSendTransitionMeter.window`), and its line: `sn=<send> sft=<seconds since the tap>
+    /// sm=<message shown> sw=<"Working" shown> so=<older turns shown> soy=<an older row's top>
+    /// sbtn=<the send button's frame> scard=<the composer card's frame>` (`-` for none).
+    private func sendReading(_ reading: ChatSendTransitionReading, transcript: ObjectIdentifier, keyboardTop: CGFloat,
+                             in window: UIWindow) -> String {
+        if meteredSend?.transcript != transcript || meteredSend?.serial != reading.serial {
+            meteredSend = (transcript, reading.serial)
+            sendMeter.begin(hadTurns: reading.hadTurns)
+        }
+        let time = CACurrentMediaTime() - reading.sentAt
+        guard time <= ChatSendTransitionMeter.window + 0.1 else { return "sn=\(reading.serial) sft=-" }
+        let marks = Self.sendMarks(in: window)
+        // A button drawn outside every card is the one judged; else the first with its card.
+        var button: CGRect?
+        var card: CGRect?
+        for candidate in marks.buttons {
+            let holder = marks.cards.first { $0.insetBy(dx: -ChatSendTransitionMeter.buttonTolerance, dy: -ChatSendTransitionMeter.buttonTolerance).contains(candidate) }
+            if holder == nil || button == nil {
+                button = candidate
+                card = holder ?? marks.cards.min { abs($0.midY - candidate.midY) < abs($1.midY - candidate.midY) }
+            }
+            if holder == nil { break }
+        }
+        sendMeter.add(ChatSendTransitionMeter.Frame(time: time, messageShown: reading.messageShown, workingShown: reading.workingShown,
+                                                    olderShown: reading.olderShown, sendButton: button, composer: card ?? marks.cards.first,
+                                                    olderRowY: reading.olderRowY, keyboardTop: keyboardTop))
+        func text(_ rect: CGRect?) -> String {
+            rect.map { String(format: "%.1f,%.1f,%.1f,%.1f", $0.minX, $0.minY, $0.width, $0.height) } ?? "-"
+        }
+        return String(format: "sn=%d sft=%.4f sm=%d sw=%d so=%d soy=%@ sbtn=%@ scard=%@", reading.serial, time,
+                      reading.messageShown ? 1 : 0, reading.workingShown ? 1 : 0, reading.olderShown ? 1 : 0,
+                      reading.olderRowY.map { String(format: "%.2f", $0) } ?? "-", text(button), text(card ?? marks.cards.first))
+    }
+
+    /// The composer's marked views as drawn in `window` (`ChatSendTransitionMark`): the send (or
+    /// stop) buttons and the cards one can see, each in window coordinates. A page beside the one
+    /// shown keeps its composer laid out off screen: only what is drawn inside the window counts.
+    static func sendMarks(in window: UIWindow) -> (buttons: [CGRect], cards: [CGRect]) {
+        var buttons: [CGRect] = []
+        var cards: [CGRect] = []
+        let probe = MobileKeyboardProbe()
+        func walk(_ view: UIView) {
+            guard !view.isHidden else { return }
+            if let id = view.accessibilityIdentifier, id == ChatSendTransitionMark.sendButton || id == ChatSendTransitionMark.card {
+                let rect = probe.onScreen(view, in: window)
+                if rect.width > 1, rect.height > 1, window.bounds.contains(CGPoint(x: rect.midX, y: min(rect.midY, window.bounds.maxY - 1))),
+                   ChatSendTransitionMark.drawnOpacity(of: view) > 0.05 {
+                    if id == ChatSendTransitionMark.sendButton { buttons.append(rect) } else { cards.append(rect) }
+                }
+                return
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(window)
+        return (buttons, cards)
     }
 
     /// The vertical scroll indicator of the surface on screen (`ScrollIndicatorEdgesSource`), as

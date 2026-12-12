@@ -19,6 +19,8 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
+    /// Reads where the draft is drawn as it is sent (`ChatSendMotion`'s flight starts there).
+    var probe: ChatComposerFieldProbe?
 
     static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
@@ -46,12 +48,14 @@ struct ChatComposerField: UIViewRepresentable {
         view.setContentHuggingPriority(.required, for: .vertical)
         view.text = text
         view.placeholder = placeholder
+        probe?.textView = view
         markReadyIfShown()
         return view
     }
 
     func updateUIView(_ view: ChatComposerTextView, context: Context) {
         context.coordinator.parent = self
+        if let probe, probe.textView !== view { probe.textView = view }
         markReadyIfShown()
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()

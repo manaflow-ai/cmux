@@ -6,7 +6,8 @@
 #           the patch path (live-mode.py reload-patch), no build
 #   full    another edit, then CMUX_RELOAD_PATCH=0 reload.sh --tag rpp --launch: the incremental rebuild
 #           and relaunch every reload did before
-# OUT/result.txt gets one line per arm (seconds, exit, whether the patch path took it); OUT has each log.
+# OUT/result.txt gets one line per arm (seconds, exit, whether the patch path took it); OUT has each log
+# and the input snapshot and changed path names needed to explain a fallback.
 #   cmux-ci run --class exclusive --display --measurement --script scripts/measure/reload-patch-path.sh \
 #     --ref SHA --arg OUT --artifact OUT
 set -uo pipefail
@@ -26,6 +27,7 @@ fi
 file=Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelText.swift
 trap 'git checkout -- "$file" 2>/dev/null || true' EXIT
 res="$out/result.txt"; : > "$res"
+input_snapshot="$HOME/Library/Caches/cmux-next/live-mode/rpp/dev/inputs.json"
 export CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BUILD_SWEEP=0
 # A tagged launch needs an identity (reload.sh refuses one without), and a fleet worker has no ~/.secrets.
 # The reload timing does not sign in, so a placeholder agent identity, 0600 in OUT, lets the DEV build launch.
@@ -44,11 +46,32 @@ arm() { # NAME [ENV=VALUE...]: one reload of the tag, timed
 edit() { # a comment line at the end of the file: the file changes, its types do not
   printf '\n// reload-patch-path %s\n' "$1" >> "$file"
 }
+record_inputs() {
+  {
+    printf '%s\n' '--- commit ---'
+    git rev-parse HEAD
+    if [[ -f "$input_snapshot" ]]; then
+      printf '%s\n' '--- build input snapshot ---'
+      cat "$input_snapshot"
+    else
+      printf '%s\n' '--- build input snapshot is absent ---'
+    fi
+    printf '%s\n' '--- changed tracked paths ---'
+    git diff --ignore-submodules=none --name-only HEAD --
+    printf '%s\n' '--- untracked paths ---'
+    git ls-files --others --exclude-standard
+  } > "$out/$1-inputs.txt" 2>&1
+}
+record_inputs before-first
 arm first
+record_inputs after-first
 grep -q "^first_s .* rc=0" "$res" || { cat "$out/first.log" | tail -40; exit 1; }
 sleep 5  # the watcher starts after the launch: let it read the build's compile commands
-edit 1; arm patch
+edit 1
+record_inputs before-patch
+arm patch
 edit 2; arm full CMUX_RELOAD_PATCH=0
 echo "--- live mode"; python3 scripts/live-code/live-mode.py status --tag rpp 2>&1 | tee -a "$res"
 cat "$res"
-grep -q "^patch_s .* rc=0 path=patch" "$res"
+grep -q "^patch_s .* rc=0 path=patch" "$res" &&
+  grep -q "^full_s .* rc=0 path=build" "$res"

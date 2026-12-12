@@ -2029,7 +2029,7 @@ pub(crate) mod tests_support {
 /// build adopted it (its legacy marker), in cmux-tui's default runtime folder.
 /// Without it the bridge asked the `main` session, which no app runs, so an
 /// agent chat's Computer Use never reached the worker. `None` outside an app.
-fn app_daemon_socket() -> Option<std::path::PathBuf> {
+pub(crate) fn app_daemon_socket() -> Option<std::path::PathBuf> {
     let var = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
     let build = cmux_agent_pane_policy::build_identity::BuildIdentity::new(
         var("CMUX_BUNDLE_ID").as_deref(),

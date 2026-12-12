@@ -26,9 +26,10 @@ import {
 } from "./ops";
 import { parentPath } from "./pickerModel";
 import { E } from "./strings";
+import { lostCopy } from "./diffLostCopy";
 
 /** The sources the empty state offers, in order; ids of the source menu (toolbar-model.ts). */
-export const EMPTY_SOURCE_KINDS: readonly EmptySourceKind[] = ["branch", "uncommitted", "staged", "unstaged"];
+const EMPTY_SOURCE_KINDS: readonly EmptySourceKind[] = ["branch", "uncommitted", "staged", "unstaged"];
 
 const SOURCE_HELP: Record<EmptySourceKind, string> = {
   branch: E.sourceBranchHelp,
@@ -44,7 +45,7 @@ export interface EmptySourceOption {
 }
 
 /** The source choices for `repoRoot`, built by the toolbar's source menu model. */
-export function emptySourceOptions(repoRoot: string): EmptySourceOption[] {
+function emptySourceOptions(repoRoot: string): EmptySourceOption[] {
   const model = sourceMenuModel({
     sourceOptions: [],
     repoRoot,
@@ -69,26 +70,6 @@ export interface DiffEmptyStateProps {
   /** Why the tab lost what it showed (#76283): the title and one line say so. */
   lost?: DiffLostTab | null;
   now?: number;
-}
-
-/** The title and the one line of a tab that lost what it showed; null for a plain empty tab. */
-export function lostCopy(lost: DiffLostTab | null | undefined, strings: Strings, home: string | null) {
-  if (!lost) return null;
-  const { t, format } = strings;
-  const where = lost.path ? tildePath(lost.path, home) : "";
-  switch (lost.kind) {
-    case "missing":
-      return { title: t(E.lostMissingTitle), detail: where ? format(E.lostMissingDetail, where) : t(E.lostUnknownDetail) };
-    case "machine":
-      return {
-        title: t(E.lostMachineTitle),
-        detail: format(E.lostMachineDetail, lost.machine ?? "", lost.path ? baseName(lost.path) : ""),
-      };
-    case "chatPatch":
-      return { title: t(E.lostChatTitle), detail: t(E.lostChatDetail) };
-    default:
-      return { title: t(E.diffTitle), detail: t(E.lostUnknownDetail) };
-  }
 }
 
 type Step = { kind: "list" } | { kind: "source"; path: string; source: EmptySourceKind };

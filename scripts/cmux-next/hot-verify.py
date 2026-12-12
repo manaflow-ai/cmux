@@ -343,6 +343,69 @@ def fetch_remotes(repo: Path) -> list[str]:
     return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
 
 
+# A person's own Mac, as the host registry names it (a PERSON_MAC_ROLES role in `roles` or `role_holders`; any of
+# its names, hostnames or aliases), never a list of host names here. A `--source pr:N` fetch of refs/pull/N/head into
+# a person's checkout ran for minutes at GBs of RSS on an already loaded laptop. There the fetch still runs (a
+# warning, never a refusal) but light: one pack thread, negotiation from feat-cmux-next's tip alone, no
+# auto-maintenance, no FETCH_HEAD, no submodules; `cmux-ci hot-verify N` plans it on a CI Mac instead.
+# CMUX_PERSON_MAC_ROLES (comma-separated) replaces the roles.
+PERSON_MAC_ROLES = tuple(r.strip() for r in (os.environ.get("CMUX_PERSON_MAC_ROLES") or "leo-mac,attended,leo-apps")
+                         .split(",") if r.strip())
+_PERSON_MAC: dict = {}
+
+
+def fleet_registry_paths() -> list[Path]:
+    """The host registry copies this host may have, first readable wins: $FLEET_REGISTRY, then ssh's copy."""
+    return [Path(p) for p in (os.environ.get("FLEET_REGISTRY"),
+                              Path.home() / ".ssh/config.d/fleet-registry.json") if p]
+
+
+def person_mac(host: str | None = None) -> str | None:
+    """Why HOST (default this one) is a person's own Mac (PERSON_MAC_ROLES in the first readable registry), else
+    None, also when no registry reads. Read once per process."""
+    short = (host or socket.gethostname()).split(".")[0].lower()
+    if "macs" not in _PERSON_MAC:
+        macs: dict[str, str] = {}
+        for path in fleet_registry_paths():
+            try:
+                reg = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            machines = reg.get("machines") if isinstance(reg, dict) else None
+            if not isinstance(machines, dict):
+                continue
+            roles = {name: set(entry.get("roles") or []) for name, entry in machines.items() if isinstance(entry, dict)}
+            for role, holders in (reg.get("role_holders") or {}).items():
+                for name in holders or []:
+                    roles.setdefault(name, set()).add(role)
+            for name, held in roles.items():
+                hit = sorted(held & set(PERSON_MAC_ROLES))
+                if hit:
+                    entry = machines.get(name) if isinstance(machines.get(name), dict) else {}
+                    for alias in [name, *(entry.get("hostnames") or []), *(entry.get("aliases") or [])]:
+                        macs[str(alias).split(".")[0].lower()] = f"{name}, registry role {'/'.join(hit)}"
+            break
+        _PERSON_MAC["macs"] = macs
+    return _PERSON_MAC["macs"].get(short)
+
+
+def light_fetch(repo: Path) -> tuple[list[str], list[str]]:
+    """(git options, fetch options) for a fetch into REPO: on a person's Mac (person_mac) the light ones, with one
+    warning line the first time; elsewhere none."""
+    why = person_mac()
+    if not why:
+        return [], []
+    if not _PERSON_MAC.get("warned"):
+        _PERSON_MAC["warned"] = True
+        log(f"warning: this is a person's Mac ({why}): fetching into {repo} light (one pack thread, negotiation "
+            f"from {BASE_BRANCH} alone); `cmux-ci hot-verify N` plans on a CI Mac and fetches nothing here")
+    tip = f"refs/remotes/origin/{BASE_BRANCH}"
+    has_tip = bool(git(repo, "rev-parse", "--verify", "-q", tip, check=False))
+    return (["-c", "pack.threads=1", "-c", "index.threads=1", "-c", "fetch.writeCommitGraph=false"],
+            ["--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no",
+             *([f"--negotiation-tip={tip}"] if has_tip else [])])
+
+
 def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
     """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
     (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
@@ -355,9 +418,11 @@ def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: b
     depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
                                                 check=False) == "true" else []
     errors = []
+    light_git, light_opts = light_fetch(repo)
     for remote in fetch_remotes(repo):
         try:
-            git(repo, "fetch", "-q", "--no-tags", *depth, remote, *refspecs, timeout=FETCH_SECONDS,
+            git(repo, *light_git, "fetch", "-q", "--no-tags", *light_opts, *depth, remote, *refspecs,
+                timeout=FETCH_SECONDS,
                 env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
             return
         except (Usage, subprocess.TimeoutExpired) as error:
@@ -3231,12 +3296,17 @@ def still_running(said: str) -> bool:
     return all(p.search(said or "") for p in IN_PROGRESS)
 
 
-def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict) -> bool:
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
     """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
     fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
-    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest."""
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest.
+
+    ENV is the environment the copy was launched with (a kit look's prepare_kit_home env), else the side's. The
+    daemon's socket directory is scoped by HOME (cmux-daemon-launch-core runtime_scope): a kit copy runs on
+    capture/home, so a route step under the look's own HOME dialed another scope's socket and answered "no cmux
+    session is running" (cmux#74932 and about 15 other PRs, 2026-12-12: the look shot Chief Home)."""
     cli = side.app() / "Contents/Resources/bin/cmux"
-    env = {**os.environ, **side.env()}
+    env = dict(env) if env is not None else {**os.environ, **side.env()}
     done = []
     for step in steps:
         started = time.monotonic()
@@ -3417,7 +3487,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("before"):
             try:
                 if route_steps:
-                    arrive("before", route_steps, sock, side, receipt["route"])
+                    arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
                 for index, mode in enumerate(("light", "dark")):
                     set_theme(sock, mode, side, pid)
                     # The first theme may be the one the copy has: only a later switch must show a change.
@@ -3462,7 +3532,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 pid, sock, repaint = copy_of(built_app)
                 if route_steps:
                     # A new copy launched on Chief Home again.
-                    arrive("after", route_steps, sock, side, receipt["route"])
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})

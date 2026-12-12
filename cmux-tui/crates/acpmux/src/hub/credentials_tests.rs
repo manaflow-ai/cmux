@@ -205,7 +205,23 @@ async fn automatic_restart_refresh_is_redelivered_after_daemon_handoff() {
         assert_eq!(hub.session_summary(&session)["credentialOnlyHere"], true);
     }
     *session.work_below_since.lock().unwrap() = 0;
-    let delivered = hub.update_credential(&session.id, credential(SECOND), false).await.unwrap();
+    // The refresh waits for a quiet agent: retry while the daemon still sees work below it
+    // (a process of the host not yet reaped), as its `retryable: true` says, never unwrap the
+    // first answer.
+    let mut delivered = None;
+    for _ in 0..100 {
+        match hub.update_credential(&session.id, credential(SECOND), false).await {
+            Ok(done) => {
+                delivered = Some(done);
+                break;
+            }
+            Err(e) => {
+                assert_eq!(e.data.as_ref().unwrap()["reason"], "credentials.pending", "{e:?}");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+    let delivered = delivered.expect("the refresh is delivered once the agent is quiet");
     assert_eq!(delivered["restart"], "now");
     assert_ne!(hub.child_for(&session).await.unwrap().generation, before);
     assert_eq!(launched(&session).get(CLAUDE_OAUTH).map(String::as_str), Some(SECOND));

@@ -1,5 +1,5 @@
-//! Whether this host may start the mirror's heavy work now: a whole-repository first fill, or a
-//! full repack of every pack.
+//! Whether this host may start the mirror's heavy work now: a whole-repository first fill or
+//! any repack, including a geometric one that can rewrite large packs.
 //!
 //! On an interactive Mac that work competes with the person at the keyboard. Leo's Mac,
 //! 2026-12-10: the NIGHTLY's cache started the first fill of manaflow-ai/cmux (an `index-pack` of
@@ -9,10 +9,9 @@
 //! over all of it. The top cause of load and fseventsd churn there.
 //!
 //! So on macOS that work starts only on a quiet host: no keyboard or mouse input for
-//! `USER_IDLE` and a 1-minute load average under `LOAD_PER_CORE` per core. Everything else
-//! (a filled mirror's incremental fetch, a clone's own keep, a geometric roll-up of small packs)
-//! runs as before. Linux hosts (Cloud machines, CI runners) serve nobody at a keyboard and are
-//! not gated.
+//! `USER_IDLE` and a 1-minute load average under `LOAD_PER_CORE` per core. Background refreshes of
+//! filled mirrors can run while the person works, up to one runnable job per core. The gates
+//! do not delay foreground requests or server maintenance.
 
 use std::time::Duration;
 
@@ -36,6 +35,14 @@ impl Host {
     /// A host with no one at it: the server's view, every heavy step allowed.
     pub const SERVER: Host = Host { interactive: false, user_idle: None, load1: None, cpus: 1 };
 
+    /// A refresh does not need an idle keyboard. Avoid spawning ioreg for this check.
+    pub(crate) fn refresh(gate: bool) -> Result<(), String> {
+        if gate && cfg!(target_os = "macos") {
+            check_refresh_load(load1(), cpus())?;
+        }
+        Ok(())
+    }
+
     /// Reads this host.
     pub async fn now() -> Host {
         let interactive = cfg!(target_os = "macos");
@@ -43,7 +50,7 @@ impl Host {
             interactive,
             user_idle: if interactive { user_idle().await } else { None },
             load1: load1(),
-            cpus: std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+            cpus: cpus(),
         }
     }
 
@@ -79,6 +86,19 @@ impl Host {
     pub fn bitmaps(&self) -> bool {
         !self.interactive
     }
+}
+
+fn cpus() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+}
+
+fn check_refresh_load(load: Option<f64>, cores: usize) -> Result<(), String> {
+    if let Some(avg) = load
+        && avg >= cores as f64
+    {
+        return Err(format!("load {avg:.1} on {cores} cores"));
+    }
+    Ok(())
 }
 
 fn load1() -> Option<f64> {

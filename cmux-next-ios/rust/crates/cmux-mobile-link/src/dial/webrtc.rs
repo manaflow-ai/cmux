@@ -455,6 +455,9 @@ async fn finish(
         }
     });
     Ok(Dialed {
+        // Data channels of one peer connection share its SCTP association;
+        // the chat and body lanes are not carried here.
+        side_lanes: Vec::new(),
         tunnel_keys: None,
         stream: Box::new(DataChannelStream { inner: stream }),
         path: path_rx,
