@@ -84,6 +84,10 @@ path = "tests/test_ci_auth_coordinator_model.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_auth_reducer_workspace.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_backend_push_scope.py"
 lane = "linux-guard"
 

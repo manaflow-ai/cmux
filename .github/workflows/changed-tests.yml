@@ -180,6 +180,18 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/changed_test_files.py < "$RUNNER_TEMP/changed-tests-paths" | tee -a "$GITHUB_OUTPUT"
 
+      # One-off equivalence pilot: retain the full workspace as the reference.
+      - name: Set up pinned Rust for auth workspace parity
+        if: contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Prove slim auth workspace matches the full workspace
+        if: contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
+        timeout-minutes: 15
+        env:
+          CARGO_BUILD_JOBS: "4"
+        run: python3 -I tests/auth_reducer_workspace.py
+
       - name: The routing's own tests
         run: python3 tests/test_ci_changed_test_files.py
 
