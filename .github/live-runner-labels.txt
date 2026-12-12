@@ -64,6 +64,12 @@ ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
+# Mac and Docker trait labels base workflows name; online runners carry each (GitHub runners API, 2026-12-11: cmux-mem-16g 2,
+# cmux-sim-1 1, cmux-size-6c 1, cmux-has-docker 5).
+cmux-has-docker
+cmux-mem-16g
+cmux-sim-1
+cmux-size-6c
 # Namespace (tests/ci_label_providers.json serves nscloud-*): hosted, a fresh VM per job; the re-run spill of the
 # cmux-need-secret jobs (#80167) and the gate fallbacks (#77433) name these.
 nscloud-ubuntu-24.04-amd64-32x64
