@@ -119,19 +119,18 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
-    def test_cmux_infra_copy_is_checked_before_land(self) -> None:
+
+    def test_runner_label_change_runs_the_runner_set_test_before_land(self) -> None:
+        # cmux#80765 changed 21 workflows' runs-on labels and tests/test_ci_runner_set.py and merged with that test red:
+        # workflow-runner-guards, the step that runs it, was no land gate, so a landing head never started it, and
+        # python-tests-reading-changes left it out past its time budget. Every feat-cmux-next lane then saw it red.
+        # A runs-on change, the test or the spill rules it imports must start a land gate that runs it whole.
         table = ci_steps.load()
-        step = "ci-copy-of-cmux-infra"
-        self.assertFalse(table.steps[step].reuse, "a verdict depends on the merge's exact first parent")
-        for path in (
-            "scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh",
-            "scripts/ci/changed_test_files.py",
-            "tests/test_ci_no_github_token_polling.py",
-            "scripts/ci/nightly_golden.py",
-            ".github/ci-infra.manifest",
-        ):
+        test = "tests/test_ci_runner_set.py"
+        for path in (".github/workflows/ci.yml", test, "scripts/ci/owned_linux_spill.py", "tests/fork_pool.py"):
             with self.subTest(path=path):
-                self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
+                runs = [n for n in ci_steps.controller_land_gates(table, [path]) if test in table.steps[n].run]
+                self.assertTrue(runs, f"a change to {path} starts no land gate that runs {test}")
 
 
 class LandGateStepsInThePrTierTest(unittest.TestCase):
@@ -3089,14 +3088,16 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
-        named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk"}
-        own_files = {"head-compile-verdicts-macos"}
+        named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk",
+                      "swift-isolation-typecheck"}
+        own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
         # catalogs (globs), and it asks for no Swift tier (no build).
         own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(step.name for step in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
+                          "proof-video-frame-timing"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]

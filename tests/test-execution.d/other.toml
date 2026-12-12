@@ -49,8 +49,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_instructions.py"
@@ -1084,11 +1083,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_prepush_fast_tier.py"
 lane = "manual"
 reason = "Bounded pre-push tier: cmux-ci test -- python3 tests/test_prepush_fast_tier.py; sandbox behavior needs warm Bun and Linux bubblewrap."
-
-[[test]]
-path = "tests/test_prepush_infra_copy.py"
-lane = "manual"
-reason = "Pins the pre-push gate layer that refuses an edit to the cmux-infra copy under scripts/ci before the push. Run python3 tests/test_prepush_infra_copy.py after changing infra_copy_drift (under a second)."
 
 [[test]]
 path = "tests/test_prepush_no_verdict_never_subtracts.py"

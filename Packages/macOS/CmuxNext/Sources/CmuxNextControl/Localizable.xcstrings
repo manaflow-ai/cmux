@@ -13117,6 +13117,138 @@
         }
       }
     },
+    "control.error.rightNoTab": {
+      "comment": "cmux browser right: an agent ran a verb other than navigate with no tab of its own to run it on; no blank tab opens. Keep the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد علامة تبويب خاصة بك لتشغيل هذا عليها: افتح واحدة باستخدام `cmux browser right navigate <url>`"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nemaš svoju karticu na kojoj bi ovo pokrenuo: otvori je sa `cmux browser right navigate <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane at køre dette på: åbn en med `cmux browser right navigate <url>`"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kein eigener Tab, auf dem das laufen kann: Öffne einen mit `cmux browser right navigate <url>`"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No tienes una pestaña propia donde ejecutar esto: abre una con `cmux browser right navigate <url>`"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucun onglet à vous sur lequel exécuter ceci : ouvrez-en un avec `cmux browser right navigate <url>`"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna scheda tua su cui eseguirlo: aprine una con `cmux browser right navigate <url>`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "これを実行する自分のタブがありません: `cmux browser right navigate <url>` で開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំងរបស់អ្នកសម្រាប់ដំណើរការនេះទេ៖ បើកមួយដោយ `cmux browser right navigate <url>`"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 작업을 실행할 내 탭이 없습니다: `cmux browser right navigate <url>`로 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane å kjøre dette på: åpne en med `cmux browser right navigate <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Brak własnej karty, na której można to uruchomić: otwórz ją przez `cmux browser right navigate <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma aba sua para executar isto: abra uma com `cmux browser right navigate <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нет вашей вкладки для этого: откройте её командой `cmux browser right navigate <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีแท็บของคุณให้เรียกใช้คำสั่งนี้: เปิดแท็บด้วย `cmux browser right navigate <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bunu çalıştıracak kendi sekmen yok: `cmux browser right navigate <url>` ile bir tane aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Немає вашої вкладки для цього: відкрийте її командою `cmux browser right navigate <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có thẻ nào của bạn để chạy lệnh này: mở một thẻ bằng `cmux browser right navigate <url>`"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有你自己的标签页可运行此命令：用 `cmux browser right navigate <url>` 打开一个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有你自己的分頁可執行此命令：用 `cmux browser right navigate <url>` 開啟一個"
+          }
+        }
+      }
+    },
     "control.error.backgroundShape": {
       "comment": "action.run: the background parameter (a tab the run opens stays unselected) was not a boolean. Keep 'background', 'true' and 'false' literal.",
       "extractionState": "manual",
