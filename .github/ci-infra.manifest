@@ -734,7 +734,7 @@ bed8030840888bf811d81f3d0f438fb3e2a33244ecac40669c2182563a93c658  scripts/ci/nig
 bc73d33355f828c7dc04719d46d455f9f6fa70bb5ea7a6e89cbc62f6026e59e9  scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh
 cb0b62a415bc8ab8acc2309be79d6e9d3cee37905c70826140a9c96e9809f317  scripts/ci/nightly-steps/app-third-party-notices.sh
 7e81c49eb58154901fec683ddbc1f08eb0fdfd5b3aacbc5c6c0137df1c748567  scripts/ci/nightly-steps/app-upload-dsyms.sh
-08a240d4a5a6153e0ff0bf3149377d7e60d8d70aa7802a7ceeebbaed30e328f9  scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh
+ea1dc688bbf23cf6c62d55041a490a08c66b38deef3d3994e83eabfdd7241e9a  scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh
 4d7af08410c29a7e0a1619f63cde192104091dcd44fa445ed23208ccd6da0a36  scripts/ci/nightly-steps/attest-report-missing.sh
 1be9eface58de8ad573b3a56d959a6e65ae35a60d58d7adac02ed8a587dcb26a  scripts/ci/nightly-steps/attest-store.sh
 b6224c5c7960c5bbefcfa746b2e991f9c77df6e48b4eefc8f6ff45c81b23d5af  scripts/ci/nightly-steps/await-tree-marker.sh
