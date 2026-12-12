@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentPane
 import CmuxNextPhone
 
 nonisolated extension InternalPageID {
@@ -41,11 +42,22 @@ final class PhonePageTab: InternalPageProvider {
         routes.removeValue(forKey: key)
     }
 
-    /// Some open phone tab (the page keeps one per window).
+    /// Some open phone tab.
     var anyView: PhoneTabView? { views.values.first }
+
+    /// The phones open tabs show (New Simulator Pane picks another one).
+    var shownDevices: [PhoneDeviceID] {
+        Array(Set(views.values.compactMap { $0.route.flatMap(PhoneDeviceID.init) } + routes.values))
+    }
 
     /// The open tab showing `id`, if any.
     func view(showing id: PhoneDeviceID) -> PhoneTabView? {
         views.values.first { $0.route == id.description }
     }
+}
+
+/// A phone tab leaves at once on a switch: its live screen is never kept on screen over the next tab
+/// (``PaneContentLeavesAtOnce``); hidden in the switch's transaction, it stops its frames then too.
+extension InternalPageView: PaneContentLeavesAtOnce {
+    var leavesAtOnce: Bool { content is PhoneTabView }
 }

@@ -242,12 +242,15 @@ final class InternalPageTabStore {
     func openStoreTab(_ page: InternalPageID, in model: PaneModel, of daemon: DaemonService, services: AppServices,
                       controller pane: PaneController?, window: WindowController, focus: Bool, key given: String? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
-                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false) -> InternalPageView? {
+                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false,
+                      inNewSplit: Bool = false) -> InternalPageView? {
         let store = daemon.store
         let homePlacement = HomeDockOpens.opensBeside(model, services: services)
         // Home's dock alone (taking tabs or not), no caller's placement: made in its new column right of it in one commit, shown in this turn (as a link, #33548).
-        let splits = onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
-            && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
+        // `inNewSplit` (``openInSplit(_:beside:focus:)``): in a new split right of the pane, the same one commit.
+        let splitCapable = onCreated == nil && pane != nil && [DaemonCapability.conversationTabSplit, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
+        let splits = splitCapable && (inNewSplit || (ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
+            && daemon.supports(DaemonCapability.pinnedDockAlone.rawValue)))
         // A foreground page in Home is selected by its destination placement, never while its
         // provisional tab still belongs to the dock: that would release OutboundTab too early.
         let selectHere = focus && !homePlacement

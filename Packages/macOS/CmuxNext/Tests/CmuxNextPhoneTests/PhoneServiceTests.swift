@@ -22,6 +22,18 @@ import Testing
         #expect(phone.name == "iPhone 18 Pro")
     }
 
+    /// New Simulator Pane beside a phone tab shows another simulator, not the one already shown
+    /// (2026-12-11 feedback: the action reused the one phone tab). Needs the app FFI with `pane_device`.
+    @Test func aNewSimulatorPaneShowsASimulatorNoTabShows() async throws {
+        let phones = try service(FakePhoneRunner())
+        let shown = try await phones.defaultDevice()
+        let first = phones.paneDevice(besides: [PhoneDeviceID]())
+        #expect(first == shown.id, "no tab yet: the ready simulator")
+        let second = try #require(phones.paneDevice(besides: [shown.id]))
+        #expect(second != shown.id)
+        #expect(second.mode == .simulator)
+    }
+
     @Test func inputDuringARecordingIsLoggedThenSentAsFeedback() async throws {
         let runner = FakePhoneRunner()
         let phones = try service(runner)

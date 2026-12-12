@@ -125,6 +125,20 @@ pub fn default_device<'a>(
     ready.clone().find(is_sim).or_else(|| ready.next()).or_else(|| devices.iter().find(is_sim))
 }
 
+/// The phone a new simulator pane shows (New Simulator Pane): a simulator no
+/// open phone tab shows (`shown`, their ids), ready ones first, so a second pane
+/// brings up a second simulator; when every simulator is shown already, the
+/// phone a command uses (``default_device``), and the pane's picker offers the rest.
+pub fn pane_device<'a>(devices: &'a [PhoneDevice], shown: &[String]) -> Option<&'a PhoneDevice> {
+    let mut free = devices.iter().filter(|device| {
+        mode_of(device) == Some(PhoneMode::Simulator) && !shown.iter().any(|id| *id == device.id)
+    });
+    free.clone()
+        .find(|device| device.state == PhoneDeviceState::Ready)
+        .or_else(|| free.next())
+        .or_else(|| default_device(None, devices))
+}
+
 /// Moves under this share of the screen (0...1 units) are a tap, not a drag.
 pub const TAP_SLOP: f64 = 0.02;
 /// The shortest swipe the service sends, in seconds.

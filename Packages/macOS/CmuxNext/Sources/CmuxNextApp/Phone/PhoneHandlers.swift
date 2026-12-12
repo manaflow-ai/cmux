@@ -29,8 +29,8 @@ enum PhoneHandlers {
             // One phone tab per window: an open tab switches to the named phone.
             let shown = services.pages.show(.phone, in: services.windows.active, focus: invocation.allowsViewChange)
             page.nextDevice = nil
-            if shown == nil { throw PhoneError.unsupported(mode: device.mode, what: "a phone tab without a window") }
-            page.anyView?.select(device.id)
+            guard let shown else { throw PhoneError.unsupported(mode: device.mode, what: "a phone tab without a window") }
+            (shown.content as? PhoneTabView ?? page.anyView)?.select(device.id)
         }
         work("phone.boot") { invocation, phones in
             try await phones.boot(try await device(invocation, phones).id)
@@ -107,8 +107,7 @@ enum PhoneHandlers {
             pane.newTerminalTab(typing: line + "\r")
         }
         bindShortcuts(into: registry, context: context)
-        // The pane menu's New Simulator Pane opens the phone tab (one model for both names).
-        registry.bind("palette.newSimulatorPane", run: { invocation in registry.perform("phone.show", invocation: invocation) })
+        bindNewSimulatorPane(into: registry, context: context, page: page)
         work("phone.recordStart") { invocation, phones in
             try await phones.startRecording(try await device(invocation, phones).id)
         }
