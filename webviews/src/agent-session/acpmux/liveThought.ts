@@ -85,7 +85,8 @@ let drawn = new Map<string, AcpmuxActivity>();
 /// The live-turn activity rows that transcript draw drew ending with no thought (`quietLeftOut`).
 let drawnBare = new Set<string>();
 /// The rows of that draw, for `thoughtMiss` (debug) to say what the transcript drew in that row's place.
-let drawnRowsSeen: readonly AcpmuxRow[] | undefined;
+// Weak: a debug read must not keep the last draw's rows alive past the transcript's own hold.
+let drawnRowsSeen: WeakRef<readonly AcpmuxRow[]> | undefined;
 /// What the transcript drew of the running turn: each row's last item when it is a thought. Read
 /// from the end back to the turn's prompt, so O(the running turn's rows), not the chat's.
 export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
@@ -102,7 +103,7 @@ export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
     }
   drawn = next;
   drawnBare = bare;
-  drawnRowsSeen = rows;
+  drawnRowsSeen = rows ? new WeakRef(rows) : undefined;
 }
 
 const ROW_KEYS = new Set(["version", "items"]);
@@ -248,7 +249,7 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
 /// Debug: what the transcript's last draw held for row `id` (absent, or its kind and last item's),
 /// and how many snapshot rows follow it (`after`).
 function drewInPlace(id: string, after: number): string {
-  const rows = drawnRowsSeen;
+  const rows = drawnRowsSeen?.deref();
   const at = rows ? rows.findIndex((row) => row.id === id) : -1;
   if (!rows || at < 0) return `absent|after=${after}|drawn=${rows?.length ?? -1}`;
   const row = rows[at]!;
