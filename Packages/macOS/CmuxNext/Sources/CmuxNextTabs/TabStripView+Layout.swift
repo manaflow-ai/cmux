@@ -37,7 +37,7 @@ extension TabStripView {
     /// goes when its own move ends (its pane's width changed while it closed).
     func relayout(animated: Bool, added: Set<TabID> = [], growsAdded: Bool = false, token: MotionTween? = nil, keepsSelectedInView: Bool = false,
                   keepsClosing: Bool = false) {
-        let grows = growsAdded
+        let grows = growsAdded, previousResult = result
         rowPasses.layouts &+= 1
         result = TabLayoutEngine.layout(
             items: layoutItems(),
@@ -99,7 +99,7 @@ extension TabStripView {
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
-        }
+        } else { revealAddedBackgroundTabIfNeeded(added: added, previousResult: previousResult, mappingBefore: mappingBefore) }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
         if move == nil, !keepsClosing { for id in dying { removeTab(id) } }
