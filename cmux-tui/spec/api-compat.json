@@ -2,5 +2,20 @@
   "protocol": "cmux-mux",
   "base": 12,
   "base_date": "2026-11-24",
-  "revisions": []
+  "revisions": [
+    {
+      "rev": 13,
+      "note": "agent-presence-changed activity gains phone_use (an agent driving a phone through iPhone Use); readers pinned before it see computer_use, the closest activity they know.",
+      "date": "2026-12-10",
+      "changes": [
+        {
+          "message": "event:agent-presence-changed",
+          "op": "retype",
+          "path": "/activity",
+          "up": {"kind": "map_value", "from": "phone_use", "to": "phone_use"},
+          "down": {"kind": "map_value", "from": "phone_use", "to": "computer_use"}
+        }
+      ]
+    }
+  ]
 }

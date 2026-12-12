@@ -35,7 +35,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     func sync(active: Bool) {
         guard let host else { return hide() }
         let hasActiveSession = host.menuBarComputerUseSessions.contains { !$0.stopped }
-        let shouldShow = host.menuBarComputerUseAvailable && (active || hasActiveSession)
+        let shouldShow = host.menuBarComputerUseAvailable && (active || hasActiveSession) || !host.menuBarIPhoneUse.isEmpty
         if shouldShow {
             show()
             if let menu = openMenu { fill(menu) }
@@ -128,6 +128,8 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
             }
         }
 
+        addPhones(host.menuBarIPhoneUse, to: menu)
+
         menu.addItem(.separator())
         if let stopAll = registry.makeMenuItem(for: "computerUseStop") {
             stopAll.title = String(localized: "menuBar.computerUse.stopAll", defaultValue: "Stop Computer Use", bundle: .localizedModule)
@@ -145,6 +147,28 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
         if let activity = registry.makeMenuItem(for: "agentActivity.open") {
             activity.image = Self.symbol("cursorarrow.click.2", label: activity.title)
             menu.addItem(activity)
+        }
+    }
+
+    /// iPhone Use: one line per phone an agent drives ("Claude Code on iPhone 17 Pro"), each with Stop.
+    private func addPhones(_ phones: [MenuBarIPhoneUse], to menu: NSMenu) {
+        guard !phones.isEmpty else { return }
+        menu.addItem(.separator())
+        for phone in phones {
+            let agent = phone.agent ?? String(localized: "menuBar.computerUse.anAgent", defaultValue: "An agent", bundle: .localizedModule)
+            let line = String(localized: "menuBar.iphoneUse.line", defaultValue: "\(agent) on \(phone.phoneName)", bundle: .localizedModule)
+            let info = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            info.isEnabled = false
+            info.image = Self.symbol("iphone.radiowaves.left.and.right", label: line)
+            menu.addItem(info)
+            if let stop = registry.makeArgumentMenuItem(
+                for: "phone.stopAgents", arguments: ["device": .string(phone.phoneID)],
+                title: String(localized: "menuBar.computerUse.stop", defaultValue: "Stop", bundle: .localizedModule)) {
+                stop.image = Self.symbol("stop.circle", label: stop.title)
+                stop.keyEquivalent = ""
+                stop.indentationLevel = 1
+                menu.addItem(stop)
+            }
         }
     }
 

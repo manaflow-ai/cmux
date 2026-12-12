@@ -26,6 +26,7 @@ use rquickjs::{CatchResultExt, Context, Function, Object, Persistent, Runtime};
 use serde_json::{Map, Value, json};
 
 pub(super) mod computer_use;
+pub(super) mod iphone_use;
 mod workflow;
 
 pub(super) const DOCS: &str = "cmux_docs";
@@ -128,6 +129,9 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
     // A harness that shows one tool must still find computer use in it: a
     // chat asked to "open Calculator" used osascript (2026-10-27).
     let cu_note = computer_use::exec_note(tools, grouped.contains_key(COMPUTER_USE_FAMILY));
+    // iPhone Use the same way: a chat asked to "tap Settings on the simulator" must find ip_*.
+    let ip_note =
+        if grouped.contains_key(super::iphone_tools::FAMILY) { iphone_use::NOTE } else { "" };
     // Names only, no counts: `cmux_exec` is always loaded, so its description sits in the tools
     // block at the front of the prompt cache, and a count moved with every app action the
     // catalog gained or lost (`action.catalog.changed` re-lists tools mid-chat). One changed
@@ -140,7 +144,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
             "Run JavaScript that calls cmux tools and return its result. This chat runs in \
              cmux: a terminal, tab or workspace the person asks for is a cmux one, made here, \
              not in your own shell, and \"this workspace\" is the cmux workspace this chat is \
-             in (workspace: \"current\"), never the folder.{cu_note} An async \
+             in (workspace: \"current\"), never the folder.{cu_note}{ip_note} An async \
              function \
              body, `await cmux.<tool>({{...}})` per call, `return` a JSON value. Do related \
              steps in one script: look up, act and check together. No file system, network or \
@@ -371,6 +375,9 @@ fn lookup(tools: &[Value], arguments: &Map<String, Value>) -> Result<Value, Stri
         return Ok(json!({"families": families(tools)}));
     };
     if let Some(answer) = computer_use::family_docs(tools, &query, limit, arguments) {
+        return Ok(answer);
+    }
+    if let Some(answer) = iphone_use::family_docs(tools, &query, limit, arguments) {
         return Ok(answer);
     }
     // A query of exact tool names (`cmux.docs("tab_create_browser")`, or several) answers
@@ -864,6 +871,26 @@ const PRELUDE: &str = r#"
       return (args) => globalThis.cmux[tool](args);
     },
   });
+  // `ip.tap({...})` is `cmux.ip_tap({...})`: cmux iPhone Use, the same way. `ip.find(tree,
+  // {role, label})` finds an element of an ip.get_ui_tree result (`tree.tree`, or the tree);
+  // `ip.center(element)` is its frame's center in points, for x and y.
+  const ipTree = (tree) => tree && tree.tree && typeof tree.tree === "object" ? tree.tree : tree;
+  const ipHelpers = {
+    elements: (tree) => elements(ipTree(tree)),
+    find: (tree, match) => elements(ipTree(tree)).find(matches(match)),
+    findAll: (tree, match) => elements(ipTree(tree)).filter(matches(match)),
+    center: (element) => element && element.frame
+      ? { x: element.frame.x + element.frame.width / 2, y: element.frame.y + element.frame.height / 2 }
+      : undefined,
+  };
+  globalThis.ip = new Proxy(ipHelpers, {
+    get(target, key) {
+      if (key in target) return target[key];
+      if (typeof key !== "string" || key === "then") return undefined;
+      const tool = "ip_" + key.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+      return (args) => globalThis.cmux[tool](args);
+    },
+  });
   // The usual cause: an array method on a list's answer, which is {items: [...]} (8 of 1,100
   // sampled cmux_exec calls, 2026-11-09 audit). QuickJS's message names no method.
   const notAFunction = (message) => /not a function/.test(message)
@@ -872,6 +899,7 @@ const PRELUDE: &str = r#"
   // `({cmux}) => {...}` takes the object a function script is called with: cmux itself.
   base.cmux = globalThis.cmux;
   base.cu = globalThis.cu;
+  base.ip = globalThis.ip;
   globalThis.__cmuxFinish = (promise) => promise.then(
     (value) => native.done(true, encode(value)),
     (error) => native.done(false, encode({

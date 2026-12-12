@@ -33,6 +33,10 @@ export const COMPUTER_USE_ROWS: ReadonlySet<string> = new Set([
   ...COMPUTER_USE_SWITCHES,
 ]);
 
+export const IPHONE_USE_MODE = "iphoneUse.mode";
+/** The schema rows the iPhone Use card draws itself. */
+export const IPHONE_USE_ROWS: ReadonlySet<string> = new Set([IPHONE_USE_MODE]);
+
 /** The schema rows CloudSectionCards draws itself (in its GitHub card). */
 export const CLOUD_SECTION_ROWS: ReadonlySet<string> = new Set(["cloud.useMyGitHubLogin"]);
 

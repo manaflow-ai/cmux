@@ -1425,6 +1425,20 @@
           "group": "History"
         },
         {
+          "key": "iphoneUse.mode",
+          "title": "iPhone Use",
+          "help": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.",
+          "kind": "choice",
+          "default": "approvedPhones",
+          "group": "Computer Use",
+          "values": [
+            "approvedPhones",
+            "askEveryTime",
+            "fullAccess",
+            "off"
+          ]
+        },
+        {
           "key": "layout.centerFocusedColumn",
           "title": "Center Focused Column",
           "help": "",

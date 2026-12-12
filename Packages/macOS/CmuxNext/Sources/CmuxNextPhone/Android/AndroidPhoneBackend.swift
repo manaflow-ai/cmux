@@ -110,19 +110,36 @@ public actor AndroidPhoneBackend: PhoneBackend {
         // Pixels per dp matter to taps and swipes only; reading them costs a shell call.
         var scale = 1.0
         switch input {
-        case .tap, .swipe: scale = try await density(serial)
+        case .tap, .swipe, .doubleTap, .longPress, .drag: scale = try await density(serial)
         default: break
         }
-        let calls: [AdbCall]
+        var calls: [AdbCall] = []
         do {
             calls = try PhoneRules.decode([AdbCall].self, "calls", "android_input_calls",
                                           ["input": input.wire, "emulator": id.mode == .emulator, "scale": scale],
                                           what: "the adb calls")
         } catch let refusal as PhoneRules.Refusal where refusal.kind == "unsupported" {
             throw PhoneError.unsupported(mode: id.mode, what: input.kind)
+        } catch PhoneError.unreadable where !Self.olderInputs(for: input).isEmpty {
+            // A cmux-phone-core from before double taps, long presses and drags: the same gesture as older inputs.
+            for older in Self.olderInputs(for: input) {
+                calls += try PhoneRules.decode([AdbCall].self, "calls", "android_input_calls",
+                                               ["input": older.wire, "emulator": id.mode == .emulator, "scale": scale],
+                                               what: "the adb calls")
+            }
         }
         for call in calls {
             try await run(serial, call.args, call.name, deadline: .seconds(call.deadlineSeconds))
+        }
+    }
+
+    /// Taps and swipes that make `input` on a phone whose rules predate it; empty for any other input.
+    static func olderInputs(for input: PhoneInput) -> [PhoneInput] {
+        switch input {
+        case .doubleTap(let point): [.tap(point), .tap(point)]
+        case .longPress(let point, let seconds): [.swipe(from: point, to: point, seconds: seconds)]
+        case .drag(let from, let to, let seconds, let hold): [.swipe(from: from, to: to, seconds: seconds + hold)]
+        default: []
         }
     }
 

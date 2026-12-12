@@ -11,6 +11,7 @@ struct PermissionStrings {
         case .camera: String(localized: "agentPermissions.title.camera", defaultValue: "Allow the camera?", bundle: .localizedModule)
         case .microphone: String(localized: "agentPermissions.title.microphone", defaultValue: "Allow the microphone?", bundle: .localizedModule)
         case .computerUse: String(localized: "agentPermissions.title.computer_use", defaultValue: "Allow computer use?", bundle: .localizedModule)
+        case .bluetooth: String(localized: "agentPermissions.title.bluetooth", defaultValue: "Allow Bluetooth?", bundle: .localizedModule)
         }
     }
 
@@ -32,6 +33,9 @@ struct PermissionStrings {
         case .computerUse:
             String(localized: "agentPermissions.summary.computer_use",
                    defaultValue: "Lets agents see and use your apps. macOS needs two permissions for it.", bundle: .localizedModule)
+        case .bluetooth:
+            String(localized: "agentPermissions.summary.bluetooth",
+                   defaultValue: "Lets agents control an iPhone over Bluetooth, as a pointer and keyboard.", bundle: .localizedModule)
         }
     }
 

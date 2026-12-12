@@ -1,0 +1,201 @@
+{
+ "children": [
+  {
+   "frame": [
+    16,
+    62,
+    44,
+    44
+   ],
+   "identifier": "BackButton",
+   "label": "General",
+   "pid": 50052,
+   "role": "AXButton"
+  },
+  {
+   "frame": [
+    158.33333333333334,
+    72.66666666666666,
+    85,
+    22.66666666666667
+   ],
+   "label": "Keyboards",
+   "pid": 50052,
+   "role": "AXHeading"
+  },
+  {
+   "children": [
+    {
+     "frame": [
+      20,
+      133.6666660308838,
+      362,
+      55
+     ],
+     "identifier": "KEYBOARDS",
+     "label": "Keyboards, 8",
+     "pid": 50052,
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      20,
+      188.6666660308838,
+      362,
+      55
+     ],
+     "identifier": "Hardware Keyboard",
+     "label": "Hardware Keyboard",
+     "pid": 50052,
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      20,
+      278.6666660308838,
+      362,
+      55
+     ],
+     "identifier": "USER_DICTIONARY",
+     "label": "Text Replacement",
+     "pid": 50052,
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      20,
+      333.6666660308838,
+      362,
+      55
+     ],
+     "identifier": "ReachableKeyboard",
+     "label": "One-Handed Keyboard, Off",
+     "pid": 50052,
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      36,
+      437.3333435058594,
+      330,
+      28
+     ],
+     "identifier": "KeyboardAllowPaddle",
+     "label": "Character Preview",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      492.3333435058594,
+      330,
+      27.999969482421875
+     ],
+     "identifier": "KeyboardVisceral",
+     "label": "Haptic Feedback",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "0"
+    },
+    {
+     "frame": [
+      36,
+      547.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "keyboard-audio",
+     "label": "Sound",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      637.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "KeyboardAutocorrection",
+     "label": "Auto-Correction",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      692.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "KeyboardMathExpressionCompletion",
+     "label": "Show Math Results",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      747.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "KeyboardCheckSpelling",
+     "label": "Check Spelling and Grammar",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      802.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "SmartTyping",
+     "label": "Smart Punctuation",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    },
+    {
+     "frame": [
+      36,
+      857.3333129882812,
+      330,
+      28
+     ],
+     "identifier": "KeyboardPrediction",
+     "label": "Predictive Text",
+     "pid": 50052,
+     "role": "AXCheckBox",
+     "value": "1"
+    }
+   ],
+   "frame": [
+    0,
+    0,
+    402,
+    874
+   ],
+   "label": "",
+   "pid": 50052,
+   "role": "AXGroup"
+  }
+ ],
+ "frame": [
+  0,
+  0,
+  402,
+  874
+ ],
+ "label": "Settings",
+ "pid": 50052,
+ "role": "AXApplication"
+}

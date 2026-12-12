@@ -257,7 +257,7 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other, .surfaceOutput, .macStarting:
+            case .other, .surfaceOutput, .macStarting, .agentPresence:
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot
@@ -279,6 +279,8 @@ public actor WorkspaceProjection {
         var surfaces = Set<Int>()
         for surface in Set(old.bySurface.keys).union(agents.bySurface.keys)
             where old.bySurface[surface] != agents.bySurface[surface] { surfaces.insert(surface) }
+        for surface in Set(old.drives.keys).union(agents.drives.keys)
+            where old.drives[surface] != agents.drives[surface] { surfaces.insert(surface) }
         if old.pending != agents.pending || old.waitingFor != agents.waitingFor || old.chatTitles != agents.chatTitles {
             var sessions = Set(old.pending.keys).union(agents.pending.keys).union(old.waitingFor.keys).union(agents.waitingFor.keys)
             for session in Set(old.chatTitles.keys).union(agents.chatTitles.keys)

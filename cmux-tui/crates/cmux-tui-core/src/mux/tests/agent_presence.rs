@@ -180,6 +180,49 @@ fn other_harness_tool_calls_map_onto_presence() {
         serde_json::json!({"tool_name": "mcp__playwright__browser_click", "tool_input": {"ref": "e2"}}),
     );
     assert_eq!(next_presence(&events, surface.id).unwrap().activity, AgentActivity::Browsing);
+
+    append(
+        "claude",
+        "PreToolUse",
+        serde_json::json!({"tool_name": "mcp__cmux__ip_tap", "tool_input": {"x": 10, "y": 20}}),
+    );
+    assert_eq!(next_presence(&events, surface.id).unwrap().activity, AgentActivity::PhoneUse);
+}
+
+/// iPhone Use tools (`ip_<verb>`, the `app_phone_<verb>` actions) read as phone use behind any
+/// MCP server prefix; names that only contain "ip" (zip, skip, pipeline) do not.
+#[test]
+fn phone_tools_classify_as_phone_use() {
+    use crate::mux::agent_presence::activity_for_tool;
+    for tool in [
+        "ip_tap",
+        "ip_screenshot",
+        "ip_get_ui_tree",
+        "IP_Double_Tap",
+        "mcp__cmux__ip_tap",
+        "mcp__cmux-dev__ip_press_key",
+        "mcp__cmux__app_phone_tap",
+        "app_phone_screenshot",
+        "cmux_ip_swipe",
+    ] {
+        assert_eq!(activity_for_tool(Some(tool), "pretooluse"), AgentActivity::PhoneUse, "{tool}");
+    }
+    for (tool, activity) in [
+        ("zip", AgentActivity::Thinking),
+        ("unzip_file", AgentActivity::Thinking),
+        ("skip_tests", AgentActivity::Thinking),
+        ("pipeline", AgentActivity::Thinking),
+        ("ripgrep", AgentActivity::Thinking),
+        ("get_ip_address", AgentActivity::Thinking),
+        ("ip_", AgentActivity::Thinking),
+        ("mcp__zip__extract", AgentActivity::Thinking),
+        ("mcp__cmux-cua__click", AgentActivity::ComputerUse),
+        ("mcp__playwright__browser_click", AgentActivity::Browsing),
+        ("Edit", AgentActivity::Editing),
+    ] {
+        assert_eq!(activity_for_tool(Some(tool), "pretooluse"), activity, "{tool}");
+    }
+    assert_eq!(AgentActivity::PhoneUse.as_str(), "phone_use");
 }
 
 /// Presence is live-only: replaying a commit that already happened (same

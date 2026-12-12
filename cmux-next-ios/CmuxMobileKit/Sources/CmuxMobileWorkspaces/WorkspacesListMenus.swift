@@ -39,6 +39,8 @@ extension WorkspacesList {
         }
         var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline, reason: mac(ws.macID)?.offlineReason),
                                                 options: .displayInline, children: header)]
+        // Stop for an agent driving an iPhone (or the Mac's screen, a browser) from here.
+        if status != .offline, let stop = agentDriveMenu(ws) { children.append(stop) }
         // Mention in Chief… (the Mac's row action): Chief opens with a link to this workspace in its message box.
         if status != .offline, offered("sendMessage"), ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(workspace: ws) {
             children.append(UIMenu(options: .displayInline, children: [

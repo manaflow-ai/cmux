@@ -7,6 +7,8 @@ public struct AgentPresence: Sendable, Hashable, Decodable {
     public enum Activity: String, Sendable, Hashable, Decodable {
         case thinking, editing, reading, running, browsing, waiting
         case computerUse = "computer_use"
+        /// The agent drives an iPhone or a simulator (iPhone Use, `ip_*` tools).
+        case phoneUse = "phone_use"
     }
 
     public var surface: SurfaceID

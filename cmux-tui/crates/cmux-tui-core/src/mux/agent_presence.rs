@@ -201,6 +201,9 @@ pub(super) fn activity_for_tool(tool: Option<&str>, event: &str) -> AgentActivit
             _ => AgentActivity::Thinking,
         };
     };
+    if is_phone_tool(tool) {
+        return AgentActivity::PhoneUse;
+    }
     let key = semantic_key(tool);
     // MCP tools are `mcp__<server>__<tool>`: the server names the surface.
     if key.contains("computer") || key.contains("cua") {
@@ -222,6 +225,23 @@ pub(super) fn activity_for_tool(tool: Option<&str>, event: &str) -> AgentActivit
         | "terminal" | "command" | "runterminalcmd" | "writestdin" => AgentActivity::Running,
         _ => AgentActivity::Thinking,
     }
+}
+
+/// Whether a tool drives a phone (iPhone Use): the `ip_<verb>` family (`ip_tap`,
+/// `ip_screenshot`, ...) and the cmux phone actions as MCP tools (`app_phone_<verb>`), bare,
+/// behind an MCP server (`mcp__<server>__ip_tap`) or behind OpenCode's `cmux_` server prefix.
+/// Read from the raw name, because `semantic_key` drops the underscore that tells `ip_tap`
+/// from `zip`, `skip` or `pipeline`.
+fn is_phone_tool(tool: &str) -> bool {
+    let name = tool.trim().to_ascii_lowercase();
+    let name = match name.strip_prefix("mcp__") {
+        Some(rest) => rest.split_once("__").map_or(rest, |(_, tool)| tool),
+        None => name.strip_prefix("cmux_").unwrap_or(name.as_str()),
+    };
+    ["ip_", "app_phone_"].iter().any(|family| {
+        name.strip_prefix(family)
+            .is_some_and(|verb| verb.starts_with(|c: char| c.is_ascii_alphabetic()))
+    })
 }
 
 impl Mux {

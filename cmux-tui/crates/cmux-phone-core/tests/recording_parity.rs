@@ -298,6 +298,26 @@ fn capabilities_follow_the_backend_tables() {
         ])
     );
     assert_eq!(
+        names(json!({"op": "capabilities", "mode": "sim", "live_input": true})),
+        json!([
+            "boot",
+            "screenshot",
+            "record",
+            "log",
+            "open-url",
+            "pasteboard",
+            "touch",
+            "keyboard",
+            "live",
+            "buttons",
+            "appearance",
+            "location",
+            "locale",
+            "apps",
+            "ui"
+        ])
+    );
+    assert_eq!(
         names(json!({"op": "capabilities", "mode": "dev"})),
         json!(["screenshot", "record"])
     );

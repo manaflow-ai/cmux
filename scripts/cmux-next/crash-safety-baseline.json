@@ -128,7 +128,7 @@
     "CmuxNextCompat": 3,
     "CmuxNextDesign": 9,
     "CmuxNextPages": 4,
-    "CmuxNextPhone": 1,
+    "CmuxNextPhone": 2,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
    },
@@ -157,7 +157,7 @@
     "CmuxNextOnboarding": 1,
     "CmuxNextPages": 1,
     "CmuxNextPalette": 4,
-    "CmuxNextPhone": 1,
+    "CmuxNextPhone": 4,
     "CmuxNextPopups": 1,
     "CmuxNextRemoteFetch": 1,
     "CmuxNextRemoteView": 1,

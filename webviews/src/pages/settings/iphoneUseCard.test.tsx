@@ -1,0 +1,114 @@
+// Settings > Computer Use > iPhone Use (plans/cmux-next/iphone-use.md): the card under Computer Use
+// draws iphoneUse.mode as a picker with a line per mode (written through cmux.settings.set) and the
+// saved iPhone approvals from the host lists' `iphone_use`, live; Forget runs the app action
+// `phone.approval.forget` with the phone's id.
+import { act } from "react";
+import { afterAll, expect, test } from "bun:test";
+import type { IPhoneUseState } from "./ops";
+import { settingsPageActions } from "./ops";
+import { installDom } from "./testDom";
+
+const restore = installDom();
+afterAll(() => restore());
+const { renderPage, settle } = await import("./testing");
+
+const PATH = "/settings/computerUse";
+const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="iphone-use"]');
+type Entry = { op: string; params: unknown };
+const wrote = (log: Entry[], key: string, value: unknown) =>
+  log.some(
+    (entry) =>
+      entry.op === "cmux.settings.set" &&
+      (entry.params as { key: string }).key === key &&
+      JSON.stringify((entry.params as { value: unknown }).value) === JSON.stringify(value),
+  );
+const ran = (log: Entry[], action: string, args?: Record<string, unknown>) =>
+  log.some(
+    (entry) =>
+      entry.op === "cmux.app.action.run" &&
+      (entry.params as { action: string }).action === action &&
+      (args === undefined || JSON.stringify((entry.params as { args: unknown }).args) === JSON.stringify(args)),
+  );
+const saved: IPhoneUseState = {
+  approvals: [
+    { phone_id: "dev:00008160-001074203A080036", name: "Aziz's iPhone", decision: "always" },
+    { phone_id: "dev:00008140-AAAA", name: "Work iPhone", decision: "deny" },
+  ],
+};
+
+test("iPhone Use draws under Computer Use, and its mode row is drawn once", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const computerUse = page.container.querySelector<HTMLElement>('[data-card="computer-use"]')!;
+  const element = card(page.container)!;
+  expect(element).not.toBeNull();
+  // After the Computer Use card, in document order.
+  expect(computerUse.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(page.container.querySelectorAll('[data-row-key="iphoneUse.mode"]')).toHaveLength(1);
+  expect(element.textContent).toContain("iPhone Use");
+  expect(element.textContent).toContain("What agents may do with the iPhones and simulators this Mac sees.");
+  page.unmount();
+});
+
+test("the mode picker lists every mode with its line, Approved Phones by default, and writes iphoneUse.mode", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const element = card(page.container)!;
+  const modes = [...element.querySelectorAll<HTMLElement>("[data-iphone-mode]")];
+  expect(modes.map((mode) => mode.dataset.iphoneMode)).toEqual(["fullAccess", "approvedPhones", "askEveryTime", "off"]);
+  expect(modes.map((mode) => mode.querySelector(".computer-use-mode-title")!.textContent)).toEqual([
+    "Full Access",
+    "Approved Phones",
+    "Ask Every Time",
+    "Off",
+  ]);
+  expect(modes[1]!.dataset.checked).toBe("");
+  expect(modes[0]!.textContent).toContain("without asking");
+  expect(modes[1]!.textContent).toContain("Simulators are always allowed");
+  expect(modes[2]!.textContent).toContain("in each agent session");
+  expect(modes[3]!.textContent).toContain("can't see or use");
+  await act(async () => modes[3]!.querySelector<HTMLInputElement>("input")!.click());
+  await settle();
+  expect(wrote(page.provider.log, "iphoneUse.mode", "off")).toBe(true);
+  page.unmount();
+});
+
+test("a mode in the file shows checked", async () => {
+  const page = await renderPage({ path: PATH, mock: { values: { "iphoneUse.mode": "fullAccess" } } });
+  await settle();
+  expect(card(page.container)!.querySelector<HTMLElement>('[data-iphone-mode="fullAccess"]')!.dataset.checked).toBe("");
+  page.unmount();
+});
+
+test("with no saved approvals the list says so", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const element = card(page.container)!;
+  expect(element.querySelector("[data-iphone-approvals]")!.textContent).toContain("No saved answers yet.");
+  expect(element.querySelector("[data-iphone-approval]")).toBeNull();
+  page.unmount();
+});
+
+test("saved iPhone approvals list each phone's answer, follow the host live, and Forget runs phone.approval.forget", async () => {
+  expect(settingsPageActions).toContain("phone.approval.forget");
+  const page = await renderPage({ path: PATH });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: saved }));
+  await settle();
+  const element = card(page.container)!;
+  const rows = [...element.querySelectorAll<HTMLElement>("[data-iphone-approval]")];
+  expect(rows.map((row) => row.dataset.iphoneApproval)).toEqual([
+    "dev:00008160-001074203A080036",
+    "dev:00008140-AAAA",
+  ]);
+  expect(rows[0]!.textContent).toContain("Aziz's iPhone");
+  expect(rows[0]!.textContent).toContain("Always Allow");
+  expect(rows[1]!.textContent).toContain("Never");
+  await act(async () =>
+    element.querySelector<HTMLButtonElement>('[data-iphone-forget="dev:00008140-AAAA"]')!.click(),
+  );
+  await settle();
+  expect(ran(page.provider.log, "phone.approval.forget", { phone: "dev:00008140-AAAA" })).toBe(true);
+  expect(card(page.container)!.querySelector('[data-iphone-approval="dev:00008140-AAAA"]')).toBeNull();
+  expect(card(page.container)!.querySelector('[data-iphone-approval="dev:00008160-001074203A080036"]')).not.toBeNull();
+  page.unmount();
+});

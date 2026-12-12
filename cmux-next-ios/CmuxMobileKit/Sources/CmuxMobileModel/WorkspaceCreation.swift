@@ -254,6 +254,9 @@ public enum NewTabKind: Hashable, Sendable {
     /// An agent chat: the Mac's default agent, or a chosen harness and model.
     case agent(AgentChatStart)
     case browser
+    /// A phone tab (`page: phone`): an iOS Simulator streamed from the Mac. The Mac picks the
+    /// device (its first booted simulator), as its own phone tab with no route does.
+    case simulator
 
     /// The same kind, whatever agent or model it starts (for "is this kind offered").
     public var family: String {
@@ -261,6 +264,7 @@ public enum NewTabKind: Hashable, Sendable {
         case .terminal: "terminal"
         case .agent: "agent"
         case .browser: "browser"
+        case .simulator: "simulator"
         }
     }
 }
@@ -1254,7 +1258,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     }
 
     /// The kinds this mock Mac opens (all of them by default).
-    public var kinds: [NewTabKind] = [.agentChat, .terminal, .browser]
+    public var kinds: [NewTabKind] = [.agentChat, .terminal, .browser, .simulator]
     /// The kinds it shows but can't open, with why (an older Mac, agents not up).
     public var unavailable: [(kind: NewTabKind, reason: String)] = []
 
@@ -1355,6 +1359,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                          harness: start.harness ?? "claude")
         case .browser: WorkspaceTab(id: id, kind: .browser, title: "New Tab")
         case .terminal: WorkspaceTab(id: id, kind: .terminal, title: "zsh", subtitle: workspace.directory)
+        case .simulator: WorkspaceTab(id: id, kind: .simulator, title: "Simulator")
         }
     }
 
@@ -1386,7 +1391,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         return switch tab.kind {
         case .browser: WorkspaceTab(id: id, kind: .browser, title: "New Tab")
         case .agent: WorkspaceTab(id: id, kind: .agent, title: "Claude", subtitle: "New session", harness: tab.harness ?? "claude")
-        case .terminal, .simulator: WorkspaceTab(id: id, kind: .terminal, title: "zsh", subtitle: workspace.directory)
+        case .terminal: WorkspaceTab(id: id, kind: .terminal, title: "zsh", subtitle: workspace.directory)
+        case .simulator: WorkspaceTab(id: id, kind: .simulator, title: "Simulator")
         }
     }
 

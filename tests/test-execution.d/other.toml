@@ -638,6 +638,11 @@ path = "tests/test_iphone_clips_priority.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_iphone_use_judge.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_iphone_use_judge.py"
+
+[[test]]
 path = "tests/test_iroh_monitor_simulator_plan.py"
 lane = "legacy"
 

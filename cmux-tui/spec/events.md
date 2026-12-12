@@ -2272,7 +2272,7 @@ Payload:
 object{
   event:"agent-presence-changed",
   surface:Id,
-  activity:"thinking"|"editing"|"reading"|"running"|"browsing"|"computer_use"|"waiting"|null,
+  activity:"thinking"|"editing"|"reading"|"running"|"browsing"|"computer_use"|"phone_use"|"waiting"|null,
   agent:string|null,
   session:string|null,
   tool:string|null,

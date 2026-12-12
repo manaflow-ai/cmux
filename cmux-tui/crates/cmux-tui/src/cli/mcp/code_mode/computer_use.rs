@@ -243,7 +243,8 @@ pub(in crate::cli::mcp) fn script_answer(
 ) -> Value {
     let before = images.len();
     let answer = super::script_answer(result, images);
-    if is_tool(name) {
+    // iPhone Use's screenshots too (`ip_*`): a loop of ip.wait or acting calls never floods.
+    if is_tool(name) || super::super::iphone_tools::is_tool(name) {
         for image in images.iter_mut().skip(before) {
             image.set(FROM_COMPUTER_USE, json!(true));
         }

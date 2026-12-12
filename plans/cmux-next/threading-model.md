@@ -196,6 +196,13 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   never a pool thread, so the forced quit's last draft write runs with the pool full; CmuxHomeCore, shared with iOS),
   `cmux.chief.movedMarker` (the Chief home's `state/moved.json` vnode watch, utility, serial: event delivery only,
   it blocks on nothing; one re-arm per folder change; ChiefMovedMarkerAttachment)
+- Phone accessibility tree: `dev.cmux.phone.accessibility` (SimulatorAccessibilityBridge, user-initiated, serial:
+  runs every read of a simulator's accessibility tree, because macOS's accessibility translator is one
+  process-wide object that is not thread safe and asks for each answer synchronously; it blocks on each answer
+  from the simulator for at most 3 s and a read stops at 4,000 elements; reads queue behind each other, one per
+  `phone ui` or hit test, never the main thread, which the translator also needs free while it reads),
+  `dev.cmux.phone.accessibility.replies` (CoreSimulator's answers to those questions, serial: it blocks on
+  nothing and signals the waiting read)
 - Page tab titles: `cmux.page-tab-titles` (PageTabDocumentTitles, utility, serial: reads the first 16 KB of a
   Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
   disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only

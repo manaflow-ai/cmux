@@ -1,14 +1,16 @@
 /// The agent acting in a tab right now (cx-gg84), as the strip shows it.
 public struct TabPresence: Hashable, Sendable {
-    /// What an agent drives, drawn as a glyph instead of the dot: the screen (Computer Use) or a browser.
+    /// What an agent drives, drawn as a glyph instead of the dot: the screen (Computer Use), a browser or an
+    /// iPhone (iPhone Use).
     public enum Drive: String, Hashable, Sendable {
-        case screen, browser
+        case screen, browser, phone
 
         /// The SF Symbol the tab chip and the pane tag draw (the sidebar row's glyph too).
         public var symbol: String {
             switch self {
             case .screen: "display"
             case .browser: "globe"
+            case .phone: "iphone"
             }
         }
     }

@@ -40,9 +40,14 @@ public protocol MenuBarExtraHost: AnyObject {
     /// Installed extensions' menu bar status items (`cmux.status/1`, `placement: menuBar`), each a fresh
     /// view of its drawn scene, made as the menu opens; empty when no extension contributes one.
     func menuBarExtensionRows() -> [NSView]
+    /// The phones agents drive now (iPhone Use), newest action first.
+    var menuBarIPhoneUse: [MenuBarIPhoneUse] { get }
 }
 
 extension MenuBarExtraHost {
+    /// A host without phones lists none.
+    public var menuBarIPhoneUse: [MenuBarIPhoneUse] { [] }
+
     /// A host with no extensions shows none.
     public func menuBarExtensionRows() -> [NSView] { [] }
 }

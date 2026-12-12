@@ -1,3 +1,18 @@
 {
-  "cases": []
+  "cases": [
+    {
+      "message": "event:agent-presence-changed",
+      "from": 12,
+      "to": 13,
+      "input": {"event": "agent-presence-changed", "surface": 4, "activity": "computer_use", "agent": "claude", "session": null, "tool": "mcp__cmux-cua__click", "path": null, "line": null, "updated_at_ms": 1},
+      "output": {"event": "agent-presence-changed", "surface": 4, "activity": "computer_use", "agent": "claude", "session": null, "tool": "mcp__cmux-cua__click", "path": null, "line": null, "updated_at_ms": 1}
+    },
+    {
+      "message": "event:agent-presence-changed",
+      "from": 13,
+      "to": 12,
+      "input": {"event": "agent-presence-changed", "surface": 4, "activity": "phone_use", "agent": "claude", "session": null, "tool": "mcp__cmux__ip_tap", "path": null, "line": null, "updated_at_ms": 1},
+      "output": {"event": "agent-presence-changed", "surface": 4, "activity": "computer_use", "agent": "claude", "session": null, "tool": "mcp__cmux__ip_tap", "path": null, "line": null, "updated_at_ms": 1}
+    }
+  ]
 }

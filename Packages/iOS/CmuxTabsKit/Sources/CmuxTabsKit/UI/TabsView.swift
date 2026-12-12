@@ -734,6 +734,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
+        context.keyboard = keyboard
         return context
     }
 

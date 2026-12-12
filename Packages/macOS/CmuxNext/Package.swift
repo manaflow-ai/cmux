@@ -484,6 +484,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPalette",
                 "CmuxNextPhone",
                 "CmuxNextPhoneAccess",
+                "CmuxNextPhoneActions",
                 "CmuxNextPopups",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
@@ -617,6 +618,20 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSettings",
                 "CmuxNextSettingsWindow",
                 "CmuxNextSidebar",
+            ],
+            resources: [.process("Resources")],
+            swiftSettings: uiSwiftSettings
+        ),
+        // iPhone Use's phone actions (plans/cmux-next/iphone-use.md): how `phone.*` actions run under
+        // the person's approval rules, the approval card, Stop, and the gestures beyond tap and swipe.
+        .target(
+            name: "CmuxNextPhoneActions",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextPhone",
+                "CmuxNextSettings",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
@@ -1499,8 +1514,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextPhoneTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
                 "CmuxNextCompat",
+                "CmuxNextDesign",
                 "CmuxNextPhone",
+                "CmuxNextPhoneActions",
             ],
             resources: [.copy("Fixtures")],
             swiftSettings: daemonSwiftSettings
@@ -3239,6 +3257,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextOnboarding",
                 "CmuxNextPagesTestSupport",
                 "CmuxNextPalette",
+                "CmuxNextPhone",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
                 "CmuxNextRemoteFetch",

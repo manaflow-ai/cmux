@@ -31,6 +31,8 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./GhosttyDiagnostics").then(({ GhosttyDiagnostics }) => () => <GhosttyDiagnostics />),
   computerUse: () =>
     import("./ComputerUseCard").then(({ ComputerUseCard }) => (focus) => <ComputerUseCard focus={focus} />),
+  iphoneUse: () =>
+    import("./IPhoneUseCard").then(({ IPhoneUseCard }) => (focus) => <IPhoneUseCard focus={focus} />),
   harnesses: () =>
     import("./HarnessesCard").then(({ HarnessesCard }) => () => <HarnessesCard />),
   spaces: () =>

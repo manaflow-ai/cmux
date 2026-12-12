@@ -59,6 +59,8 @@ export const Bot = glyph("agent.bot");
 export const PauseCircle = glyph("agent.paused");
 export const ArrowDown = glyph("nav.down");
 export const PointerClick = glyph("computeruse.click");
+/// iPhone Use rows (McpCallRows.tsx): the phone outline.
+export const Phone = glyph("device.phone");
 
 export const Pin = ({ filled, ...props }: CvIconProps & { filled?: boolean }) => (
   <Icon name="action.pin" selected={filled} {...props} />

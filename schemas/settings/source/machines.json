@@ -79,6 +79,70 @@
           ]
         },
         {
+          "key": "iphoneUse.mode",
+          "name": "iphoneUseMode",
+          "note": "How much agents may do with the phones this Mac sees (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). Simulators are always approved under Approved Phones.",
+          "title": {
+            "key": "settings.iphoneUse.mode",
+            "text": "iPhone Use"
+          },
+          "help": {
+            "key": "settings.iphoneUse.mode.help",
+            "text": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.mode.summary",
+            "text": "What agents may do with your phones"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "approvedPhones",
+              "title": {
+                "key": "settings.iphoneUse.mode.approvedPhones",
+                "text": "Approved Phones"
+              }
+            },
+            {
+              "value": "askEveryTime",
+              "title": {
+                "key": "settings.iphoneUse.mode.askEveryTime",
+                "text": "Ask Every Time"
+              }
+            },
+            {
+              "value": "fullAccess",
+              "title": {
+                "key": "settings.iphoneUse.mode.fullAccess",
+                "text": "Full Access"
+              }
+            },
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.iphoneUse.mode.off",
+                "text": "Off"
+              }
+            }
+          ],
+          "default": "approvedPhones",
+          "swift_enum": {
+            "name": "IPhoneUseMode",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "phone",
+            "simulator",
+            "agents",
+            "automation",
+            "access",
+            "permission",
+            "approve"
+          ]
+        },
+        {
           "key": "computerUse.deniedApps",
           "note": "The engine's default deny list, entry for entry (cmux-tui/crates/cmux-computer-use/src/policy.rs, default_denied_apps; ComputerUseSettingsTests compares the two).",
           "title": {

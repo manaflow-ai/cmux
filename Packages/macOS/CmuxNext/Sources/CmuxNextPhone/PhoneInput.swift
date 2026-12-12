@@ -10,7 +10,7 @@ public struct PhonePoint: Sendable, Hashable, Codable {
     }
 }
 
-/// A hardware button. `back` and `appSwitch` exist on Android only.
+/// A hardware button. `back` exists on Android only; `appSwitch` on iOS is Home pressed twice.
 public enum PhoneButton: String, Sendable, Hashable, Codable, CaseIterable {
     case home, lock, volumeUp = "volume-up", volumeDown = "volume-down", siri
     case back, appSwitch = "app-switch"
@@ -20,7 +20,16 @@ public enum PhoneButton: String, Sendable, Hashable, Codable, CaseIterable {
 /// cmux is also logged into an active recording (taps with their points).
 public enum PhoneInput: Sendable, Hashable {
     case tap(PhonePoint)
+    /// Two taps in quick succession at one point.
+    case doubleTap(PhonePoint)
+    /// A touch held at one point for `seconds`, then lifted.
+    case longPress(PhonePoint, seconds: Double)
     case swipe(from: PhonePoint, to: PhonePoint, seconds: Double)
+    /// A touch held at `from` for `hold` seconds, moved to `to` over `seconds`, then lifted (drag and drop,
+    /// reordering, moving an icon).
+    case drag(from: PhonePoint, to: PhonePoint, seconds: Double, hold: Double)
+    /// A named key on the hardware keyboard, with `modifiers` held, pressed `repeat` times.
+    case key(PhoneKey, modifiers: PhoneKeyModifiers, repeat: Int)
     case text(String)
     case button(PhoneButton)
     case openURL(URL)
@@ -44,15 +53,43 @@ public enum PhoneInput: Sendable, Hashable {
 
     /// `cmux-phone-core`'s `input_check`: the kind, and whether a phone `id` with `capabilities` takes this input.
     func check(on id: PhoneDeviceID, _ capabilities: PhoneCapabilities) -> (kind: String, allowed: Bool, what: String) {
-        let reply = PhoneRules.ask("input_check", ["input": wire, "id": id.description, "capabilities": capabilities.rawValue])
+        var reply = PhoneRules.ask("input_check", ["input": wire, "id": id.description, "capabilities": capabilities.rawValue])
+        if reply == nil, let stand = standIn {
+            // A cmux-phone-core from before double_tap, long_press, drag and key (the app FFI pin) cannot read
+            // them: ask about the input that needs the same capability, and keep this input's own kind.
+            reply = PhoneRules.ask("input_check", ["input": stand.wire, "id": id.description, "capabilities": capabilities.rawValue])
+            let kind = wireKind.replacingOccurrences(of: "_", with: "-")
+            if let what = reply?["what"] as? String, what == reply?["kind"] as? String { reply?["what"] = kind }
+            reply?["kind"] = kind
+        }
         let kind = reply?["kind"] as? String ?? "input"
         return (kind, reply?["allowed"] as? Bool ?? false, reply?["what"] as? String ?? kind)
     }
+
+    /// The older input that needs the same capability as this newer one (a tap for a double tap or long press,
+    /// a swipe for a drag, text for a key), for a `cmux-phone-core` that predates it; nil for the older ones.
+    private var standIn: PhoneInput? {
+        switch self {
+        case .doubleTap(let point), .longPress(let point, _): .tap(point)
+        case .drag(let from, let to, let seconds, _): .swipe(from: from, to: to, seconds: seconds)
+        case .key: .text(" ")
+        default: nil
+        }
+    }
+
+    /// The wire's `kind` field.
+    var wireKind: String { wire["kind"] as? String ?? "input" }
 
     /// The input as `cmux-phone-core`'s `PhoneInput` reads it.
     var wire: [String: Any] {
         switch self {
         case .tap(let point): ["kind": "tap", "x": point.x, "y": point.y]
+        case .doubleTap(let point): ["kind": "double_tap", "x": point.x, "y": point.y]
+        case .longPress(let point, let seconds): ["kind": "long_press", "x": point.x, "y": point.y, "seconds": seconds]
+        case .drag(let from, let to, let seconds, let hold):
+            ["kind": "drag", "from_x": from.x, "from_y": from.y, "to_x": to.x, "to_y": to.y, "seconds": seconds, "hold": hold]
+        case .key(let key, let modifiers, let count):
+            ["kind": "key", "key": key.rawValue, "modifiers": modifiers.names, "repeat": count]
         case .swipe(let from, let to, let seconds):
             ["kind": "swipe", "from_x": from.x, "from_y": from.y, "to_x": to.x, "to_y": to.y, "seconds": seconds]
         case .text(let text): ["kind": "text", "text": text]

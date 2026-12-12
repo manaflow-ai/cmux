@@ -1804,6 +1804,7 @@ mod cloud_connect;
 mod cloud_workspace_list;
 mod computer_use;
 mod exec_listing;
+mod iphone_use;
 mod keys;
 mod live_open;
 mod machine_catalog;

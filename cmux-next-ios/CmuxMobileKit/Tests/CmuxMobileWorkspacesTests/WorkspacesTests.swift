@@ -168,7 +168,7 @@ import SwiftUI
     @Test func agentChatsAreOneModelAgnosticEntry() {
         let (_, source) = make()
         let titles = source.newTabOptions.map(\.title)
-        #expect(titles == ["New Agent Chat", "New Agent Chat With…", "New Terminal", "New Browser Tab"])
+        #expect(titles == ["New Agent Chat", "New Agent Chat With…", "New Terminal", "New Browser Tab", "New Simulator"])
         #expect(!titles.contains { $0.contains("Claude") || $0.contains("Codex") })
         #expect(WorkspaceTabsSource.kind(of: source.newTabOptions[0]) == .agentChat)
     }

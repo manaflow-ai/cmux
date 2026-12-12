@@ -418,6 +418,7 @@
         "CmuxNextPalette",
         "CmuxNextPhone",
         "CmuxNextPhoneAccess",
+        "CmuxNextPhoneActions",
         "CmuxNextPopups",
         "CmuxNextProcessEnvironment",
         "CmuxNextRemote",
@@ -579,6 +580,7 @@
         "CmuxNextOnboarding",
         "CmuxNextPagesTestSupport",
         "CmuxNextPalette",
+        "CmuxNextPhone",
         "CmuxNextProcessEnvironment",
         "CmuxNextRemote",
         "CmuxNextRemoteFetch",
@@ -2204,12 +2206,27 @@
       "packages": [],
       "reads": []
     },
+    "CmuxNextPhoneActions": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextPhoneActions",
+      "targets": [
+        "CmuxNextActions",
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextPhone",
+        "CmuxNextSettings"
+      ],
+      "packages": []
+    },
     "CmuxNextPhoneTests": {
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextPhoneTests",
       "targets": [
+        "CmuxNextActions",
         "CmuxNextCompat",
-        "CmuxNextPhone"
+        "CmuxNextDesign",
+        "CmuxNextPhone",
+        "CmuxNextPhoneActions"
       ],
       "packages": [],
       "reads": []

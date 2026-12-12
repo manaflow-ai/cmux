@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFinishWire, SignInStartWire, SignInFamily } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -269,6 +269,8 @@ export type HostLists = {
   settings_file?: string | null;
   /** Computer Use Setup (Agents): helper grants; null while unknown. */
   computer_use?: ComputerUseState | null;
+  /** Settings > Computer Use > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
+  iphone_use?: IPhoneUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
   /** Settings > Server: per-server status, version, Restart Recommended, socket, tailnet address; host-localized. */
@@ -508,6 +510,17 @@ export type ComputerUseState = {
 
 /** A saved Computer Use answer for an app (`computerUse.approval.*` actions change it). */
 export type ComputerUseApproval = { app_id: string; name: string; decision: "always" | "never" };
+
+/** The iPhone Use card's state from the app (plans/cmux-next/iphone-use.md); the mode is the
+ * schema row `iphoneUse.mode`. */
+export type IPhoneUseState = {
+  /** Saved answers for real phones (simulators need none under Approved Phones). */
+  approvals?: IPhoneUseApproval[];
+};
+
+/** A saved iPhone Use answer for a phone; `phone.approval.forget` (args `{phone}`) removes it.
+ * `phone_id` is the phone's id (`dev:<udid>`), `name` its display name. */
+export type IPhoneUseApproval = { phone_id: string; name: string; decision: "always" | "never" | "deny" };
 
 /** A button of the Accounts part; host-localized. */
 export type AccountsButton = {
@@ -3286,6 +3299,8 @@ export const settingsPageActions = [
   // Settings > Computer Use > Saved Approvals: forget or change an app's answer (args `{app_id}`, `{app_id, decision}`), run via the worker's approvals control message.
   "computerUse.approval.forget",
   "computerUse.approval.set",
+  // Settings > Computer Use > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
+  "phone.approval.forget",
   "import.card",
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).

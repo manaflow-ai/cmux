@@ -35,9 +35,12 @@ public struct PhoneCapabilities: OptionSet, Sendable, Hashable {
     public static let accessibility = PhoneCapabilities(rawValue: 1 << 15)
 
     /// What a phone of `mode` can do (`cmux-phone-core`'s `capabilities`): `liveInput`, SimulatorKit's HID
-    /// loaded; `android`, the Android backend serves it. Empty when Rust does not answer.
-    init(for mode: PhoneMode, liveInput: Bool = false, android: Bool = false) {
-        let bits = PhoneRules.ask("capabilities", ["mode": mode.rawValue, "live_input": liveInput, "android": android])?["bits"] as? Int
+    /// loaded; `android`, the Android backend serves it; `deviceDriver`, a real-phone driver is ready (touch,
+    /// keyboard, buttons and the tree on a real iPhone; a `cmux-phone-core` from before the flag ignores it).
+    /// Empty when Rust does not answer.
+    init(for mode: PhoneMode, liveInput: Bool = false, android: Bool = false, deviceDriver: Bool = false) {
+        let bits = PhoneRules.ask("capabilities", ["mode": mode.rawValue, "live_input": liveInput, "android": android,
+                                                   "device_driver": deviceDriver])?["bits"] as? Int
         self.init(rawValue: bits ?? 0)
     }
 

@@ -22,23 +22,33 @@ public final class PhoneService {
     private let scratch: URL
     /// The App sets this to the Home chat.
     public weak var feedbackSink: (any PhoneFeedbackSink)?
+    /// iPhone Use: approvals, Stop and which agent drives which phone (every agent phone action passes it).
+    public let iPhoneUse: IPhoneUseSession
+    /// The real-phone drivers (the same registry the backend reads).
+    public let drivers: IPhoneDriverRegistry
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).
     ///   - scratch: folder for still frames and ad hoc screenshots.
-    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil) {
+    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil,
+                drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
+        self.drivers = drivers
         self.backend = backend
         self.live = live
         recorder = PhoneRecorder(backend: backend, root: recordings)
         self.scratch = scratch
+        // Beside the recordings, in the build's phone folder, so each tagged build keeps its own answers.
+        iPhoneUse = IPhoneUseSession(file: recordings.deletingLastPathComponent().appending(path: "iphone-use-approvals.json", directoryHint: .notDirectory))
     }
 
     /// For tests: a recorder with injected clocks.
     public init(backend: any PhoneBackend, recorder: PhoneRecorder, scratch: URL) {
+        drivers = IPhoneDriverRegistry()
         self.backend = backend
         live = nil
         self.recorder = recorder
         self.scratch = scratch
+        iPhoneUse = IPhoneUseSession(file: nil)
     }
 
     @discardableResult
@@ -91,8 +101,24 @@ public final class PhoneService {
         let check = input.check(on: id, backend.capabilities(for: device))
         guard check.allowed else { throw PhoneError.unsupported(mode: id.mode, what: check.what) }
         await recorder.note(input, on: id)
-        try await backend.send(input, to: id)
+        do {
+            try await backend.send(input, to: id)
+        } catch {
+            await relist(after: error)
+            throw error
+        }
         changeCount += 1
+    }
+
+    /// After a call finds a phone shut down or gone (shut down outside cmux, `simctl shutdown`), lists phones again
+    /// so every tab showing it offers Boot instead of a stale screen with live buttons.
+    func relist(after error: any Error) async {
+        switch error as? PhoneError {
+        case .notRunning?, .unknownDevice?:
+            try? await reload()
+            changeCount += 1
+        default: break
+        }
     }
 
     /// Sends a tap or swipe the person made on the tab's still frame, in 0...1 screen coordinates.
@@ -153,6 +179,15 @@ public final class PhoneService {
             throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
         }
         return try await backend.accessibilityTree(id)
+    }
+
+    /// The element at `point` (tap points), without its children; nil when nothing is there.
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        let device = try await device(id)
+        guard backend.capabilities(for: device).contains(.accessibility) else {
+            throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
+        }
+        return try await backend.accessibilityElement(at: point, of: id)
     }
 
     /// Saves a PNG of `id`'s screen to `file` (a new scratch file when nil) and returns its path.
