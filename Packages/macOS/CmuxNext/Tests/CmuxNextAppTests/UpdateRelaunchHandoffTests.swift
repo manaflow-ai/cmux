@@ -123,4 +123,39 @@ import Testing
         #expect(!window.isVisible)
         handoff.restore()
     }
+
+    /// RFD 0082 path 1: a relaunch beside opens the installed build only once the click's save of the pages on screen
+    /// ended, so the new copy reads this launch's pictures and draws them over its panes until its Chromium paints
+    /// (it read the last periodic save, or none, when it opened in the same turn: its browser panes came up blank).
+    @Test func aRelaunchBesideOpensTheInstalledBuildOnceThePagesAreSaved() async {
+        _ = NSApplication.shared
+        let updater = Self.updater()
+        let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var paused = 0, opened = 0
+        handoff.savesBeforeLeaving = { for await _ in gate { break } }
+        handoff.pausesPictures = { paused += 1 }
+        handoff.attach(to: updater)
+        updater.picturesAtClick?()
+        updater.savesBeforeBeside?({ opened += 1 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(opened == 0, "the installed build opened before the pages' pictures were saved")
+        #expect(paused == 1, "the running picture saver kept writing while the relaunch's save ran")
+        #expect(updater.savedForRelaunch != nil, "the quit after the hand-off would save the pages again")
+        release.finish()
+        await updater.savedForRelaunch?.value
+        for _ in 0..<20 where opened == 0 { await Task.yield() }
+        #expect(opened == 1)
+        handoff.restore()
+    }
+
+    /// With no save at the click (unsaved documents, or no pages to picture) the installed build opens at once.
+    @Test func aRelaunchBesideWithNoSaveOpensAtOnce() {
+        let updater = Self.updater()
+        let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
+        handoff.attach(to: updater)
+        var opened = 0
+        updater.savesBeforeBeside?({ opened += 1 })
+        #expect(opened == 1)
+    }
 }
