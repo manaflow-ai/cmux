@@ -6,6 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
+import { isBehindSend, settleAllBehindSend } from "./composer/sendBehind";
 import { attachedImages, queuedInlineParts, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText, inlinePrompt } from "./inlinePrompt";
@@ -207,7 +208,13 @@ export class StartingSends {
       const back = this.items.splice(this.items.indexOf(item));
       for (const each of back) this.returned.add(each.id);
       this.emit();
-      for (const each of back.reverse()) this.giveBack(each.text, each.attachments, each === item ? error : undefined);
+      for (const each of back.reverse()) {
+        // A start can refuse before its client took the files. Restore the finished chips.
+        const attachments = each.attachments.some(isBehindSend)
+          ? (await settleAllBehindSend(each.attachments)).attachments
+          : each.attachments;
+        this.giveBack(each.text, attachments, each === item ? error : undefined);
+      }
       return;
     }
     this.items.splice(this.items.indexOf(item), 1);
