@@ -166,7 +166,7 @@ LANES = {
                   "R12": "a window waiting in an empty Space of the host draws no workspace of another Space (the waiting view)",
                   "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac",
                   "R14": "a launch with the window in the host's Space and the host connected stays in that Space; no This Mac workspace shows",
-                  "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled"},
+                  "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -2082,7 +2082,8 @@ def daemon_restart():
 terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this check) after its argv is read again; 0.5 s later the program
     pauses (so the lines around the restart fit the viewport the app's text read shows), and once the session's daemon
     runs again and the link reads connected it prints R15_AFTER lines more and ends. Judged on the app's last view: the
-    same tab in a host workspace with the same terminal and name; its numbered lines one run with no gap and no
+    same tab in a host workspace with the same terminal and name; the browser lane's dev server on the host (when the
+    lane ran) the same pid and still serving; its numbered lines one run with no gap and no
     duplicate, ending at the truth's last number and reaching back before the kill. The program is ended by its pid."""
     act("space.switch", {"space": S["space"]})
     if not wait(linked, "the host connected before the restart", 120):
@@ -2129,6 +2130,11 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
             return record("reconnect", "R15", "UNVERIFIED", why="no single daemon of this run's host session found; nothing ended",
                           session=HOST_SESSION, found=found, cmux_tui_rows=rows[:12])
         daemon_pid, argv = found[0]
+        # The browser lane's dev server (started from a host terminal, a child of its shell): alive and serving before the restart.
+        server = str(S.get("server_pid") or "")
+        serving = (lambda: ssh(f"kill -0 {server} 2>/dev/null && curl -s -m 2 http://127.0.0.1:{PORT}/healthz || true", timeout=20) == "ok") \
+            if server.isdigit() else None
+        server_before = serving() if serving else None
         session_before, log_from, killed_at = (machine() or {}).get("session_id"), len(app_log_lines()), time.time()
         # The pid's argv and owner are read again in the same command: a pid that is no longer that daemon is not ended.
         kill = (f"p={daemon_pid}; [ \"$(stat -c %u /proc/$p 2>/dev/null)\" = \"$(id -u)\" ] && "
@@ -2153,6 +2159,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
         renewed_after = round(time.time() - killed_at, 2) if back else None
         ssh(f"touch {shlex.quote(files['resume'])}")
         done = wait(lambda: ssh(f"test -e {shlex.quote(files['done'])} && echo done || true", timeout=20) == "done", "the program's end", 30)
+        server_after = serving() if serving else None
         truth = [int(n) for n in ssh(f"cat {shlex.quote(files['truth'])}").split() if n.isdigit()]
         last = truth[-1] if truth else None
         shown_last = wait(lambda: last is not None and last in r15_numbers(term, tag), "the app shows the last line", 60) if back else None
@@ -2170,7 +2177,8 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
                         shown_terminal=[p.get("terminal_id") for p in surfaces][:2], kill_at=kill_at, paused_at=paused_at,
                         printed_after_kill=paused_at - kill_at, truth_last=last, truth_whole=truth == list(range(1, len(truth) + 1)), program_done=bool(done),
                         shown=nums[:3] + ["..."] + nums[-3:] if len(nums) > 6 else nums, shown_count=len(nums),
-                        gaps=[(a, b) for a, b in zip(nums, nums[1:]) if b != a + 1][:6], shows_last=bool(shown_last))
+                        gaps=[(a, b) for a, b in zip(nums, nums[1:]) if b != a + 1][:6], shows_last=bool(shown_last),
+                        dev_server={"pid": server or None, "before": server_before, "after": server_after})
         if not new_daemon or not back:
             return check("reconnect", "R15", False, why="the session's daemon or the link did not come back in 120 s", **evidence)
         if not before.get("terminal"):
@@ -2180,7 +2188,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
                          **evidence)
         # The program ran to its end (the shell survived the restart): the truth ends R15_AFTER lines after the pause.
         ok = bool(done) and last == paused_at + R15_AFTER and one_run and evidence["truth_whole"] and nums[-1] == last \
-            and after.get("name") == before.get("name")
+            and after.get("name") == before.get("name") and (not server_before or server_after)
         if ok and not nums[0] <= kill_at <= paused_at < nums[-1]:
             return record("reconnect", "R15", "UNVERIFIED", why="the app's view does not reach back to the restart point", **evidence)
         check("reconnect", "R15", ok, **evidence)
