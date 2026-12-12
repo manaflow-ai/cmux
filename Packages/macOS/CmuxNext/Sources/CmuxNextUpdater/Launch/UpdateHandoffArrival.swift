@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextDesign
-import Darwin
+public import Darwin
 import Foundation
 
 /// The new copy's half of the make-before-break update relaunch (RFD 0082 path 1): a launch with
