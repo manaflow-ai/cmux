@@ -47,7 +47,9 @@ class NightlyShelfWarmTarget(unittest.TestCase):
         # An empty target dir in the workspace would take the link inside it.
         self.assertLess(script.index("mv cmux-tui/target"), script.index('ln -sfn "$dir/target" cmux-tui/target'))
         # Registry crates are fingerprinted by their absolute source path: CARGO_HOME must be stable too.
-        self.assertIn('echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"', script)
+        # One CARGO_HOME per host, the path the seed workflow uses (#81586; tests/test_shelf_cargo_home_canonical.py).
+        self.assertIn('cargo_home="${dir%/*/*}/cargo-home"', script)
+        self.assertIn('echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"', script)
 
     def test_the_check_reads_target_debug_and_the_key_skips_a_warm_target(self) -> None:
         self.assertIn("-d target/debug", (ROOT / "scripts/ci/app-store-shelf-check.sh").read_text())
