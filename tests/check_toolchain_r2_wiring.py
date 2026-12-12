@@ -216,7 +216,8 @@ if not any(
     for step in steps[:pane_index]
 ):
     errors.append("the package job must install Wasm and its matrix target before building the pane")
-if errors:
-    print("\n".join(errors), file=sys.stderr)
-    sys.exit(1)
-print(f"{sum(restored.values())} restore steps wired")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(f"{sum(restored.values())} restore steps wired")
