@@ -35,6 +35,9 @@ mod usage;
 
 /// The listed id of the Claude Code CLI's own login (not a route).
 pub(super) const CLAUDE_LOGIN_ID: &str = "claude-login";
+/// The listed id of the Antigravity CLI's own login (`~/.gemini`, not a route), listed once agy
+/// has a folder there.
+pub(crate) const ANTIGRAVITY_LOGIN_ID: &str = "antigravity-login";
 
 pub(super) async fn handle(
     hub: &Arc<Hub>,
@@ -227,6 +230,7 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         let family = match route.file.families.as_slice() {
             [f] if f == "codex"
                 || f == "claude"
+                || f == "antigravity"
                 || route.native_key_provider().is_some_and(|provider| provider.name() == f) =>
             {
                 f.clone()
@@ -254,7 +258,31 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         "keychainService": usage::claude_usage::keychain_service(None),
         "enabled": true, "builtin": true,
     }));
+    if let Some(home) = dirs::home_dir().map(|h| h.join(".gemini"))
+        && home.join("antigravity-cli").is_dir()
+    {
+        let agy = antigravity_login(&home);
+        out.push(json!({
+            "id": ANTIGRAVITY_LOGIN_ID, "family": "antigravity", "name": "Antigravity login",
+            "home": null, "shadowOf": null, "signedIn": agy.signed_in, "plan": null,
+            "email": agy.email, "enabled": true, "builtin": true,
+        }));
+    }
     out
+}
+
+/// An Antigravity folder's (`~/.gemini` or an account's `--gemini-dir`) sign-in: its token
+/// file, and the Google email it names (`id_token_email`). No token value is kept.
+pub(super) fn antigravity_login(folder: &Path) -> Login {
+    let signed_in =
+        crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, folder);
+    let email = std::fs::read(folder.join("antigravity-cli/antigravity-oauth-token"))
+        .ok()
+        .map(zeroize::Zeroizing::new)
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("id_token_email").and_then(Value::as_str).map(str::to_owned))
+        .filter(|e| !e.is_empty());
+    Login { signed_in, plan: None, email, org: None, org_id: None }
 }
 
 /// An API-key route: signed in by its key reference, which is never resolved
@@ -277,6 +305,7 @@ fn view(
 ) -> Value {
     let login = match family {
         "codex" => folder.map(codex_login).unwrap_or_default(),
+        "antigravity" => folder.map(antigravity_login).unwrap_or_default(),
         _ => claude_login(folder),
     };
     // Where Claude Code keeps this login on macOS: the signed app reads it for a usage read.

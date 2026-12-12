@@ -148,7 +148,6 @@ export interface ImmersivePayload {
   beat: number;
   tourCounter: string;
   tourTitle: string;
-  tourSubtitle: string;
   tourStatusHint?: string | null;
   tourInteractiveComplete: boolean;
   tourAutoAdvance: boolean;
@@ -158,6 +157,8 @@ export interface ImmersivePayload {
   nudgeToken: number;
   nudgeMessage?: string | null;
   isMuted: boolean;
+  /** Stages the person has been on this walk: the step dots go only to these. */
+  seenStageIndices?: number[];
   safeInsets: { top: number; bottom: number; left: number; right: number };
   showcaseRect: { x: number; y: number; width: number; height: number };
   splashWindowRect?: { x: number; y: number; width: number; height: number };
@@ -314,7 +315,7 @@ const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }
   { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
-  { stageIndex: 5, label: "Make Yours" },
+  { stageIndex: 5, label: "Make cmux yours" },
   { stageIndex: 6, label: "Card" },
 ];
 
@@ -329,7 +330,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
   stages.push({ stageIndex: 4, label: "Import" });
-  stages.push({ stageIndex: 5, label: "Make Yours" });
+  stages.push({ stageIndex: 5, label: "Make cmux yours" });
   if (state.featureFlags.pricingWall && releaseFlagOn("pricingRelease")) stages.push({ stageIndex: 8, label: "Plans" });
   stages.push({ stageIndex: 6, label: "Card" });
   return stages;
@@ -590,6 +591,23 @@ function ImmersiveOnboardingPage({
     void client.call("cmux.onboarding.immersive", { action, ...extra }).catch(() => {});
   };
 
+  // The host's ←/→ change stages; a focused slider, radio group or text field keeps them (fieldFocus).
+  useEffect(() => {
+    let last = false;
+    const report = () => {
+      const takes = takesArrowKeys(document.activeElement);
+      if (takes === last) return;
+      last = takes;
+      void client.call("cmux.onboarding.immersive", { action: "fieldFocus", active: takes }).catch(() => {});
+    };
+    document.addEventListener("focusin", report);
+    document.addEventListener("focusout", report);
+    return () => {
+      document.removeEventListener("focusin", report);
+      document.removeEventListener("focusout", report);
+    };
+  }, [client]);
+
   const completedShortcuts = new Set(state.completedShortcuts ?? []);
 
   if (state.surface === "tourTop") {
@@ -690,6 +708,16 @@ function ImmersiveOnboardingPage({
 }
 
 type SendFn = (action: string, extra?: Record<string, unknown>) => void;
+
+const BUTTONLIKE_INPUTS = new Set(["button", "submit", "reset", "checkbox", "image", "file", "color"]);
+
+/** A focused control that answers ←/→ itself (the text-size slider, the density radios, a text field). */
+export function takesArrowKeys(el: Element | null): boolean {
+  if (!el) return false;
+  if ((el as HTMLElement).isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.tagName === "INPUT") return !BUTTONLIKE_INPUTS.has((el as HTMLInputElement).type);
+  return el.closest('[role="slider"], [role="radiogroup"], [role="spinbutton"], [role="listbox"]') !== null;
+}
 
 function LeftChrome({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const postDemoStages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
@@ -858,6 +886,8 @@ function LanguageButton({
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   if (state.stageIndex === 0 || state.stageIndex === 1) return null;
   const stages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
+  // Only back to a stage already seen: a dot never skips ahead (and never ends the walk from the last one).
+  const seen = new Set([...(state.seenStageIndices ?? []), state.stageIndex]);
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {stages.map((step, idx) => (
@@ -867,8 +897,10 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
           type="button"
           className="imm-dot-btn"
           data-active={state.stageIndex === step.stageIndex}
+          data-seen={seen.has(step.stageIndex)}
           aria-label={`Step ${idx + 1}: ${step.label}`}
           aria-current={state.stageIndex === step.stageIndex ? "step" : undefined}
+          disabled={!seen.has(step.stageIndex)}
           onClick={() => send("goTo", { stageIndex: step.stageIndex })}
         >
           <span className="imm-dot" />
@@ -887,20 +919,15 @@ function TourTopHUD({ state, send, strings }: { state: ImmersivePayload; send: S
   const resolvedTitle = beatSpec
     ? tr(strings, beatSpec.titleKey, state.tourTitle || beatSpec.titleFallback)
     : state.tourTitle;
-  const resolvedSubtitle = beatSpec
-    ? tr(strings, beatSpec.subKey, state.tourSubtitle || beatSpec.subFallback)
-    : state.tourSubtitle;
   const [prevCopy, setPrevCopy] = useState<{
     key: number;
     counter: string;
     title: string;
-    subtitle: string;
   } | null>(null);
   const lastBeatRef = useRef({
     beat: state.beat,
     counter: state.tourCounter,
     title: resolvedTitle,
-    subtitle: resolvedSubtitle,
   });
 
   useEffect(() => {
@@ -910,13 +937,11 @@ function TourTopHUD({ state, send, strings }: { state: ImmersivePayload; send: S
         key: prev.beat,
         counter: prev.counter,
         title: prev.title,
-        subtitle: prev.subtitle,
       });
       lastBeatRef.current = {
         beat: state.beat,
         counter: state.tourCounter,
         title: resolvedTitle,
-        subtitle: resolvedSubtitle,
       };
       const t = window.setTimeout(() => setPrevCopy(null), 320);
       return () => window.clearTimeout(t);
@@ -925,9 +950,8 @@ function TourTopHUD({ state, send, strings }: { state: ImmersivePayload; send: S
       beat: state.beat,
       counter: state.tourCounter,
       title: resolvedTitle,
-      subtitle: resolvedSubtitle,
     };
-  }, [state.beat, state.tourCounter, resolvedTitle, resolvedSubtitle]);
+  }, [state.beat, state.tourCounter, resolvedTitle]);
 
   const readyToContinue =
     !state.isCurrentBeatGated &&
@@ -970,17 +994,6 @@ function TourTopHUD({ state, send, strings }: { state: ImmersivePayload; send: S
         <h1 key={`in-${state.beat}`} className="imm-tour-title imm-glass-in">
           {resolvedTitle}
         </h1>
-      </div>
-
-      <div className="imm-glass-slot imm-tour-sub-slot">
-        {prevCopy && (
-          <p key={`out-${prevCopy.key}`} className="imm-tour-sub imm-glass-out" aria-hidden="true">
-            {prevCopy.subtitle}
-          </p>
-        )}
-        <p key={`in-${state.beat}`} className="imm-tour-sub imm-glass-in imm-glass-sub">
-          {resolvedSubtitle}
-        </p>
       </div>
     </div>
   );
@@ -1029,7 +1042,6 @@ function TourBottomHUD({
   }, []);
 
   const isGated = state.isCurrentBeatGated;
-  const isFinalBeat = state.beat === 4;
   const showNextStyle = !isGated;
   const isNudged = Boolean(state.nudgeMessage) && isGated;
   const hideControls = state.beat === 1 || ((state.beat === 3 || state.beat === 4) && !state.tourInteractiveComplete);
@@ -1041,9 +1053,7 @@ function TourBottomHUD({
 
   const primaryLabel = isNudged
     ? localizedTourNudgeHint(state, strings)
-    : isFinalBeat
-      ? tr(strings, "onboarding.imm.button.next", "Next")
-      : tr(strings, "onboarding.button.continue", "Continue");
+    : tr(strings, "onboarding.button.continue", "Continue");
 
   return (
     <div
@@ -1168,19 +1178,15 @@ function AgentsStage({
 
         <div className="imm-row">
           <div>
-            <div className="imm-row-title">{tr(strings, "onboarding.imm.agents.launchAtLogin", "Launch at Login")}</div>
-            <div className="imm-row-detail">
-              {tr(
-                strings,
-                "onboarding.imm.agents.launchAtLoginDetail",
-                "Keep your workspaces ready when macOS starts.",
-              )}
+            <div className="imm-row-title" id="imm-launch-at-login-label">
+              {tr(strings, "onboarding.imm.agents.launchAtLogin", "Launch at Login")}
             </div>
           </div>
           <Button
             bare
             type="button"
             role="switch"
+            aria-labelledby="imm-launch-at-login-label"
             // ui/Button's own tabIndex, said so jsx-a11y sees the switch is tabbable through the component.
             tabIndex={0}
             aria-checked={state.launchAtLogin}
@@ -1201,7 +1207,7 @@ function AgentsStage({
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("nextStage")}
         >
-          <span>{tr(strings, "onboarding.imm.button.next", "Next")}</span>
+          <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
@@ -1222,13 +1228,6 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
             <img className="imm-card-icon imm-perms-icon" src={state.computerUseIcon || state.appIcon || ""} alt="" />
           )}
           <h1 className="imm-card-title">{tr(strings, "onboarding.imm.perms.title", "Enable Computer Use")}</h1>
-          <p className="imm-card-sub">
-            {tr(
-              strings,
-              "onboarding.imm.perms.sub",
-              "Let agents see your screen, navigate windows, and click in your apps.",
-            )}
-          </p>
         </div>
 
         <div className="imm-perm-list">
@@ -1275,6 +1274,7 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
                 bare
                 type="button"
                 className="imm-perm-allow"
+                aria-label={tr(strings, "onboarding.imm.perms.allowAccessibility", "Allow Accessibility")}
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "accessibility" })}
               >
@@ -1335,6 +1335,7 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
                 bare
                 type="button"
                 className="imm-perm-allow"
+                aria-label={tr(strings, "onboarding.imm.perms.allowScreenshots", "Allow Screenshots")}
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "screenRecording" })}
               >
@@ -1392,13 +1393,6 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">{tr(strings, "onboarding.imm.mobile.title", "cmux on iPhone")}</h1>
-          <p className="imm-card-sub">
-            {tr(
-              strings,
-              "onboarding.imm.mobile.sub",
-              "Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.",
-            )}
-          </p>
         </div>
 
         <div className="imm-row imm-qr-box">
@@ -1420,9 +1414,6 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
             <span className="imm-enter-cap" aria-hidden="true">
               ↵
             </span>
-          </Button>
-          <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-            {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
           </Button>
         </div>
       </div>
@@ -1556,7 +1547,7 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
                 ·
               </span>
               <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                {tr(strings, "onboarding.imm.import.skipForNow", "Skip for now")}
+                {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
               </Button>
             </div>
           </>
@@ -1604,11 +1595,6 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
           actions={actions}
           labels={{
             title: tr(strings, "onboarding.imm.import.title", "Import Browser Data"),
-            subtitle: tr(
-              strings,
-              "onboarding.imm.import.sub",
-              "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
-            ),
             notSearched: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
             checking: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
             emptyTitle: tr(strings, "onboarding.imm.import.emptyTitle", "No browser profiles detected"),
@@ -2482,13 +2468,6 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">{tr(strings, "onboarding.imm.plans.title", "Choose Your Plan")}</h1>
-          <p className="imm-card-sub imm-plans-sub">
-            {tr(
-              strings,
-              "onboarding.imm.plans.subCloud",
-              "Use local agents free on your Mac, or upgrade for dedicated Cloud machines that keep running while your Mac sleeps.",
-            )}
-          </p>
         </div>
 
         <div ref={gridRef} className="imm-plans-grid">
@@ -2940,16 +2919,12 @@ function WelcomeCardStage({
 
     const typedDoneAt = 360 + PROMPT_LETTERS.length * stepMs;
 
-    // Beat 3: hide cursor once "cmux" finishes typing and reveal "Welcome to cmux"
+    // Beat 3: hide cursor once "cmux" finishes typing and reveal "Welcome to cmux" and its Continue. The
+    // card waits for the person (Continue, ↵): the chomp outro and the app come only on their click.
     schedule(() => {
       setCaretPhase("hidden");
       setCaptionRevealed(true);
     }, typedDoneAt + 80);
-
-    // Beat 4: auto-play the chevron chomp outro and enter the app
-    schedule(() => {
-      handleLaunchRef.current();
-    }, typedDoneAt + 1250);
 
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
@@ -3017,9 +2992,20 @@ function WelcomeCardStage({
 
         <div className="imm-finale-copy" data-revealed={captionRevealed}>
           <h1 className="imm-finale-title">{tr(strings, "onboarding.imm.finale.title", "Welcome to cmux")}</h1>
-          <p className="imm-finale-sub">
-            {tr(strings, "onboarding.imm.finale.sub", "You're all set. Start your first agent session.")}
-          </p>
+          <Button
+            bare
+            type="button"
+            className="imm-primary-pill imm-finale-cta"
+            disabled={!captionRevealed || launching}
+            tabIndex={captionRevealed ? undefined : -1}
+            onMouseEnter={() => send("playCue", { cue: "hover" })}
+            onClick={() => handleLaunchRef.current()}
+          >
+            <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
+            <span className="imm-enter-cap" aria-hidden="true">
+              ↵
+            </span>
+          </Button>
         </div>
       </div>
 

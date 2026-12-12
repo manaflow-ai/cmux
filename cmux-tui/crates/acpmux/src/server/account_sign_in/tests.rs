@@ -304,13 +304,14 @@ fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
             json!({"family": family, "state": "ready", "ways": w})
         );
     }
-    assert!(
-        one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
-    );
+    assert!(one_login(Agent::OpenCode) && one_login(Agent::Github) && one_login(Agent::Gemini));
+    // Antigravity adds accounts in folders of their own once its own login is in.
+    assert!(!one_login(Agent::Antigravity));
     assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
     assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
     assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
-    assert_eq!(agent_of("gemini"), None);
+    assert_eq!(agent_of("gemini"), Some(Agent::Gemini));
+    assert_eq!(agent_of("muse"), None);
 }
 
 /// Antigravity's start, as `sign_in {family: "antigravity"}` runs it: its own Google page, a
@@ -395,6 +396,68 @@ fn a_github_row_is_ready_by_its_login_and_says_nothing_else() {
     );
     let text = got.to_string().to_ascii_lowercase();
     assert!(!text.contains("token") && !text.contains("code"));
+}
+
+/// Antigravity signs in in place (Leo, 2026-12-08: "there's no thing that pops up and it takes me
+/// to a terminal"): its own login and a second Google account each in a folder of their own.
+#[test]
+fn antigravity_accounts_sign_in_in_place_and_a_second_one_gets_its_own_folder() {
+    let accounts = vec![
+        json!({"id": "antigravity-login", "family": "antigravity", "name": "Antigravity login",
+               "home": null, "builtin": true, "signedIn": true}),
+        json!({"id": "antigravity-2", "family": "antigravity", "name": "Antigravity 2",
+               "home": "/h/.cmux/accounts/antigravity-2", "builtin": false}),
+    ];
+    assert!(matches!(
+        resolve("antigravity-login", &accounts).unwrap(),
+        Target::Listed { builtin: true, home: None, .. }
+    ));
+    assert_eq!(
+        resolve("antigravity-2", &accounts).unwrap(),
+        Target::Listed {
+            id: "antigravity-2".into(),
+            family: "antigravity".into(),
+            home: Some(PathBuf::from("/h/.cmux/accounts/antigravity-2")),
+            builtin: false
+        }
+    );
+    assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
+    assert_eq!(
+        new_account("antigravity", &accounts, None, |_| false),
+        ("antigravity-3".into(), "Antigravity 3".into())
+    );
+    let file =
+        add_file("antigravity", "Antigravity 3", Path::new("/h/.cmux/accounts/antigravity-3"))
+            .unwrap();
+    assert_eq!(file.families, vec!["antigravity".to_owned()]);
+    assert!(file.shadow_of.is_none(), "only Codex shares a shadow");
+}
+
+#[test]
+fn connect_signs_antigravitys_own_login_in_first_then_adds_another() {
+    let signed_out = vec![json!({"id": "antigravity-login", "family": "antigravity",
+                                  "builtin": true, "signedIn": false})];
+    assert!(!own_signed_in(&signed_out, "antigravity"));
+    assert!(!own_signed_in(&[], "antigravity"), "no agy folder yet: its own login first");
+    let signed_in = vec![json!({"id": "antigravity-login", "family": "antigravity",
+                                 "builtin": true, "signedIn": true})];
+    assert!(own_signed_in(&signed_in, "antigravity"));
+    // A signed-in added account is not the own login.
+    let added = vec![json!({"id": "antigravity-2", "family": "antigravity",
+                             "builtin": false, "signedIn": true})];
+    assert!(!own_signed_in(&added, "antigravity"));
+}
+
+#[test]
+fn single_login_clis_sign_in_in_place_and_are_never_added() {
+    for family in ["gemini", "grok", "cursor"] {
+        let agent = agent_of(family).unwrap();
+        assert!(SINGLE_LOGIN.contains(&agent), "{family}");
+        assert!(agent.signs_in_by_link(), "{family}");
+    }
+    // OpenCode signs in with a key: main maps its family, and its sign-in refuses a link.
+    assert!(!agent_of("opencode").unwrap().signs_in_by_link());
+    assert_eq!(agent_of("pi"), None);
 }
 
 #[test]

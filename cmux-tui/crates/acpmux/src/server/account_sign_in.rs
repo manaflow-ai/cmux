@@ -7,12 +7,13 @@
 //! righr.").
 //!
 //! - `sign_in {account}` signs a listed account (`_acpmux/accounts`) in, in its own home;
-//!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`;
-//!   `sign_in {family: "antigravity"}` runs Antigravity's own Google sign-in (`agy acp --login`,
-//!   its one login, no account home: the page shows a code the person pastes into
-//!   `sign_in.finish`). OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
-//!   start for it is `unsupported`. A Codex or
-//!   Claude add takes the id, name and home the Mac's Settings picks
+//!   `sign_in {family, name?}` adds another one of `codex`, `claude`, `antigravity` or
+//!   `github`. Antigravity (`agy acp --login`, its Google sign-in) signs in in place too, in its
+//!   own folder (`route_account`: agy keeps one Google login per `--gemini-dir`), so Settings
+//!   needs no terminal for it (Leo, 2026-12-08: "there's no thing that pops up and it takes me
+//!   to a terminal even though i dont think it needs to do that"). OpenCode signs in with a key
+//!   only (`_acpmux/agent_login/api_key`), so a start for it is `unsupported`. A Codex, Claude or
+//!   Antigravity add takes the id, name and home the Mac's Settings picks
 //!   (`SettingsHarnesses+Accounts.swift` `newAccount`: `<family>-<n>`, `ChatGPT <n>` /
 //!   `Claude <n>`, `~/.cmux/accounts/<id>`, a shadow home for Codex) and lists its route only
 //!   once the sign-in succeeded: a cancelled, failed or expired add lists nothing and removes
@@ -91,6 +92,17 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_SIGN_OUT,
     method::MUX_ACCOUNT_READINESS,
 ];
+
+/// The families whose CLI keeps one login here: `sign_in {family}` signs that login in, in
+/// place (its device or browser sign-in, `agent_login::start`), and adds no account.
+pub const SINGLE_LOGIN: [Agent; 3] = [Agent::Gemini, Agent::Grok, Agent::Cursor];
+
+/// Whether `family`'s built-in login (the CLI's own folder) is listed and signed in.
+pub fn own_signed_in(listed: &[Value], family: &str) -> bool {
+    listed
+        .iter()
+        .any(|a| field(a, "family") == Some(family) && flag(a, "builtin") && flag(a, "signedIn"))
+}
 
 /// The families `readiness` can answer for, in its order, and their CLIs. With no `families`
 /// asked for it answers the first [`DEFAULT_READINESS`].
@@ -177,7 +189,7 @@ pub fn resolve(id: &str, accounts: &[Value]) -> Result<Target, LoginError> {
     }
     let row = accounts.iter().find(|a| field(a, "id") == Some(id)).ok_or_else(|| unknown(id))?;
     let family = field(row, "family").unwrap_or_default();
-    if !matches!(family, "codex" | "claude") {
+    if !matches!(family, "codex" | "claude" | "antigravity") {
         return Err(unknown(id));
     }
     if flag(row, "key") {
@@ -212,6 +224,7 @@ pub fn new_account(
     let base = match family {
         "codex" => "ChatGPT",
         "claude" => "Claude",
+        "antigravity" => "Antigravity",
         other => other,
     };
     let mut n = accounts
@@ -458,17 +471,22 @@ fn agent_of(family: &str) -> Option<Agent> {
     match family {
         "codex" => Some(Agent::Codex),
         "claude" => Some(Agent::Claude),
-        "github" => Some(Agent::Github),
         "antigravity" => Some(Agent::Antigravity),
+        "github" => Some(Agent::Github),
+        // One login each, the CLI's own: signed in in place, never added (`SINGLE_LOGIN`).
+        "gemini" => Some(Agent::Gemini),
+        "grok" => Some(Agent::Grok),
+        "cursor" => Some(Agent::Cursor),
         "opencode" => Some(Agent::OpenCode),
         _ => None,
     }
 }
 
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
-/// and adds no account home (GitHub's add names its login only at finish).
+/// and adds no account home (GitHub's add names its login only at finish). Antigravity is not one:
+/// its own login signs in first, then Connect adds a Google account in a folder of its own.
 fn one_login(agent: Agent) -> bool {
-    matches!(agent, Agent::Github | Agent::Antigravity | Agent::OpenCode)
+    matches!(agent, Agent::Github | Agent::OpenCode) || SINGLE_LOGIN.contains(&agent)
 }
 
 pub(super) async fn handle(
@@ -534,7 +552,7 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                 error(LoginError::new(
                     reason::UNSUPPORTED_AGENT,
                     format!(
-                        "family must be \"codex\", \"claude\", \"github\" or \"antigravity\", not {family:?}"
+                        "family must be codex, claude, antigravity, gemini, grok, cursor or github, not {family:?}"
                     ),
                 ))
             })?;
@@ -548,10 +566,17 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                     ),
                 )));
             }
+            let listed = if one_login(agent) { Vec::new() } else { accounts(hub).await? };
+            // Antigravity's own login (`~/.gemini`) signs in first; once it is, Connect adds
+            // another Google account in a folder of its own (Leo, 2026-12-08: "it's not even
+            // asking me to do a new one").
+            let own_agy = agent == Agent::Antigravity && !own_signed_in(&listed, "antigravity");
             if one_login(agent) {
                 (agent, None, None, None, None)
+            } else if own_agy {
+                let id = super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned();
+                (agent, Some(id), None, None, None)
             } else {
-                let listed = accounts(hub).await?;
                 let user_home = dirs::home_dir()
                     .ok_or_else(|| RpcError::internal("no home folder for a new account"))?;
                 let (id, name, guard) =
@@ -570,7 +595,31 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
         }
     };
-    let cli = match cli(hub, agent).await {
+    if agent == Agent::Antigravity {
+        // An earlier broken setup's leftovers (an empty token, the updater's old builds) go
+        // first, quietly, so this sign-in starts clean (`agy_repair`).
+        let folder = home.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || crate::agy_repair::repair_here(folder.as_deref()))
+                .await;
+    }
+    let mut found = cli(hub, agent).await;
+    if agent == Agent::Antigravity && found.is_err() {
+        // No agy yet: Connect installs it with Google's own installer, here, and goes on to the
+        // sign-in (before, Settings typed `harness install && harness login` into a terminal).
+        match crate::harness_install::install("antigravity", |_, _, _| {}).await {
+            Ok(_) => {
+                found = match cli(hub, agent).await {
+                    Ok(cli) => Ok(cli),
+                    Err(e) => crate::harness_install::agy_path()
+                        .map(|path| Cli { program: path.display().to_string(), ..Cli::default() })
+                        .ok_or(e),
+                };
+            }
+            Err(e) => tracing::warn!(error = %e, "account sign-in: install agy"),
+        }
+    }
+    let cli = match found {
         Ok(cli) => cli,
         Err(e) => {
             if let Some(add) = &add {

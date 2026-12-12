@@ -255,14 +255,14 @@ final class OnboardingService {
 
     /// Presents immersive onboarding (if not already shown or finished) and defers automatic classic migration
     /// and CLI install prompts until onboarding dismisses; exit returns each window's workspace and the Tour's cleared settings (`ImmersivePriorSelection`).
-    func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
+    func startImmersivePostRestore(firstWorkspace: String?, isFirstRun: Bool, onboarding: AppOnboardingServices) {
         launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
             await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
-            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+            await openFirstChat(isFirstRun: isFirstRun); await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
     }
     private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }

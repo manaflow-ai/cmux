@@ -11,7 +11,6 @@ export function basePayload(): ImmersivePayload {
     beat: 1,
     tourCounter: "1 / 4",
     tourTitle: "",
-    tourSubtitle: "",
     tourInteractiveComplete: false,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,

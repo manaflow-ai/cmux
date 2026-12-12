@@ -15,7 +15,7 @@ import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { GitHubMark } from "../../../agent-session/acpmux/GitHubIcons";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../i18n";
-import { FAMILY_BRAND, FAMILY_CLI, type SignInFamily, type SignInView } from "./accountSignIn";
+import { FAMILY_BRAND, FAMILY_CLI, type SignInView, type SignInFamily } from "./accountSignIn";
 import { useSignInStrings } from "./strings";
 import { experimentArm } from "../../../experiments/experiment";
 import { chatgptSignedInLook } from "./chatgptSignedIn.experiment";
@@ -70,13 +70,19 @@ export function ProviderMark({ family, size = 16 }: { family: SignInFamily; size
   );
 }
 
-const TITLE_KEY: Record<SignInFamily, string> = {
+/** Each brand's own title (OpenAI's "Sign in with ChatGPT"); any other family's is "Sign In to <brand>". */
+const TITLE_KEY: Partial<Record<SignInFamily, string>> = {
   github: "signIn.title.github",
   codex: "signIn.title.codex",
   claude: "signIn.title.claude",
   gemini: "signIn.title.google",
   antigravity: "signIn.title.google",
 };
+
+function signInTitle(strings: Strings, family: SignInFamily): string {
+  const key = TITLE_KEY[family];
+  return key ? strings.t(key) : strings.format("signIn.title.brand", FAMILY_BRAND[family]);
+}
 
 /** The state's one line under (or beside) the code. */
 function statusLine(strings: Strings, family: SignInFamily, view: SignInView): string {
@@ -354,7 +360,7 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
   const [runningArm] = useState(() => experimentArm(chatgptSignedInLook));
   const chatgptArm = props.chatgptArm ?? runningArm;
   // Once signed in the card names the account's provider: "Sign In to ..." would read as undone.
-  const title = view.state === "signedIn" ? FAMILY_BRAND[family] : strings.t(TITLE_KEY[family]);
+  const title = view.state === "signedIn" ? FAMILY_BRAND[family] : signInTitle(strings, family);
   const line = statusLine(strings, family, view);
   const shown = view.state === "waiting" && view.way.kind === "code" ? view.way.code : null;
   const pasting = view.state === "waiting" && view.way.kind === "paste";

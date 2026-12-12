@@ -146,7 +146,7 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
         case .agents: "Agents"
         case .permissions: "Permissions"
         case .importData: "Import"
-        case .personalize: "Make Yours"
+        case .personalize: "Make cmux yours"
         case .welcomeCard: "Card"
         case .mobileQR: "iPhone"
         case .pricingWall: "Plans"
@@ -173,15 +173,6 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
         case .jumpBack: "Get notified when an agent finishes."
         }
     }
-
-    public var subtitle: String {
-        switch self {
-        case .chat: "Live thinking, tool calls, inline diffs, and streaming answers inside one focused workspace."
-        case .shortcuts: "Press ⌘D to split right, ⌘L for search, ⇧⌘D to split down, then ⌃` for a terminal."
-        case .browser: "Mention @browser-use for the built-in browser and @computer-use to drive any native Mac app."
-        case .jumpBack: "Background workspaces ping you when a task completes. Click checkout-api or press ⇧⌘U to view its finished reply."
-        }
-    }
 }
 
 /// Observable state machine driving all onboarding stages, real models, gated interactive steps, audio cues,
@@ -189,7 +180,12 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
-    public var stage: ImmersiveStage = .splash
+    public var stage: ImmersiveStage = .splash { didSet { seenStages.insert(stage) } }
+    /// The stages shown this walk: a step dot goes back to one of these, never ahead (`goTo` from the page).
+    public private(set) var seenStages: Set<ImmersiveStage> = [.splash]
+    /// A field in the page that answers ←/→ itself has focus (the text-size slider, a text field): the
+    /// stage leaves those keys to it (``arrowKey(forward:)``).
+    public var pageFieldHasFocus = false
     public var featureFlags = OnboardingFeatureFlags()
     public var isSignedInToCmux = false
     public var tourBeat: TourBeat = .chat
@@ -304,7 +300,7 @@ public final class ImmersiveOnboardingState {
         self.host = host
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
-        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        self.launchAtLogin = Self.launchesAtLogin(SMAppService.mainApp.status)
         self.isSplashAudioReady = sound.isReadyForSplash
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
@@ -600,19 +596,18 @@ public final class ImmersiveOnboardingState {
     }
 
     public func toggleLaunchAtLogin() {
-        let next = !launchAtLogin
+        let service = SMAppService.mainApp
         do {
-            if next {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            if launchAtLogin { try service.unregister() } else { try service.register() }
         } catch {
-            // Unsigned dev builds may refuse SMAppService registration; still reflect UI toggle.
+            // Refused (an unsigned build, a policy): the switch keeps what macOS has, not what was asked.
         }
-        launchAtLogin = next
+        launchAtLogin = Self.launchesAtLogin(service.status)
         sound.play(.interact)
     }
+
+    /// What the Launch at Login switch shows for `status`: On only when macOS will open cmux at login.
+    nonisolated static func launchesAtLogin(_ status: SMAppService.Status) -> Bool { status == .enabled }
 
     public func notifySplashIntroMounted() { onSplashIntroMounted?() }
     public func notifySplashTypingFinished() { onSplashTypingFinished?() }

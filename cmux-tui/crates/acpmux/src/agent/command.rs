@@ -89,6 +89,18 @@ pub(crate) async fn harness_command_ready(
         |e| anyhow!(e),
     )
     .await?;
+    let mut cmd = cmd;
+    // agy reads its account home only as `--gemini-dir` (`route_account::add_home_flag`).
+    if crate::route_account::home_flag(&family).is_some() {
+        let env: Vec<(String, String)> =
+            explicit_env(cmd.as_std()).into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+        let mut args: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let before = args.len();
+        if crate::route_account::add_home_flag(&family, &env, &mut args) {
+            cmd.args(args.get(before..).unwrap_or_default());
+        }
+    }
     if selected_grok_key(&family, profile) {
         #[cfg(unix)]
         {

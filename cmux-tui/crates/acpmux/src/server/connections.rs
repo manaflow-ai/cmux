@@ -1181,6 +1181,10 @@ const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
 
 /// The CLI owns these credentials. They appear in Models without a route or a Cloud credential.
 fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Connection> {
+    // Antigravity's row names its Google account, as the dialog's sign-in ends on it.
+    let email = (agent == Agent::Antigravity)
+        .then(|| super::accounts::antigravity_login(&cli.store(agent)).email)
+        .flatten();
     cli.has_stored_sign_in(agent).then(|| Connection {
         id: id.into(),
         credential_instance: None,
@@ -1189,7 +1193,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         provider: agent.name().into(),
         families: vec![agent.name().into()],
         label: label.into(),
-        email: cli.stored_sign_in_email(agent),
+        email: email.or_else(|| cli.stored_sign_in_email(agent)),
         plan: None,
         signed_in: true,
         sign_in_reason: None,

@@ -305,6 +305,7 @@ pub mod github_session_env {
         false
     }
 }
+pub mod agy_repair;
 pub mod github_status;
 pub mod goal;
 pub mod hand;

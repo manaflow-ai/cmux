@@ -24,7 +24,6 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     beat: 1,
     tourCounter: "1 of 4",
     tourTitle: "Agent Chat",
-    tourSubtitle: "Talk to your agents",
     tourInteractiveComplete: false,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,
@@ -50,6 +49,7 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
       { id: "dunes", name: "Dunes", preview: "data:image/png;base64,AA==" },
     ],
     cues: [{ id: "hover", label: "Hover" }],
+    // The Dev button and bar show only where dev tools are allowed (a development build).
     ...overrides,
   };
 }

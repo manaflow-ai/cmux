@@ -310,7 +310,7 @@ final class WindowManager {
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
         if services.environment.immersiveOnboarding {
-            services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, onboarding: onboarding)
+            services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, isFirstRun: isFirstRun, onboarding: onboarding)
         } else {
             Task {
                 let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row

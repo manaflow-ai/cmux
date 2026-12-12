@@ -280,7 +280,7 @@ test("Immersive onboarding renders localized Japanese copy across stages", async
       "ja",
     ]);
     expect(agents.root.querySelector(".imm-card-title")?.textContent).toBe("エージェントを設定");
-    expect(agents.root.querySelector(".imm-primary-full")?.textContent).toContain("次へ");
+    expect(agents.root.querySelector(".imm-primary-full")?.textContent).toContain("続ける");
 
     const splash = await mount({ stage: "Splash", stageIndex: 0, language: "ja", languageLabel: "日本語" }, undefined, [
       "ja",

@@ -28,7 +28,8 @@ const ROW_CONTROLS =
 
 export interface BrowserImportLabels {
   title: string;
-  subtitle: string;
+  /** The line under the title; the immersive walk shows none. */
+  subtitle?: string;
   notSearched: string;
   checking: string;
   emptyTitle: string;
@@ -279,7 +280,7 @@ export function BrowserImportView({
           </span>
         )}
         <h1 className={variant === "immersive" ? "bi-title imm-card-title" : "bi-title"}>{labels.title}</h1>
-        <p className="bi-sub">{labels.subtitle}</p>
+        {labels.subtitle && <p className="bi-sub">{labels.subtitle}</p>}
         {offlineLine && (
           <output className="onb-offline" aria-live="polite">
             {offlineLine}

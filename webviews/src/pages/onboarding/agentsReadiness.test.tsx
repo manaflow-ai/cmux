@@ -181,3 +181,27 @@ test("Install runs the agents' install op", async () => {
   expect(page.runs.some((run) => run.op === OPS.install && (run.params as { id: string }).id === "codex")).toBe(true);
   page.unmount();
 });
+
+test("Gemini's Sign In opens the in-app card in its row, not a terminal tab (as Settings does, #77484)", async () => {
+  const page = await mount("signingIn", (mock) => {
+    mock.signIn.hold = new Promise<void>(() => {});
+  });
+  await act(async () => page.rowOf("gemini").querySelector<HTMLButtonElement>(".onb-capsule")!.click());
+  await page.settle();
+  const starts = page.runs.filter((run) => run.op === OPS.accountsRun).map((run) => run.params);
+  expect(JSON.stringify(starts[0])).toContain('"family":"gemini"');
+  expect((starts[0] as { action: string }).action).toBe(ACCOUNT_ACTIONS.start);
+  expect(page.runs.some((run) => run.op === OPS.signIn)).toBe(false);
+  expect(page.rowOf("gemini").textContent).toContain("K7QX-29PF");
+  page.unmount();
+});
+
+test("on an older daemon Gemini's Sign In still opens its terminal tab", async () => {
+  const page = await mount("signingIn", (mock) => {
+    mock.signIn.olderDaemon = true;
+  });
+  await act(async () => page.rowOf("gemini").querySelector<HTMLButtonElement>(".onb-capsule")!.click());
+  await page.settle();
+  expect(page.runs.some((run) => run.op === OPS.signIn && (run.params as { id?: string }).id === "gemini")).toBe(true);
+  page.unmount();
+});
