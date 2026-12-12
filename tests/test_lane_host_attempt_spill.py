@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A credential-free job on cmux-lane-host-linux re-runs on the vendor gate, never back on the lane hosts.
+"""A credential-free job on cmux-lane-host-linux re-runs on the vendor gate, never back on the agent hosts.
 
 Leo, 2026-12-06: "can blacksmith/namespace help? can better utilization help. never accept these waits at face
 value, this goes for everybody". On 2026-12-09 the label's p95 queue wait was 18 min while Namespace and Blacksmith

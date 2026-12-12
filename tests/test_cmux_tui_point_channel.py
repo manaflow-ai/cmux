@@ -224,7 +224,7 @@ def main():
         "cmux-tui-rd-x86_64-unknown-linux-gnu"],
         f"the pointer names the tree, its acpmux and cmux-rd binaries, and no notices: {after}")
 
-    # The commit's committer time rides along as "committed_at", so lane hosts can
+    # The commit's committer time rides along as "committed_at", so agent hosts can
     # take the newer of this file and the controller's marker; when git cannot
     # read the commit the field is left out, never guessed.
     _check("committed_at" not in channel, f"no committed_at when git cannot read the commit: {after}")

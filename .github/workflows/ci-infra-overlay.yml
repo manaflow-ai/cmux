@@ -48,7 +48,7 @@ jobs:
   # hosted gate switch and never waits in an owned queue: every check of a pull request waits on this job, and on the
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   # While the gate switch names a Blacksmith label it takes the 2 vCPU pool (RUNNER_POOLS.linux_owned_small): on
-  # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned lane hosts
+  # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned agent hosts
   # (cmux-lane-host-linux): about 35 of these a minute against a pool that serves about 6 left 2,052 of its 2,073
   # queued jobs as this one on 2026-12-12 01:47Z (cmux#79859). Any other gate value keeps the gate/overflow route.
   fetch-public:

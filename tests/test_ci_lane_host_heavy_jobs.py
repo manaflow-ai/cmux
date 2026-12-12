@@ -1,4 +1,4 @@
-"""The cmux-tui build jobs that timed out on lane-host runners ask for a pool VM (docs/ci/cmux-next-workflow-notes/
+"""The cmux-tui build jobs that timed out on agent-host runners ask for a pool VM (docs/ci/cmux-next-workflow-notes/
 2026-11-29-lane-host-heavy.md): bare `cmux-fleet-linux-x64` also starts on fs-agent-lane lhr runners, which starve a long build
 to its timeout. A job that runs docker asks for one too: an lhr runner is a container with no docker (2026-11-29
 backend.yml deploy-development, "Unable to locate executable file: docker", runs 46261470087, 46264312851, 46270327448).
@@ -103,7 +103,7 @@ def lane_host_violations(
             if (wf_name, job_id) not in allowed:
                 reasons.append(
                     f"unallowlisted job targets {LANE_HOST_LABEL!r} (shrink-only allowlist; "
-                    "route builds to cmux-linux / cmux-need-build-l and high-frequency jobs off lane hosts)"
+                    "route builds to cmux-linux / cmux-need-build-l and high-frequency jobs off agent hosts)"
                 )
             if uses_heavy_build(job):
                 reasons.append(
