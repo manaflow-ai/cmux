@@ -255,7 +255,7 @@ import Testing
     }
 
     /// A tab that left the strip (it is closing) is never the page a hold keeps: its page hides in the turn the pane
-    /// shows the next tab, as before.
+    /// shows the next tab, as before, and its toolbar leaves with it (a hold keeps a browser's view only with its page).
     @Test(.timeLimit(.minutes(1)))
     func aBrowserTabThatLeftTheStripIsHiddenInTheSameTurn() throws {
         let rig = try Rig()
@@ -264,12 +264,14 @@ import Testing
         let notes = try rig.pageTab(painted: false)
         rig.select(browser.key)
         try #require(!browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
 
         rig.state.localBrowserTabs[rig.pane.paneKey].removeAll { $0.id == browser.key }
         rig.pane.syncStripFromStore()
         rig.select(notes.key)
 
         #expect(!rig.owed.owes(browser.key), "a closing tab's page was kept on screen")
+        #expect(rig.pane.view.paintHold.kept !== chrome, "the closing tab's toolbar was kept over its emptied page")
         #expect(browser.page.isContentHidden || rig.services.cache.existingBrowser(browser.key) == nil, "the page neither hid nor closed")
     }
 }

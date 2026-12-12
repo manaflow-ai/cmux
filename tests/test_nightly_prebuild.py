@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -82,7 +83,8 @@ class Take(unittest.TestCase):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
     def test_download_timeout_compiles_and_discards_partial_archive(self):
-        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, 10)]:
+        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS),
+                                         (pb.RUN_WAIT_SECONDS - 10, pb.DOWNLOAD_WAIT_SECONDS)]:
             with self.subTest(waited=waited), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 output, github_env = root / "output", root / "env"
@@ -96,11 +98,17 @@ class Take(unittest.TestCase):
                     (Path(env["TMPDIR"]) / "partial.zip").write_bytes(b"incomplete")
                     raise subprocess.TimeoutExpired(command, timeout)
 
+                monotonic_values = [0, waited]
+
+                def monotonic():
+                    return monotonic_values.pop(0) if monotonic_values else waited
+
                 with (
                     patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(github_env)),
                     patch.object(pb, "STAGING", stage),
                     patch.object(pb, "take_wait", return_value=("ready", "")),
-                    patch.object(pb.time, "monotonic", side_effect=[0, waited]),
+                    patch.object(pb, "sign_only", return_value=False),
+                    patch.object(pb.time, "monotonic", side_effect=monotonic),
                     patch.object(pb.subprocess, "run", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
@@ -112,6 +120,146 @@ class Take(unittest.TestCase):
                 self.assertFalse(github_env.exists())
                 self.assertFalse(stage.exists())
                 self.assertEqual(list(workdir.iterdir()), [])
+
+
+class SignerOnly(unittest.TestCase):
+    """Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere."""
+
+    def test_the_sign_app_job_is_a_consumer(self):
+        done = job("nightly-next-sign-app", "in_progress", steps=[{"name": pb.TAKE_STEP, "status": "completed"}])
+        skipped = job(pb.CONSUMER_JOB, "completed", "skipped")
+        self.assertEqual(pb.gate(fetcher([skipped, done]), REPO, RUN), "skip")
+
+    def test_waits_on_the_off_signer_build(self):
+        build = job(pb.BUILD_JOB, "in_progress")
+        guest = job(pb.PREBUILD_JOB, "completed", "skipped")
+        self.assertEqual(pb.decide(fetcher([guest, build]), REPO, RUN, 0, False), ("wait", True))
+
+    def test_sign_only_while_the_build_job_runs(self):
+        with patch.dict(os.environ, {"NIGHTLY_NEXT_BUILD_OFF_SIGNER": "off"}):
+            self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "failure")]), REPO, RUN))
+            self.assertFalse(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "skipped")]), REPO, RUN))
+            self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
+
+    def test_a_miss_fails_instead_of_compiling_on_the_signer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(Path(tmp) / "env")),
+                patch.object(pb, "STAGING", Path(tmp) / "staging"),
+                patch.object(pb, "take_wait", return_value=("compile", "the prebuild job ended failure")),
+                patch.object(pb, "sign_only", return_value=True),
+                contextlib.redirect_stdout(io.StringIO()) as log,
+            ):
+                self.assertEqual(pb.main(["take"]), 1)
+            self.assertIn("the signer does not compile", log.getvalue())
+            self.assertEqual(output.read_text(), "hit=false\n")
+
+
+class HandoffContract(unittest.TestCase):
+    SOURCE = "a" * 40
+    REF = "refs/heads/nightly-next"
+
+    def setUp(self):
+        ref = patch.dict(os.environ, {"GITHUB_REF": self.REF})
+        ref.start()
+        self.addCleanup(ref.stop)
+
+    def packed(self, tmp: Path) -> tuple[Path, dict]:
+        out = tmp / "handoff"
+        out.mkdir()
+        archive = out / pb.ARCHIVE_NAME
+        archive.write_bytes(b"unsigned app bytes")
+        env = {"GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": pb.BUILD_JOB, "RUNNER_NAME": "m4pro-3",
+               "NIGHTLY_BUILD_SHA": self.SOURCE, "GITHUB_REF": self.REF, "CMUX_BUILD_CLEAN_ENV": "trusted-only-runner",
+               "CMUX_CI_FLEET_CACHE_OFF": "1"}
+        with patch.dict(os.environ, env):
+            manifest = pb.write_manifest(archive)
+        return out, manifest
+
+    def test_pack_writes_the_manifest_and_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, manifest = self.packed(Path(tmp))
+            self.assertEqual(manifest["schema"], pb.HANDOFF_SCHEMA)
+            self.assertEqual(manifest["sha256"], pb.sha256_file(out / pb.ARCHIVE_NAME))
+            self.assertEqual(manifest["source_sha"], self.SOURCE)
+            self.assertEqual(manifest["producer_job"], pb.BUILD_JOB)
+            self.assertEqual((out / f"{pb.ARCHIVE_NAME}.sha256").read_text(), f"{manifest['sha256']}  {pb.ARCHIVE_NAME}\n")
+
+    def test_a_matching_handoff_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, manifest = self.packed(Path(tmp))
+            self.assertEqual(pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"])["sha256"], manifest["sha256"])
+
+    def test_every_mismatch_is_refused(self):
+        import nightly_release_product_reuse as reuse
+
+        cases = {
+            "tampered bytes": lambda out, m: (out / pb.ARCHIVE_NAME).write_bytes(b"other bytes, other app"),
+            "other source": lambda out, m: None,
+            "other run": lambda out, m: None,
+            "producer output": lambda out, m: None,
+        }
+        for name, change in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                out, manifest = self.packed(Path(tmp))
+                change(out, manifest)
+                run = "8" if name == "other run" else RUN
+                source = "b" * 40 if name == "other source" else self.SOURCE
+                expected = "c" * 64 if name == "producer output" else ""
+                with self.assertRaises(reuse.reuse.Miss):
+                    pb.check_handoff(out, run, source, expected)
+
+    def test_a_pre_contract_archive_is_checked_against_the_job_output(self):
+        import nightly_release_product_reuse as reuse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out, manifest = self.packed(Path(tmp))
+            (out / pb.MANIFEST_NAME).unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"])["sha256"], manifest["sha256"])
+            with self.assertRaises(reuse.reuse.Miss):
+                pb.check_handoff(out, RUN, self.SOURCE, "c" * 64)
+
+    def test_pack_records_the_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, manifest = self.packed(Path(tmp))
+            self.assertEqual((manifest["ref"], manifest["clean_env"], manifest["cache_trust"]),
+                             (self.REF, "trusted-only-runner", "off"))
+
+    def test_the_build_anywhere_rule_refuses_each_misfit(self):
+        """The signer admits by digest plus provenance, never by host (signer-service.md, the build-anywhere rule)."""
+        import nightly_release_product_reuse as reuse
+
+        cases = {
+            "pull request ref": ({"ref": "refs/pull/1/merge"}, None, "not a trusted ref"),
+            "no ref": ({"ref": ""}, None, "not a trusted ref"),
+            "another trusted ref": ({"ref": "refs/heads/main"}, None, "not this run's"),
+            "unclean environment": ({"clean_env": "unknown"}, None, "environment is unknown"),
+            "unrecorded environment": ({"clean_env": None}, None, "environment is unrecorded"),
+            "pull-request-written cache": ({"cache_trust": "pr-writable"}, None, "caches that are pr-writable"),
+            "unrecorded cache": ({"cache_trust": None}, None, "caches that are unrecorded"),
+        }
+        for name, (change, expected_ref, needle) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                out, manifest = self.packed(Path(tmp))
+                manifest = {**manifest, **change}
+                manifest = {k: v for k, v in manifest.items() if v is not None}
+                (out / pb.MANIFEST_NAME).write_text(json.dumps(manifest))
+                with self.assertRaises(reuse.reuse.Miss) as raised:
+                    pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"], expected_ref)
+                self.assertIn(needle, str(raised.exception))
+        for env in pb.CLEAN_ENVS:
+            with self.subTest(env), tempfile.TemporaryDirectory() as tmp:
+                out, manifest = self.packed(Path(tmp))
+                (out / pb.MANIFEST_NAME).write_text(json.dumps({**manifest, "clean_env": env}))
+                pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"])
+
+    def test_provenance_defaults_refuse_an_unknown_builder(self):
+        self.assertEqual(pb.provenance({})["clean_env"], "unknown")
+        self.assertEqual(pb.provenance({})["cache_trust"], "unknown")
+        self.assertEqual(pb.provenance({"RUNNER_ENVIRONMENT": "github-hosted"})["clean_env"], "ephemeral-vm")
+        self.assertEqual(pb.provenance({"CMUX_CACHE_TRUST": "trusted-writes-only"})["cache_trust"], "trusted-writes-only")
 
 
 class Install(unittest.TestCase):

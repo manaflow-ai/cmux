@@ -646,6 +646,27 @@ test("a start with its own env runs on the warm process where the adapter takes 
   expect(readFileSync(join(dir, "log"), "utf8")).not.toContain("session-env ");
 });
 
+test("a start whose env the machine already runs with takes the warm session as it is: no new session", async () => {
+  // A machine passes its machine env with every start; the agent was launched with that same env.
+  const h = makeHost("", { ROUTE_TOKEN: "t" });
+  h.fill(1);
+  await until(() => h.ready === 1);
+  const s = await open(h, { env: { ROUTE_TOKEN: "t" } });
+  expect(s.warmHit).toBe(true);
+  expect(said(await turn(s, "hi"))).toBe("hi");
+  let log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l === "session/new").length).toBe(1); // the warm one only
+  expect(log).not.toContain("session/close");
+  expect(log.some((l) => l.startsWith("session-env "))).toBe(false);
+
+  // Only what differs is the session's own env.
+  await until(() => h.ready === 1);
+  const t = await open(h, { env: { ROUTE_TOKEN: "t", ROUTE_URL: "u" } });
+  expect(said(await turn(t, "hi"))).toBe("hi");
+  log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l.startsWith("session-env ")).map((l) => l.split(" ")[2])).toEqual(["ROUTE_URL"]);
+});
+
 test("a start that arrives while the warm instance is still being made waits for it: one adapter, not two", async () => {
   const h = makeHost("", { FAKE_ACP_INIT_MS: "300" });
   h.fill(1);

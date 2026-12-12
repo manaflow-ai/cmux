@@ -3073,7 +3073,7 @@ export default agentPaneEntry({
           2.8,
         ),
         assistant("The helper throws on the first failure. I'll wrap it in a retry loop with backoff next.", 2.5),
-        summary(2.33, { status: "cancelled", durationMs: 40_000, toolCount: 1 }),
+        summary(2.33, { status: "cancelled", stopCause: "person", durationMs: 40_000, toolCount: 1 }),
       ]),
     },
     "turn-stopped-then-continued": {

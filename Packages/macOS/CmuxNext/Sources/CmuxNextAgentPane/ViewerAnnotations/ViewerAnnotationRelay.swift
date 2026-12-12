@@ -60,8 +60,11 @@ public final class ViewerAnnotationRelay {
     /// The longest id, and the longest quoted text or comment, a change may carry.
     public static let maximumId = 128
     public static let maximumText = 16 * 1024
-    /// The largest change a page may send (the chat checks each field again).
-    public static let maximumChangeBytes = 64 * 1024
+    /// The largest change a page may send (the chat checks each field again): room for a quote and a
+    /// comment both at `maximumText` characters, each up to 6 bytes as escaped JSON (`\uXXXX`), plus
+    /// 8 KiB for the id and the keys. Six bytes covers any one-scalar character, so only near-limit text of
+    /// multi-scalar characters (joined emoji, many combining marks) can pass the field checks and still reach it.
+    public static let maximumChangeBytes = 2 * maximumText * 6 + 8 * 1024
 
     /// The live chat page for a new annotation's owner, and the session to name to it (a hidden chat
     /// page shows no session of its own).

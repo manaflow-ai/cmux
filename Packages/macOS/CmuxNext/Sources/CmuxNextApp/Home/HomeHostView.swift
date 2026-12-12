@@ -247,7 +247,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
                                       intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }))
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }, setup: services.onboarding.signInHarnesses))
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -393,15 +393,18 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             let arguments: [String: ActionValue] = server.map { ["server": .string($0)] } ?? chief.map { ["chief": .string($0)] } ?? [:]
             _ = services?.registry.perform(ChiefInspectorHandlers.actionID, invocation: ActionInvocation(arguments: arguments, origin: .user))
         }
-        settingsView.recents = services.chiefModelRecents
         // All Chief Settings…: Settings > Chief, the page with every Chief setting.
         settingsView.onAllSettings = { [weak self, weak services] in
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
-        settingsView.checkHarness = { [weak services] id in (try? await services?.agentHarnesses.doctor(id: id))?["ok"]?.boolValue == true }
-        // Every harness this Mac's acpmux has that a Chief can run on, after the official engines.
-        settingsView.listHarnesses = { [weak services] in (try? await services?.agentHarnesses.chiefEngines()) ?? [] }
+        // Settings > Chief's Backend menu: every acpmux harness on this Mac the model picker lists
+        // and a Chief can run on, and Connect other models… opening Settings > Models.
+        settingsView.useHarnesses(services.agentHarnesses)
+        settingsView.onConnectModels = { [weak self, weak services] in
+            self?.card.close()
+            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/models")
+        }
         // One rename path for every Chief (HomeService.renameChief): every surface shows the new name at once.
         settingsView.onRename = { [weak service] name in
             await service?.renameChief(conversation: conversation, to: name) ?? .noConnection

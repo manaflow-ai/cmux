@@ -618,7 +618,8 @@
 {"file":"pages/markdown/OutlineRail.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/styles.css","kind":"own-shell","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"title-attribute","count":1}
-{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":2}
+{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":1}
+{"file":"pages/onboarding/immersive/immersive.css","kind":"own-shell","count":15}
 {"file":"pages/onboarding/ImportStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/MakeItYoursStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/styles.css","kind":"own-shell","count":2}

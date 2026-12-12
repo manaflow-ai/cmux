@@ -1077,6 +1077,21 @@ and may run regex only on kind or subjects. A slow subscriber receives
 from that cursor. Producer, hook, checkpoint, restore-preview, and segment
 operations require a trusted local connection.
 
+A checkpoint's `reducer_version` says what its row stores. Version 1 stores the
+session's state at `source_sequence`: `session.journal.checkpoint.create`
+writes it, and refuses a session with more than 4,096 terminals. Version 2 is a
+boundary: the daemon writes it for journal maintenance, a terminal host's
+reconnect and shutdown, it stores no session state, and it has no terminal
+limit. `session.journal.restore.preview` of a version 1 checkpoint reduces the
+stored state through the records after it. For a version 2 checkpoint the
+daemon builds the session's state when the preview is asked for, which is what
+a stored state and those records reduce to; `applied_required_records` then
+counts the required records after the checkpoint, all of which that state
+holds, and the preview is refused with its reason in a session past the
+terminal limit. A daemon from before version 2 lists, seals, and prunes
+boundary checkpoints and refuses only a restore preview of one, until its own
+next checkpoint.
+
 Terminal and browser attachments have independent decimal-string sequences.
 Their initial snapshot is delivered after the open response. Overflow
 requires a fresh attachment snapshot.

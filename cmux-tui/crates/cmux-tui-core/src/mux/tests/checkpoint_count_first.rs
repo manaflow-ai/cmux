@@ -29,7 +29,7 @@ use crate::journal_checkpoint::{listed_terminal_floor, set_max_checkpoint_termin
 use crate::mux::resource_content::without_crosscheck;
 
 /// Whether `capture` built a snapshot of the session, and what it returned.
-fn snapshot_built<R>(capture: impl FnOnce() -> R) -> (bool, R) {
+pub(super) fn snapshot_built<R>(capture: impl FnOnce() -> R) -> (bool, R) {
     let built = Rc::new(Cell::new(false));
     let seen = built.clone();
     crate::resource_api::set_snapshot_before_projection_hook(move || seen.set(true));

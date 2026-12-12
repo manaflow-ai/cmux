@@ -68,7 +68,7 @@ class SidebarItemRowView: NSView {
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
-    var lastBusyUnreadMark = SidebarBusyUnreadMark.dotInSpinner
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.blueDot
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
@@ -95,6 +95,9 @@ class SidebarItemRowView: NSView {
     /// coordinates; `.zero` for a text-only row or a look without a leading column (tests).
     private(set) var leadingColumnFrame: CGRect = .zero
     let title = ChromeLabel(labelWithString: "")
+    /// Draws ``title`` as a workspace row draws its name: a clipped end fades, and a hover scrolls the rest into view
+    /// (`SidebarMarqueeTitle`); ``title`` stays the layout's source. A tile's centered caption keeps ``title``.
+    let titleMarquee = SidebarMarqueeTitle()
     let badge = UnreadBadgeView()
     /// The blue unread dot of a workspace row (`info.unreadDot`, Home's unread): a row draws it on
     /// the trailing column, as a workspace row does; an icon look dots its glyph with `badge`.
@@ -113,8 +116,12 @@ class SidebarItemRowView: NSView {
             guard isHovered != oldValue else { return }
             if !isHovered { isPressed = false }
             pointerChanged()
-            // A workspace tile's close and more button show on hover.
-            if info.workspace != nil { needsLayout = true }
+            // A workspace tile's close and more button show on hover, and a clipped title scrolls: both in `layout()`.
+            // Not for rows passing under a still pointer in a scroll, as a workspace row's title.
+            let list = enclosingSidebarList
+            let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+            titleMarquee.hoverChanged(isHovered && !isRenaming && !scrolling)
+            needsLayout = true
         }
     }
     private(set) var pointerHover: PointerHover?
@@ -150,6 +157,7 @@ class SidebarItemRowView: NSView {
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         [pin, icon, title, badge, rowBadge, avatarView, activity].forEach(addSubview)
+        titleMarquee.install(over: title, in: self)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // Keyboard focus is the fill's next tonal step (`fill`), never the system's blue ring.
@@ -234,6 +242,7 @@ class SidebarItemRowView: NSView {
             chip.backgroundColor = showsSwatchDot ? info.color.map(SidebarStyle.color)?.cgColor
                 : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
             title.textColor = SidebarStyle.titleInk
+            titleMarquee.syncInk(from: title)
             icon.alphaValue = SidebarStyle.glyphOpacity
             pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
             pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
@@ -320,6 +329,8 @@ class SidebarItemRowView: NSView {
         activity.dotDiameter = SidebarStyle.statusDotSize // one diameter for every status dot (Lawrence msg 19696)
         let b = bounds
         layoutEditing()
+        // Runs last of all, after the hover controls and the activity mark took their room from the title.
+        defer { titleMarquee.sync(to: title, fadeStart: titleFadeStart, enabled: style != .favorite) }
         if style == .favorite { return layoutFavorite(b) }
         // Runs after the activity mark (defers run last first): the controls take the trailing end.
         defer { layoutHoverActions(in: b) }

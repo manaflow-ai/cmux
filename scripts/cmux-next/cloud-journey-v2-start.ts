@@ -21,6 +21,21 @@ export type V2Call = (method: string, route: string, body?: unknown, timeoutMs?:
 export type V2Marks = Partial<Record<"received" | "machine_claimed" | "machine_ready" | "session_sent" | "session_ready" | "prompt_sent" | "first_text" | "turn_end", number>> & { path?: string };
 export type V2Thread = { id: string; machineId: string | null; status: string; marks: V2Marks };
 
+/** A caller of the platform API (the journey's Api): its raw call and the bearer it sends. */
+export type V2Api = { raw: (method: string, route: string, body?: unknown, timeoutMs?: number) => Promise<V2Answer>; bearer?: string | null };
+
+/**
+ * Who a v2 start calls as: the install's minted cmux access token (it carries a team claim), as the cmux app's own v2
+ * calls do. v2 makes a chat's machine through the platform's chat-machine route with the caller's own bearer, and
+ * that route refuses a Stack session such as the CI job's OIDC sign-in ("machine.unauthorized: a cmux access token
+ * with a team claim is required", run 48221338832, 2026-12-09), so every production stub run fell back to the cold v1
+ * create. With no minted token the session is used, and v2's refusal names why in "start via".
+ */
+export function v2CallAs(install: V2Api, session: V2Api): V2Call {
+  const api = install.bearer ? install : session;
+  return (method, route, body, timeoutMs) => api.raw(method, route, body, timeoutMs);
+}
+
 /** v2 said no, or is not there: the reason, for the step's detail and the fallback. */
 export class V2Refused extends Error {}
 
@@ -48,14 +63,14 @@ export type V2Standby = { machineId: string | null; state: string; waited_ms: nu
  * Asks for the standby and asks again (each ask also keeps it, STANDBY_MS) until it answers ready or the bound runs
  * out. Outside the create -> first text window, as the app's prewarm is: it is sent when a draft opens.
  */
-export async function v2Prewarm(call: V2Call, o: { agent: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
+export async function v2Prewarm(call: V2Call, o: { agent: string; size?: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
   const now = o.now ?? Date.now;
   const pause = o.pause ?? sleep;
   const t0 = now();
   let asks = 0;
   for (;;) {
     asks++;
-    const a = await call("POST", route("/v1/prewarm"), { size: V2_SIZE, agent: o.agent }, 30_000);
+    const a = await call("POST", route("/v1/prewarm"), { size: o.size ?? V2_SIZE, agent: o.agent }, 30_000);
     const no = refusedBy(a, "POST /v1/prewarm");
     if (no) throw no;
     const state = String(a.body?.state ?? "");
@@ -73,6 +88,17 @@ export async function v2CreateThread(call: V2Call, req: Record<string, unknown>)
   const t = a.body?.thread;
   if (!t?.id) throw new V2Refused(`POST /v1/threads: no thread in ${short(a.body)}`);
   return t as V2Thread;
+}
+
+/**
+ * The claimed thread with its machine ready: the POST's own answer when it already says so (a ready standby is placed
+ * before POST /v1/threads answers: run 48254714492's server marks read machine_ready 101 ms into a 579 ms POST), else
+ * read until it does. `readback` says which: the GET it skips was 350 ms of that run's first-text clock.
+ */
+export async function v2ClaimReady(call: V2Call, claim: V2Thread, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ thread: V2Thread; readback: boolean }> {
+  const ready = (t: V2Thread) => Boolean(t.machineId) && t.marks?.machine_ready !== undefined;
+  if (ready(claim)) return { thread: claim, readback: false };
+  return { thread: await v2WaitThread(call, claim.id, ready, o), readback: true };
 }
 
 /** Reads the thread until `done` holds; an errored thread, or the bound, ends it. */
@@ -157,18 +183,27 @@ export async function v2Delete(call: V2Call, threads: string[], machine: string 
 /**
  * The first-text marks of a v2 start, on the journey's clock (ms since the first thread's POST went out): the server's
  * marks are ms since it received each thread's POST, so a mark of thread two is placed at its own POST's send.
+ *
+ * The clock stops from the claim (`claimed`: the claimed thread read back with machine_ready) to thread two's POST
+ * (`startSent`): in that gap the journey writes its own model stub onto the machine through v2 exec (5054 ms in run
+ * 48236763459), a step a user's start never has. The gap is answered as stub_ms, so the full wall time is
+ * first_text + stub_ms. Everything else stays in: the claim POST, the wait for machine_ready, thread two's POST, the
+ * session start and the first text.
  */
-export function v2FirstTextMarks(o: { created: number; claim: V2Marks; stubbed: number; startSent: number; startAnswered: number; chat: V2Marks }): { marks: Record<string, number>; first_token: number | null } {
+export function v2FirstTextMarks(o: { created: number; claim: V2Marks; claimed: number; stubbed: number; startSent: number; startAnswered: number; chat: V2Marks }): { marks: Record<string, number>; first_token: number | null; stub_ms: number } {
+  const stub_ms = Math.max(0, o.startSent - o.claimed);
+  const at = (ms: number) => Math.round(ms - stub_ms);
   const marks: Record<string, number> = { create: 0, created: o.created };
   if (o.claim.machine_ready !== undefined) marks.running = Math.round(o.claim.machine_ready);
-  marks.stub_ready = o.stubbed;
-  marks.session_start = o.startSent;
-  marks.send = o.startSent;
-  marks.sent = o.startAnswered;
-  if (o.chat.session_ready !== undefined) marks.session_ready = Math.round(o.startSent + o.chat.session_ready);
-  if (o.chat.first_text !== undefined) marks.first_text = Math.round(o.startSent + o.chat.first_text);
+  // The stub is ready when the clock starts again: on the clock it takes no time.
+  marks.stub_ready = Math.round(o.claimed);
+  marks.session_start = at(o.startSent);
+  marks.send = at(o.startSent);
+  marks.sent = at(o.startAnswered);
+  if (o.chat.session_ready !== undefined) marks.session_ready = at(o.startSent + o.chat.session_ready);
+  if (o.chat.first_text !== undefined) marks.first_text = at(o.startSent + o.chat.first_text);
   const first_token = o.chat.first_text !== undefined && o.chat.prompt_sent !== undefined ? Math.round(o.chat.first_text - o.chat.prompt_sent) : null;
-  return { marks, first_token };
+  return { marks, first_token, stub_ms };
 }
 
 /**

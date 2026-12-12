@@ -10,7 +10,6 @@ import { join, relative } from "node:path";
 const ROOT = import.meta.dir;
 
 const BARE_SPINNER_OK: Record<string, string> = {
-  "PaneLoadingMark.tsx": "already delayed: shows only past 600 ms (cmux#48720)",
   "autoSession/AutoSessionBanner.tsx": "already delayed with useAfterDelay",
   "composer/pasteLoading.tsx": "already delayed: shows only past 400 ms",
   "conversation/DelayedSpinner.tsx": "the Cloud start delay itself (cmux#55978)",

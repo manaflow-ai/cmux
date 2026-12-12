@@ -125,7 +125,7 @@ extension AgentPaneView {
                 // The pane rests at another size now: the page is laid out there (``layout()``) and the wait follows it.
                 // The hold's first deadline stays, so a size that changes in every frame cannot keep the page away.
                 askFrame(of: wait, at: rest.size)
-            } else if wait.drewAtRest, landed {
+            } else if wait.drewAtRest, landed, !owesFrame(wait) {
                 showMovedChromiumPage(wait)
             }
             return
@@ -202,7 +202,7 @@ extension AgentPaneView {
     private func askFrame(of wait: ChromiumMoveWait, at size: CGSize) {
         (wait.size, wait.drewAtRest) = (size, false)
         page?.afterFrame(at: size) { [weak self, weak wait] in
-            guard let self, let wait, chromiumMoveWait === wait, wait.size == size else { return }
+            guard let self, let wait, chromiumMoveWait === wait, wait.size == size, !owesFrame(wait) else { return }
             // Still on its spring: the page keeps its one size outside the window and shows in the layout the pane
             // lands in (``placeChromiumMove(at:)``), not at a size of the spring.
             let frame = topBar.pageFrame(in: bounds)
@@ -218,6 +218,19 @@ extension AgentPaneView {
             }
             showMovedChromiumPage(wait)
         }
+    }
+
+    /// Whether the page of `wait` still owes the frame its move waits for (``oweNewTabFrame()``). The move's own frame
+    /// at its pane's size does not pay it: that frame can be the one the page drew before it took its context, and in
+    /// place it showed the screen before for a refresh (the film of 2026-12-08, Cmd-T from a terminal tab: the picture
+    /// of "No folder", one refresh of the page with the folder it waited in, then "No folder").
+    private func owesFrame(_ wait: ChromiumMoveWait) -> Bool { wait.move.requiresFrame && owesNewTabFrame }
+
+    /// The page drew the frame it owed: a move that kept it out for that frame asks for its frame at its pane's size
+    /// once more, and that one shows it. The hold's deadline shows a page that never draws it, as before.
+    func owedFrameDrew() {
+        guard let wait = chromiumMoveWait, wait.move.requiresFrame, holdsPageAway else { return }
+        askFrame(of: wait, at: wait.size)
     }
 
     /// Brings the page of `wait` back in place; nothing for a wait another one replaced.

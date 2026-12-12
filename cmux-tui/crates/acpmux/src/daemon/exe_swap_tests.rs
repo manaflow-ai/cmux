@@ -256,6 +256,35 @@ async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
     assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
 }
 
+/// The owner app leaving ends the overload hold: an update quits the app before it replaces this
+/// daemon, so a swap made while it is gone cuts no pane, and one held on landed under the
+/// relaunched app's panes (Leo's NIGHTLY 2026-12-08, one drop per nightly update). Gone already at
+/// the start ends it at once; gone later ends it then; an app that stays keeps the hold's bound.
+#[tokio::test(start_paused = true)]
+async fn the_owner_app_leaving_ends_the_overload_hold() {
+    let look = Duration::from_secs(5);
+
+    let (tx, rx) = tokio::sync::watch::channel(true);
+    let began = tokio::time::Instant::now();
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::ZERO, "a gone app still held the swap");
+
+    tx.send_replace(false);
+    let rx = tx.subscribe();
+    let began = tokio::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        tx.send_replace(true);
+    });
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::from_secs(7), "the app left but the hold went on");
+
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let began = tokio::time::Instant::now();
+    assert!(!until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert!(began.elapsed() >= LOAD_HOLD, "a running app lost the overload hold");
+}
+
 /// A client's swap request (`request_swap`, the app's `_acpmux/shutdown` with `swapIfReplaced`) cuts
 /// short a hold the update watch started: on a loaded Mac after Restart to Update the watch sat in
 /// its overload hold (up to LOAD_HOLD), the app's ask went unheard, and the app waited its whole

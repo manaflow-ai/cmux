@@ -45,6 +45,7 @@ REGISTRY = ROOT / ".github" / "nightly-step-coverage.json"
 LOCAL_WORKFLOW = "./.github/workflows/"
 KINDS = ("pr", "table", "plumbing", "nightly_only")
 MIN_REASON = 20
+LIVE_REF_OVERLAY_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 # Checkout, artifact transfer, caches and toolchain setup: no check of their own.
 PLUMBING_ACTIONS = {
     "actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache",
@@ -102,7 +103,9 @@ def nightly_steps(workflows: dict, roots: list, problems: list) -> dict:
             for step in [step for step in job.get("steps") or []
                          if str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]:
                 key = (name, job_id, step_key(step))
-                if key in steps:
+                # The live-ref overlay is one anchored step laid after every checkout stage (cmux-infra
+                # cmux/scripts/ci/live_ref_steps.py), so a job can hold several identical copies.
+                if key in steps and key[2] != LIVE_REF_OVERLAY_STEP:
                     problems.append(f"{label(key)}: two steps share this name; name each")
                 steps[key] = step
     return steps

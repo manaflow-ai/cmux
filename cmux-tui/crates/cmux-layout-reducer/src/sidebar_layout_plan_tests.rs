@@ -335,6 +335,30 @@ fn current_defaults() -> Document {
     document
 }
 
+/// A home workspace pinned or moved into a section while the Chief was off the sidebar (it listed as a "home" row,
+/// Leo 2026-12-10) comes out once; every other item, the Chief's own among them, stays.
+#[test]
+fn stray_home_workspace_items_come_out_and_nothing_else() {
+    let mut document = current_defaults();
+    document.sections[0].items.push(Item::new("itm_home_ws", workspace("local:ws_home"), true));
+    document.sections[0].items.push(Item::new("itm_other_ws", workspace("local:ws_other"), true));
+    let home = [workspace("local:ws_home"), workspace("local:ws_window_home")];
+    let ops = stray_home_item_ops(&document, &home);
+    assert_eq!(ops, vec![Op::ItemRemove { id: "itm_home_ws".into() }]);
+    let cleaned = apply_all(&document, &ops);
+    assert_eq!(items_of(&cleaned, &cleaned.sections[0].id.clone()), {
+        let mut ids = items_of(&current_defaults(), &current_defaults().sections[0].id.clone());
+        ids.push("itm_other_ws".into());
+        ids
+    });
+    assert!(stray_home_item_ops(&cleaned, &home).is_empty(), "a second launch removes nothing");
+    assert!(stray_home_item_ops(&current_defaults(), &[]).is_empty());
+    let reply = respond(&serde_json::from_value(json!({
+        "plan": "stray_home_items", "document": document, "home_refs": [{"kind": "workspace", "value": "local:ws_home"}],
+    })).expect("request"));
+    assert_eq!(reply.ops, Some(ops));
+}
+
 #[test]
 fn the_rail_default_migrates_to_the_current_default() {
     let rail = Document { revision: 7, sections: rail_defaults() };

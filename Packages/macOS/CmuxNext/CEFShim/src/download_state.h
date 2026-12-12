@@ -239,6 +239,17 @@ class PendingPopups {
     return false;
   }
 
+  // Non-destructively finds the opener of a live link open matching `url`, so OnBeforeBrowse on
+  // a Command-clicked tab can inherit the opener's navigation guard before ForkObserver inserts it.
+  int PeekLinkOpenOpener(const std::string& url, int64_t now_ms) {
+    Expire(now_ms);
+    if (url.empty()) return 0;
+    for (const Entry& entry : entries_) {
+      if (entry.popup.popup_id == kLinkOpen && entry.popup.url == url) return entry.opener;
+    }
+    return 0;
+  }
+
   // The one live popup of `opener` (not a link open), for a tab whose URL is
   // still unknown when it is inserted (a window.open: the opener's renderer
   // starts the load later). False when it has none or more than one: two

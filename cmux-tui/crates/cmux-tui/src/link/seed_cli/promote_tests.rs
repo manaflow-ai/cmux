@@ -126,7 +126,7 @@ fn a_promoted_pair_refuses_both_pushes_before_they_dial() {
 fn parses_promote_with_a_socket_and_undo_without_one() {
     use super::super::{Command, parse};
     let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-    let Some(Command::Promote { socket, local, remote, undo, status: None }) =
+    let Some(Command::Promote { socket, local, remote, undo, store: None, status: None }) =
         parse(&args(&["promote", "--socket", "/s", "/a", "/home/w/a/"]))
     else {
         panic!("promote");

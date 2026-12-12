@@ -445,6 +445,13 @@ fn engine_and_stop_are_one_call_each() {
     assert!(parse_args(&strings(&["--model", "m"])).is_err(), "--model goes with engine");
     let report = json!({"engine": {"harness": "claude", "model": "", "effort": "high"}});
     assert_eq!(engine_line(&report), "claude · default · high");
+    // An unset model names what the default runs, as the pickers do.
+    let resolved = json!({"engine": {"harness": "claude", "model": null, "effort": "medium"},
+        "offered": {"models": [{"id": "default", "name": "Default", "resolvedModel": "claude-opus-5-5"}]}});
+    assert_eq!(engine_line(&resolved), "claude · claude-opus-5-5 · medium");
+    let chosen = json!({"engine": {"harness": "claude", "model": "claude-sonnet-5-5", "effort": "high"},
+        "offered": {"models": [{"id": "default", "name": "Default", "resolvedModel": "claude-opus-5-5"}]}});
+    assert_eq!(engine_line(&chosen), "claude · claude-sonnet-5-5 · high", "a chosen model wins");
 }
 
 #[test]

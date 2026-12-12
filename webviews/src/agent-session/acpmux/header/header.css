@@ -178,6 +178,12 @@
 .acpmux-status.acpmux-status--inline{position:static;inset:auto;flex:0 1 auto;max-width:160px;height:26px;padding:0 var(--ds-space-fixed-1)}
 .acpmux-header[data-tab-row] .acpmux-handoff-header-tools{pointer-events:auto}
 .acpmux-header[data-tab-row]::after{content:none}
+/* Flat mode with native Swift tab-bar tools (AgentPaneTabRow.nativeToolsEnabled): the webview sits cleanly
+   below the Swift tab strip with no overlap, so the chat header collapses to zero height while keeping its
+   RPC hosts mounted. */
+.acpmux-shell[data-native-header]{--acpmux-header-height:0px}
+.acpmux-header[data-native-header]{flex:0 0 0px;height:0;min-height:0;padding:0;margin:0;border:0;overflow:hidden;pointer-events:none}
+.acpmux-header[data-native-header]::after{content:none}
 /* A pane with one tab (header/tabRow.ts `soloTab`): the row is no band over the chat. The transcript runs up to the
    pane's top under it (VirtualTranscript `topInset` draws the rows the row's height lower, so the first message rests
    where it did), and the tab and the tools float over it. What scrolls up under them fades out across the row and goes

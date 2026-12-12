@@ -13,8 +13,8 @@ import Foundation
 /// under its own id, so the `tab-added` that carries the kept tab id is that stand-in's tab, by identity and not by
 /// a guess, and the stand-in gives way to it in that apply (``ProvisionalTab/matched(_:in:)``).
 ///
-/// Which kept record is a closed item's: the item names its pane and its kind (and a browser tab's address), not its
-/// tab id. Among the kept records of that pane and kind the one closed nearest in time to the item is taken, of two
+/// Which kept record is a closed item's: the item names its pane and its kind (and a browser tab's address, a page
+/// tab's page), not its tab id. Among the kept records of that pane and kind the one closed nearest in time to the item is taken, of two
 /// equally near the one closed last (Reopen Closed Tab takes the newest item first). A tab
 /// closed by another client, in an earlier run of the app, or longer ago than the list holds has no kept record: its
 /// reopen shows nothing early, as before.
@@ -51,13 +51,19 @@ extension DaemonStore {
     }
 
     /// The kept record of the tab that closed tab item `item` names, when this app closed it: of the item's pane and
-    /// kind (and a browser tab's address), the one closed nearest in time to the item, the newest of equals. Nil for an item of several
-    /// tabs, for a tab that is listed again (its close was refused), and when nothing was kept.
+    /// kind (and a browser tab's address, a page tab's page), the one closed nearest in time to the item, the newest of equals. Nil for an item of several
+    /// tabs, for a tab that is listed again (its close was refused), and when nothing was kept. A page tab's item names
+    /// its page and not what it showed (its route): the kept record says that, so only a page tab with a route is one.
     public func closedLook(of item: ClosedItem) -> ClosedTabLook? {
         let tabs = item.tabs
         guard item.kind == .tab, let pane = item.paneID, tabs.count == 1, let record = tabs.first else { return nil }
         let candidates = closedLooks.kept.filter { look in
             guard look.pane == pane, tab(idOrResource: look.tab.rawValue) == nil else { return false }
+            // A page tab, whichever kind the daemon records it as (`conversation`, or `browser` on `about:blank`).
+            if let page = record.page {
+                let shown = look.snapshot.conversation
+                return look.snapshot.kind == .conversation && shown?.page == page && shown?.route != nil
+            }
             switch record.kind {
             case "terminal": return look.snapshot.kind == .pty
             case "browser": return look.snapshot.kind == .browser && look.snapshot.url == record.url

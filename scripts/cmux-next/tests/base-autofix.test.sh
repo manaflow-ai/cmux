@@ -347,6 +347,14 @@ SH
 chmod +x "$tmp/pabin/cargo"
 git -C "$pa" init -q && git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm fixture
 rm -f "$tmp/pa-args"
+# A host with no phone_api_contract test (#73277 put cmux-mobile-host back to 11-22, before the test) has nothing to
+# regenerate with: cargo must not be asked for a test target that is not there ("no test target named
+# phone_api_contract", run 48434772571), and the files are left with a note.
+CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed on a host without the contract test"
+[[ ! -e "$tmp/pa-args" ]] || fail "a host without phone_api_contract.rs must not run cargo for it: $(cat "$tmp/pa-args")"
+grep -q "^left: $pdir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)" "$tmp/out" || fail "a host without the contract test must be reported: $(cat "$tmp/out")"
+mkdir -p "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests"; : > "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
+git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm "contract test"
 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --phone-api"
 [[ ! -e "$tmp/pa-args" ]] || fail "the phone API must be regenerated only with --phone-api"
 PHONE_BREAK=1 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the contract test fails"

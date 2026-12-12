@@ -31,7 +31,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from test_execution_registry import load_tree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from test_execution_registry import load_tree  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,7 +113,7 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
                 returncode = process.wait(timeout=timeout)
                 note = ""
                 # Whatever the test left running in its group (a fixture's child that never ended) goes with it:
-                # nothing a test started outlives it (cosmic-gray, 2026-11-10: a fake git spun for hours).
+                # nothing a test started outlives it (a lead Mac, 2026-11-10: a fake git spun for hours).
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
@@ -237,7 +238,7 @@ def report(result: Result) -> None:
 def main(argv: list[str]) -> int:
     if "--list" not in argv:
         # A fleet host that runs no tests (a person's own Mac) refuses and names the fleet command
-        # (tests/fleet_test_host.py; cosmic-gray, 2026-11-10).
+        # (tests/fleet_test_host.py; a lead Mac, 2026-11-10).
         sys.path.insert(0, str(ROOT / "tests"))
         import fleet_test_host
 

@@ -124,7 +124,7 @@ extension ChatTranscriptList {
     func screensToRows(_ direction: PagedListDirection) -> CGFloat {
         let screens = collectionView.pagedScreensToEdge(direction)
         let screen = collectionView.bounds.height
-        guard length != nil, screens.isFinite, screen > 0 else { return screens }
+        guard screens.isFinite, screen > 0 else { return screens }
         let room = direction == .up ? layout.room.before : layout.room.after
         return max(0, screens - room / screen)
     }

@@ -1,0 +1,148 @@
+{
+ "name": "today-2026-12-10-no-publish",
+ "description": "Replay of nightly-next 2026-12-10 04:03Z-04:50Z (minute 0 = 04:03Z): the feed held 8b415914f all along. Push 5ef8f9a6b (run 48469043869): its nightly-next-one checkout lacks scripts/ci, 'Claim the whole Mac for signing' exits 127. Loop retry 1 of 5ef8f9a6b (48470031596): nightly-next moved to c08eaa4a7, it yields with a warning: the only green run, nothing to publish. Push c08eaa4a7 (48470228259): 'Take the prebuilt app' fails on a 403 rate limit after 1502 s. Push 822788f70 (48472353513) and its loop retry 2 (48474465067): the cmux-infra overlay step fails on auth in nightly-next-one and in resolve. Main's 04:10-04:52Z runs on 8d0fcbcc0 are schedule ticks and promotions on main, which never publish (nightly.yml on main).",
+ "commits": [
+  "8b415914f6bccc89cf72683e80f2f0fbb710c1e7",
+  "5ef8f9a6b89d69d796080836022041c9382b7799",
+  "c08eaa4a7424733fb61db087d2271ba0385a2a07",
+  "822788f70e2966d99e8c239d3c810aa74e2a3e72"
+ ],
+ "state": {
+  "published_sha": "8b415914f6bccc89cf72683e80f2f0fbb710c1e7",
+  "published_commit_age_hours": 8
+ },
+ "refs": {
+  "heads/nightly-next": "5ef8f9a6b89d69d796080836022041c9382b7799",
+  "heads/feat-cmux-next": "5ef8f9a6b89d69d796080836022041c9382b7799"
+ },
+ "refs_timeline": [
+  {
+   "at": 9,
+   "ref": "heads/nightly-next",
+   "sha": "c08eaa4a7424733fb61db087d2271ba0385a2a07"
+  },
+  {
+   "at": 9,
+   "ref": "heads/feat-cmux-next",
+   "sha": "c08eaa4a7424733fb61db087d2271ba0385a2a07"
+  },
+  {
+   "at": 26,
+   "ref": "heads/nightly-next",
+   "sha": "822788f70e2966d99e8c239d3c810aa74e2a3e72"
+  },
+  {
+   "at": 26,
+   "ref": "heads/feat-cmux-next",
+   "sha": "822788f70e2966d99e8c239d3c810aa74e2a3e72"
+  }
+ ],
+ "runs": [
+  {
+   "id": "push-5ef8f9a6b",
+   "event": "push",
+   "sha": "5ef8f9a6b89d69d796080836022041c9382b7799",
+   "at": 0,
+   "run_id": 48469043869,
+   "missing_files": [
+    "scripts/ci/signing-runner-claim.sh"
+   ]
+  },
+  {
+   "id": "retry1-5ef8f9a6b",
+   "event": "workflow_dispatch",
+   "sha": "5ef8f9a6b89d69d796080836022041c9382b7799",
+   "at": 8,
+   "run_id": 48470031596,
+   "inputs": {
+    "nightly_next_loop_retry": "1"
+   }
+  },
+  {
+   "id": "push-c08eaa4a7",
+   "event": "push",
+   "sha": "c08eaa4a7424733fb61db087d2271ba0385a2a07",
+   "at": 9,
+   "run_id": 48470228259,
+   "steps": {
+    "nightly-next-one": {
+     "Take the prebuilt app": {
+      "outcome": "failure",
+      "exit": 1,
+      "message": "no verified app from nightly-next-build (the API stayed refused for 1502s (HTTP 403 API rate limit exceeded for installation))"
+     }
+    }
+   }
+  },
+  {
+   "id": "push-822788f70",
+   "event": "push",
+   "sha": "822788f70e2966d99e8c239d3c810aa74e2a3e72",
+   "at": 26,
+   "run_id": 48472353513,
+   "steps": {
+    "nightly-next-one": {
+     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+      "outcome": "failure",
+      "exit": 1,
+      "all": true,
+      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+     }
+    }
+   }
+  },
+  {
+   "id": "retry2-822788f70",
+   "event": "workflow_dispatch",
+   "sha": "822788f70e2966d99e8c239d3c810aa74e2a3e72",
+   "at": 43,
+   "run_id": 48474465067,
+   "inputs": {
+    "nightly_next_loop_retry": "2"
+   },
+   "steps": {
+    "resolve-nightly-cmux-tui-client": {
+     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+      "outcome": "failure",
+      "exit": 1,
+      "all": true,
+      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "runs": {
+   "push-5ef8f9a6b": {
+    "conclusion": "failure",
+    "published": false,
+    "why_contains": [
+     "exit code 127"
+    ]
+   },
+   "retry1-5ef8f9a6b": {
+    "conclusion": "success",
+    "published": false,
+    "why_contains": [
+     "yielded to"
+    ]
+   },
+   "push-c08eaa4a7": {
+    "conclusion": "failure",
+    "published": false,
+    "why_contains": [
+     "Take the prebuilt app"
+    ]
+   },
+   "push-822788f70": {
+    "conclusion": "failure",
+    "published": false
+   },
+   "retry2-822788f70": {
+    "conclusion": "failure",
+    "published": false
+   }
+  }
+ }
+}

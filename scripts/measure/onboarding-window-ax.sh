@@ -33,18 +33,20 @@ echo "OWAX host $(hostname -s) macOS $(sw_vers -productVersion) user $(id -un) c
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/onboarding-window-ax.XXXXXX")"
 mkdir -p "$work/side" "$work/app"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
-home="$(mktemp -d /private/tmp/owax-home.XXXXXX)"; mkdir -p "$home/Library/Preferences"
+home=""
 side="$root/scripts/cmux-next/side-instance.sh"
 name="owax" mnt=""
 cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  rm -rf "$work" "$home"
+  rm -rf "$work" ${home:+"$home"}
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# The short /private/tmp home is made only once the trap above removes it.
+home="$(mktemp -d /private/tmp/owax-home.XXXXXX)"; mkdir -p "$home/Library/Preferences"
 
 curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "OWAX download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"
