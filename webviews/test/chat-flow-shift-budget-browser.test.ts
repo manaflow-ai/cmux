@@ -273,11 +273,17 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         "draft of lines",
         async (_pane, page) => {
           await page.locator(COMPOSER_EDITOR).first().click();
+          const field = page.locator(".acpmux-main > .acpmux-dock .acpmux-md-field").first();
+          const before = (await field.boundingBox())?.height ?? 0;
           await page.keyboard.type("Cap the upload retries:", { delay: 10 });
           for (const line of ["- five tries", "- half a second first", "- doubling each", "- then give up"]) {
             await page.keyboard.press("Shift+Enter");
             await page.keyboard.type(line, { delay: 10 });
           }
+          // The draft grew the composer (else its shrink, the case under test, never plays): five lines
+          // are well over two of one.
+          await settle(page);
+          expect((await field.boundingBox())?.height ?? 0).toBeGreaterThan(before * 2);
         },
       ],
       [
@@ -910,8 +916,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         pane!.recordAway(1, "turn_result", { status: "completed" });
         await page.reload();
         await page.getByText("twelve of twelve").first().waitFor({ state: "attached", timeout: 120_000 });
-        const line = page.locator(".cv-since, [data-since-divider], .acpmux-since-divider");
-        const drew = await line.count();
+        // The New line SinceDivider.tsx draws over the first unread turn.
+        const drew = await page.locator(".cv-since").count();
+        expect(drew).toBeGreaterThan(0);
         await settle(page);
         // The line dissipates once on screen to a reader for SINCE_DWELL_MS (3 s): past it, and settled.
         await pause(3600);
@@ -920,7 +927,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         seen.seq = undefined;
         const follow = shift.follow!;
         report.push({
-          step: `return${drew ? "" : " (no New line found)"}`,
+          step: "return",
           stray: follow.worst,
           strays: follow.stray
             .slice(0, 4)
