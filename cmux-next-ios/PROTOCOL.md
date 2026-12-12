@@ -1480,27 +1480,6 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   insufficient space cancels the preview and removes the partial temporary file.
   Older hosts refuse this service with `unknown_service`; clients must not parse the
   legacy `file` service's raw bytes as metadata.
-  **Ranges (added 2026-12-11, backward compatible).** A read may name a part of the
-  file, and the header says what the file is: `{"size","offset","modified","tag"}`,
-  plus `"length"` when the phone asked for one. Args (numbers, or text as a phone's
-  args are):
-  - `length`: at most that many bytes are sent. `length` 0 sends the header alone:
-    the phone's question "is my kept copy still this file?".
-  - `offset` with `modified`: the bytes start at `offset` when `modified` is the
-    one an earlier header gave for this file (its modification time in ms) and the
-    offset is inside it. Otherwise the read starts at 0 and the header's `offset`
-    says so, so a reader never joins bytes of two different files.
-  - `tag` is what a kept copy is checked against: it changes whenever the bytes may
-    have (size, modification and status-change times to the nanosecond, inode,
-    volume). The phone keeps a finished read with its tag (`PreviewCopyCache`, per
-    account and Mac, emptied at sign-out) and opens the kept copy only after a
-    `length` 0 read answered the same size and tag; with no answer it reads the
-    file again, so a kept copy is never shown on the phone's word alone.
-  The phone uses these for: a file opened again (one header each way instead of the
-  file), a first screen before the rest, a read that goes on after a link drop, and
-  a seek in a video. A Mac before this ignores the args, answers `{"size"}` alone and
-  sends the whole file; a header without `offset` reads as "from the start, all of
-  it", and a header without `tag` keeps nothing.
 - `upload`: `{"name","size","cwd"?}` (`size` a number or a decimal string).
   The phone sends exactly `size` bytes as data frames. The Mac writes them to
   a new file and answers one data frame `{"path","size"}`, then `eof`. With

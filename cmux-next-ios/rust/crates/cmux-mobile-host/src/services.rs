@@ -2013,38 +2013,16 @@ async fn file(
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
     // so the phone can check free storage before accepting the file's contents.
-    // The header also says when the file was last modified and which bytes follow: a phone may
-    // ask for a part (a first screen, the rest after a link drop, a seek in a video) or for no
-    // bytes at all (is my copy still this file?); `file_range`. `file` stays the whole file.
-    let range = if preview_metadata {
-        crate::file_range::Range::of(args, metadata.len(), crate::file_range::modified_millis(&metadata))
-    } else {
-        crate::file_range::Range::whole(metadata.len())
-    };
     if preview_metadata
-        && sender
-            .send(Bytes::from(range.header_tagged(
-                metadata.len(),
-                crate::file_range::modified_millis(&metadata),
-                Some(&crate::file_range::tag(&metadata)),
-            )))
-            .await
-            .is_err()
+        && sender.send(Bytes::from(serde_json::json!({"size": metadata.len()}).to_string())).await.is_err()
     {
         return Ok(());
-    }
-    let mut file = file;
-    if range.start > 0 {
-        use tokio::io::AsyncSeekExt as _;
-        file.seek(std::io::SeekFrom::Start(range.start))
-            .await
-            .map_err(|e| Refusal::new("io", e.to_string()))?;
     }
     // Any size streams (Leo: "arbitrarily large files of any type"): one buffer at a time,
     // each send waiting for room in the channel's bounded queue, so memory stays bounded
     // whatever the file's size. The read stops at the size the file had when it was
     // opened, so a file that keeps growing (a log) still ends.
-    let mut file = file.take(range.count);
+    let mut file = file.take(metadata.len());
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer).await.map_err(|e| Refusal::new("io", e.to_string()))?;
