@@ -1,0 +1,29 @@
+Fixes c-157d4a61b0.
+
+Leo's request was to stop using obsolete paths when a newer shared path exists.
+
+## Changelog
+
+- none
+
+## Summary
+
+- Update the move-to-cloud-agent-transfer registry entry to describe the current Cloud v2 move and presence commands.
+- Point `new_paths` at the Cloud v2 bridge move files and the projection implementation that exist on the current branch.
+- Keep the superseded old paths and symbols unchanged so the guard continues to catch regressions.
+
+## Testing
+
+- `/opt/homebrew/bin/python3.13 scripts/ci/superseded_paths.py --validate` passed.
+- `/opt/homebrew/bin/python3.13 scripts/ci/superseded_paths.py --base origin/feat-cmux-next --head HEAD` passed.
+- `/opt/homebrew/bin/python3.13 scripts/cmux-next/prepush-gate.py` passed.
+- `git diff --check` passed.
+
+### Observed / Not run
+
+- `/opt/homebrew/bin/python3.13 scripts/verify-local.py` reached the existing localization debt and expired feature-flag checks. The changed-file selection was docs-only, and those failures are outside this diff.
+- No app build was run because this change only updates the superseded-path registry.
+
+🤖 Generated with [Codex](https://openai.com/codex)
+
+Agent session: [agent session](https://cmux.com/deeplink/agent?id=aid-bdf39be32b974f562d71&model=gpt-6.2-sol)
