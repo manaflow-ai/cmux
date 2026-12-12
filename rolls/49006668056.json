@@ -1,0 +1,260 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49006668056",
+  "recorded_at": "2026-12-12T18:04:24Z",
+  "reason": "cmux-tui 849e30344063 changes the image's cmux-tui (pinned 01665e2f567f)",
+  "dry_run": false,
+  "cmux_tui": "849e30344063b6450357db4f64a223d05f76651a",
+  "fixes": [
+    {
+      "sha": "47c058e9c5b5bfa9a4c3b8492346c5bac9844706",
+      "mergedAt": "2026-12-12T17:13:03Z",
+      "subject": "acpmux: a cancelled prompt's settle ends at the hub's close, not its deadline (#81606)"
+    },
+    {
+      "sha": "7eb14c7efe4df87c67bc5ddaa6685ad96d3383d0",
+      "mergedAt": "2026-12-12T08:27:46-08:00",
+      "subject": "browser: agents get the app's browser host from the start; one agent tab group under concurrent opens (#81506)"
+    },
+    {
+      "sha": "988d6480ba711ec6e7d637acbbedd38329980a7e",
+      "mergedAt": "2026-12-12T16:07:37Z",
+      "subject": "acpmux: first-byte bound on warm calls, with a stuck-call counter (#81443)"
+    },
+    {
+      "sha": "da5c6ee8223c9092325a118957f0f28d81d6632e",
+      "mergedAt": "2026-12-12T16:05:12Z",
+      "subject": "acpmux: receive handed-over connections at the side socket, not at startup (#81417)"
+    },
+    {
+      "sha": "a87aa8e4cc02054a40e631ea5cc47e129831822c",
+      "mergedAt": "2026-12-12T15:45:36Z",
+      "subject": "perf(acpmux): remove daemon hot-path store scans (#80353)"
+    },
+    {
+      "sha": "8b88c2ada6b0eaad1abc59f824eb3f3151b75be2",
+      "mergedAt": "2026-12-12T15:16:00Z",
+      "subject": "memory mount: no conflict copies of generated indexes (MEMORY.md, INDEX-all.md) (#81522)"
+    },
+    {
+      "sha": "b1c756ac1c2c9b52aae74ad40db586e99978568d",
+      "mergedAt": "2026-12-12T15:12:59Z",
+      "subject": "Keep keys typed into a new tab while a busy machine starts its page (#81393)"
+    },
+    {
+      "sha": "1d61ee57df57b9843f9ed9dcad39d981119431bf",
+      "mergedAt": "2026-12-12T15:11:07Z",
+      "subject": "acpmux: no fsync on the stop path or before the start serves (#81525)"
+    },
+    {
+      "sha": "6fccf14c2fda3db62a28d50c68b4147b46832c56",
+      "mergedAt": "2026-12-12T07:05:33-08:00",
+      "subject": "Fix CLI chat routing to the selected NEXT app (#81348)"
+    },
+    {
+      "sha": "c31d1114cab86150347c85a59d6bf395baf03a05",
+      "mergedAt": "2026-12-12T14:45:10Z",
+      "subject": "Fix Rust base reds on feat-cmux-next (acpmux tests, ios/optchat clippy) (#59011)"
+    },
+    {
+      "sha": "13129acddf20fb2abdb4e160b1e8cf727f91bba6",
+      "mergedAt": "2026-12-12T14:33:44Z",
+      "subject": "perf(acpmux): update RemoteRows order in-place on updatedAt/closed changes and batch peer snapshot listings (#81510)"
+    },
+    {
+      "sha": "4fd2c424dbf9019b1c61f3f53425dd5b75715f5f",
+      "mergedAt": "2026-12-12T06:33:18-08:00",
+      "subject": "browser right: no blank tab for a verb with no URL; log every browser tab open with its caller (#79007)"
+    },
+    {
+      "sha": "9a294906d8a344b725edfc4fd8b3ea3a2213f2ec",
+      "mergedAt": "2026-12-12T06:25:16-08:00",
+      "subject": "git-cache credential: reuse an approved credential instead of rerunning the helper chain (#81311)"
+    },
+    {
+      "sha": "eebb751de01a0bc6ebcf0e2367d08f405763aa36",
+      "mergedAt": "2026-12-12T13:57:39Z",
+      "subject": "acpmux: session stop --purge refuses a session id held on more than one machine (#79886)"
+    },
+    {
+      "sha": "99187012ef0ecdf88c74eff5f52158fbaba6ca50",
+      "mergedAt": "2026-12-12T13:54:21Z",
+      "subject": "cmux-app-host: regenerate classic_import.record's schema digest (app platform base red) (#81454)"
+    },
+    {
+      "sha": "0bebe23cdc5d23bcb16a2e3ec7adceaac4ef86c6",
+      "mergedAt": "2026-12-12T13:42:42Z",
+      "subject": "git-cache: downgrade Full repack to Geometric when persistent .keep pack exists (#81470)"
+    },
+    {
+      "sha": "897171eb1849cb67d3210bb906a3ddcb78f2d598",
+      "mergedAt": "2026-12-12T13:41:22Z",
+      "subject": "acpmux: bg retention by age and count, read from bg-retention.json (#76270)"
+    },
+    {
+      "sha": "1314db9258e31a7909f047cbfeb430cf305d8aab",
+      "mergedAt": "2026-12-12T05:33:56-08:00",
+      "subject": "browser: an agent's tabs go in a tab group named after it, with a colour (#81426)"
+    },
+    {
+      "sha": "3ba7902dcdabd8088aabff943c79ef979426519c",
+      "mergedAt": "2026-12-12T05:26:51-08:00",
+      "subject": "acpmux: callers that ask _acpmux/status together share one build (#68763)"
+    },
+    {
+      "sha": "049e7b1242afc586d0f94920bd7728ba5a21bb96",
+      "mergedAt": "2026-12-12T05:24:33-08:00",
+      "subject": "cmux-browser-rules: history_entry_open op (step A of #80302) (#81508)"
+    },
+    {
+      "sha": "9d13f40ddd461a3f2656e74631b3d1938c091d82",
+      "mergedAt": "2026-12-12T13:19:59Z",
+      "subject": "test(cmux-tui): manifest checks expand $manifest_file as bash does (tui-sdk base red) (#81514)"
+    },
+    {
+      "sha": "4e36f0c42db33cba59cdd7c0e7e0994aab7e83c2",
+      "mergedAt": "2026-12-12T13:18:13Z",
+      "subject": "fix(cargo): emit package-relative rerun-if-changed paths in 6 build.rs scripts (#81425)"
+    },
+    {
+      "sha": "bbf6ef5df8b69fa06aa4530a30f00433f6eb8fbe",
+      "mergedAt": "2026-12-12T05:16:50-08:00",
+      "subject": "browser: drive the tab the person linked (own app host wins over a stale pin; tabs.use takes the link) (#81424)"
+    },
+    {
+      "sha": "97b69fe06d49eee38c26c307f24f708a47c20fc6",
+      "mergedAt": "2026-12-12T13:14:40Z",
+      "subject": "acpmux: preserve codex_pool and bg_supervisor across macOS loginwindow update SIGTERM (#81277)"
+    },
+    {
+      "sha": "e2ee357162d173d6c77c9faa38077c9cb5d84ce9",
+      "mergedAt": "2026-12-12T05:05:46-08:00",
+      "subject": "build(cmux-tui): tune cold-build dev overrides and add fast-test profile (#81398)"
+    },
+    {
+      "sha": "475d50d492d8b7d603cb23bf79632f25406cf6bb",
+      "mergedAt": "2026-12-12T12:50:49Z",
+      "subject": "Appearance: one color scheme for light and one for dark, following the Interface theme (#80076)"
+    },
+    {
+      "sha": "d290662fe54e14c51602d11ecb474e2960a02a6b",
+      "mergedAt": "2026-12-12T04:47:36-08:00",
+      "subject": "cmux-wg pacer: ranks between a tunnel's TCP connections (1/5) (#80516)"
+    },
+    {
+      "sha": "582ab8941d24e4b869c03a5d055c9ec166e3e432",
+      "mergedAt": "2026-12-12T04:17:52-08:00",
+      "subject": "Decode workspace sidebar metadata in the resource SDKs (#81383)"
+    },
+    {
+      "sha": "7ec0546c63ac9bf56301f1e24ad482b6b21df622",
+      "mergedAt": "2026-12-12T04:17:18-08:00",
+      "subject": "acpmux: defer direct and queued agent steers through rate-limit probes (#81380)"
+    },
+    {
+      "sha": "d4437adf947a576623c0378c9ed7f1c8b9fc2ce4",
+      "mergedAt": "2026-12-12T12:05:37Z",
+      "subject": "git-cache: add aggregate LRU mirror eviction cap (#81180)"
+    },
+    {
+      "sha": "719a9c16c08295d95967d951a87eed1489d47dfc",
+      "mergedAt": "2026-12-12T03:58:14-08:00",
+      "subject": "acpmux: commit fork route before acknowledging Edit and Resend (#80684)"
+    },
+    {
+      "sha": "2e89e37ad5fdc789c70e126aab5a9d87968360a3",
+      "mergedAt": "2026-12-12T03:54:50-08:00",
+      "subject": "acpmux: preserve explicit child account choices during fork inheritance (#80661)"
+    },
+    {
+      "sha": "51fe8913b916573c3c57c5b9c92b9209bf9ae041",
+      "mergedAt": "2026-12-12T03:52:03-08:00",
+      "subject": "persisted formats: review unreviewed formats, keep newer projections on rollback, ratchet the unreviewed count to 16 (#68138)"
+    },
+    {
+      "sha": "f46272c699ed071891676dc02a64545c57987389",
+      "mergedAt": "2026-12-12T11:35:36Z",
+      "subject": "acpmux: preserve daemon and agent hosts across macOS loginwindow update SIGTERM (#81263)"
+    },
+    {
+      "sha": "cd8612a48e075fced7059b971e7c9f84915896c7",
+      "mergedAt": "2026-12-12T11:08:28Z",
+      "subject": "cmux-tui-hook: record session ledger and OSC 7577 for plugin streams (#81315)"
+    },
+    {
+      "sha": "17ec2b0336ca13fde8a328535a8d0c642950bbce",
+      "mergedAt": "2026-12-12T10:44:28Z",
+      "subject": "fix(model-picker,agent-icons): use Antigravity icon for Antigravity tab and harness (#81247)"
+    },
+    {
+      "sha": "82d207cfedf5eb893f13d3da8d6fc5469b9b6918",
+      "mergedAt": "2026-12-12T02:41:34-08:00",
+      "subject": "cmux-config: a default sidebar lists no machines (guard the daemon's embedded schema) (#81221)"
+    },
+    {
+      "sha": "2a4fe8271a461a135afa520e4fb1701ebb7fb4e6",
+      "mergedAt": "2026-12-12T02:32:12-08:00",
+      "subject": "acpmux: one model request per 429 probe (#75680)"
+    },
+    {
+      "sha": "f1c7cee41ba074317a62e649b0ce58aee5651efc",
+      "mergedAt": "2026-12-12T02:29:14-08:00",
+      "subject": "Resume a terminal's agent that ended while cmux restarted (#81212)"
+    },
+    {
+      "sha": "e9cbd0b13feb0c80b3f969d58d0d269c8081464a",
+      "mergedAt": "2026-12-12T10:27:07Z",
+      "subject": "cmux sessions: backfill OpenCode sessions from opencode.db SQLite store (#81288)"
+    },
+    {
+      "sha": "e90c4706c60c75b1f8cb2de002a1ebc5dad2e2af",
+      "mergedAt": "2026-12-12T10:26:51Z",
+      "subject": "Use bounded event waits for acpmux background tasks (#80327)"
+    },
+    {
+      "sha": "60472d51e85d4a32c1563af190516608f0e45b71",
+      "mergedAt": "2026-12-12T10:22:54Z",
+      "subject": "fix(model-picker,acpmux): prevent reasoning levels from collapsing to None (#81246)"
+    },
+    {
+      "sha": "883fff7a55c3610e191ec052597379130fab27fb",
+      "mergedAt": "2026-12-12T09:54:58Z",
+      "subject": "acpmux: a forked chat scrolls back through its fork lineage, each copied message once (#81128)"
+    },
+    {
+      "sha": "1488ee625af109106c6e3ad20de4f5ba0c961b5a",
+      "mergedAt": "2026-12-12T09:52:33Z",
+      "subject": "Rebase live agent chat controls onto current base (#80580)"
+    },
+    {
+      "sha": "9afc817145e3860c6c1ca9dec7c3196ebc0eb895",
+      "mergedAt": "2026-12-12T09:52:29Z",
+      "subject": "acpmux harness doctor: speak to a codex app-server profile through the Codex bridge (#81020)"
+    },
+    {
+      "sha": "d3c755792b493c61d0849529d3cc913b8e3a40c6",
+      "mergedAt": "2026-12-12T09:01:57Z",
+      "subject": "cmux-tui: compile the Windows cargo check again (#70474)"
+    },
+    {
+      "sha": "6bf3bedb5f7b98ebde5fdb3786564d8ecb67ad09",
+      "mergedAt": "2026-12-12T08:57:00Z",
+      "subject": "cmux-tui-hook: preserve OpenCode --model/-m on session resume (#81281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-12T18:04:24Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
