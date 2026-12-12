@@ -388,7 +388,14 @@ extension AgentPaneModel {
             guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
-            header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)
+            // Preserve the parent chat's collision-avoided tone when recorded, so a fresh subagent page
+            // cannot recolor the tab to an uncoordinated hash tone.
+            let resolvedTone: Int? = agent.flatMap { id in
+                tone.flatMap { received in
+                    sessionId.flatMap { SubagentTabTitles.shared.tone(of: id, of: $0) } ?? received
+                }
+            }
+            header.showsSubagent(agent == nil ? nil : title, resolvedTone, agent != nil && title == nil, agent == nil ? nil : mark)
             // Its hover card and spinner say the subagent's own state, not its chat's.
             header.showsSubagentFacts(agent == nil ? nil : facts)
             return AgentPaneReply.success()

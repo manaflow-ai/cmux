@@ -23,7 +23,7 @@ pub use page::{
     ClaudePage, PAGE_TURNS, claude_page, claude_page_with_turns, newest_claude_page,
     newest_prompt_start,
 };
-pub(crate) use page::{claude_page_with_turns_open, newest_prompt_start_open};
+pub(crate) use page::{claude_page_with_turns_from, newest_prompt_start_open};
 pub(crate) use transcript_page::transcript_page_from;
 pub use transcript_page::{TranscriptPage, transcript_page};
 
