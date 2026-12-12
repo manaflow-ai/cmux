@@ -8,12 +8,23 @@ import { withNetworkRetry } from "./installRetry";
 
 export type HarnessStatus = "ready" | "signIn" | "unavailable" | "notInstalled" | "checking";
 
-/// npm where this machine has it (an npm setup keeps its channel), else the vendor's own installer,
-/// which needs no Node. Bash ships with macOS; pipefail (``withNetworkRetry``) preserves a failed
-/// download's exit status even when the installer reading the empty pipe exits successfully. The
-/// explicit shell also works when the user's login shell is fish. A network that drops during the
-/// install is waited for, and the install runs again by itself (first-run finding 6); `probe` is
-/// the server whose answer means the network is back.
+/// Keep the script private to this attempt. A pipe can run a partial script before curl
+/// reports a dropped connection, then run those steps again on retry. Only fixed commands
+/// from INSTALL_COMMANDS reach this helper.
+function vendorScript(url: string, interpreter: string): string {
+  // l10n-allow: shell command, never displayed
+  return [
+    "(",
+    `file=$(mktemp "\${TMPDIR:-/tmp}/cmux-installer.XXXXXX") || exit 1`,
+    `cleanup() { rm -f "$file"; }`,
+    "trap cleanup EXIT",
+    `curl -fsSL ${url} > "$file" && ${interpreter} < "$file"`,
+    ")",
+  ].join("\n");
+}
+
+/// Keep an existing npm setup on its channel, otherwise use the native installer.
+/// The probe tells withNetworkRetry when the installer's server is reachable again.
 const npmOrNative = (npmPackage: string, native: string, probe: string) =>
   withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
@@ -26,36 +37,36 @@ const npmOrNative = (npmPackage: string, native: string, probe: string) =>
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   claude: npmOrNative(
     "@anthropic-ai/claude-code",
-    "curl -fsSL https://claude.ai/install.sh | bash",
+    vendorScript("https://claude.ai/install.sh", "bash"),
     "https://claude.ai",
   ),
   // No tty here: never ask to start Codex or to remove another install.
   codex: npmOrNative(
     "@openai/codex",
-    "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+    vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
+  opencode: npmOrNative("opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    vendorScript("https://antigravity.google/cli/install.sh", "bash"),
     { probeUrl: "https://antigravity.google" },
   ),
   openclaw: npmOrNative(
     "openclaw",
-    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
     "https://openclaw.ai",
   ),
   grok: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    vendorScript("https://x.ai/cli/unified/install.sh", "bash"),
     { probeUrl: "https://x.ai" },
   ),
   kiro: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
+    vendorScript("https://cli.kiro.dev/install", "bash -s -- --force"),
     { probeUrl: "https://cli.kiro.dev" },
   ),
 };
