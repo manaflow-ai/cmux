@@ -1030,6 +1030,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_token_budget_sampler.py
 
+      - name: Validate the gh-call ranker
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_gh_call_rank.py
+
       - name: Validate stale agent PR verdicts
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py

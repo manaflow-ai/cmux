@@ -2770,6 +2770,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Pins the console-user read in scripts/ci/preflight-e2e-gui-activation.py and scripts/release-media/host_agent.py to the IOConsoleUsers session on the console, not /dev/console's last login; run python3 tests/test_console_user_on_console.py yourself after changing either (under a second, no build)."
 
 [[test]]
+path = "tests/test_gh_call_rank.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_promote_token_pools.py"
 lane = "linux-guard"
 

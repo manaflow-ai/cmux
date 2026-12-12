@@ -80,3 +80,76 @@ jobs:
           path: ${{ runner.temp }}/budget-${{ matrix.slot }}.csv
           retention-days: 7
           if-no-files-found: ignore
+
+  # Names the drain's callers from the runs' own logs: every bash step writes one gh-call line per
+  # GitHub API request (scripts/ci/api_call_log/env.sh), and this reads them back out of the last
+  # 30 completed runs on main and feat-cmux-next (one logs-zip call per run) and ranks them by
+  # workflow/job/step, endpoint, caller kind, bucket and token, so no lane has to pull job logs
+  # through the broker. It reads on cmux-bot's installation budget (actions: read), so the ranking
+  # costs the GITHUB_TOKEN hour nothing; with no App token it falls back to the job's
+  # GITHUB_TOKEN, capped at 30 calls.
+  rank:
+    name: rank GitHub API callers
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: mints the cmux-bot read token
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the ranker
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_call_rank.py
+            scripts/ci/api_call_log
+          sparse-checkout-cone-mode: false
+      - name: Mint the cmux-bot read token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+      - name: Download recent run logs
+        env:
+          APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$APP_TOKEN" ]; then
+            echo "token=cmux-bot App (actions: read)" >> "$RUNNER_TEMP/rank-note"
+            RANK_TOKEN="$APP_TOKEN" python3 scripts/ci/gh_call_rank.py fetch --branch main --branch feat-cmux-next \
+              --runs 30 --max-calls 40 --out "$RUNNER_TEMP/rank-logs"
+          else
+            echo "token=GITHUB_TOKEN fallback (no cmux-bot token), capped at 30 calls" >> "$RUNNER_TEMP/rank-note"
+            RANK_TOKEN="$JOB_TOKEN" python3 scripts/ci/gh_call_rank.py fetch --branch main --branch feat-cmux-next \
+              --runs 28 --max-calls 30 --out "$RUNNER_TEMP/rank-logs"
+          fi
+      - name: Rank the callers
+        if: always()
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          # The GITHUB_TOKEN bucket's reset names which lines are GITHUB_TOKEN's; GET /rate_limit is free.
+          reset=$(curl -fsS --max-time 15 -H "Authorization: Bearer $JOB_TOKEN" https://api.github.com/rate_limit \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["resources"]["core"]["reset"])' || true)
+          note=$(tr '\n' ' ' < "$RUNNER_TEMP/rank-note" 2>/dev/null || true)
+          mkdir -p "$RUNNER_TEMP/rank-logs" "$RUNNER_TEMP/rank-out"
+          python3 scripts/ci/gh_call_rank.py rank "$RUNNER_TEMP/rank-logs" ${reset:+--github-token-reset "$reset"} \
+            --note "Last 30 completed runs on main and feat-cmux-next. ${note}GITHUB_TOKEN reset ${reset:-unknown}." \
+            --csv "$RUNNER_TEMP/rank-out/gh-call-rank.csv" --markdown "$RUNNER_TEMP/rank-out/gh-call-rank.md"
+          cat "$RUNNER_TEMP/rank-out/gh-call-rank.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the ranking
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gh-call-rank
+          path: ${{ runner.temp }}/rank-out
+          retention-days: 7
+          if-no-files-found: ignore
