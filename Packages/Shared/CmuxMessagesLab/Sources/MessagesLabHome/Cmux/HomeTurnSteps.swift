@@ -13,13 +13,30 @@ struct HomeTurnSteps: Equatable {
         var end: Date?
     }
 
+    struct Thought: Equatable {
+        var text: String
+        var at: Date
+    }
+
     private(set) var steps: [Step] = []
+    private(set) var thoughts: [Thought] = []
+    private(set) var completedAt: Date?
 
     /// At most this many steps are kept (the oldest go first); the turn's start stays.
     static let limit = 200
     private var started: Date?
 
+    var isCompleted: Bool { completedAt != nil }
+
+    /// Number of non-model tool/action steps recorded in this turn.
+    var toolStepCount: Int {
+        steps.filter { !HomeLiveActivity.modelLines.contains($0.line) }.count
+    }
+
     mutating func record(_ activity: HomeLiveActivity) {
+        if completedAt != nil {
+            self = HomeTurnSteps()
+        }
         if let last = steps.last {
             if last.start == activity.since {
                 // The same work, a sharper line ("Telling an agent" -> "Telling a31").
@@ -38,18 +55,37 @@ struct HomeTurnSteps: Equatable {
         if steps.count > Self.limit { steps.removeFirst(steps.count - Self.limit) }
     }
 
+    mutating func recordThought(_ thought: String?, at date: Date) {
+        guard let trimmed = thought?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return }
+        if thoughts.last?.text == trimmed { return }
+        thoughts.append(Thought(text: trimmed, at: date))
+        if thoughts.count > 40 { thoughts.removeFirst(thoughts.count - 40) }
+    }
+
+    /// Freezes the running step's end time so the completed turn can stay inspectable.
+    mutating func markCompleted(at date: Date) {
+        guard !steps.isEmpty else { return }
+        if let lastIndex = steps.indices.last, steps[lastIndex].end == nil {
+            steps[lastIndex].end = max(date, steps[lastIndex].start)
+        }
+        completedAt = date
+    }
+
     func details(now: Date) -> HomeTurnDetails {
-        HomeTurnDetails(
+        let endReference = completedAt ?? now
+        return HomeTurnDetails(
             steps: steps.map { step in
-                HomeTurnDetails.Row(line: step.line, duration: (step.end ?? now).timeIntervalSince(step.start),
-                                    running: step.end == nil)
+                HomeTurnDetails.Row(line: step.line, duration: max(0, (step.end ?? endReference).timeIntervalSince(step.start)),
+                                    running: step.end == nil && completedAt == nil)
             },
-            total: started.map { now.timeIntervalSince($0) } ?? 0)
+            thoughts: thoughts.map(\.text),
+            total: started.map { max(0, endReference.timeIntervalSince($0)) } ?? 0,
+            isCompleted: completedAt != nil)
     }
 }
 
 /// What the status line's details popover shows: the turn's steps in order, each with
-/// how long it took (the running one: so far), and the turn's time so far.
+/// how long it took (the running one: so far), its captured thoughts, and the turn's total time.
 struct HomeTurnDetails: Equatable {
     struct Row: Equatable {
         var line: String
@@ -58,5 +94,7 @@ struct HomeTurnDetails: Equatable {
     }
 
     var steps: [Row]
+    var thoughts: [String] = []
     var total: TimeInterval
+    var isCompleted: Bool = false
 }
