@@ -76,6 +76,7 @@ const fixture = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const { plan, dispatch } = require(process.argv[3]);
 const calls = [];
 let refReads = 0;
+let runReads = 0;
 const github = { rest: {
   // The plan reads the head first, dispatch() again just before its compare: successive reads take `heads` in turn.
   git: { getRef: async () => {
@@ -95,7 +96,8 @@ const github = { rest: {
   actions: {
     listWorkflowRuns: async (args) => {
       calls.push(['list', args.workflow_id, args.event, args.branch]);
-      return { data: { workflow_runs: fixture.runs } };
+      const runs = runReads++ === 0 ? fixture.runs : (fixture.dispatchRuns || fixture.runs);
+      return { data: { workflow_runs: runs } };
     },
     listJobsForWorkflowRun: async (args) => {
       calls.push(['jobs', args.run_id]);
@@ -124,8 +126,8 @@ const core = { warning: (m) => calls.push(['warning', m]), notice: (m) => calls.
   // The workflow dispatches on the plan's word, or on a route plan once the router says the tier is reached.
   if (p.action === 'dispatch' || (p.action === 'route' && fixture.reached)) {
     try {
-      sent = fixture.no_since ? await dispatch({ github, context, suite: fixture.suite, core })
-        : await dispatch({ github, context, suite: fixture.suite, core, tip: p.tip, since: p.since });
+        sent = fixture.no_since ? await dispatch({ github, context, suite: fixture.suite, core, now: fixture.now })
+        : await dispatch({ github, context, suite: fixture.suite, core, now: fixture.now, tip: p.tip, since: p.since });
     } catch (e) { thrown = e.message; }
   }
   console.log(JSON.stringify({ plan: p, calls, sent, thrown }));
@@ -164,10 +166,13 @@ def swift_job(conclusion, failed_step=None):
 
 
 def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, ahead_by_from=None,
-        files_from=None, reached=False, undeclared=None, compare_throws=None, heads=None, no_since=False):
+        files_from=None, reached=False, undeclared=None, compare_throws=None, heads=None, no_since=False,
+        dispatch_runs=None):
     from datetime import datetime, timezone
-    for r in runs:
-        r["created_at"] = datetime.fromtimestamp(r.pop("created_at_ms") / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+    all_runs = list(runs) + [r for r in (dispatch_runs or []) if r not in runs]
+    for r in all_runs:
+        if "created_at_ms" in r:
+            r["created_at"] = datetime.fromtimestamp(r.pop("created_at_ms") / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
     jobs = dict(jobs or {})
     for r in runs:  # a successful run's suite job passed unless the case says otherwise
         if r["conclusion"] == "success":
@@ -176,7 +181,8 @@ def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, 
                "ahead_by_from": ahead_by_from or {},
                "refuse": refuse, "jobs": {str(k): v for k, v in jobs.items()},
                "files_from": files_from or {}, "reached": reached, "undeclared": undeclared or [],
-               "compare_throws": compare_throws or [], "heads": heads or [], "no_since": no_since}
+               "compare_throws": compare_throws or [], "heads": heads or [], "no_since": no_since,
+               "dispatchRuns": dispatch_runs if dispatch_runs is not None else runs}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS)
@@ -359,6 +365,13 @@ p, calls = run([tip_run(GREEN, conclusion="success", age_min=20)])
 check(p["action"] == "skip", f"a run created 20 minutes ago must skip the tick, got {p}")
 p, calls = run([tip_run(GREEN, conclusion="success", age_min=26)])
 check(p["action"] == "route", f"a run created 26 minutes ago must not hold back a 30-minute tick, got {p}")
+
+# A concurrent dispatcher can create the exact-head run after plan() reads no runs. The admission read
+# drops this duplicate while an older no-verdict run remains eligible for plan()'s retry cap.
+concurrent = tip_run(TIP, conclusion=None, age_min=1)
+p, calls = run([], dispatch_runs=[concurrent])
+check(p["action"] == "dispatch" and not dispatched(calls) and any(c[0] == "notice" and "already covers" in c[1] for c in calls),
+      f"a recent exact-head run appearing before dispatch must suppress the duplicate, got {p}, {calls}")
 
 # Change filter: a new tip with a green ancestor goes to the router with that green.
 p, calls = run([tip_run(GREEN, conclusion="success")])

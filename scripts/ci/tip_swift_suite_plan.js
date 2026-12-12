@@ -277,15 +277,15 @@ async function prioritySince({ github, owner, repo }) {
 // Asks cmux-next.yml for the suite's run on the feat-cmux-next tip. The Swift suite's run takes the suites
 // changed since `since` first: the plan's newest run that ran its package tests, or with none given (HQ's
 // dispatcher, whose plan does not compute it) prioritySince()'s.
-async function dispatch({ github, context, suite: requested, core, tip = '', since }) {
+async function dispatch({ github, context, suite: requested, core, tip = '', since, now = Date.now() }) {
   const name = requested || 'swift';
   const suite = suiteOf(name);
   const { owner, repo } = context.repo;
   const inputs = { [suite.input]: 'true' };
+  let head = tip;
   if (suite.priorityInput) {
     // The run tests the branch head when GitHub takes the dispatch, which can be many minutes past the plan's
     // tip (its job reads wait out rate limits): list the suites changed up to the head read now.
-    let head = tip;
     try {
       const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `heads/${SOURCE}` });
       head = ref.object.sha;
@@ -304,6 +304,29 @@ async function dispatch({ github, context, suite: requested, core, tip = '', sin
     const { names, note } = await changedSuites({ github, owner, repo, since: from, tip: head });
     if (core) core.notice(`suites first: ${names.length ? names.join(', ') : 'none'} (${note})`);
     if (names.length) inputs[suite.priorityInput] = names.join(',');
+  }
+  // Planning and dispatch are separate API calls. A second dispatcher can create the same exact-head
+  // run after plan() reads the list but before createWorkflowDispatch(). Admit only when that head has
+  // no recent run. Older no-verdict runs remain eligible for the bounded retry logic in plan().
+  if (!SHA.test(head || '')) {
+    try {
+      const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `heads/${SOURCE}` });
+      head = ref.object.sha;
+    } catch (error) {
+      if (core) core.warning(`cannot read the ${SOURCE} head for dispatch admission (${error.message}); using the planned tip`);
+    }
+  }
+  if (SHA.test(head || '')) {
+    const { data } = await github.rest.actions.listWorkflowRuns({
+      owner, repo, workflow_id: WORKFLOW, event: 'workflow_dispatch', branch: SOURCE, per_page: 100,
+    });
+    const recent = (data.workflow_runs || [])
+      .filter((run) => testedSha(suite, run) === head && now - Date.parse(run.created_at) < MIN_GAP_MS)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    if (recent) {
+      if (core) core.notice(`skip dispatch: ${suite.job} run ${recent.id} already covers ${head}`);
+      return false;
+    }
   }
   const create = (with_) => github.rest.actions.createWorkflowDispatch({
     owner, repo, workflow_id: WORKFLOW,
