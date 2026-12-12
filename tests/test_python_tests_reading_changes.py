@@ -101,6 +101,20 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
+    def test_cloud_power_model_export_routes_to_static_guard(self) -> None:
+        """A future table-only change must execute the model proof, not just the changed-file tests."""
+        import python_tests_reading_changes as step
+        model = "tests/test_cloud_power_model.py"
+        table = "schemas/cloud-machine-power/table.json"
+        root = tree({
+            model: (ROOT / model).read_text(encoding="utf-8"),
+            table: "{}",
+            "tests/test-execution.d/cloud.toml": '[[test]]\npath = "tests/test_cloud_power_model.py"\nlane = "linux-guard"\n',
+        })
+        self.assertIn(table, step.derived_inputs(root))
+        picked = {item["path"]: item["lane"] for item in step.select([table], root)}
+        self.assertEqual(picked.get(model), "linux-guard")
+
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
         """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
         are its own plus exactly what the tests read, with no committed copy to drift. The step is one entry or
@@ -120,6 +134,7 @@ class ReadsSelectTests(unittest.TestCase):
                 self.assertEqual(table_step.inputs, tuple(ci_steps.own_inputs(part)) + derived)
                 self.assertIn("docs/privacy.md", table_step.inputs)
                 self.assertIn(".github/workflows/ci-web.yml", table_step.inputs)
+                self.assertIn("schemas/cloud-machine-power/table.json", table_step.inputs)
         if parts != [name]:
             count = len(parts)
             self.assertEqual(parts, sorted((f"{name}-{k}" for k in range(1, count + 1)), key=str))
@@ -190,7 +205,11 @@ class ShardTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()),
                   mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run):
                 self.assertEqual(self.step.main([]), 1)
-        self.assertEqual(run.call_args.args[0][6:], ["--path", failed])
+        # The ci-stable overlay may add runner options (e.g. --budget).
+        # Test the selected paths, rather than their positional offset.
+        argv = run.call_args.args[0]
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--path"], [failed])
+        self.assertEqual(argv[-2:], ["--path", failed])
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 

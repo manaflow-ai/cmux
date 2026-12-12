@@ -34,10 +34,10 @@ POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
 POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
-# Container-only guard jobs on the owned ctl-linux slots (#78308, Leo: "IDLE CAPACITY IS WASTED CAPACITY"); forks keep
-# ubuntu-24.04 and CI_CTL_LINUX is their overflow tail.
-CTL_JOBS = {("web-validation.yml", "changes")}
+# Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
+# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
 CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
     "cmux-next-terminal.yml": {"rust-terminal-linux", "swift-terminal-linux"},
@@ -67,17 +67,22 @@ OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
-        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
-        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
+        # Same-repository PRs start on the one-job runner and rerun on Namespace. Forks and other owners
+        # use hosted Ubuntu, and non-PR events in manaflow-ai stay on the persistent pool.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        self.assertNotIn("needs.", runs_on)
-        self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
-        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
-        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        self.assertNotIn("vars.", runs_on)
+        pull_request = "github.event_name == 'pull_request'"
+        head_repo = "github.event.pull_request.head.repo.full_name"
+        routes = [
+            "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'",
+            f"{pull_request} && {head_repo} != github.repository && 'ubuntu-24.04'",
+            f"{pull_request} && {head_repo} == github.repository && 'cmux-need-secret'",
+            POOL,
+        ]
+        self.assertEqual(" ".join(unrung(runs_on).split()), "${{ " + " || ".join(routes) + " }}")
         # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
         # own one-job secret label and places nothing, so no placement job comes before the router.
         needs = job.get("needs") or []
@@ -106,6 +111,8 @@ class RunnerSetTests(unittest.TestCase):
             with self.subTest(job=f"{workflow}#{name}"):
                 self.assertNotIn(f"{workflow}#{name}", declared)
                 runs_on = runs_on_text(yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][name], f"{workflow}#{name}")
+                # A cmux-linux route spills to Namespace on a re-run (cmux#80361); the tail below is attempt 1's.
+                runs_on = unrung(runs_on)
                 # A fork's run keeps the label it had; every other run reads the pool.
                 runs_on = re.sub(r"\(github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name"
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
@@ -140,15 +147,18 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
                         self.assertNotIn("needs.", runs_on)
-                    elif (workflow, name) in CTL_JOBS:
+                    elif (workflow, name) in CTL_POOL_JOBS:
                         self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
-                        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
+                        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
                         self.assertNotIn("needs.", runs_on)
+                        container = str(jobs[name].get("container") or "")
+                        self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
-                        # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        # #68244 retired the Blacksmith re-run fallback for the fleet pool; #79679 (Leo: "get rid of the old
+                        # bad labels") moved the retired cmux-fleet-linux-x64 fallback to the owned cmux-linux label.
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertTrue(POOL in runs_on or runs_on.endswith((f"|| {POOL_NETEM} }}}}", f"|| {POOL_DOCKER} }}}}")), runs_on)
@@ -183,7 +193,10 @@ class RunnerSetTests(unittest.TestCase):
         # cmux-linux held it 326 s and 421 s on 2026-11-25/26 for 25 s of work (pr-red-checks-comment.yml).
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to. A re-run spills off the one-job owned label
+        # to Namespace (#80167, tests/test_ci_owned_linux_spill.py), as the advisory job above does.
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        runs_on = unrung(runs_on)
         self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):

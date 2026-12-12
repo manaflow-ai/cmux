@@ -61,4 +61,22 @@ struct TerminalRestoreAttachTests {
         #expect(after.wait == 0)
         #expect(machine.status == .restoring)
     }
+
+    /// A successful replay ends one restore run. If that terminal loses its stream later,
+    /// transient failures from the earlier run must not consume the new run's retry budget.
+    @Test func aSuccessfulReplayResetsTheAutomaticRetryBudget() throws {
+        var machine = Machine(initialSize: CellSize(cols: 80, rows: 24), visible: true, restoring: true)
+        var next = try #require(opened(machine.reduce(.start)))
+        for _ in 1...7 {
+            next = try #require(opened(machine.reduce(.openFailed(attempt: next.attempt))))
+        }
+
+        _ = machine.reduce(.opened(7, attempt: next.attempt))
+        _ = machine.reduce(.replayDelivered(7))
+        #expect(machine.status == .connected)
+
+        let later = try #require(opened(machine.reduce(.ended(7, .connectionLost("later")))))
+        #expect(later.wait == 0, "the later restore inherited the old retry backoff")
+        #expect(machine.status == .disconnected(.connectionLost, reconnecting: true))
+    }
 }
