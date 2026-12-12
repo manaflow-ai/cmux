@@ -34,6 +34,9 @@ final class CEFPaneHost {
     /// `cmux_tab_activate`, or the window's first tab). Chromium echoes an
     /// activation for it, often after the user has moved on.
     var lastActivated: Int32?
+    /// This host's active Chromium tab that left Chromium's tab strip, until Chromium reports the tab it
+    /// activated in its place (`takesClosedActivesPlace`) or that browser closes (`stripLossEnded`).
+    private(set) var closedActive: Int32?
     /// A popup host's about:blank browser that created its Chromium window;
     /// it closes once the popup moved in (`CEFPaneHost+Popups`).
     var placeholder: CEFTab?
@@ -224,6 +227,24 @@ final class CEFPaneHost {
         guard tabs.count > 1, visibleTab !== tab, let browser = tab.browserID else { return false }
         return browser != lastActivated
     }
+
+    /// Chromium's tab strip lost `browser` (closed, or moved to another window). A strip that loses its
+    /// active tab activates a neighbour itself and reports it next, inside the same notification.
+    func stripLost(_ browser: Int32) { if browser == lastActivated { closedActive = browser } }
+
+    /// True when Chromium activating `browser` is its own pick of a successor for the active tab its strip
+    /// just lost. That is no extension's choice and the App does not select it: which tab a pane shows
+    /// after a close is the App's close rule alone (the pick put another web tab over the tab the rule
+    /// chose). `browser` is Chromium's active tab from here on.
+    func takesClosedActivesPlace(_ browser: Int32) -> Bool {
+        guard closedActive != nil else { return false }
+        closedActive = nil
+        lastActivated = browser
+        return true
+    }
+
+    /// The lost tab's browser closed: an activation Chromium reports after this is not that loss's.
+    func stripLossEnded(_ browser: Int32) { if closedActive == browser { closedActive = nil } }
 
     /// Called when a tab's content view leaves its window.
     func conceal(_ tab: CEFTab) {

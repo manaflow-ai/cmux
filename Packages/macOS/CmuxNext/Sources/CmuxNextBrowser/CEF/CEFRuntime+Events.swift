@@ -257,6 +257,7 @@ extension CEFRuntime {
         drawOnInput.closed(browser: browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
             tab.host.lifecycleTrace.record(tab.id, "chromium-before-close")
+            tab.host.stripLossEnded(browser)
             // Read before the close: a closed tab's state is not this page's any more.
             let cmuxPage = CEFPageRendererGC.isCmuxPage(tab.state.url)
             tab.browserDidClose(closesTab: shutdownSequence == nil)
@@ -286,6 +287,7 @@ extension CEFRuntime {
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
+            if kind == .removed { tabsByBrowser[browser]?.host.stripLost(browser) }
             // Only a tab whose actions may have changed reads them, the shown one at once (#32912).
             extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { hosts.values.filter { $0.owns(window: window) } }
             if kind == .extensionActionsChanged { extensionStores.refresh(window: window, browser: browser) }
@@ -309,6 +311,12 @@ extension CEFRuntime {
             // An echo of our own activation (or of the tab's creation) that
             // lands after the user selected another tab must not select this
             // one again: that stale completion jumped the selection back.
+            // Nor is the neighbour Chromium activates by itself when its strip loses the active tab
+            // an extension's choice: the App's close rule alone says which tab the pane shows next.
+            if let tab = tabsByBrowser[browser], tab.host.takesClosedActivesPlace(browser) {
+                tab.host.lifecycleTrace.record(tab.id, "chromium-activated after close dropped")
+                return
+            }
             if let tab = tabsByBrowser[browser], tab.host.visibleTab !== tab {
                 guard tab.host.isForeignActivation(of: tab) else {
                     tab.host.lifecycleTrace.record(tab.id, "chromium-activated echo dropped")
