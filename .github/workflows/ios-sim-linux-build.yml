@@ -43,6 +43,10 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Only when a job that lays it will run: a run whose every reader skips (a label or edit event) takes no runner
+    # for the fetch (2026-12-12: 2239 of 2386 cmux-lane-host-linux queued jobs were overlay fetches).
+    if: >-
+      ${{ (github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-sim-linux-build
