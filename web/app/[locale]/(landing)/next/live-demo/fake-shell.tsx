@@ -19,12 +19,12 @@ const C = [
   "#6e49ee",
   "#7c3aed",
 ];
-const TAGLINE = "#82828c";
+const TAGLINE = "#b2bac8";
 const plain = (text: string): Line => [{ text }];
 const link = (label: string, value: string): Line => [
   { text: "  " },
   { text: label, bold: true },
-  { text: `${" ".repeat(Math.max(1, 20 - label.length))}${value}`, dim: true },
+  { text: `${" ".repeat(Math.max(1, 12 - label.length))}${value}`, dim: true },
 ];
 
 const WELCOME: Line[] = [
@@ -53,10 +53,8 @@ const WELCOME: Line[] = [
   [{ text: "  ::", color: C[6] }],
   plain(""),
   link("Docs", "https://cmux.com/next/docs"),
-  link(
-    "GitHub",
-    "https://github.com/manaflow-ai/cmux (please leave a star ⭐)",
-  ),
+  link("GitHub", "https://github.com/manaflow-ai/cmux"),
+  [{ text: "              (please leave a star ⭐)", dim: true }],
   plain(""),
 ];
 
@@ -151,7 +149,7 @@ function renderLine(line: Line, key: number) {
               style={{
                 color: span.color,
                 fontWeight: span.bold ? 700 : undefined,
-                opacity: span.dim ? 0.62 : undefined,
+                opacity: span.dim ? 0.82 : undefined,
               }}
             >
               {span.text}

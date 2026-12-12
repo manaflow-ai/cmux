@@ -9,7 +9,7 @@ import {
   withNextEditionName,
 } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
-import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
+import { buildAlternates, nextOpenGraphDefaults, nextTwitterSummary } from "@/i18n/seo";
 import { crossEditionHref } from "@/app/[locale]/components/site-hrefs";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
@@ -43,20 +43,12 @@ export async function generateMetadata({
     description,
     alternates,
     openGraph: {
-      ...openGraphDefaults(locale, "website"),
+      ...nextOpenGraphDefaults(title, "website"),
       title,
       description,
       url: alternates.canonical,
-      images: [
-        {
-          url: "/next/hero-dark.webp",
-          width: 1100,
-          height: 720,
-          alt: withNextEditionName(t("landing.heroAlt")),
-        },
-      ],
     },
-    twitter: twitterSummary(locale, title, description),
+    twitter: nextTwitterSummary(title, description, title),
     // The cmux NEXT copy of the site stays out of search until it ships
     // (app/lib/next-edition.ts).
     ...(nextEditionLaunched ? {} : { robots: { index: false, follow: true } }),

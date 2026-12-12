@@ -171,10 +171,10 @@ export function MoreVerticalIcon({ size = 14.5, className }: { size?: number; cl
 type PackLayer = { d: string; w?: number; evenodd?: boolean };
 
 /**
- * Back, forward, reload and More share one box (`OmnibarMetrics.toolbarIconSize`), measured off
- * the dark capture: 13 to 14 px of ink in a 22 px box.
+ * Back, forward, reload and More share one box (`OmnibarMetrics.toolbarIconSize`), matched to
+ * `star` at 28 (~14.4 px of drawn ink across every toolbar icon).
  */
-export const TOOLBAR_GLYPH = 22;
+export const TOOLBAR_GLYPH = 24;
 
 const PACK = {
   back: [
