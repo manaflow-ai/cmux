@@ -428,7 +428,7 @@ final class PaneOverlayView: NSView {
             attention.removeAnimation(forKey: "attention")
             // The look turned off (none) mid-flash: the flash and its glow go with it.
             if !attentionSettings.drawsRing { attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow") }
-            if previous != nil, readByEntry, animated, let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
+            if previous != nil, readByEntry, let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
                 dismissingColor = previous?.color
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 attention.removeAnimation(forKey: "opacity"); attention.opacity = 0; attention.add(flash, forKey: "attention-dismiss"); addFlashGlow(for: flash)

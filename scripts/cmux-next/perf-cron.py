@@ -423,9 +423,9 @@ PARTS = [
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
                  "webviews/dev-server/hotSwapTiming.ts",
                  *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
+                     "bench_launch.py", "bench_memory.py", "build_names.py", "chat_renderer_crash.py",
+                     "diff_tab_cells.py", "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py",
+                     "tag_teardown.py", "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -4821,18 +4821,31 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         if not isinstance(p95, (int, float)):
             regressions.append(prev)
             continue
-        streak = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
+        # A recovery streak is of one runner speed (same_speed): a regression opened before the canary has a baseline
+        # of no known speed, so values of either kind of host judge it, and a value of the other kind neither ends
+        # nor fills this one's streak. One the slow kind alone shows closes on RECOVER_RUNS fast values in a row; a
+        # real one is worse on both kinds and stays open (cmux#47368, cmux#24569).
+        kept = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
+        streak = [v for v in kept if same_speed(v.get("speed"), judged[name].get("speed"))]
+        others = [v for v in kept if v not in streak]
         streak.append({"sha": cur["sha"], "p95": p95, "at": iso(t), "run_url": run_url,
                        **({"speed": judged[name]["speed"]} if known_speed(judged[name].get("speed")) else {})})
         if len(streak) < RECOVER_RUNS:
             # Its newest reading, so the probe and NOW read this run's value, not the one it was detected at.
-            regressions.append({**prev, "recovering": streak, "last_p95": p95, "last_at": iso(t)})
+            regressions.append({**prev, "recovering": others + streak, "last_p95": p95, "last_at": iso(t)})
         else:
             closing[name] = streak[:-1]
     for r in [r for r in regs if r["name"] in old] + confirmed:
         prev = old.get(r["name"])
         # Judged against the reference it was confirmed against (judging_rows) until it closes.
         r["ref"] = prev["ref"] if prev and isinstance(prev.get("ref"), (int, float)) else r.get("ref", r.get("base"))
+        if prev:
+            # A worse value ends only its own runner speed's recovery streak (see the recovery loop above).
+            now_speed = (part_rows.get(r["name"]) or {}).get("speed")
+            others = [v for v in prev.get("recovering") or [] if isinstance(v, dict) and known_speed(now_speed)
+                      and known_speed(v.get("speed")) and not same_speed(v["speed"], now_speed)]
+            if others:
+                r["recovering"] = others
         if prev and prev.get("range"):
             r["range"], r["first_bad"] = prev["range"], prev.get("first_bad")
         else:

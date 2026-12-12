@@ -33,10 +33,23 @@ SCREEN_DETECTOR = tuple(
     for target in ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
 )
 LINUX_TERMINAL_HOST = ("cmux-tui-host-x86_64-unknown-linux-musl", "cmux-tui-host-aarch64-unknown-linux-musl")
+# The RC publish (#80541) names its manifests through manifest_file, which is
+# manifest.json unless the step's MANIFEST_FILENAME says otherwise; a check of
+# "$manifest_file" is the same check of manifest.json (MANIFEST_DEFAULT pins it).
+MANIFEST_NAME = r'(?:manifest\.json|\$manifest_file)'
+MANIFEST_DEFAULT = 'manifest_file="${MANIFEST_FILENAME:-manifest.json}"'
 UNIX_TUI_MANIFEST = re.compile(
-    r'--manifest-file assets/cmux-tui/manifest\.json|--manifest-url "https://files\.cmux\.com/cmux-tui/(?:\$GITHUB_SHA|latest)/manifest\.json'
+    rf'--manifest-file "?assets/cmux-tui/{MANIFEST_NAME}|--manifest-url "https://files\.cmux\.com/cmux-tui/(?:\$GITHUB_SHA|latest)/{MANIFEST_NAME}'
 )
-MANIFEST_URL = re.compile(r'--manifest-url "https://files\.cmux\.com/cmux-tui/(\$GITHUB_SHA|latest)/manifest\.json[^"]*"')
+MANIFEST_URL = re.compile(rf'--manifest-url "https://files\.cmux\.com/cmux-tui/(\$GITHUB_SHA|latest)/{MANIFEST_NAME}[^"]*"')
+
+
+def manifest_json(text: str) -> str:
+    """A run that names its manifest "$manifest_file" must default it to manifest.json; read it as that."""
+    if "$manifest_file" not in text:
+        return text
+    assert MANIFEST_DEFAULT in text, "a run names $manifest_file without defaulting it to manifest.json"
+    return text.replace("$manifest_file", "manifest.json")
 
 
 def verify_calls() -> dict[str, str]:
@@ -119,7 +132,7 @@ class LatestAcpmux(unittest.TestCase):
 
         def calls(run: str) -> dict[str, set[str]]:
             found: dict[str, set[str]] = {}
-            for call in run.replace("\\\n", " ").split("verify_published_manifest.py")[1:]:
+            for call in manifest_json(run).replace("\\\n", " ").split("verify_published_manifest.py")[1:]:
                 url = re.search(r'--manifest-url "([^"?]+)', call).group(1)
                 found[url] = set(re.findall(r"--(?:require|forbid)-artifact \S+|--require-provenance|--machine-manifest", call))
             return found
