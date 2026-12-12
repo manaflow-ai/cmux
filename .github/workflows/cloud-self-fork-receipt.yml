@@ -1,0 +1,64 @@
+name: Cloud self-fork receipt (staging)
+
+# cmuxterm-hq RFD 0168 piece 3 (the self-fork right) and piece 8 (the orphan reaper), cmux-platform#3018, on
+# staging: a Cloud machine's own install token forks that machine (200, origin.kind "fork"), the same token on
+# another machine of the same team gets 404, and once the person deletes the parent CloudDO's reaper deletes the
+# fork child. Every machine it makes is deleted at the end (scripts/cmux-next/cloud-self-fork-receipt.ts). Staging
+# only, on the agent test account cloud-fork-placement.yml uses; same-repo pull requests and a dispatch on
+# feat-cmux-next only.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - scripts/cmux-next/cloud-self-fork-receipt.ts
+      - .github/workflows/cloud-self-fork-receipt.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-self-fork-receipt-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  receipt:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: RUNNER_POOLS.linux_8 (#54437)
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts/cmux-next
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          no-cache: true
+          bun-version: "1.4.4"
+      - name: Self-fork receipt on staging
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+        run: bun scripts/cmux-next/cloud-self-fork-receipt.ts --backend staging --out "$RUNNER_TEMP/self-fork-receipt.json"
+      - name: Receipt in the summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/self-fork-receipt.json" ]; then
+            { echo '```json'; python3 -m json.tool "$RUNNER_TEMP/self-fork-receipt.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cloud-self-fork-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/self-fork-receipt.json
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
