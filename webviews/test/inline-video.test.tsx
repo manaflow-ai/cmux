@@ -204,7 +204,7 @@ describe("the inline player", () => {
 
   // Leo, 2026-12-09: "this video player makes the whole pane blank sometimes when it lags out in the
   // transtiion from fullscreen ... there's no close button on the top right".
-  test("offers no native fullscreen; one that still starts is undone for the in-app viewer", async () => {
+  test("waits out delayed fullscreen exits before reopening the in-app viewer", async () => {
     const { container, video } = await mount();
     await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
     expect(video.getAttribute("controlslist")).toBe("nofullscreen");
@@ -213,18 +213,36 @@ describe("the inline player", () => {
       exitFullscreen: () => Promise<void>;
     };
     let exits = 0;
-    doc.exitFullscreen = async () => {
+    let releaseExit: (() => void) | undefined;
+    doc.exitFullscreen = () => {
       exits += 1;
-      doc.fullscreenElement = null;
+      return new Promise<void>((resolve) => {
+        releaseExit = () => {
+          doc.fullscreenElement = null;
+          resolve();
+          dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+        };
+      });
     };
-    doc.fullscreenElement = video;
-    expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
-    await act(async () => {
-      dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
-    });
-    expect(exits).toBe(1);
-    const close = dom!.window.document.querySelector(".acpmux-image-viewer-action");
-    expect(close).not.toBeNull();
+    for (let transition = 0; transition < 20; transition += 1) {
+      doc.fullscreenElement = video;
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+      await act(async () => {
+        dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+      });
+      expect(exits).toBe(transition + 1);
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+      await act(async () => {
+        releaseExit!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(document.querySelector(".acpmux-image-viewer-action")).not.toBeNull();
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>(".acpmux-image-viewer-action")!.click();
+      });
+      expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+    }
   });
 
   function hover(container: HTMLElement, enter = true) {

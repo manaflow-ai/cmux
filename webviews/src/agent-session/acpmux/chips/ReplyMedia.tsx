@@ -225,19 +225,45 @@ export function MediaPlayer({
   // bar has no Close. A fullscreen that still starts (a double click, a keyboard shortcut) is undone
   // at once and opens the in-app viewer instead: Close at the top right, Escape, no window change.
   useEffect(() => {
+    let disposed = false;
+    const takeoverPending = { current: false };
+    const fullscreenElement = () =>
+      document.fullscreenElement ?? (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+    const finishTakeover = () => {
+      if (disposed || !takeoverPending.current || fullscreenElement()) return;
+      const reveal = () => {
+        if (disposed || !takeoverPending.current || fullscreenElement()) return;
+        takeoverPending.current = false;
+        setExpanded(true);
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
+      else reveal();
+    };
     const takeOver = () => {
-      const fullscreen =
-        document.fullscreenElement ??
-        (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
-      if (!fullscreen || !media.current?.contains(fullscreen)) return;
-      void document.exitFullscreen?.();
-      (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
+      const fullscreen = fullscreenElement();
+      if (fullscreen && media.current?.contains(fullscreen)) {
+        if (takeoverPending.current) return;
+        takeoverPending.current = true;
+      } else {
+        finishTakeover();
+        return;
+      }
       inlineVideo.current?.pause();
-      setExpanded(true);
+      try {
+        if (document.exitFullscreen) void document.exitFullscreen().then(finishTakeover, finishTakeover);
+        else {
+          (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
+          finishTakeover();
+        }
+      } catch {
+        finishTakeover();
+      }
     };
     document.addEventListener("fullscreenchange", takeOver);
     document.addEventListener("webkitfullscreenchange", takeOver);
     return () => {
+      disposed = true;
+      takeoverPending.current = false;
       document.removeEventListener("fullscreenchange", takeOver);
       document.removeEventListener("webkitfullscreenchange", takeOver);
     };
