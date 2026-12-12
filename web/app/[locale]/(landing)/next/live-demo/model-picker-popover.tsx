@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   ClaudeMark,
   CopilotMark,
@@ -16,6 +16,7 @@ import {
   type ReasoningLevel,
 } from "./interactive-data";
 import { Search } from "./icons";
+import { showsComposerCaret } from "./typing-focus";
 
 type Props = {
   open: boolean;
@@ -24,6 +25,10 @@ type Props = {
   fastMode: boolean;
   placement?: "below" | "above";
   forcedProvider?: ProviderId | null;
+  /** The demo tour is playing: it opens the picker itself, so the picker leaves focus alone. */
+  tourPlaying?: boolean;
+  /** The button that opens the picker; it gets focus back when the picker closes with focus inside. */
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   onSelectModel: (model: ModelOption) => void;
   onSelectReasoning: (level: ReasoningLevel) => void;
   onToggleFast: () => void;
@@ -34,9 +39,9 @@ function CheckIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path
-        d="M2.2 6.3 4.8 8.9 9.8 3.4"
+        d="M2.5 6.2 5 8.6l4.6-5.2"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -46,8 +51,13 @@ function CheckIcon() {
 
 function StarOutline() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -63,13 +73,37 @@ export function ModelPickerPopover({
   fastMode,
   placement = "below",
   forcedProvider = null,
+  tourPlaying = false,
+  triggerRef,
   onSelectModel,
   onSelectReasoning,
   onToggleFast,
   onClose,
 }: Props) {
-  const [localProvider, setLocalProvider] = useState<ProviderId>("claude");
+  // Each time the picker opens it shows the selected model's provider.
+  const [localProvider, setLocalProvider] = useState<ProviderId>(selectedModel.provider);
+  const [wasOpen, setWasOpen] = useState(open);
   const [query, setQuery] = useState("");
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setLocalProvider(selectedModel.provider);
+  }
+  const [searchFocused, setSearchFocused] = useState(false);
+  const tourDriven = tourPlaying || forcedProvider !== null;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusInsideRef = useRef(false);
+  const wasOpenRef = useRef(open);
+
+  // Closing unmounts whatever had focus inside (the search, a model row), which drops focus to
+  // the page body; hand it back to the button that opened the picker.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (wasOpenRef.current && !open && focusInsideRef.current && (!active || active === document.body)) {
+      triggerRef?.current?.focus({ preventScroll: true });
+    }
+    if (!open) focusInsideRef.current = false;
+    wasOpenRef.current = open;
+  }, [open, triggerRef]);
   const provider = forcedProvider ?? localProvider;
 
   if (!open) return null;
@@ -82,6 +116,9 @@ export function ModelPickerPopover({
     return m.provider === provider;
   });
 
+  const showModelSettings = visibleModels.some((model) => model.id === selectedModel.id);
+  const fastActive = showModelSettings && fastMode;
+
   const railItems: { id: ProviderId; label: string; render: () => React.ReactNode }[] = [
     {
       id: "account",
@@ -89,13 +126,13 @@ export function ModelPickerPopover({
       render: () => (
         <span className="mp-avatar-wrap">
           <span className="mp-avatar-disc">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#18181b" strokeWidth="2.1" aria-hidden="true">
-              <circle cx="12" cy="8.5" r="3.5" />
-              <path d="M5.5 19.5c1.5-3.4 4.2-4.8 6.5-4.8s5 1.4 6.5 4.8" strokeLinecap="round" />
+            <svg width="13.44" height="13.44" viewBox="0 0 12 12" fill="none" stroke="#0e0e10" strokeWidth="1.1" aria-hidden="true">
+              <circle cx="6" cy="4.2" r="2.1" />
+              <path d="M2.2 10.6c.6-2 2-3 3.8-3s3.2 1 3.8 3" strokeLinecap="round" />
             </svg>
           </span>
           <span className="mp-avatar-badge">
-            <ClaudeMark size={8} />
+            <ClaudeMark size={9} />
           </span>
         </span>
       ),
@@ -108,32 +145,39 @@ export function ModelPickerPopover({
     {
       id: "claude",
       label: "Claude",
-      render: () => <ClaudeMark size={15} />,
+      render: () => <ClaudeMark size={16} />,
     },
     {
       id: "openai",
       label: "OpenAI",
-      render: () => <OpenAIMark size={15} />,
+      render: () => <OpenAIMark size={16} />,
     },
     {
       id: "gemini",
       label: "Gemini",
-      render: () => <GeminiMark size={15} idSuffix="mp" />,
+      render: () => <GeminiMark size={16} idSuffix="mp" />,
     },
     {
       id: "opencode",
       label: "OpenCode",
-      render: () => <OpenCodeMark size={14} />,
+      render: () => <OpenCodeMark size={16} />,
     },
     {
       id: "copilot",
       label: "Copilot",
-      render: () => <CopilotMark size={15} />,
+      render: () => <CopilotMark size={16} />,
     },
   ];
 
   return (
     <div
+      ref={rootRef}
+      onFocus={() => {
+        focusInsideRef.current = true;
+      }}
+      onBlur={(e) => {
+        if (!rootRef.current?.contains(e.relatedTarget as Node | null)) focusInsideRef.current = false;
+      }}
       className={`mp-popover mp-${placement}`}
       role="dialog"
       aria-label="Model picker"
@@ -141,7 +185,7 @@ export function ModelPickerPopover({
     >
       {/* Column 1: Left provider icon rail */}
       <div className="mp-rail" role="tablist" aria-label="Providers">
-        {railItems.map((item) => (
+        {railItems.map((item, index) => (
           <button
             key={item.id}
             type="button"
@@ -149,7 +193,7 @@ export function ModelPickerPopover({
             aria-selected={provider === item.id}
             aria-label={item.label}
             title={item.label}
-            className={`mp-rail-btn${provider === item.id ? " on" : ""}`}
+            className={`mp-rail-btn${provider === item.id ? " on" : ""}${index === 0 ? " mp-rail-corner" : ""}`}
             data-tour={`mp-provider-${item.id}`}
             onClick={() => {
               setLocalProvider(item.id);
@@ -164,12 +208,17 @@ export function ModelPickerPopover({
       {/* Column 2: Search + Model rows */}
       <div className="mp-mid">
         <div className="mp-search">
-          <Search size={13} strokeWidth={1.8} className="mp-search-ic" />
+          <Search size={14} strokeWidth={1.6} className="mp-search-ic" />
           <div className="mp-search-input-wrap">
-            {!query && <span className="nt-amber-caret mp-caret" aria-hidden="true" />}
+            {showsComposerCaret({ empty: !query, focused: searchFocused, tourDriven }) && (
+              <span className="nt-amber-caret mp-caret" aria-hidden="true" />
+            )}
             <input
               type="text"
               value={query}
+              autoFocus={!tourDriven}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Type to search models"
               className="mp-search-input"
@@ -206,17 +255,18 @@ export function ModelPickerPopover({
         </div>
       </div>
 
-      {/* Column 3: Reasoning effort + Fast toggle */}
-      <div className="mp-right">
+      {/* These settings belong to the selected model, not the provider being browsed. */}
+      <div className="mp-right" aria-disabled={!showModelSettings}>
         <div className="mp-right-head">Reasoning</div>
         <div className="mp-reasoning-list" role="radiogroup" aria-label="Reasoning effort">
           {REASONING_LEVELS.map((level) => {
-            const active = level === reasoning;
+            const active = showModelSettings && level === reasoning;
             return (
               <button
                 key={level}
                 type="button"
                 role="radio"
+                disabled={!showModelSettings}
                 aria-checked={active}
                 className={`mp-row mp-reason-row${active ? " on-text" : ""}`}
                 data-tour={`mp-reason-${level.toLowerCase().replace(/\s+/g, "-")}`}
@@ -239,12 +289,13 @@ export function ModelPickerPopover({
           <button
             type="button"
             role="switch"
-            aria-checked={fastMode}
+            aria-checked={fastActive}
+            disabled={!showModelSettings}
             className="mp-fast-btn"
             onClick={onToggleFast}
           >
             <span>Fast</span>
-            <span className={`mp-switch${fastMode ? " on" : ""}`}>
+            <span className={`mp-switch${fastActive ? " on" : ""}`}>
               <span className="mp-switch-thumb" />
             </span>
           </button>

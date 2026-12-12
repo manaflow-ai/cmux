@@ -70,8 +70,8 @@ type Params = {
   onResizeSplit: (splitId: string, ratio: number) => void;
 };
 
-const TAB_BAR_PAD_L = 6;
-const TAB_BAR_GAP = 4;
+const TAB_BAR_PAD_L = 4;
+const TAB_BAR_GAP = 3;
 
 function readTabMetrics(tabbarEl: HTMLElement): TabMetric[] {
   return Array.from(tabbarEl.querySelectorAll<HTMLElement>(".cm-tab[data-tab-id]")).map((el) => ({
@@ -229,7 +229,7 @@ function resolveBodyDropTarget(
     }
     const paneId = el.dataset.paneId;
     if (!paneId) continue;
-    const zone = computeDropZone(clientX, clientY, rect, 36 * scale);
+    const zone = computeDropZone(clientX, clientY, rect, 42 * scale);
     if (zone === "tabbar") continue;
     if (paneId === sourcePaneId) {
       const sourcePane = findPane(layout, sourcePaneId);
@@ -301,6 +301,24 @@ export function usePaneDrag({
       const x = (e.clientX - stageRect.left) / s;
       const y = (e.clientY - stageRect.top) / s;
 
+      // Outside the window the tab goes back to its own slot; letting go
+      // there drops nothing, and coming back in picks the drag up again.
+      const frame = stage.querySelector<HTMLElement>(".cm-window") ?? stage;
+      const bounds = frame.getBoundingClientRect();
+      if (
+        e.clientX < bounds.left ||
+        e.clientX > bounds.right ||
+        e.clientY < bounds.top ||
+        e.clientY > bounds.bottom
+      ) {
+        sess.wasInRail = true;
+        sess.railPaneId = "";
+        dropRef.current = null;
+        setDropTarget(null);
+        setActiveDrag(null);
+        return;
+      }
+
       const railHit = findHoveredRailPane(stage, e.clientX, e.clientY, s, sess.wasInRail);
       if (railHit) {
         sess.wasInRail = true;
@@ -363,7 +381,7 @@ export function usePaneDrag({
     const s = scaleRef.current || 1;
     const tabEl = e.currentTarget;
     const tabRect = tabEl.getBoundingClientRect();
-    const tabWidth = Math.max(84, Math.min(214, tabEl.offsetWidth || tabRect.width / s));
+    const tabWidth = Math.max(64, Math.min(198, tabEl.offsetWidth || tabRect.width / s));
     const grabOffsetX = Math.max(10, Math.min(tabWidth - 10, (e.clientX - tabRect.left) / s));
     const tabbarEl = tabEl.closest<HTMLElement>(".cm-tabbar");
     const sourceTabs = tabbarEl ? readTabMetrics(tabbarEl) : [];

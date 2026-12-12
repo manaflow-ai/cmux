@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DEMO_MODEL,
   GLASS_DIFF_LINES,
   MODEL_CATALOG,
   PRIME_DIFF_LINES,
@@ -21,7 +22,14 @@ export type PaneTab = {
   diffLines?: DiffLine[];
   promptMode?: boolean;
   typedCommand?: string;
+  /** A typed address the preview has no page for (BrowserPane shows a card). */
+  browserUrl?: string;
+  /** Pages behind and ahead of this browser tab, for the toolbar arrows. */
+  browserBack?: BrowserStop[];
+  browserForward?: BrowserStop[];
 };
+
+export type BrowserStop = { browserTab: BrowserTabKind; browserUrl?: string };
 
 export type PaneLeaf = {
   type: "pane";
@@ -73,7 +81,7 @@ export function createBrowserTabItem(browserTab: BrowserTabKind, id?: string): P
 }
 
 export function createTerminalTabItem(
-  title = "git diff",
+  title = "zsh",
   diffLines: DiffLine[] = PRIME_DIFF_LINES,
   id?: string,
   opts?: { promptMode?: boolean; typedCommand?: string },
@@ -115,12 +123,12 @@ export function createWorkspaceLayout(ws: DemoWorkspace): LayoutNode {
   }
 
   const wsProvider =
-    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? "claude";
+    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? DEFAULT_DEMO_MODEL.provider;
   const chatTab = createChatTabItem(ws.chatTabTitle, ws.messages, `chat-${ws.id}`, wsProvider);
   const ghTab = createBrowserTabItem("github-pr", `br-gh-${ws.id}`);
   const xTab = createBrowserTabItem("x-home", `br-x-${ws.id}`);
   const activeBrId = ws.browserTab === "x-home" ? xTab.id : ghTab.id;
-  const termTab = createTerminalTabItem(ws.diffTitle, ws.diffLines, `term-${ws.id}`);
+  const termTab = createTerminalTabItem("zsh", ws.diffLines, `term-${ws.id}`);
 
   const rightSplit: SplitBranch = {
     type: "split",
@@ -213,6 +221,26 @@ export function updateSplitRatio(root: LayoutNode, splitId: string, ratio: numbe
   };
 }
 
+/** How many panes sit side by side along `axis` inside `node`. */
+function spanAlong(node: LayoutNode, axis: "horizontal" | "vertical"): number {
+  if (node.type !== "split" || node.axis !== axis) return 1;
+  return spanAlong(node.first, axis) + spanAlong(node.second, axis);
+}
+
+/**
+ * Equal panes after a split, a drop or a close, as cmux NEXT lays them out:
+ * every run of same-axis splits shares its length evenly, so a third column
+ * makes three thirds instead of a half and two quarters.
+ */
+export function equalizeSplits(node: LayoutNode): LayoutNode {
+  if (node.type !== "split") return node;
+  const first = equalizeSplits(node.first);
+  const second = equalizeSplits(node.second);
+  const a = spanAlong(first, node.axis);
+  const b = spanAlong(second, node.axis);
+  return { ...node, first, second, ratio: a / (a + b) };
+}
+
 function removeTabAndCollapse(
   node: LayoutNode,
   paneId: string,
@@ -256,7 +284,8 @@ export function closeTabInPane(root: LayoutNode, paneId: string, tabId: string):
     return { ...pane, tabs: [fresh], activeTabId: fresh.id };
   }
   const res = removeTabAndCollapse(root, paneId, tabId);
-  return res.node ?? root;
+  if (!res.node) return root;
+  return countPanes(res.node) === countPanes(root) ? res.node : equalizeSplits(res.node);
 }
 
 function insertTabAtTarget(
@@ -339,7 +368,11 @@ export function moveTabWithDrop(
   }
   const { node: pruned, removed } = removeTabAndCollapse(root, sourcePaneId, tabId);
   if (!pruned || !removed) return root;
-  return insertTabAtTarget(pruned, targetPaneId, removed, zone, insertIndex);
+  const next = insertTabAtTarget(pruned, targetPaneId, removed, zone, insertIndex);
+  // A tab moved between existing panes keeps the sizes; a new split or a pane
+  // that emptied out re-shares the space evenly.
+  const reshaped = zone !== "center" && zone !== "tabbar";
+  return reshaped || countPanes(next) !== countPanes(root) ? equalizeSplits(next) : next;
 }
 
 /** Split a new tab directly beside targetPaneId (used by toolbar split buttons). */
@@ -349,7 +382,7 @@ export function splitPaneWithTab(
   tab: PaneTab,
   zone: Exclude<DropZone, "center" | "tabbar">,
 ): LayoutNode {
-  return insertTabAtTarget(root, targetPaneId, tab, zone);
+  return equalizeSplits(insertTabAtTarget(root, targetPaneId, tab, zone));
 }
 
 /**
@@ -362,7 +395,7 @@ export function computeDropZone(
   clientX: number,
   clientY: number,
   rect: DOMRect,
-  headerPx = 36,
+  headerPx = 42,
 ): DropZone {
   const relY = clientY - rect.top;
   if (relY <= headerPx) return "tabbar";

@@ -18,7 +18,7 @@ name: nightly-next tick
 # finishes (its finish runs this tick), so a burst of landings becomes one
 # build of the newest tip. nightly-next pushes share one concurrency group, so
 # promoting beside a running build got the run waiting on it cancelled (13 of
-# 17 on 2026-11-12). A dispatch for one commit skips the rule.
+# 17 on 2026-11-12). A dispatch for one commit gets the rule's hold alone (--hold-only).
 #
 # Until 2026-10-28 every cmux-next or cmux-tui artifacts run on feat-cmux-next
 # promoted with no such rule (workflow_run here, and request-nightly-next in
@@ -125,6 +125,7 @@ jobs:
     # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
     # cannot finish inside the 40-minute bound above.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
@@ -353,7 +354,7 @@ jobs:
       # the pools we have".
       - name: Mint the rolling rule's spare read token
         id: spare-read-token
-        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && inputs.sha == '' && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         # Why: past the CI pool, the spread action prefers cmux-bot, off the build controller App 5067688. It loads
@@ -371,11 +372,16 @@ jobs:
           permission-contents: read
           probe: spare-read
 
+      # Every trigger, a dispatch for one commit too (--hold-only: only a running or starting build
+      # holds it, not the cadence). Until 2026-11-29 such a dispatch skipped the rule: the feed
+      # watch's tick 46249658748 promoted 6e5f123e at 10:02Z while 98fdc253's push run held the
+      # group, that run left its slot unbuilt, and nothing published from 09:33Z to 11:00Z.
       - name: Apply the rolling rule
         id: rolling
-        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && inputs.sha == ''
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on'
         continue-on-error: true
         env:
+          HOLD_ONLY: ${{ inputs.sha != '' && '--hold-only' || '' }}
           GH_TOKEN: ${{ github.token }}
           SPARE_READ_TOKEN: ${{ steps.spare-read-token.outputs.token }}
           WINDOW_MINUTES: ${{ vars.NIGHTLY_NEXT_ROLLING_MINUTES || '10' }}
@@ -384,7 +390,7 @@ jobs:
           CADENCE_MINUTES: ${{ inputs.ready_sha != '' && '0' || vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
           GH_BUDGET_WAIT_ATTEMPTS: "1"
           GH_APP_TOKEN_ATTEMPTS: "1"
-        run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES"
+        run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES" $HOLD_ONLY
 
       # Bounded: on 2026-11-26 ticks sat 30+ minutes here (one walked 35 refused commits from
       # 02:06 to 02:35Z, single commits taking up to 5 minutes in rate-limit waits), so the
@@ -401,6 +407,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The cadence: request-nightly-next.sh dispatches a promotion only from here.
           NIGHTLY_NEXT_PROMOTE: "1"
+          # Admit candidates whose exact cmux-tui input key already has a verified tree.
+          # An artifacts run's completion wakes this tick when the tree becomes ready.
+          NIGHTLY_NEXT_PROMOTE_BUILDING_TREE: "0"
+          NIGHTLY_NEXT_TREE_FALLBACK: "0"
           GH_BUDGET_WAIT_MAX_SECONDS: "300"
           TICK_COMMIT_SECONDS: "330"
           TICK_WALK_BUDGET_SECONDS: "900"
@@ -815,6 +825,8 @@ jobs:
       # actions: write cancels a stuck run and re-runs a cancelled tip.
       actions: write
       contents: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves this workflow's commit
       # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh

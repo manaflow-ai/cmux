@@ -42,11 +42,12 @@ GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
-# The two CLA jobs keep the gate's old name: scripts/ci/validate-cla-policy.rb runs from base and pins cla.yml and
-# cla-policy-guard.yml byte for byte, so their label moves only in a reviewed CLA policy PR (a successor pin on main,
-# then a trusted exact-head review). The owned pool serves this name too (owned_elastic_runners served_labels()).
+# CLA Assistant keeps the gate's old name for one more step: scripts/ci/validate-cla-policy.rb runs from base and
+# pins cla.yml byte for byte, so this PR pins its cmux-need-gate successor and the next one moves it (a trusted
+# exact-head review each). The CLA policy guard moved here with its digest.
 CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
-CLA_PINNED = {("cla.yml", "CLAAssistant"), ("cla-policy-guard.yml", "validate")}
+CLA_OLD_GATE_LABEL = CLA_GATE_LABEL
+CLA_PINNED = {("cla.yml", "CLAAssistant")}
 CLA_GATE_VALUE = FORK_BRANCH + "'" + CLA_GATE_LABEL + "' }}"
 FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
                      "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
@@ -171,7 +172,7 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_the_cla_validator_admits_the_gate_selector_and_guard(self) -> None:
         # The staged moves can land only once the base validator admits them.
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
-        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_GATE_LABEL), 1)
+        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_OLD_GATE_LABEL), 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
         self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,\n"
                       "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze", validator)

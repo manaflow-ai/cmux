@@ -261,6 +261,10 @@ def decide(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None,
     gui_label = pool.gui_label(pool.pool_label(root))
     if not any(gui_label in pool.runner_labels(runner) for runner in runners):
         gui_label = ""
+    # RFD 0185: the version-free GUI label first, while an online office runner carries it (pool.MAC_GUI).
+    if (gui_label and not root.startswith("glaeda-aws-")
+            and pool.live_online(runners, [pool.MAC_GUI])[pool.MAC_GUI] > 0):
+        gui_label = pool.MAC_GUI
     free = pool.live_owned_free(runners, [root, *([gui_label] if gui_label else [])])
     idle, gui_idle = free[root], free.get(gui_label, 0)
     owned_jobs = env.get("OWNED_JOBS", "")

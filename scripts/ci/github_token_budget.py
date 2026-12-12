@@ -9,9 +9,10 @@ and, when the core budget's remaining share is under the threshold (20%), writes
 a `::warning::` annotation and a step-summary section naming the reset time.
 
 With ISSUE_TOKEN set (a token with issues: write; the queue janitor passes its
-cmux-bot token), a low budget also opens one issue titled TITLE, or comments on
-the open one when it has not been updated for an hour, so a person sees it
-outside the run log without a comment every sweep. A healthy budget writes
+cmux-bot token), a low budget also opens one issue titled TITLE, or rewrites the
+open one's body with the newest reading when it has not been updated for an
+hour, so a person sees it outside the run log. It never appends a comment: an
+hourly comment grew #25898 to 508 comments of the same line. A healthy budget writes
 nothing. Every failure is a warning: this never fails the job that runs it.
 
 With --notice it also prints one machine-readable annotation per read,
@@ -74,8 +75,10 @@ def file_issue(repo: str, token: str, text: str, run_url: str, now: datetime | N
             return f"#{issue['number']} was updated within the hour"
     for issue in ours:
         if str(issue.get("state", "")).upper() == "OPEN":
-            gh(["issue", "comment", str(issue["number"]), "-R", repo, "--body", body], token)
-            return f"commented on #{issue['number']}"
+            edited = (f"{body}\n\nLast low reading: {now:%Y-%m-%d %H:%MZ}. This body is rewritten in place on "
+                      "each low sweep (at most hourly); no comment is added.")
+            gh(["issue", "edit", str(issue["number"]), "-R", repo, "--body", edited], token)
+            return f"updated #{issue['number']} in place"
     out = gh(["issue", "create", "-R", repo, "--title", TITLE, "--body", body], token)
     return f"opened {out.strip()}"
 

@@ -59,6 +59,11 @@ on:
         description: "Preclaim burst size (1-20)"
         type: string
         default: "10"
+      standby_size:
+        description: "Cloud v2 warm-standby size for a production Claude run"
+        type: choice
+        options: [default, sm, md, lg, xl, 2xl]
+        default: default
       journey_ref:
         description: "A commit already on feat-cmux-next to run instead of its head (time both sides of a change)"
         type: string
@@ -83,7 +88,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size) }}
   cancel-in-progress: false
 
 env:
@@ -121,6 +126,7 @@ jobs:
       id-token: write
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
       # Each row runs on the ticks its own crons list names (an exact element match, so the 15-minute Codex stub tick
       # never starts the hourly Claude row). A dispatch runs the row its inputs name.
@@ -249,22 +255,31 @@ jobs:
           # the repository's 10 GB cache store churning (every entry evicted within ~35 min on 2026-11-28).
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
+      # Restore only: "Save the built Zig global cache" saves it after a good build, as for the rust target below.
       - name: Restore the Zig global cache
+        id: zig-cache
         if: env.SELECTED == 'true'
         continue-on-error: true
         uses: ./.github/actions/zig-global-cache
+        with:
+          save: "false"
+      # Restore only. rust-cache saves once per key and never on a full match, so a save from a run whose build failed
+      # (its fallback step deletes cmux-tui/target) kept a registry-only entry that every later run restored and then
+      # rebuilt all crates from (run 48221338832 saved it). The step after the build saves a good build's target.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        id: rust-cache
         if: env.SELECTED == 'true'
         continue-on-error: true
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: false
           workspaces: cmux-tui
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
           # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
           # toolchain the runner keeps, which differs per pool runner, so each run missed and saved a new 667 MB
           # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
-          shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          # journey-built-: a new name, so no run restores the registry-only `journey-` entry again.
+          shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       - name: Free cmux-tui target disk before build
         if: env.SELECTED == 'true'
@@ -276,6 +291,10 @@ jobs:
         id: build-cmux-tui
         if: env.SELECTED == 'true'
         continue-on-error: true
+        # A cold build past this takes the published build below instead of the job's 75 minutes: on 2026-12-09 the
+        # build ran 34 min (job 148060660015, -j9), 58 min until the job timed out with no journey (job 148047372514),
+        # and 47+ min in jobs 148071376903 and 148073672022, so the hourly Claude probe read nothing.
+        timeout-minutes: 20
         working-directory: cmux-tui
         env:
           # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
@@ -294,6 +313,30 @@ jobs:
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
+      # Saves this run's target only when the build succeeded and the restore missed
+      # (tests/test_ci_cache_saves_only_built_output.py).
+      - name: Save the built cmux-tui target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          lookup-only: true
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          workspaces: cmux-tui
+          cache-bin: false
+          shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
+      - name: Save the built Zig global cache
+        if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.zig-cache.outputs.save-key != ''
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          # The GitHub store here (no backend), but every cache-save caller declares the R2 URL
+          # (tests/test_ci_r2_cache_public_url.py).
+          CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+        with:
+          path: ${{ steps.zig-cache.outputs.dir }}
+          key: ${{ steps.zig-cache.outputs.save-key }}
       # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
       # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
       # sha256). The summary names which. With none the journey is not run: never a red or a green.
@@ -344,6 +387,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
+          STANDBY_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.standby_size || 'default' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -372,6 +416,16 @@ jobs:
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          case "$STANDBY_SIZE" in
+            default) ;;
+            sm|md|lg|xl|2xl)
+              if [ "$AGENT" != claude ]; then
+                echo "::error::standby_size requires the production Claude stub"; exit 2
+              fi
+              home_chat_args+=(--v2-standby-size "$STANDBY_SIZE")
+              ;;
+            *) echo "::error::standby_size must be default, sm, md, lg, xl, or 2xl"; exit 2 ;;
+          esac
           # The Claude stub's first turn takes the provider's 429 and 529 answers first, so the agent's retry path runs as it
           # does against the real API (Leo, 2026-12-01: "we can just mock anthopic tho"). It adds about 2 s to that turn.
           if [ "$AGENT" = claude ] && [ "$MODEL" = stub ]; then home_chat_args+=(--stub-retries); fi
@@ -501,7 +555,7 @@ jobs:
               url="$(sed -n 's/.*](\(https:[^)]*\)).*/\1/p' <<< "$line")"
               [ -n "$url" ] && ! grep -qF "$url" <<< "$seen" && fresh+="$line"$'\n'
             done <<< "$rollouts"
-            gh issue edit "$open" --body "$body"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$open" -f body="$body" --silent  # REST: gh issue edit fails on Projects (classic)
             if [ -n "$fresh" ]; then
               gh issue comment "$open" --body "$(printf '**Warning:** still red ([run](%s)) after a new production rollout:\n\n%s' "$RUN_URL" "$fresh")"
             fi
@@ -523,6 +577,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check dispatch inputs
+        if: inputs.standby_size != '' && inputs.standby_size != 'default'
+        run: |
+          echo "::error::standby_size requires the production Claude stub (preclaim must be false)"
+          exit 2
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: preclaim-checkout
         with:

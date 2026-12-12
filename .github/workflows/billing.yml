@@ -138,7 +138,7 @@ jobs:
     name: web-billing
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -193,8 +193,8 @@ jobs:
     name: web-billing-db
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' }}
-    # Why: needs Docker (services); cmux-has-netem keeps it on a fleet pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}
+    # Why: needs Docker (services); cmux-linux + cmux-has-netem is the owned jailed-VM route (a one-job VM with Docker), off the owned container runners and the lane-host runners, which have no Docker. The GCP pool label pair queued with no runner (tests/test_ci_netem_route_owned.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 10
     defaults:
       run:
@@ -333,7 +333,8 @@ jobs:
     name: ios-billing
     needs: changes
     if: ${{ needs.changes.outputs.ios == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    # No vars.CI_OVERFLOW_MAC: its Blacksmith macOS image is below scripts/ci/xcode-pins.txt (tests/test_ci_overflow_mac_xcode_pin.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || 'cmux-mac' }}
     timeout-minutes: 15
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
@@ -361,7 +362,7 @@ jobs:
     name: billing
     needs: [changes, web-billing, web-billing-db, web-billing-typecheck, ios-billing]
     if: ${{ always() }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Enforce billing results

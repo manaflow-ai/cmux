@@ -7,8 +7,8 @@
  * share the same URLs. Those server-side endpoints verify cmux Browser's signed
  * nightly update feed before redirecting to an allowlisted public release asset.
  *
- * `DOWNLOAD_CONFIRMATION_PATH` is the locale-agnostic in-app route that every
- * Download CTA navigates to (same-tab). That page auto-triggers the real
+ * `DOWNLOAD_CONFIRMATION_PATH` is the locale-agnostic in-app route for CTAs
+ * that download the classic installer. That page auto-triggers the real
  * download on mount, which avoids opening a new tab/popup (which browsers can
  * block, interrupting the download).
  *
@@ -20,8 +20,21 @@
  * client-side `Link` transitions, where the document navigation type still
  * reflects the original page load.
  */
-export const DOWNLOAD_URL =
-  "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg";
+/**
+ * The classic macOS installer served by the download confirmation flow.
+ * Pin it so that flow continues to install classic when a cmux v2 release ships.
+ */
+export const CLASSIC_RELEASE_TAG = "v0.65.2.2";
+
+export const DOWNLOAD_URL = `https://github.com/manaflow-ai/cmux/releases/download/${CLASSIC_RELEASE_TAG}/cmux-macos.dmg`;
+
+const CMUX_RELEASES_URL = "https://github.com/manaflow-ai/cmux/releases";
+
+/** GitHub release pages linked from the edition landing pages. */
+export const CMUX_RELEASE_PAGE_URLS = {
+  next: `${CMUX_RELEASES_URL}/latest`,
+  classic: `${CMUX_RELEASES_URL}/tag/v0.65.2`,
+} as const;
 
 export const DOWNLOAD_CONFIRMATION_PATH = "/download/confirmation";
 

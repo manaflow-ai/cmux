@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Optional
 from unittest.mock import patch
@@ -644,6 +647,50 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
     assert "- release-admission" in release
     assert "needs.release-admission.result == 'success'" in release
     assert "- release-admission" in status
+
+
+def test_release_admission_waits_for_primary_rate_limit_within_job_deadline() -> None:
+    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    admission = workflow["jobs"]["release-admission"]
+    step = next(step for step in admission["steps"] if step.get("name") == "Wait for routed Linux preflight")
+    script = step["run"].splitlines()
+    assert script[0] == "python3 - <<'PY'" and script[-1] == "PY"
+    entrypoint = compile("\n".join(script[1:-1]), str(MACOS_WORKFLOW), "exec")
+    start = 1_800_000_000
+    url = "https://api.github.test"
+    for duration, limit_headers, verdict, expected_exit, expected_waits in (
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 0, [614]),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 402)}, "success", 0, [403]),
+        (700, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 1, []),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "failure", 1, [614]),
+        (1200, {"Retry-After": "613"}, "success", 1, []),
+    ):
+        waits = []
+        response = io.BytesIO(json.dumps({
+            "jobs": [{"name": "linux-preflight", "status": "completed", "conclusion": verdict}],
+        }).encode())
+        limit = urllib.error.HTTPError(url, 403, "Forbidden", limit_headers, None)
+        env = {
+            "API_URL": url,
+            "GH_TOKEN": "fixture-token",
+            "REPOSITORY": "fixture/repo",
+            "RUN_ID": "123",
+            "TARGET_JOB": step["env"]["TARGET_JOB"],
+            "JOB_END_EPOCH": str(start + duration),
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch("time.time", side_effect=lambda: start + sum(waits)),
+            patch("time.sleep", side_effect=waits.append),
+            patch("urllib.request.urlopen", side_effect=[limit, response]) as request,
+        ):
+            try:
+                exec(entrypoint, {})
+            except SystemExit as exc:
+                assert (exc.code, waits) == (expected_exit, expected_waits), (duration, limit_headers, verdict)
+            else:
+                raise AssertionError("release admission exited without a verdict")
+        assert request.call_count == 1 + len(expected_waits)
 
 
 def test_native_diff_sidecar_inputs_route_the_web_workflow_explicitly() -> None:
@@ -6628,7 +6675,7 @@ PR_LANE_XCODE_PIN = (
     "${{ github.event_name == 'pull_request' "
     "&& (inputs.pr_xcode_app || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) "
     "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) "
-    "|| vars.CMUX_CI_XCODE_APP_MACOS_15 }}"
+    "|| '' }}"
 )
 
 
@@ -6639,8 +6686,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # exits non-zero on a pinned path that is not installed, so a pin that does
     # not follow the same lane turns a routing change into a failed job rather
     # than a queued one. Require the pin to resolve through the pull-request
-    # escape hatch exactly as runs-on does, with the macos-15 pin as the default
-    # on both branches so an unset variable keeps today's behavior.
+    # escape hatch exactly as runs-on does, and no pin on main's default route:
+    # MACOS_RUNNER_15 and MACOS_RUNNER_DISPLAY move between pools of different
+    # macOS versions, so select-ci-xcode.sh picks by the booted macOS there.
     # Compile admission, and tests-build-and-lag which restates its route,
     # also send main's full-suite dispatch down the pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts

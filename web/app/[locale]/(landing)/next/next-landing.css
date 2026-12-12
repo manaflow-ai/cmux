@@ -1,14 +1,17 @@
+/* The painting behind the hero and every demo stage. */
+:root {
+  --next-wall: url("/next/live/bierstadt-storm-rockies.avif");
+  --next-wall-pos: center 54%;
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui,
-    sans-serif;
   --next-frame-line: rgba(0, 0, 0, 0.065);
   --next-surface-subtle: rgba(0, 0, 0, 0.02);
   --next-chip-bg: #ffffff;
   --next-chip-ring: rgba(0, 0, 0, 0.09);
   --next-chip-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 10px -2px rgba(0, 0, 0, 0.09);
-  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-optical-sizing: auto;
@@ -23,7 +26,7 @@
   --next-chip-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
-/* Unified SF Pro Display brand lockup in editorial /next header */
+/* Brand lockup in the /next header (site font, Geist) */
 .next-brand-link {
   display: inline-flex;
   align-items: center;
@@ -49,8 +52,6 @@
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
-    sans-serif;
   line-height: 1;
   text-rendering: optimizeLegibility;
 }
@@ -73,8 +74,6 @@
   width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  border-left: 1px solid var(--next-frame-line);
-  border-right: 1px solid var(--next-frame-line);
 }
 
 .next-hero {
@@ -97,12 +96,10 @@
 .next-h1 {
   margin: 0 auto;
   max-width: 760px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
-    sans-serif;
-  font-size: clamp(2.2rem, 4.5vw, 3.75rem);
+  font-size: clamp(1.75rem, 3.2vw, 2.5rem);
   font-weight: 600;
-  letter-spacing: -0.042em;
-  line-height: 1.05;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
   color: var(--foreground);
   text-wrap: balance;
   text-rendering: optimizeLegibility;
@@ -111,16 +108,14 @@
 .next-subtitle {
   margin: 18px auto 0;
   max-width: 560px;
-  font-size: 16px;
-  line-height: 1.72;
+  font-size: 15px;
+  line-height: 1.6;
   color: var(--muted);
-  letter-spacing: -0.01em;
 }
 
 @media (min-width: 640px) {
   .next-subtitle {
-    font-size: 17.5px;
-    line-height: 1.7;
+    font-size: 16px;
   }
 }
 
@@ -141,7 +136,7 @@
 }
 
 .next-band {
-  border-top: 1px solid var(--next-frame-line);
+  border-top: 0;
 }
 
 /* Asymmetric 2-column architectural band */
@@ -191,9 +186,9 @@
 
 .next-band-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.028em;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   line-height: 1.2;
   color: var(--foreground);
 }
@@ -222,17 +217,16 @@
 }
 
 .next-editorial-heading {
-  font-size: 15px;
-  font-weight: 550;
-  letter-spacing: -0.012em;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--foreground);
   line-height: 1.35;
 }
 
 .next-editorial-body {
   margin: 0;
-  font-size: 14.5px;
-  line-height: 1.58;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--muted);
   text-wrap: pretty;
 }
@@ -253,10 +247,7 @@
 }
 
 .next-ring-card {
-  padding: 18px;
-  border-radius: 12px;
-  border: 1px solid var(--next-frame-line);
-  background: var(--next-surface-subtle);
+  padding: 0;
 }
 
 .next-faq-list {
@@ -264,13 +255,11 @@
 }
 
 .next-faq-row {
-  padding: 20px 0;
-  border-top: 1px solid var(--next-frame-line);
+  padding: 12px 0;
 }
 
 .next-faq-row:first-child {
   padding-top: 0;
-  border-top: 0;
 }
 
 .next-faq-row:last-child {
@@ -278,16 +267,15 @@
 }
 
 .next-faq-q {
-  font-size: 15px;
-  font-weight: 550;
-  letter-spacing: -0.012em;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--foreground);
   line-height: 1.4;
 }
 
 .next-faq-a {
-  margin: 7px 0 0;
-  font-size: 14.5px;
+  margin: 4px 0 0;
+  font-size: 14px;
   line-height: 1.62;
   color: var(--muted);
   text-wrap: pretty;
@@ -298,13 +286,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--next-chip-bg);
   box-shadow: inset 0 0 0 1px var(--next-chip-ring), var(--next-chip-shadow);
+  /* The negative block margins keep the chip out of the line box, so each
+     subtitle line stays exactly 24px like the home page's. */
   vertical-align: middle;
-  margin: -2px 2px 0;
+  margin: -4px 1px;
   position: relative;
   cursor: pointer;
   z-index: 1;
@@ -315,6 +305,7 @@
 }
 
 .next-chip-ghostty {
+  margin-inline: -1px;
   background: transparent;
   box-shadow: none;
   overflow: visible;
@@ -325,8 +316,8 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 31px;
-  height: 31px;
+  width: 18px;
+  height: 18px;
   max-width: none;
   object-fit: contain;
   display: block;
@@ -338,7 +329,9 @@
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
-  margin: -2px 5px 0;
+  margin: -4px 1px;
+  /* The comma after the stack has no word space. Match the standalone chips' gap. */
+  margin-inline-end: calc(1px + 0.25em);
 }
 
 .next-chip-stack .next-chip {
@@ -346,7 +339,7 @@
 }
 
 .next-chip-stack .next-chip + .next-chip {
-  margin-left: -6px;
+  margin-left: -5px;
 }
 
 .next-chip-stack .next-chip:nth-child(1) {
@@ -452,74 +445,37 @@
   }
 }
 
-/* Scenic painterly stage framing the floating interactive cmux NEXT window */
+/* Keep the window aligned with the hero copy and FAQ on smaller screens. */
 .next-hero-stage {
-  position: relative;
-  overflow: hidden;
-  margin-top: 24px;
-  padding: 16px 20px 28px;
+  padding-block: 28px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    margin-top: 28px;
-    padding: 18px 44px 34px;
+    padding-block: 36px 20px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .next-hero-stage {
+    /* Grow from the text column to the original 72rem limit. */
+    margin-inline: max(calc(48rem - 100vw), calc((100% - min(72rem, 100vw - 3rem)) / 2));
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 20px 68px 38px;
+    padding-block: 44px 24px;
   }
-}
-
-.next-hero-art {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: url("/next/live/bierstadt-storm-rockies.avif") center 58% / cover no-repeat;
-  /* Eased top dissolve so the painting melts cleanly into the hero canvas while staying full behind the window */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
-  pointer-events: none;
-}
-
-.dark .next-hero-art {
-  filter: brightness(0.68) contrast(1.08) saturate(0.95);
-}
-
-/* Subtle bottom vignette so the floating scene pills always read cleanly over the meadow */
-.next-hero-art-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 110px;
-  z-index: 1;
-  background: linear-gradient(to top, rgba(8, 10, 12, 0.42) 0%, rgba(8, 10, 12, 0) 100%);
-  pointer-events: none;
 }
 
 .next-hero-window-wrap {
   position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 1060px;
-  margin: 0 auto;
+}
+
+.next-hero-stage .cm-tour-hint {
+  color: var(--muted);
+  text-shadow: none;
 }
 
 /* On the painterly backdrop, keep the scene pills crisp frosted glass in both themes */
@@ -606,7 +562,6 @@
   padding: 16px;
   border-radius: 16px;
   background: #f1f1f3;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.065);
 }
 
 @media (min-width: 640px) {
@@ -617,5 +572,34 @@
 
 .dark .next-shot-mat {
   background: #131317;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* /next closing call to action: plain page background, just the headline
+   and the Download button. */
+.next-cta {
+  background: none;
+}
+
+
+/* The hero icon chips link to the apps they show (HeroSubtitle). */
+.next-chip-link {
+  text-decoration: none;
+  outline: none;
+}
+
+.next-chip-link:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--next-chip-ring),
+    0 0 0 2px #3b82f6;
+  z-index: 12;
+}
+
+@media (hover: hover) {
+  /* In the fanned-out agent stack, the chip under the pointer comes forward. */
+  .next-chip-stack .next-chip-link:hover {
+    z-index: 12;
+    box-shadow:
+      inset 0 0 0 1px var(--next-chip-ring),
+      0 8px 18px -4px rgba(0, 0, 0, 0.22);
+  }
 }

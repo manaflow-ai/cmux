@@ -899,7 +899,8 @@ class WorkflowShapeTests(unittest.TestCase):
         steps = workflow["jobs"]["sweep"]["steps"]
         # Retry tooling is prepared before API work; its order is checked by
         # test_scheduled_workflow_gh_retry.py.
-        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job"}
+        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
+                   "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
         # Only the glaeda-route App mint comes first (it spends the App's budget, not
         # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
@@ -3994,6 +3995,25 @@ class LostAssignmentSweepTests(unittest.TestCase):
             code, text = self.sweep(fake, temp)
             self.assertNotIn([str(stuck["id"]), "rerun-failed-jobs"], fake.posts())
             self.assertEqual(fake.snapshots[-1]["lost_reruns"], [])
+
+    def test_a_403_rerun_refusal_stays_pending_without_failing_the_sweep(self):
+        stuck, other, jobs = lost_world(age=85, event="push", branch="feature")
+        fake = FakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other)}, jobs)
+        fake.prs["feature"] = []
+        fake.branches["feature"] = "aaa"
+        with tempfile.TemporaryDirectory() as temp:
+            code, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0)
+            fake.runs[stuck["id"]]["conclusion"] = "cancelled"
+            fake.refuse_rerun.add(stuck["id"])
+            fake.log.clear()
+
+            code, text = self.sweep(fake, temp)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "rerun-failed-jobs"]])
+        self.assertEqual([entry["run_id"] for entry in fake.snapshots[-1]["lost_reruns"]], [stuck["id"]])
+        self.assertIn("refused", text)
 
     def test_a_newer_run_at_the_head_before_the_re_run_gets_none(self):
         stuck, other, jobs = lost_world(age=85, event="pull_request", branch="feature")

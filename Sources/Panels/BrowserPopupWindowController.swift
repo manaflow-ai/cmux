@@ -203,9 +203,9 @@ final class BrowserPopupWindowController: NSObject, NSWindowDelegate {
 
         // Context menu "Open Link in New Tab" → open in opener's workspace,
         // not as a nested popup. Falls back to system browser if opener is gone.
-        webView.onContextMenuOpenLinkInNewTab = { [weak self] url in
+        webView.onContextMenuOpenLinkInNewTab = { [weak self] url, sourceIsLocalFile in
             if let opener = self?.openerPanel {
-                opener.openContextMenuLinkInNewTab(url: url)
+                opener.openContextMenuLinkInNewTab(url: url, sourceIsLocalFile: sourceIsLocalFile)
                 return
             }
 

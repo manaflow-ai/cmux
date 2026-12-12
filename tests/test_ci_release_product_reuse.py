@@ -54,7 +54,7 @@ for needle in (
     './scripts/ci/verify-binary-archs.sh "$RELEASE_ARCHS" "$APP_BINARY" "$CLI_BINARY" "$CMUX_CUA_BINARY" "$HELPER_BINARY" "$TUI_CLIENT"',
     'codesign --verify --strict --verbose=4 "$CMUX_CUA_BINARY"',
     './scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"',
-    '[[ "$SDK_VERSION" == 26.* ]]',
+    '[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]',
     'shasum -a 256 "$HELPER_BINARY"',
 ):
     assert needle in validator, needle

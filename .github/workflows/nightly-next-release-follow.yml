@@ -1,0 +1,179 @@
+name: nightly-next release follows the feed
+
+# The nightly-next git tag and GitHub release follow the feed's newest build, whoever published it. nightly.yml moves
+# both in publish-nightly-next-github, but a build published outside nightly.yml (the one-Mac nightly-next builder,
+# which has no GitHub token and skips "Hand the published feed to the GitHub release job") never runs that job, so
+# the tag and release stayed at 8b415914f6 while the feed moved on to builds 4848082834201, 4848082834801 and
+# 4848082835601 (2026-12-10). Leo: "The nightly-next git tag and release stay at 8b415914f6 when the feed publishes:
+# make the publish step move them".
+#
+# Every 5 minutes `check` (no secret) reads the feed's newest item (sparkle:version, cmux:sourceCommit) and compares
+# it with the tag and the release body's cmux-published-sha marker. Only when they differ, `follow` mints the release
+# App token (contents and workflows write: GITHUB_TOKEN cannot move a ref onto a commit that changes workflow files),
+# reads the feed again (a nightly.yml publish in between wins), moves the tag (forced, as nightly.yml's
+# update-release-tag.py --allow-non-descendant does), records the build in the release body and target_commitish,
+# and reads both back. A follow that leaves the tag or the marker off the feed's commit fails red: that read-back is
+# the detector. Same bridge pattern as nightly-next-cmuxd-mirror.yml, until the feed itself is the only release
+# record (RFD 0265, GitHub Zero).
+on:
+  schedule:
+    - cron: "1-59/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# No concurrency group: nightly-next-*.yml is a delivery workflow (scripts/ci/cron_concurrency.py never dedupes one).
+# Two overlapping runs are harmless: each reads the feed right before it writes, and both write the same commit.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
+  TAG: nightly-next
+
+jobs:
+  check:
+    if: github.repository_owner == 'manaflow-ai'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    env:
+      # A short bounded wait keeps this scheduled comparison from turning a spent GitHub budget into a job timeout.
+      GH_BUDGET_WAIT_MAX_SECONDS: 300
+    permissions:
+      contents: read # the nightly-next tag and release body
+    outputs:
+      behind: ${{ steps.compare.outputs.behind }}
+    steps:
+      - name: Check out the GitHub API retry helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .gh-budget-tooling
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_token_floor.py
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits in the comparison
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      # The repository GITHUB_TOKEN hour is shared by every recurring workflow. Keep a reserve for the next nightly
+      # tick when this comparison has spent the hour (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/job_token_floor.py nightly-next-release-follow/check
+      - name: Compare the tag and release with the feed's newest build
+        id: compare
+        if: steps.job-floor.outputs.held != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          read -r build sha < <(curl -fsS --max-time 30 "$FEED?m=$(date +%s)" | python3 -c '
+          import re, sys
+          item = sys.stdin.read().split("<item>", 2)[1]
+          b = re.search(r"<sparkle:version>(\d+)<", item); s = re.search(r"<cmux:sourceCommit[^>]*>([0-9a-f]{40})<", item)
+          print(b.group(1), s.group(1)) if b and s else sys.exit(1)') || { echo "::error::feed unreadable: $FEED"; exit 1; }
+          tag=$(timeout 60 gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)
+          marker=$(timeout 60 gh api "repos/$REPO/releases/tags/$TAG" --jq .body | grep -o -m1 'cmux-published-sha: [0-9a-f]\{40\}' | cut -d' ' -f2) || true
+          echo "feed $build at $sha; tag ${tag:-none}; release marker ${marker:-none}"
+          if [ "$tag" = "$sha" ] && [ "$marker" = "$sha" ]; then echo "behind=false" >> "$GITHUB_OUTPUT"; else echo "behind=true" >> "$GITHUB_OUTPUT"; fi
+
+  follow:
+    needs: check
+    if: needs.check.outputs.behind == 'true'
+    environment: release
+    # The first attempt uses the one-job nightly JIT VM. Re-runs use the general secret JIT VM, so a
+    # stuck ephemeral VM does not hold the release follow-up forever (tests/test_ci_secret_jobs_secret_jit.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
+    timeout-minutes: 15
+    env:
+      # Leave five minutes after the bounded budget wait for the tag/release writes and read-back.
+      GH_BUDGET_WAIT_MAX_SECONDS: 600
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the GitHub API retry helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .gh-budget-tooling
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits in the follow-up
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      - name: Mint release tag app token
+        id: release-tag-token
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Move the nightly-next tag and release to the feed's newest build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.release-tag-token.outputs.token }}
+          GITHUB_TOKEN: ''
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 30 -o "$RUNNER_TEMP/feed.xml" "$FEED?m=$(date +%s)"
+          python3 - "$RUNNER_TEMP/feed.xml" "$RUNNER_TEMP" <<'PY'
+          import html, re, sys
+          from pathlib import Path
+          item = Path(sys.argv[1]).read_text().split("<item>", 2)[1]
+          def one(pattern):
+              m = re.search(pattern, item, re.S)
+              return m.group(1).strip() if m else ""
+          build, sha = one(r"<sparkle:version>(\d+)<"), one(r"<cmux:sourceCommit[^>]*>([0-9a-f]{40})<")
+          if not build or not sha:
+              sys.exit("feed's newest item has no build or source commit")
+          dmg = one(r'<enclosure url="([^"]+)"')
+          notes = html.unescape(one(r"<description>(.*?)</description>"))
+          prs = one(r"<cmux:pullRequests[^>]*>([^<]*)<").split()
+          lines = [f"<!-- cmux-published-sha: {sha} -->",
+                   f"Automated nightly build for `{sha[:7]}` from `nightly-next`.",
+                   f"Published commit: `{sha}`.",
+                   f"Build `{build}`, published to the feed outside nightly.yml; nightly-next-release-follow.yml moved "
+                   "this tag and note to it.",
+                   "**cmux NIGHTLY** ships for Apple silicon only (bundle ID `com.cmuxterm.app.nightly`):",
+                   "- [Apple silicon: cmux-nightly-next-macos-arm64.dmg]"
+                   "(https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64.dmg), feed `appcast-arm64.xml`"]
+          if dmg:
+              lines.append(f"- This build: [{dmg.rsplit('/', 1)[-1]}]({dmg})")
+          if notes:
+              lines += ["", "### Changes", "", *[f"- {n}" for n in notes.splitlines() if n.strip()]]
+          if prs:
+              lines += ["", "### PRs in this build", "", *[f"- #{n}" for n in prs]]
+          out = Path(sys.argv[2])
+          (out / "body.md").write_text("\n".join(lines) + "\n")
+          (out / "build").write_text(f"{build} {sha}\n")
+          PY
+          read -r build sha < "$RUNNER_TEMP/build"
+          gh api "repos/$REPO/commits/$sha" --jq .sha > /dev/null
+          ref="repos/$REPO/git/refs/tags/$TAG"
+          if gh api "$ref" --jq .object.sha > /dev/null 2>&1; then
+            gh api -X PATCH "$ref" -f sha="$sha" -F force=true > /dev/null
+          else
+            gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$sha" > /dev/null
+          fi
+          id=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .id)
+          gh api -X PATCH "repos/$REPO/releases/$id" -F body=@"$RUNNER_TEMP/body.md" -f target_commitish="$sha" \
+            -F prerelease=true -f make_latest=false > /dev/null
+          tag=$(gh api "$ref" --jq .object.sha)
+          marker=$(gh api "repos/$REPO/releases/$id" --jq .body | grep -o -m1 'cmux-published-sha: [0-9a-f]\{40\}' | cut -d' ' -f2)
+          [ "$tag" = "$sha" ] && [ "$marker" = "$sha" ] || { echo "::error::tag $tag, release marker $marker; feed build $build is $sha"; exit 1; }
+          echo "build $build: tag $TAG and its release now name $sha"

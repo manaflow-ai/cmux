@@ -119,8 +119,10 @@ jobs:
           # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
           # 358218193, cmux-agents-lander[bot], whose merge-main-into-head
           # commits the land queue makes before it lands a PR (cmux#77193 on
-          # 2026-12-08 went red on CLA for that commit alone).
-          allowlist-ids: '54008264,38676809,67667005,358218193'
+          # 2026-12-08 went red on CLA for that commit alone), and
+          # 358218799, cmux-agents-lanes[bot], which opens PRs for the
+          # maintainers (cmux#75674 went red on CLA as its opener alone).
+          allowlist-ids: '54008264,38676809,67667005,358218193,358218799'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.

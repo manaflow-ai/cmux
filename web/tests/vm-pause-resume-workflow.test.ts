@@ -189,7 +189,16 @@ describe("a resume that never settles", () => {
     const { layer } = fakes({ row: machineRow({ status: "paused" }), providerStatuses });
     const exit = await Effect.runPromise(Effect.gen(function* () {
       const fiber = yield* Effect.fork(resumeVm(resumeCaller).pipe(Effect.provide(layer)));
-      yield* TestClock.adjust("2 minutes");
+      // Step the fake clock and let real microtasks and timers run between
+      // steps. One adjust("2 minutes") raced the fiber on a loaded runner: a
+      // sleep the fiber registered after the adjust never fired, and the test
+      // hung to bun's 5 s timeout (cmux main run 48193019997).
+      for (let step = 0; step < 240; step += 1) {
+        const done = yield* Fiber.poll(fiber);
+        if (done._tag === "Some") return done.value;
+        yield* TestClock.adjust("1 second");
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      }
       return yield* Fiber.await(fiber);
     }).pipe(Effect.provide(TestContext.TestContext)));
     expect(Exit.isFailure(exit)).toBe(true);

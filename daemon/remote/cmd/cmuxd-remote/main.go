@@ -104,16 +104,20 @@ type rpcServer struct {
 	mu sync.Mutex
 	// closed prevents an asynchronous attach from becoming owned after the
 	// connection teardown snapshot has already been drained.
-	closed         bool
-	nextStreamID   uint64
-	nextSessionID  uint64
-	streams        map[string]*streamState
-	sessions       map[string]*sessionState
-	ptyHub         *wsPTYHub
-	ownsPTYHub     bool
-	ptyAttachments map[string]*wsPTYAttachment
-	frameWriter    rpcFrameWriter
-	cliBridge      *cloudCLIBridge
+	closed        bool
+	nextStreamID  uint64
+	nextSessionID uint64
+	streams       map[string]*streamState
+	sessions      map[string]*sessionState
+	ptyHub        *wsPTYHub
+	// ptySessionScope is set for RPC connections authenticated with a
+	// session-bound lease. An empty scope preserves daemon-wide behavior for
+	// unbound leases and local/stdio RPC servers.
+	ptySessionScope string
+	ownsPTYHub      bool
+	ptyAttachments  map[string]*wsPTYAttachment
+	frameWriter     rpcFrameWriter
+	cliBridge       *cloudCLIBridge
 }
 
 type rpcRequestDispatcher struct {
@@ -161,11 +165,17 @@ func (d *rpcRequestDispatcher) dispatch(req rpcRequest) error {
 	// reading the next request, wait only until the attach has reserved or
 	// selected its hub generation so a following pty.close cannot overtake it.
 	if req.Method == "pty.attach.cancel" {
+		if scopeResp := d.server.ptySessionScopeError(req); scopeResp != nil {
+			return d.server.writeRequestResponse(req, *scopeResp)
+		}
 		d.cancelPTYAttach(req)
 		return nil
 	}
 	if req.Method != "pty.attach" {
 		return d.server.handleRequestAndWriteResponse(req)
+	}
+	if scopeResp := d.server.ptySessionScopeError(req); scopeResp != nil {
+		return d.server.writeRequestResponse(req, *scopeResp)
 	}
 
 	select {
@@ -1967,11 +1977,38 @@ func (s *rpcServer) handleRequest(req rpcRequest) rpcResponse {
 }
 
 func (s *rpcServer) handleRequestAndWriteResponse(req rpcRequest) error {
+	if scopeResp := s.ptySessionScopeError(req); scopeResp != nil {
+		return s.writeRequestResponse(req, *scopeResp)
+	}
 	resp := s.handleRequest(req)
+	return s.writeRequestResponse(req, resp)
+}
+
+func (s *rpcServer) writeRequestResponse(req rpcRequest, resp rpcResponse) error {
 	if !rpcRequestExpectsResponse(req) {
 		return s.handleNotificationResponse(req, resp)
 	}
 	return s.frameWriter.writeResponse(resp)
+}
+
+func (s *rpcServer) ptySessionScopeError(req rpcRequest) *rpcResponse {
+	scope := strings.TrimSpace(s.ptySessionScope)
+	if scope == "" || !strings.HasPrefix(req.Method, "pty.") {
+		return nil
+	}
+	sessionID, ok := getStringParam(req.Params, "session_id")
+	if !ok || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(sessionID) == scope {
+		return nil
+	}
+	resp := rpcResponse{
+		ID: req.ID,
+		OK: false,
+		Error: &rpcError{
+			Code:    "forbidden",
+			Message: "PTY session is outside the RPC lease scope",
+		},
+	}
+	return &resp
 }
 
 func (s *rpcServer) handlePTYAttachAndWriteResponse(ctx context.Context, req rpcRequest) error {
@@ -2933,7 +2970,7 @@ func (s *rpcServer) handlePTYList(req rpcRequest) rpcResponse {
 		ID: req.ID,
 		OK: true,
 		Result: map[string]any{
-			"sessions": s.ptyHub.sessionSnapshots(),
+			"sessions": s.ptyHub.sessionSnapshotsForScope(s.ptySessionScope),
 		},
 	}
 }

@@ -50,8 +50,8 @@ jobs:
     name: Dispatch full-suite CI on main
     # A completed full-suite run on main is what starts the next one, so the
     # gate always finds either nothing in flight or the run it must wait for.
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     # Never cancel a running gate: it holds the slot until its dispatched run
     # exists, so two gates never both see "nothing in flight". GitHub drops
@@ -67,6 +67,7 @@ jobs:
       contents: read
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -208,7 +209,7 @@ jobs:
     # three-hourly scheduled tick (the first cron) re-syncs from the newest green or red run, so a missed
     # workflow_run event is caught within one tick. A push has nothing new to
     # report. Reports are idempotent.
-    if: ${{ (github.event_name != 'workflow_run' && github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '23 */3 * * *') && github.ref == 'refs/heads/main') || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml') }}
+    if: ${{ (github.event_name != 'workflow_run' && github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '23 */3 * * *') && github.ref == 'refs/heads/main') || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml') }}
     # The cmux-bot mint below holds an App key: LINUX_RUNNER moves this job only among Blacksmith sizes.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # Attribution reads the failed app-host shard logs of two runs (about
@@ -223,6 +224,8 @@ jobs:
       issues: write
       # Comments on the pull requests suspected of a new failure.
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

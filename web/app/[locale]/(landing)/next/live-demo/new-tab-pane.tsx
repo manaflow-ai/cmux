@@ -1,26 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
+import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark } from "./brand-marks";
+import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
+import { ArrowUp, Mic, Plus, SquarePlus } from "./icons";
 import {
-  ExtensionsPuzzleIcon,
-  HistoryClockIcon,
-  MoreVerticalIcon,
-  NavBackIcon,
-  NavForwardIcon,
-  NavReloadIcon,
-  OmniboxGlobeIcon,
-  OmniboxSearchIcon,
-} from "./browser-toolbar-icons";
-import { ArrowUp, ChevronDown, Globe, Laptop, Mic, Plus, SquarePlus } from "./icons";
-import {
+  PROJECTS,
   type ModelOption,
   type PermissionMode,
   type ProviderId,
   type ReasoningLevel,
 } from "./interactive-data";
 import { ModelPickerPopover } from "./model-picker-popover";
+import { MachineMenu, ProjectMenu, type ProjectFolder } from "./new-tab-pickers";
 import { PermissionMenuButton } from "./permission-popover";
+import { mayTakeTypingFocus, showsComposerCaret } from "./typing-focus";
 
 type Props = {
   embedded?: boolean;
@@ -32,12 +26,18 @@ type Props = {
   fastMode: boolean;
   permissionMode: PermissionMode;
   modelPickerOpen: boolean;
+  /** The demo tour is playing; it types into the composer itself and keeps the visitor's focus. */
+  tourPlaying?: boolean;
   tourInput?: string | null;
   tourOmnibarOpen?: boolean;
   tourOmnibarInput?: string | null;
   tourProvider?: ProviderId | null;
-  onCycleProject: () => void;
-  onCycleMachine: () => void;
+  projectIndex: number;
+  machineIndex: number;
+  onSelectProject: (index: number) => void;
+  onSelectMachine: (index: number) => void;
+  /** Something only the real app does (open a folder, add a host). */
+  onNeedsApp: () => void;
   onSelectPermission: (mode: PermissionMode) => void;
   onToggleModelPicker: () => void;
   onCloseModelPicker: () => void;
@@ -45,7 +45,6 @@ type Props = {
   onSelectReasoning: (r: ReasoningLevel) => void;
   onToggleFast: () => void;
   onSubmitPrompt: (text: string) => void;
-  onQuickOpen?: (kind: "chat" | "browser" | "terminal") => void;
 };
 
 type OmniSuggestion = {
@@ -98,24 +97,6 @@ function ProviderInlineMark({ provider }: { provider: ModelOption["provider"] })
   return <ClaudeMark size={13} />;
 }
 
-function AgentChatBubbleIcon() {
-  return (
-    <svg
-      width="11.5"
-      height="11.5"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.45"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M13.5 7.6c0 2.75-2.46 5-5.5 5a6.1 6.1 0 0 1-2.55-.55L2.5 13l.78-2.38A4.65 4.65 0 0 1 2.5 7.6c0-2.76 2.46-5 5.5-5s5.5 2.24 5.5 5Z" />
-    </svg>
-  );
-}
-
 function NewTabOmnibar({
   omniValue,
   omniOpen,
@@ -159,13 +140,13 @@ function NewTabOmnibar({
     <div className="cm-nt-omnibar">
       <div className="cm-browser-nav">
         <button type="button" className="cm-bar-btn dim" aria-label="Back">
-          <NavBackIcon size={14} />
+          <PackIcon name="back" size={TOOLBAR_GLYPH} />
         </button>
         <button type="button" className="cm-bar-btn dim" aria-label="Forward">
-          <NavForwardIcon size={14} />
+          <PackIcon name="forward" size={TOOLBAR_GLYPH} />
         </button>
-        <button type="button" className="cm-bar-btn dim" aria-label="Reload">
-          <NavReloadIcon size={13.5} />
+        <button type="button" className="cm-bar-btn dim cm-reload" aria-label="Reload">
+          <PackIcon name="reload" size={TOOLBAR_GLYPH} />
         </button>
       </div>
 
@@ -178,7 +159,7 @@ function NewTabOmnibar({
             inputRef.current?.focus({ preventScroll: true });
           }}
         >
-          <OmniboxSearchIcon className="cm-nt-search-ic" />
+          <PackIcon name="search" size={19.5} className="cm-nt-search-ic" />
           <input
             ref={inputRef}
             type="text"
@@ -206,11 +187,7 @@ function NewTabOmnibar({
         {omniOpen && (
           <div className="cm-nt-omni-pop" role="listbox" aria-label="Omnibar suggestions">
             <div className="cm-nt-omni-pop-head">
-              {isUrl ? (
-                <OmniboxGlobeIcon className="cm-nt-omni-pop-ic" />
-              ) : (
-                <OmniboxSearchIcon className="cm-nt-omni-pop-ic" />
-              )}
+              <PackIcon name={isUrl ? "globe" : "search"} size={16} className="cm-nt-omni-pop-ic" />
               <div className="cm-nt-omni-pop-val">
                 {omniValue ? (
                   <>
@@ -238,11 +215,7 @@ function NewTabOmnibar({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onNavigate(row.url)}
                 >
-                  {row.kind === "globe" ? (
-                    <OmniboxGlobeIcon className="cm-nt-omni-row-ic" />
-                  ) : (
-                    <HistoryClockIcon className="cm-nt-omni-row-ic" />
-                  )}
+                  <PackIcon name={row.kind === "globe" ? "globe" : "history"} size={16} className="cm-nt-omni-row-ic" />
                   <span className="cm-nt-omni-row-txt">
                     <span className="cm-nt-omni-row-title">{row.title}</span>
                     {row.domain && (
@@ -258,17 +231,56 @@ function NewTabOmnibar({
 
       <div className="cm-browser-trail">
         <button type="button" className="cm-bar-btn" aria-label="Extensions">
-          <ExtensionsPuzzleIcon size={14.5} />
+          <PackIcon name="extensions" size={24} />
         </button>
         <button type="button" className="cm-bar-btn cm-profile-btn" aria-label="Browser profile">
           <span className="cm-profile-badge">D</span>
         </button>
         <button type="button" className="cm-bar-btn" aria-label="Browser menu">
-          <MoreVerticalIcon size={14.5} />
+          <PackIcon name="more" size={TOOLBAR_GLYPH} />
         </button>
       </div>
     </div>
   );
+}
+
+// Recent folders in the project menu; the first three are the demo's projects.
+const FOLDERS: ProjectFolder[] = [
+  ...PROJECTS.map((name, i) => ({
+    name,
+    where: i === 0 ? "~/code" : undefined,
+    branches: [8, 3, 2][i],
+    app: i === 0,
+  })),
+  { name: "manaflow" },
+  { name: "scratch" },
+  { name: "tmp" },
+];
+
+/**
+ * The New Tab composer's focus: it takes the keyboard when the New Tab opens, as in cmux, so the
+ * caret it shows is where typed keys go. `tourDriven` (the tour plays or types into it) keeps the
+ * visitor's focus where it is; whether to take focus is decided once, when the New Tab opens,
+ * because the tour opens New Tabs before it types anything.
+ */
+function useComposerFocus(tourPlaying: boolean | undefined, tourInput: string | null) {
+  const tourDriven = tourPlaying === true || tourInput !== null;
+  const ref = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
+  const focusOnOpenRef = useRef(!tourDriven);
+
+  useEffect(() => {
+    if (!focusOnOpenRef.current || !mayTakeTypingFocus(document.activeElement)) return;
+    ref.current?.focus({ preventScroll: true });
+  }, []);
+
+  return {
+    composerRef: ref,
+    focusComposer: () => ref.current?.focus({ preventScroll: true }),
+    onComposerFocus: () => setFocused(true),
+    onComposerBlur: () => setFocused(false),
+    showsComposerCaret: (empty: boolean) => showsComposerCaret({ empty, focused, tourDriven }),
+  };
 }
 
 /**
@@ -285,12 +297,16 @@ export function NewTabPane({
   fastMode,
   permissionMode,
   modelPickerOpen,
+  tourPlaying,
   tourInput = null,
   tourOmnibarOpen = false,
   tourOmnibarInput = null,
   tourProvider = null,
-  onCycleProject,
-  onCycleMachine,
+  projectIndex,
+  machineIndex,
+  onSelectProject,
+  onSelectMachine,
+  onNeedsApp,
   onSelectPermission,
   onToggleModelPicker,
   onCloseModelPicker,
@@ -298,11 +314,13 @@ export function NewTabPane({
   onSelectReasoning,
   onToggleFast,
   onSubmitPrompt,
-  onQuickOpen,
 }: Props) {
   const [localInput, setLocalInput] = useState("");
   const [localUrlInput, setLocalUrlInput] = useState("");
   const [localOmniOpen, setLocalOmniOpen] = useState(false);
+  const { composerRef, focusComposer, onComposerFocus, onComposerBlur, showsComposerCaret: composerCaret } =
+    useComposerFocus(tourPlaying, tourInput);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
 
   const input = tourInput !== null ? tourInput : localInput;
   const omniValue = tourOmnibarInput !== null ? tourOmnibarInput : localUrlInput;
@@ -347,24 +365,37 @@ export function NewTabPane({
       <div className={`cm-nt-center${compact ? " is-compact" : ""}`}>
         <div className="cm-nt-stack">
           <div className="cm-nt-pickers">
-            <button type="button" className="cm-nt-pick" onClick={onCycleProject}>
-              <span className="cm-nt-proj-thumb" aria-hidden="true" />
-              <span>{project}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
-            <button type="button" className="cm-nt-pick" onClick={onCycleMachine}>
-              <Laptop size={13} strokeWidth={1.7} className="cm-nt-laptop" />
-              <span>{machine}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
+            <ProjectMenu
+              label={project}
+              folders={FOLDERS}
+              selected={projectIndex}
+              onSelect={(i) => (i < PROJECTS.length ? onSelectProject(i) : onNeedsApp())}
+              onAction={onNeedsApp}
+            />
+            <MachineMenu
+              label={machine}
+              selected={machineIndex}
+              otherDevices={2}
+              onSelect={onSelectMachine}
+              onAction={onNeedsApp}
+            />
           </div>
 
           <div className="cm-nt-card">
-            <div className="cm-nt-input-row" data-tour="nt-input">
-              {!input && !omniOpen && <span className="nt-amber-caret" aria-hidden="true" />}
+            <div
+              className="cm-nt-input-row"
+              data-tour="nt-input"
+              onClick={focusComposer}
+            >
+              {!omniOpen && composerCaret(!input) && (
+                <span className="nt-amber-caret" aria-hidden="true" />
+              )}
               <input
+                ref={composerRef}
                 type="text"
                 value={input}
+                onFocus={onComposerFocus}
+                onBlur={onComposerBlur}
                 onChange={(e) => setLocalInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -395,6 +426,7 @@ export function NewTabPane({
               <div className="cm-nt-bar-right">
                 <div className="cm-mp-anchor">
                   <button
+                    ref={modelButtonRef}
                     type="button"
                     className={`cm-nt-model-btn${modelPickerOpen ? " active" : ""}`}
                     data-tour="nt-model-btn"
@@ -402,7 +434,7 @@ export function NewTabPane({
                     aria-expanded={modelPickerOpen}
                   >
                     <ProviderInlineMark provider={selectedModel.provider} />
-                    <b>{selectedModel.name}</b>
+                    <b>{fastMode ? `${selectedModel.name} Fast` : selectedModel.name}</b>
                     <span>{reasoning}</span>
                   </button>
                   <ModelPickerPopover
@@ -412,6 +444,8 @@ export function NewTabPane({
                     fastMode={fastMode}
                     placement="below"
                     forcedProvider={tourProvider}
+                    tourPlaying={tourPlaying}
+                    triggerRef={modelButtonRef}
                     onSelectModel={onSelectModel}
                     onSelectReasoning={onSelectReasoning}
                     onToggleFast={onToggleFast}
@@ -434,22 +468,6 @@ export function NewTabPane({
             </div>
           </div>
 
-          {compact && onQuickOpen && (
-            <div className="cm-nt-quick">
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-chat" onClick={() => onQuickOpen("chat")}>
-                <AgentChatBubbleIcon />
-                <span>Agent chat</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-browser" onClick={() => onQuickOpen("browser")}>
-                <Globe size={11} strokeWidth={1.8} />
-                <span>Browser</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-terminal" onClick={() => onQuickOpen("terminal")}>
-                <TerminalGlyph size={11} />
-                <span>Terminal</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </>

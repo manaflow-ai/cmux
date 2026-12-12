@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""rc-intel-dry-run.yml moves no ref: it dispatches the RC dry run on feat-cmux-next with rc_dry=intel.
+
+GitHub refuses to point a ref at the feat-cmux-next tip with any token that lacks the workflows scope (the tip changes
+.github/workflows), and the App token must not get that scope. So the dispatch job pushes nothing and holds no
+contents write. It dispatches cmux-tui artifacts on feat-cmux-next with rc_dry=intel, and nightly.yml follows the same
+way. workflow_run carries no inputs, so build and verdict pick the dry run's runs by the title its rc_dry input
+gives them. A run of any other feat-cmux-next build never dispatches anything and never fails this workflow, and it
+waits in a concurrency group of its own.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/rc-intel-dry-run.yml"
+
+
+class RcIntelDryRunMovesNoRef(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = WORKFLOW.read_text(encoding="utf-8")
+        cls.doc = yaml.safe_load(cls.text)
+        cls.on = cls.doc.get("on", cls.doc.get(True))
+
+    def run_text(self, job: str) -> str:
+        """The job's run scripts, with a job-level literal BRANCH filled in for "$BRANCH"."""
+        spec = self.doc["jobs"][job]
+        body = "\n".join(str(s.get("run", "")) for s in spec.get("steps") or [])
+        branch = str((spec.get("env") or {}).get("BRANCH", ""))
+        return body if "${{" in branch or not branch else body.replace('"$BRANCH"', branch)
+
+    def test_dispatch_moves_no_ref(self) -> None:
+        job = self.doc["jobs"]["dispatch"]
+        self.assertNotEqual((job.get("permissions") or {}).get("contents"), "write")
+        body = self.run_text("dispatch")
+        self.assertNotRegex(body, r"git\b[^\n]*\bpush\b")
+        self.assertNotRegex(body, r"git/refs")
+        for step in job.get("steps") or []:
+            self.assertNotEqual((step.get("with") or {}).get("permission-contents"), "write", step.get("name"))
+
+    def test_dispatch_runs_cmux_tui_on_feat_cmux_next_with_the_input(self) -> None:
+        body = self.run_text("dispatch")
+        self.assertRegex(body, r"gh workflow run cmux-tui-artifacts\.yml[^\n]*--ref feat-cmux-next[^\n]*-f rc_dry=intel")
+
+    def test_build_dispatches_nightly_on_feat_cmux_next_with_the_input(self) -> None:
+        body = self.run_text("build")
+        self.assertRegex(body, r"gh workflow run nightly\.yml[^\n]*-f rc_dry=intel")
+
+    def test_workflow_run_follows_feat_cmux_next_but_only_dry_run_titles(self) -> None:
+        self.assertIn("feat-cmux-next", self.on["workflow_run"]["branches"])
+        for job in ("build", "verdict"):
+            cond = str(self.doc["jobs"][job]["if"])
+            self.assertIn("display_title", cond, job)
+        self.assertIn("display_title", str(self.doc["concurrency"]["group"]))
+
+    def test_dry_completion_groups_preserve_source_run_and_attempt(self) -> None:
+        concurrency = self.doc["concurrency"]
+        group = str(concurrency["group"])
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertIn(
+            "(startsWith(github.event.workflow_run.head_branch, 'rc-dry/') || "
+            "contains(github.event.workflow_run.display_title, 'RC Intel dry run')) && "
+            "format('rc-intel-dry-run-{0}-dry-{1}-{2}', github.event.workflow_run.name, "
+            "github.event.workflow_run.id, github.event.workflow_run.run_attempt) || "
+            "format('rc-intel-dry-run-{0}-other', github.event.workflow_run.name)",
+            group,
+        )
+        self.assertIn("inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id)", group)
+        self.assertTrue(group.endswith("|| 'rc-intel-dry-run' }}"))
+
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -96,6 +96,8 @@ class FakeAPI:
         self.calls: list[str] = []
         self.cancelled_at: float | None = None
         self.cancel_attempt = 0
+        # Newer main full-suite dispatches that finished with a verdict (newer_main_verdicts()); none by default.
+        self.main_verdicts: list[int] = []
 
     def run(self, run_id):
         self.calls.append("run")
@@ -137,6 +139,10 @@ class FakeAPI:
     def branch_head(self, branch):
         self.calls.append(f"branch:{branch}")
         return self.head
+
+    def newer_main_verdicts(self, path, run_id):
+        self.calls.append("main-verdicts")
+        return list(self.main_verdicts)
 
     def cancel(self, run_id, before_send=None):
         if before_send is not None:
@@ -1193,6 +1199,7 @@ class Rescuing(unittest.TestCase):
     def test_a_push_during_the_cancel_is_not_overwritten(self):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         heads = iter([HEAD, "b" * 40])
         # Main's dispatch: a pull request's run at its open head is never cancelled (OPEN_HEAD_RULE).
         api.branch_head = lambda branch: next(heads)
@@ -2392,6 +2399,7 @@ class BlacksmithStall(unittest.TestCase):
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])],
                       snapshot=blacksmith_snapshot(queued=40, running=0, oldest=30))
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
@@ -3278,6 +3286,7 @@ class SideLanes(unittest.TestCase):
                       steps=[{"name": "Run the guard tests", "conclusion": "failure"}])
         clock = Clock()
         api = FakeAPI(clock, lambda seconds: persistent_run()(seconds) + [failed], marker=True, head="b" * 40)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         _, summary = run_main(api, clock, payload=main_event())
         self.assertIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
@@ -3565,6 +3574,47 @@ class SideLanes(unittest.TestCase):
         rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
                       log=lines.append)
         self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines))
+
+    def test_a_hook_refusal_on_the_ci_v2_mac_label_is_rerun(self):
+        # Run 48239050150 (relay-tls.yml, workflow_dispatch on feat-cmux-next, 2026-12-09): diagnostic-presentation
+        # asked for CI v2's plain `cmux-mac` (no pool label) and glaeda's hook refused it in "Set up runner" on
+        # cmux38-glaeda-5 (JOB_DISK_PEAK_REFUSES: 80.0 GiB free, 91.2 needed). The sweeper found the failed run and
+        # stopped at "no job of the run asked for a persistent pool", so it stayed red at attempt 1.
+        steps = [{"name": "Set up job", "conclusion": "success"},
+                 {"name": "Set up runner", "conclusion": "failure"},
+                 {"name": "Run actions/checkout", "conclusion": "skipped"},
+                 {"name": "Complete runner", "conclusion": "success"},
+                 {"name": "Complete job", "conclusion": "success"}]
+        keychain = job("System-keychain", status="completed", labels=["macos-15"], runner="gh")
+        keychain.update(conclusion="success", started_at=stamp(0), completed_at=stamp(120),
+                        steps=[{"name": "Set up job", "conclusion": "success"}])
+        target = rescue.target_from_event(side_event(event="workflow_dispatch", pull_requests=[]),
+                                          "manaflow-ai/cmux")
+        for labels in (("cmux-mac",), ("cmux-mac", "xcode-26.6"), ("cmux-48239050150-1-mac",)):
+            refusal = refused_job("diagnostic-presentation", seconds=36, steps=steps, labels=labels)
+            self.assertTrue(rescue.refused(refusal), labels)
+            self.assertEqual(rescue.refusal_route(refusal), labels[0])
+            # CI v2's scheduler owns the label's queue: no queue or stall rescue counts it as an owned pool.
+            self.assertIsNone(rescue.job_pool(refusal))
+            clock = Clock()
+            api = FakeAPI(clock, lambda seconds, refusal=refusal: [refusal, keychain],
+                          finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+            lines: list[str] = []
+            outcome = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                                    log=lines.append)
+            self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines) + f"\n{outcome}")
+            self.assertTrue(any(f"refused by {labels[0]}" in line for line in lines), "\n".join(lines))
+        # A job on the label that ran its own steps and failed is still the code's, and a passed job is no refusal.
+        red = refused_job("diagnostic-presentation", seconds=600, labels=("cmux-mac",), steps=[
+            {"name": "Set up job", "conclusion": "success"}, {"name": "Set up runner", "conclusion": "success"},
+            {"name": "Verify", "conclusion": "failure"}])
+        self.assertFalse(rescue.refused(red))
+        clock = Clock()
+        api = FakeAPI(clock, lambda seconds: [red, keychain], finished=lambda seconds: True, conclusion="failure")
+        rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                      log=lambda text: None)
+        self.assertNotIn("rerun-failed", api.calls)
+        self.assertNotIn("rerun", api.calls)
 
     def test_a_refused_side_job_is_rerun(self):
         def jobs(seconds):
@@ -5347,6 +5397,7 @@ class MainDispatch(unittest.TestCase):
         # dispatcher start the new HEAD when it completes.
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         _, summary = run_main(api, clock, payload=main_event())
         self.assertIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
@@ -5355,6 +5406,7 @@ class MainDispatch(unittest.TestCase):
         # Main moving during the cancel: cancelled, and its completion dispatches the new HEAD.
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         heads = iter([HEAD, "b" * 40])
         api.branch_head = lambda branch: next(heads)
         _, summary = run_main(api, clock, payload=main_event())
@@ -5411,18 +5463,67 @@ class MainDispatch(unittest.TestCase):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
                                failed_only=True)
-        self.assertEqual(result, f"cancelled run {RUN_ID}, not re-run: main has moved on, and "
-                                 "ci-main-full-suite.yml dispatches its new HEAD once this run completes")
+        self.assertEqual(result, f"cancelled run {RUN_ID}, not re-run: main has moved on, and a newer "
+                                 f"full-suite run on it ({RUN_ID + 5}) already finished with a verdict")
         self.assertNotIn("rerun-failed", api.calls)
+
+    def test_a_stuck_main_run_is_re_run_when_main_moved_but_has_no_newer_verdict(self):
+        # Detector for 2026-12-09: main moves all day, and cancelling its stuck full suite without a re-run
+        # whenever it did left main with no finished full suite for hours (coordinator: "Main runs are the
+        # verdict"). Each dispatch has its own concurrency group, so the re-run queues behind nothing.
+        clock = Clock()
+        api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40)
+        _, summary = run_main(api, clock, payload=main_event())
+        self.assertIn("main-verdicts", api.calls)
+        self.assertIn("cancel", api.calls)
+        self.assertIn("rerun", api.calls)
+        self.assertNotIn("not re-run", summary)
+        # A later attempt stuck the same way re-runs its failed jobs too.
+        clock = Clock()
+        api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
+                      rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])])
+        api.attempt = 2
+        target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
+        result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
+                               failed_only=True)
+        self.assertNotIn("not re-run", result)
+        self.assertIn("rerun-failed", api.calls)
+
+    def test_only_a_finished_non_cancelled_newer_main_dispatch_counts_as_a_verdict(self):
+        runs = [{"id": RUN_ID - 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"},
+                {"id": RUN_ID + 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "cancelled"},
+                {"id": RUN_ID + 2, "event": "workflow_dispatch", "status": "in_progress", "conclusion": None},
+                {"id": RUN_ID + 3, "event": "push", "status": "completed", "conclusion": "success"},
+                {"id": RUN_ID + 4, "event": "workflow_dispatch", "status": "completed", "conclusion": "failure"},
+                {"id": RUN_ID + 5, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}]
+        api = rescue.GitHub("token", "manaflow-ai/cmux")
+        paths = []
+        api.request = lambda method, path, *rest, **kw: paths.append(path) or {"workflow_runs": runs}
+        self.assertEqual(api.newer_main_verdicts(".github/workflows/ci.yml", RUN_ID), [RUN_ID + 4, RUN_ID + 5])
+        self.assertEqual(paths, ["/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch"
+                                 "&status=completed&per_page=20"])
+
+    def test_cmux_browser_never_cancels_a_main_run_it_is_called_by(self):
+        # ci.yml calls cmux-browser.yml, whose group inherits github.ref: on main every full suite and every
+        # browser push shared one group and cancelled each other's browser job ("higher priority waiting
+        # request for cmux-browser-refs/heads/main"). On main the group is per run.
+        text = (ROOT / ".github/workflows/cmux-browser.yml").read_text()
+        block = text.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        group = next(line.split(":", 1)[1].strip() for line in block.splitlines()
+                     if line.strip().startswith("group:"))
+        self.assertIn("github.run_id", group)
+        self.assertIn("github.ref == 'refs/heads/main'", group)
 
     def test_a_moved_main_run_someone_re_ran_is_not_cancelled(self):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[BLACKSMITH])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=1, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)
@@ -5433,6 +5534,7 @@ class MainDispatch(unittest.TestCase):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[BLACKSMITH])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.run = lambda run_id: {}
         target = rescue.Target(run_id=RUN_ID, attempt=1, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)

@@ -2446,6 +2446,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             "if [ \"$1 $2 $3\" = 'x vp check' ] && [ -f vite.config.ts ] && [ ! -f ../config/vite-plus/check.ts ]; then\n"
             "  echo \"[UNRESOLVED_IMPORT] Could not resolve '../config/vite-plus/check' in $PWD/vite.config.ts\"; exit 1\n"
             "fi\n"
+            "if [ \"$1\" = install ] && [ -f INSTALL_NOTE ]; then echo \"Resolved, downloaded and extracted [2] from $PWD/package.json\"; fi\n"
             "if [ \"$1 $2 $3\" = 'x vp check' ] && ls BAD*.tsx >/dev/null 2>&1; then echo 'error: Formatting issues found'; for f in BAD*.tsx; do echo \"$PWD/$f\"; done; exit 1; fi\n"
         )
         bun.chmod(0o755)
@@ -2730,6 +2731,17 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("base", result.stderr)
 
+    def test_bun_install_output_is_not_blamed_on_the_pr_on_a_red_base(self):
+        # cmux#79487 (2026-12-10): the merged tree's output held bun install's lines as well as vp check's, the
+        # base's held only vp check's, so a "package.json" bun install printed counted as a new vp red.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(
+                directory, {"webviews/Good.tsx": "x\n"},
+                base_files={"webviews/BAD.tsx": "x\n", "webviews/INSTALL_NOTE": "x\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertNotIn("not on the base", result.stderr)
+
     def test_a_new_vp_check_failure_on_a_red_base_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
             result, marker, log = self.run_merge(
@@ -3008,6 +3020,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         fork=False,
         rest_merge_error=False,
         rest_quota=False,
+        busy_once=False,
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3021,6 +3034,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     #!/bin/sh
                     set -eu
                     printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
+                    if [ "{int(busy_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.busy" ]; then
+                      : > "$GH_FAKE_LOG.busy"
+                      echo "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds" >&2
+                      exit 1
+                    fi
                     if [ "$1" = pr ] && [ "$2" = view ]; then
                       if [ "{int(metadata_quota)}" = 1 ]; then
                         echo "GraphQL: {metadata_error}" >&2
@@ -3097,6 +3115,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                 "GH_FAKE_LOG": str(log),
                 "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                 "GH_MERGE_GREEN_TEST": "1",
+                "GH_MERGE_GREEN_BUSY_PAUSE": "0",
             })
             result = subprocess.run(
                 [str(helper), "example/repo#123", *merge_args],
@@ -3115,6 +3134,17 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(any("repos/example/repo/pulls/123/merge" in call for call in calls))
         self.assertTrue(any("sha=" + HEAD in call for call in calls))
         self.assertTrue(any("merge_method=squash" in call for call in calls))
+
+    def test_a_busy_gh_quota_slot_is_waited_out_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s. That is a wait, not an
+        # unreadable pull request: cmux#79487's merge refused "not green: cannot read" on it (2026-12-10).
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              busy_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read", result.stderr)
+        self.assertTrue(calls[0].startswith("pr view"))
+        self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
+        self.assertTrue(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))

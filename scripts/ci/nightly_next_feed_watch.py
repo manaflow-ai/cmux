@@ -55,6 +55,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 # Every way a read can fail in transit. `urllib` raises OSError for a refused
 # connection, a timeout or an HTTP status, but a truncated response arrives as
@@ -125,6 +126,10 @@ PUBLISHED_MARKER = re.compile(r"<!--\s*cmux-published-sha:\s*([0-9a-f]{40})\s*--
 RESUME_TITLE = re.compile(r"^Resume nightly-next run ([1-9][0-9]*) attempt ([1-9][0-9]?)$")
 # nightly.yml's run-name for the loop's own retry of a failed run, which takes the push group's place.
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
+# The feed-writing run dispatches this advisory tail only after publication.
+# It builds/signs no app, so it must never make the starvation guard wait while
+# a newer landing still needs an installable build.
+FINISH_TITLE = "Finish a published nightly-next build"
 # The coordinator alarm (feed_alarm). cmuxterm-hq's base-red-watch reads ALARM_MARKER and the ALARM_HEAD line
 # from the open nightly-next-feed-stale issue's body and pages the coordinator once per marker: keep the three
 # in step with its nightly_alarm_pass.
@@ -649,6 +654,8 @@ def run_is_building(run: dict, jobs: list[dict], now: dt.datetime,
     `queued_minutes`). A job `waiting` on an environment is gated, not stuck,
     so it keeps the run.
     """
+    if run.get("event") == "workflow_dispatch" and str(run.get("display_title") or "").startswith(FINISH_TITLE):
+        return False
     if any(job.get("name") == PUBLISH_JOB and job.get("status") == "completed" for job in jobs):
         return False
     return run_holds_group(run, jobs, now, unstarted_minutes)
@@ -667,6 +674,56 @@ def started(gh: "GitHub", run: dict, now: dt.datetime, errors: list[Exception] |
         return True
 
 
+# A promotion on main (nightly.yml, run-name "Promote nightly-next to ...") moves nightly-next in about 20 s and its
+# push run appears within about 20 s more. One created this recently counts as a start whatever its status reads; one
+# still running counts until PROMOTION_MINUTES, past which it is stuck, not about to start a build. The rolling rule
+# (nightly_next_rolling.py) and this watch's starvation dispatch both read it here (promotion_may_start).
+PROMOTION_TITLE = "Promote nightly-next to"
+PROMOTION_MINUTES = 15.0
+PROMOTION_RACE_MINUTES = 2.0
+
+
+def promotion_may_start(run: dict, now: dt.datetime, promotion_minutes: float = PROMOTION_MINUTES) -> float | None:
+    """The age in minutes of a promotion run on main that may still start a nightly-next build (its push run may not
+    be listed yet), None when it is no promotion, or it cannot start one any more."""
+    if not str(run.get("display_title") or "").startswith(PROMOTION_TITLE):
+        return None
+    try:
+        age = (now - parse_time(run["created_at"])).total_seconds() / 60
+    except (KeyError, TypeError, ValueError):
+        return None
+    if age < 0:
+        return None
+    if age < PROMOTION_RACE_MINUTES or (run.get("status") != "completed" and age < promotion_minutes):
+        return age
+    return None
+
+
+def next_promotion_in_flight(gh: "GitHub", now: dt.datetime, errors: list[Exception] | None = None) -> str:
+    """Why cmux NEXT's starvation dispatch waits for a promotion on main, "" when none may still start a build.
+
+    2026-11-29: tick 46249552481 promoted 98fdc253 at 09:53Z; this watch dispatched the tick at 09:54:11, 32 s before
+    that promotion's push run (46249701256) existed, so nothing held it. The dispatched tick promoted 6e5f123e at
+    10:02, 98fdc253's run left its slot unbuilt, and 6e5f123e's run failed: nothing published 09:33Z to 11:00Z.
+    A failed read holds nothing (with a warning): the tick applies the rolling rule to a dispatch too."""
+    try:
+        runs = gh.runs_page("nightly.yml", "main", per_page=10, event="workflow_dispatch")["workflow_runs"]
+    except TRANSPORT as error:
+        if errors is not None:
+            errors.append(error)
+        print(f"::warning::could not read main's promotions ({error!r}); the tick's rolling rule holds a dispatch")
+        return ""
+    except Exception as error:  # noqa: BLE001 - a malformed listing holds nothing; the tick still holds
+        print(f"::warning::could not read main's promotions ({error!r}); the tick's rolling rule holds a dispatch")
+        return ""
+    for run in runs:
+        age = promotion_may_start(run, now)
+        if age is not None:
+            return (f"promotion {run.get('html_url', run.get('id', '?'))} ({age * 60:.0f} s old, "
+                    f"{run.get('status')}) may still start a nightly-next build")
+    return ""
+
+
 def next_delivery_workflows(train: str) -> list[tuple[str, str]]:
     """The (workflow, branch) runs that may hold cmux NEXT's starvation dispatch back: nightly-next's
     own builds, and the train when it is on (repository variable NIGHTLY_NEXT_TRAIN; a dry run
@@ -674,8 +731,9 @@ def next_delivery_workflows(train: str) -> list[tuple[str, str]]:
     (`next_carries_tip`). Main's runs are not here: classic NIGHTLY is unsupported (Leo,
     2026-10-27), and a classic build or an unsigned resume on main carries no feat-cmux-next tip,
     yet a main run created after the tip landed held the NEXT dispatch back (review of 47a10b07).
-    A promotion or tick in flight is not counted either: the dispatch this allows asks the tick,
-    and the promotion ignores a request that does not move nightly-next forward.
+    A promotion in flight is not a run here: `next_promotion_in_flight` holds the dispatch for it
+    (2026-11-29, 98fdc253's push run was not listed yet). A tick in flight is not counted: the
+    dispatch this allows asks the tick, whose rolling rule holds it while a build runs.
     """
     flows = [("nightly.yml", "nightly-next")]
     # GitHub compares strings case-insensitively; so does this.
@@ -770,7 +828,7 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
                         minutes: float = 25.0, tip_input: str | None = None,
                         feed_unknown: bool = False, by_tip_age: bool = False,
                         carries=None, api_errors: list[Exception] | None = None,
-                        started_check=None) -> str:
+                        started_check=None, holding=None) -> str:
     """Start one build of the branch tip after `minutes` without a publication.
 
     Nothing is ever cancelled: a newer tip builds alongside a running build,
@@ -814,6 +872,9 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
     `by_tip_age` (cmux NEXT) is the rolling rule: past `minutes` since the
     feed's newest item OR since the tip landed, the tip is dispatched unless a
     started build carries it. It costs the tip read on every pass, two calls.
+
+    `holding()` (cmux NEXT: `next_promotion_in_flight`) returns why a build that
+    is starting but not yet listed holds the dispatch, "" when nothing does.
     """
     if feed_unknown:
         # A feed path we could not read is not evidence of freshness. Usually
@@ -854,11 +915,56 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
               and (started_check or started)(gh, run, now, api_errors)]
     if active:
         return f"running {active[0].get('html_url', active[0].get('id', '?'))}"
+    held = holding() if holding else ""
+    if held:
+        return f"held: {held}"
     gh.dispatch(workflow, ref, {**(inputs or {}), tip_input: tip} if tip_input else inputs)
     return f"dispatched {workflow} for {tip}"
 
 
+def feed_source_commit(feed_xml: str) -> str:
+    """Source of the highest Sparkle build, matching the publisher's build ordering.
+
+    A missing or conflicting source on the highest build is unknown, never
+    evidence that an older item is current. Read namespaced elements/attributes
+    rather than depending on XML prefixes or the order of items.
+    """
+    sparkle = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+    source_tag = "{https://cmux.com/xml-namespaces/cmux}sourceCommit"
+    try:
+        root = ET.fromstring(feed_xml)
+    except ET.ParseError:
+        return ""
+    highest = -1
+    sources: set[str] = set()
+    for item in root.iter("item"):
+        versions = [element.text or "" for element in item.iter(sparkle + "version")]
+        versions.extend(element.get(sparkle + "version", "") for element in item.iter()
+                        if sparkle + "version" in element.attrib)
+        if not versions:
+            continue
+        if any(not re.fullmatch(r"[0-9]{1,20}", value.strip()) for value in versions):
+            return ""
+        build = max(int(value.strip()) for value in versions)
+        if build < highest:
+            continue
+        if build > highest:
+            highest, sources = build, set()
+        commits = [(element.text or "").strip().lower() for element in item.findall(source_tag)]
+        sources.add(commits[0] if len(commits) == 1 and re.fullmatch(r"[0-9a-f]{40}", commits[0]) else "")
+    return next(iter(sources)) if len(sources) == 1 else ""
+
+
 def published_commit(gh: GitHub) -> str:
+    # Publication to the CDN can precede the advisory GitHub release mirror.
+    # Use the appcast clients actually poll for freshness and recovery decisions.
+    try:
+        source = feed_source_commit(fetch_feed(BARE_FEED_URL))
+    except TRANSPORT:
+        source = ""
+    if source:
+        return source
+    print("::warning::nightly feed source unavailable; falling back to GitHub release marker")
     try:
         body = gh.call("GET", "/releases/tags/nightly-next").get("body") or ""
     except TRANSPORT:
@@ -1071,7 +1177,7 @@ def main(argv: list[str]) -> int:
     gh = GitHub(args.repo, token, args.dry_run)
     now = dt.datetime.now(dt.timezone.utc)
 
-    # Read the NEXT release marker once, inside whichever boundary asks for it
+    # Resolve the NEXT published source once, inside whichever boundary asks for it
     # first. Reading them up here instead is what made the 2026-10-26 stall
     # invisible: one 403 on a release lookup raised before any guard ran, and
     # the run still reported success.
@@ -1093,6 +1199,7 @@ def main(argv: list[str]) -> int:
         active_workflows=next_delivery_workflows(args.train),
         carries=lambda run, tip, landed: next_holds_dispatch(gh, run, tip, landed, api_errors),
         started_check=next_started,
+        holding=lambda: next_promotion_in_flight(gh, now, api_errors),
         api_errors=api_errors), api_errors)
     # cmux NIGHTLY's feed on its own: its staleness comes from the two feeds, so neither a failed
     # re-run nor an API error elsewhere can turn a stale feed green.

@@ -1,0 +1,93 @@
+name: rc-dry-sim
+
+# Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too. let's keep applying
+# these principles to things".
+# A change to rc-intel-dry-run.yml meets the whole RC Intel dry run chain in seconds, before a live pass (15-40 min to
+# its first signal; fifteen live runs in a row failed or were cancelled on 12-10/11, one break found per run):
+# feat-cmux-next's scripts/nightly-sim/rc_dry.py walks rc-intel-dry-run.yml, cmux-tui artifacts, and nightly.yml under
+# recorded GitHub answers on feat-cmux-next's tree with ci-infra/stable's scripts/ci overlay. It fails only on breaks
+# this pull request's rc-intel-dry-run.yml adds over the base's. No token: anonymous reads only.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/rc-intel-dry-run.yml"
+      - ".github/workflows/rc-dry-sim.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc-dry-sim-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  simulate:
+    name: rc-dry-sim (simulate the RC Intel dry run chain)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        timeout-minutes: 5
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            .github/workflows/rc-intel-dry-run.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout feat-cmux-next (the tree a dry run moves to, and the simulator)
+        timeout-minutes: 5
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: feat-cmux-next
+          path: .rc-dry-tree
+          sparse-checkout: |
+            .github
+            .node-version
+            /scripts/
+            tests
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout ci-infra/stable scripts/ci (the live decide.cjs overlay)
+        timeout-minutes: 5
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ vars.CI_INFRA_PIN || 'ci-infra/stable' }}
+          path: .rc-dry-overlay
+          sparse-checkout: |
+            scripts/ci
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Node (the decide harness)
+        timeout-minutes: 3
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .rc-dry-tree/.node-version
+
+      - name: Simulate the RC Intel dry run chain (new breaks over the base fail)
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git show HEAD^1:.github/workflows/rc-intel-dry-run.yml > "$RUNNER_TEMP/base.yml" 2>/dev/null; then
+            base=(--baseline-workflow "$RUNNER_TEMP/base.yml")
+          fi
+          overlay=()
+          if [ -f .rc-dry-overlay/scripts/ci/nightly-steps/decide.cjs ] \
+            && python3 .rc-dry-tree/scripts/nightly-sim/rc_dry.py --help 2>&1 | grep -F -- '--overlay-root' >/dev/null; then
+            overlay=(--overlay-root .rc-dry-overlay)
+          fi
+          python3 .rc-dry-tree/scripts/nightly-sim/rc_dry.py -v --root .rc-dry-tree \
+            ${overlay[@]+"${overlay[@]}"} \
+            --workflow .github/workflows/rc-intel-dry-run.yml ${base[@]+"${base[@]}"}

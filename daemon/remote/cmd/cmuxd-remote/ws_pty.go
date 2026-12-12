@@ -572,45 +572,50 @@ func handleWebSocketPTY(w http.ResponseWriter, r *http.Request, cfg wsPTYServerC
 }
 
 func consumeWebSocketLease(path string, auth wsAuthFrame) error {
+	_, err := consumeWebSocketLeaseWithScope(path, auth)
+	return err
+}
+
+func consumeWebSocketLeaseWithScope(path string, auth wsAuthFrame) (string, error) {
 	wsLeaseMu.Lock()
 	defer wsLeaseMu.Unlock()
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errWSLeaseMissing
+			return "", errWSLeaseMissing
 		}
-		return err
+		return "", err
 	}
 	var lease wsLease
 	if err := json.Unmarshal(data, &lease); err != nil {
-		return errWSLeaseForbidden
+		return "", errWSLeaseForbidden
 	}
 	if lease.Version != 1 {
-		return errWSLeaseForbidden
+		return "", errWSLeaseForbidden
 	}
 	if lease.ExpiresAtUnix <= time.Now().Unix() {
-		return errWSLeaseExpired
+		return "", errWSLeaseExpired
 	}
 	if lease.SessionID != "" && lease.SessionID != auth.SessionID {
-		return errWSLeaseForbidden
+		return "", errWSLeaseForbidden
 	}
 
 	expected, err := hex.DecodeString(strings.TrimSpace(lease.TokenSHA256))
 	if err != nil || len(expected) != sha256.Size {
-		return errWSLeaseForbidden
+		return "", errWSLeaseForbidden
 	}
 	actualHash := sha256.Sum256([]byte(auth.Token))
 	if subtle.ConstantTimeCompare(expected, actualHash[:]) != 1 {
-		return errWSLeaseForbidden
+		return "", errWSLeaseForbidden
 	}
 
 	if lease.SingleUse {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	return strings.TrimSpace(lease.SessionID), nil
 }
 
 type wsRPCFrameWriter struct {
@@ -673,7 +678,8 @@ func handleWebSocketRPC(w http.ResponseWriter, r *http.Request, cfg wsPTYServerC
 		auth.SessionID = "default"
 	}
 
-	if err := consumeWebSocketLease(cfg.RPCAuthLeaseFile, auth); err != nil {
+	ptySessionScope, err := consumeWebSocketLeaseWithScope(cfg.RPCAuthLeaseFile, auth)
+	if err != nil {
 		if errors.Is(err, errWSLeaseMissing) {
 			_ = conn.Close(websocket.StatusPolicyViolation, "no active lease")
 			return
@@ -696,13 +702,14 @@ func handleWebSocketRPC(w http.ResponseWriter, r *http.Request, cfg wsPTYServerC
 
 	connectionCtx, cancelConnection := context.WithCancel(r.Context())
 	server := &rpcServer{
-		nextStreamID:  1,
-		nextSessionID: 1,
-		streams:       map[string]*streamState{},
-		sessions:      map[string]*sessionState{},
-		ptyHub:        cfg.PTYHub,
-		ownsPTYHub:    false,
-		cliBridge:     cfg.CLIBridge,
+		nextStreamID:    1,
+		nextSessionID:   1,
+		streams:         map[string]*streamState{},
+		sessions:        map[string]*sessionState{},
+		ptyHub:          cfg.PTYHub,
+		ptySessionScope: ptySessionScope,
+		ownsPTYHub:      false,
+		cliBridge:       cfg.CLIBridge,
 		frameWriter: &wsRPCFrameWriter{
 			conn:    conn,
 			writeMu: writeMu,
@@ -1716,12 +1723,18 @@ func (h *wsPTYHub) closeSessionByID(sessionID string) bool {
 }
 
 func (h *wsPTYHub) sessionSnapshots() []map[string]any {
+	return h.sessionSnapshotsForScope("")
+}
+
+func (h *wsPTYHub) sessionSnapshotsForScope(scope string) []map[string]any {
+	scope = strings.TrimSpace(scope)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	keys := make([]wsPTYSessionKey, 0, len(h.sessions))
 	for key, session := range h.sessions {
-		if key.kind == wsPTYPersistentSession && session != nil && !session.closed {
+		if key.kind == wsPTYPersistentSession && session != nil && !session.closed &&
+			(scope == "" || key.sessionID == scope) {
 			keys = append(keys, key)
 		}
 	}

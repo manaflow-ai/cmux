@@ -21,11 +21,13 @@
 # "newest" candidate while only the PR's main-side merge (f4b331d15) was published, and
 # every reload build failed in exact mode.
 #
-# Usage: scripts/ci/resolve-cmux-tui-client-commit.sh [--max-fallback <n>] [--head <rev>]
+# Usage: scripts/ci/resolve-cmux-tui-client-commit.sh [--max-fallback <n>] [--fallback-latest] [--head <rev>]
 #   --max-fallback <n>  older input versions (groups of commits with identical client
 #                       inputs) that may stand in when no commit with newer inputs has a
 #                       manifest yet (artifacts run failed or still running). Default 0: a
 #                       commit with HEAD's exact inputs must be published, or this fails.
+#   --fallback-latest    if the bounded history has no published client, use the commit
+#                       named by latest/manifest.json. Intended for rolling nightlies.
 #   --head <rev>        history to search (default HEAD).
 # Env: CMUX_TUI_CLIENT_MANIFEST_BASE (default https://files.cmux.com/cmux-tui),
 #      CMUX_TUI_CLIENT_REMOTE (default origin; where a shallow clone deepens from),
@@ -40,6 +42,7 @@ PATHS=(cmux-tui ghostty .github/workflows/cmux-tui-artifacts.yml .github/workflo
 BASE="${CMUX_TUI_CLIENT_MANIFEST_BASE:-https://files.cmux.com/cmux-tui}"
 REMOTE="${CMUX_TUI_CLIENT_REMOTE:-origin}"
 MAX_FALLBACK=0
+FALLBACK_LATEST=0
 HEAD_REV=HEAD
 
 log() { echo "resolve-cmux-tui-client-commit: $*" >&2; }
@@ -48,6 +51,7 @@ usage() { sed -n '2,28p' "$0"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --max-fallback) shift; MAX_FALLBACK="${1:?--max-fallback needs a value}" ;;
+    --fallback-latest) FALLBACK_LATEST=1 ;;
     --head) shift; HEAD_REV="${1:?--head needs a value}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 64 ;;
@@ -257,6 +261,18 @@ for ((g = 0; g < ${#GROUP_KEYS[@]}; g++)); do
   skipped=$((skipped + 1))
   if [[ $skipped -gt $MAX_FALLBACK ]]; then break; fi
 done
+
+if [[ -z "$chosen" ]]; then
+  if [[ $FALLBACK_LATEST -eq 1 ]]; then
+    latest_url="$BASE/latest/manifest.json"
+    latest_manifest="$(curl --proto '=https,file' --tlsv1.2 -fsS --retry 5 --retry-all-errors --retry-delay 2 "$latest_url" 2>/dev/null || true)"
+    latest_commit="$(python3 -c 'import json,sys; value=json.load(sys.stdin).get("commit", ""); print(value if isinstance(value, str) else "")' <<<"$latest_manifest" 2>/dev/null || true)"
+    if [[ "$latest_commit" =~ ^[0-9a-f]{40}$ ]]; then
+      chosen="$latest_commit"
+      echo "::warning title=cmux-tui client latest fallback::no commit-addressed client was found in the bounded history; bundling latest published client $chosen" >&2
+    fi
+  fi
+fi
 
 if [[ -z "$chosen" ]]; then
   echo "error: no commit with HEAD's cmux-tui client inputs has a published client at $BASE/<commit>/manifest.json" >&2

@@ -82,10 +82,10 @@ enable_xctest_automation_mode() {
     return 0
   fi
 
-  if sudo -n true 2>/dev/null; then
-    sudo -n automationmodetool enable-automationmode-without-authentication
-  else
-    echo "::warning::Passwordless sudo unavailable; XCTest will use its default automation-mode setup"
+  # Probe the command itself, never `sudo -n true`: sudoers can allow /usr/bin/true without a password but not
+  # automationmodetool, and then the probe passes and the real call fails the job ("sudo: a password is required").
+  if ! sudo -n automationmodetool enable-automationmode-without-authentication 2>/dev/null; then
+    echo "::warning::Passwordless sudo for automationmodetool unavailable; XCTest will use its default automation-mode setup"
   fi
 }
 

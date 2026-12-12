@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { BrowserPane } from "./browser-pane";
 import { GitHubMark, HarnessTabIcon, TerminalGlyph, XMark } from "./brand-marks";
@@ -12,7 +13,10 @@ import type {
   ProviderId,
   ReasoningLevel,
 } from "./interactive-data";
+import { navigateBrowserTab, stepBrowserHistory } from "./browser-nav";
 import { NewTabPane } from "./new-tab-pane";
+import { HeaderMenuButton, HeaderPopoverButton, SessionTaskList, type SessionTask } from "./pane-menus";
+import { TryInCmuxCard } from "./try-in-cmux";
 import type { DropZone, LayoutNode, PaneLeaf, PaneTab } from "./pane-tree";
 import { TerminalPane } from "./terminal-pane";
 import type { RailDragState } from "./use-pane-drag";
@@ -31,6 +35,8 @@ export type PaneRenderCallbacks = {
   fastMode: boolean;
   permissionMode: PermissionMode;
   modelPickerPaneId: string | null;
+  /** The demo tour is playing (or paused mid-chapter). */
+  tourPlaying: boolean;
   tourNewTabInput: string | null;
   tourOmnibarOpen: boolean;
   tourOmnibarInput: string | null;
@@ -38,6 +44,8 @@ export type PaneRenderCallbacks = {
   draggingTabId: string | null;
   railDrag: RailDragState | null;
   focusedPaneId: string | null;
+  /** The pane drawing the white attention ring of an unread notification. */
+  attentionPaneId: string | null;
   dropTarget: DragHoverTarget | null;
   totalPanes: number;
   onFocusPane: (paneId: string) => void;
@@ -54,8 +62,11 @@ export type PaneRenderCallbacks = {
     splitId: string,
     axis: "horizontal" | "vertical",
   ) => void;
-  onCycleProject: () => void;
-  onCycleMachine: () => void;
+  projectIndex: number;
+  machineIndex: number;
+  onSelectProject: (index: number) => void;
+  onSelectMachine: (index: number) => void;
+  onNeedsApp: (paneId: string) => void;
   onSelectPermission: (mode: PermissionMode) => void;
   onToggleModelPicker: (paneId: string) => void;
   onCloseModelPicker: () => void;
@@ -71,15 +82,27 @@ export type PaneRenderCallbacks = {
   ) => void;
   onCompleteWorking: (paneId: string, tabId: string, messageId: string, elapsedSec: number) => void;
   onNewTabSubmit: (paneId: string, tabId: string, text: string) => void;
-  onNewTabQuickOpen: (
-    paneId: string,
-    tabId: string,
-    kind: "chat" | "browser" | "terminal",
-  ) => void;
   onSplitFromChat: (paneId: string, kind: "terminal" | "browser") => void;
+  /** ⋯ menu: split this pane right or down with a New Tab. */
+  onSplitPane: (paneId: string, direction: "right" | "bottom") => void;
+  onNewBrowserTab: (paneId: string) => void;
+  /** Change one tab in place (browser navigation). */
+  onUpdateTab: (paneId: string, tabId: string, update: (tab: PaneTab) => PaneTab) => void;
+  /** A visitor's own prompt: the pane shows a Download card instead of a fake reply. */
+  tryPrompt: { paneId: string; text: string } | null;
+  onDismissTryPrompt: () => void;
 };
 
-function TabLeadingIcon({ tab }: { tab: PaneTab }) {
+/** The tab's icon, centered in cmux NEXT's 16.5 pt favicon box. */
+export function TabLeadingIcon({ tab }: { tab: PaneTab }) {
+  return (
+    <span className="cm-tab-icbox">
+      <TabGlyph tab={tab} />
+    </span>
+  );
+}
+
+function TabGlyph({ tab }: { tab: PaneTab }) {
   if (tab.kind === "chat") {
     return (
       <HarnessTabIcon
@@ -90,10 +113,13 @@ function TabLeadingIcon({ tab }: { tab: PaneTab }) {
     );
   }
   if (tab.kind === "terminal") {
-    return <TerminalGlyph size={12} className="cm-tab-ic" />;
+    return <TerminalGlyph size={13} className="cm-tab-ic" />;
   }
   if (tab.kind === "newtab") {
     return <SquarePlus size={13} strokeWidth={1.7} className="cm-tab-ic" />;
+  }
+  if (tab.browserUrl) {
+    return <Globe size={12} strokeWidth={1.8} className="cm-tab-ic" />;
   }
   if (tab.browserTab === "github-pr" || tab.browserTab === "localhost") {
     return <GitHubMark size={13} className="cm-tab-ic" />;
@@ -126,6 +152,34 @@ function DropZoneOverlay({ zone }: { zone: DropZone }) {
       <div className={`cm-drop-ring zone-${zone}`} />
     </div>
   );
+}
+
+function TasksGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M2.5 4.5h1.5M6.5 4.5h7M2.5 8h1.5M6.5 8h7M2.5 11.5h1.5M6.5 11.5h7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function MoreGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1.15" />
+      <circle cx="8" cy="8" r="1.15" />
+      <circle cx="12.5" cy="8" r="1.15" />
+    </svg>
+  );
+}
+
+/** The chat's plan as Session tasks lists it: done, then the step it is on. */
+function sessionTasks(tab: PaneTab): SessionTask[] {
+  const working = (tab.messages ?? []).some((m) => Boolean(m.working));
+  return [
+    { id: "read", label: "Read the code the request touches", state: "done" },
+    { id: "change", label: "Make the change", state: working ? "active" : "done" },
+    { id: "verify", label: "Run the tests and report back", state: working ? "todo" : "done" },
+  ];
 }
 
 function getTabPresentation(
@@ -209,7 +263,14 @@ function PaneTabItem({
             cb.onCloseTab(paneId, tab.id);
           }}
         >
-          ×
+          <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
+            <path
+              d="M1.5 1.5l6 6M7.5 1.5l-6 6"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+            />
+          </svg>
         </button>
       )}
     </div>
@@ -271,21 +332,14 @@ function PaneTabStrip({
         aria-label="New tab in pane"
         onClick={() => cb.onAddNewTab(pane.id)}
       >
-        <Plus size={14} strokeWidth={1.6} />
+        <Plus size={18} strokeWidth={2} />
       </button>
 
       {activeTab.kind === "chat" && (
         <div className="cm-tabbar-actions">
-          <button
-            type="button"
-            className="cm-subbar-btn"
-            title="Session tasks"
-            aria-label="Session tasks"
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              <path d="M2.5 4.5h1.5M6.5 4.5h7M2.5 8h1.5M6.5 8h7M2.5 11.5h1.5M6.5 11.5h7" strokeLinecap="round" />
-            </svg>
-          </button>
+          <HeaderPopoverButton label="Session tasks" icon={<TasksGlyph />}>
+            <SessionTaskList tasks={sessionTasks(activeTab)} />
+          </HeaderPopoverButton>
           <button
             type="button"
             className={`cm-subbar-btn${cb.totalPanes > 1 ? " lit" : ""}`}
@@ -304,13 +358,23 @@ function PaneTabStrip({
           >
             <Globe size={13} strokeWidth={1.6} />
           </button>
-          <button type="button" className="cm-subbar-btn" title="More actions" aria-label="More actions">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <circle cx="3.5" cy="8" r="1.15" />
-              <circle cx="8" cy="8" r="1.15" />
-              <circle cx="12.5" cy="8" r="1.15" />
-            </svg>
-          </button>
+          <HeaderMenuButton
+            label="More actions"
+            icon={<MoreGlyph />}
+            items={[
+              { id: "new-tab", label: "New Tab", shortcut: "⌘T", onSelect: () => cb.onAddNewTab(pane.id) },
+              { id: "browser", label: "New Browser Tab", onSelect: () => cb.onNewBrowserTab(pane.id) },
+              { id: "right", label: "Split Right", shortcut: "⌘D", onSelect: () => cb.onSplitPane(pane.id, "right") },
+              { id: "down", label: "Split Down", shortcut: "⇧⌘D", onSelect: () => cb.onSplitPane(pane.id, "bottom") },
+              {
+                id: "close",
+                label: "Close Tab",
+                shortcut: "⌘W",
+                disabled: !canClose,
+                onSelect: () => cb.onCloseTab(pane.id, activeTab.id),
+              },
+            ]}
+          />
         </div>
       )}
     </div>
@@ -324,6 +388,49 @@ const PANE_KIND_CLASS: Record<PaneTab["kind"], string> = {
   newtab: "cm-newtab-pane",
 };
 
+/** A browser tab whose toolbar works: type an address, Back, Forward. */
+function BrowserTabView({ paneId, tab, cb }: { paneId: string; tab: PaneTab; cb: PaneRenderCallbacks }) {
+  const update = (fn: (t: PaneTab) => PaneTab) => cb.onUpdateTab(paneId, tab.id, fn);
+  return (
+    <BrowserPane
+      embedded
+      activeTab={(tab.browserTab ?? "github-pr") as BrowserTabKind}
+      onSelectTab={() => {}}
+      onOpenNewTab={() => cb.onAddNewTab(paneId)}
+      nav={{
+        unknownUrl: tab.browserUrl,
+        canGoBack: (tab.browserBack?.length ?? 0) > 0,
+        canGoForward: (tab.browserForward?.length ?? 0) > 0,
+        onNavigate: (input) => update((t) => navigateBrowserTab(t, input)),
+        onBack: () => update((t) => stepBrowserHistory(t, "back")),
+        onForward: () => update((t) => stepBrowserHistory(t, "forward")),
+      }}
+    />
+  );
+}
+
+/** The Download card over this pane's composer after a visitor's own prompt. */
+function PaneTryCard({
+  paneId,
+  cb,
+  newTab,
+}: {
+  paneId: string;
+  cb: PaneRenderCallbacks;
+  /** New Tab centers its composer, so the card sits at the pane's foot. */
+  newTab: boolean;
+}) {
+  const t = useTranslations("next.tryInCmux");
+  if (cb.tryPrompt?.paneId !== paneId) return null;
+  return (
+    <TryInCmuxCard
+      placement={newTab ? "pane-bottom" : "above-composer"}
+      detail={t("agent")}
+      onDismiss={cb.onDismissTryPrompt}
+    />
+  );
+}
+
 function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks }) {
   const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0];
   const canClose = cb.totalPanes > 1 || pane.tabs.length > 1;
@@ -332,7 +439,7 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
 
   return (
     <section
-      className={`cm-pane ${PANE_KIND_CLASS[activeTab.kind]}`}
+      className={`cm-pane ${PANE_KIND_CLASS[activeTab.kind]}${cb.attentionPaneId === pane.id ? " has-attention" : ""}`}
       data-pane-id={pane.id}
       aria-label={`${activeTab.title} pane`}
       onPointerDown={() => cb.onFocusPane(pane.id)}
@@ -368,24 +475,20 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
             onOpenNewTab={() => cb.onAddNewTab(pane.id)}
             onSplitTerminal={() => cb.onSplitFromChat(pane.id, "terminal")}
             onSplitBrowser={() => cb.onSplitFromChat(pane.id, "browser")}
+            tourPlaying={cb.tourPlaying}
           />
         )}
 
         {activeTab.kind === "browser" && (
-          <BrowserPane
-            embedded
-            activeTab={(activeTab.browserTab ?? "github-pr") as BrowserTabKind}
-            onSelectTab={() => {}}
-            onOpenNewTab={() => cb.onAddNewTab(pane.id)}
-          />
+          <BrowserTabView paneId={pane.id} tab={activeTab} cb={cb} />
         )}
 
         {activeTab.kind === "terminal" && (
           <TerminalPane
+            key={activeTab.id}
             embedded
             focused={isFocused}
             title={activeTab.title}
-            lines={activeTab.diffLines ?? []}
             promptMode={activeTab.promptMode}
             typedCommand={activeTab.typedCommand}
             onNewTab={() => cb.onAddNewTab(pane.id)}
@@ -393,7 +496,9 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
         )}
 
         {activeTab.kind === "newtab" && (
+          // Keyed by tab: each New Tab is its own composer, and opening one runs its focus-on-open.
           <NewTabPane
+            key={activeTab.id}
             embedded
             compact={cb.totalPanes > 1}
             project={cb.project}
@@ -403,12 +508,16 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
             fastMode={cb.fastMode}
             permissionMode={cb.permissionMode}
             modelPickerOpen={cb.modelPickerPaneId === pane.id}
+            tourPlaying={cb.tourPlaying}
             tourInput={cb.tourNewTabInput}
             tourOmnibarOpen={cb.tourOmnibarOpen}
             tourOmnibarInput={cb.tourOmnibarInput}
             tourProvider={cb.tourProvider}
-            onCycleProject={cb.onCycleProject}
-            onCycleMachine={cb.onCycleMachine}
+            projectIndex={cb.projectIndex}
+            machineIndex={cb.machineIndex}
+            onSelectProject={cb.onSelectProject}
+            onSelectMachine={cb.onSelectMachine}
+            onNeedsApp={() => cb.onNeedsApp(pane.id)}
             onSelectPermission={cb.onSelectPermission}
             onToggleModelPicker={() => cb.onToggleModelPicker(pane.id)}
             onCloseModelPicker={cb.onCloseModelPicker}
@@ -416,9 +525,10 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
             onSelectReasoning={cb.onSelectReasoning}
             onToggleFast={cb.onToggleFast}
             onSubmitPrompt={(text) => cb.onNewTabSubmit(pane.id, activeTab.id, text)}
-            onQuickOpen={(kind) => cb.onNewTabQuickOpen(pane.id, activeTab.id, kind)}
           />
         )}
+
+        <PaneTryCard paneId={pane.id} cb={cb} newTab={activeTab.kind === "newtab"} />
 
         {isDropHost && cb.dropTarget && cb.dropTarget.zone !== "tabbar" && (
           <DropZoneOverlay zone={cb.dropTarget.zone} />

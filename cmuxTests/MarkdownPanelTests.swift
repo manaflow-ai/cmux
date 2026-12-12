@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentChat
+import CmuxSettings
 import Combine
 import WebKit
 import XCTest
@@ -371,6 +372,167 @@ final class MarkdownPanelTests: XCTestCase {
         let reopenedMarkdownPanels = workspace.panels.values.compactMap { $0 as? MarkdownPanel }
         XCTAssertEqual(reopenedMarkdownPanels.count, 1)
         XCTAssertTrue(reopenedMarkdownPanels.contains { ObjectIdentifier($0) == originalMarkdownPanelID })
+    }
+
+    func testBrowserLinkToLocalMarkdownFileOpensMarkdownTab() async throws {
+        let fileManager = FileManager.default
+        let directoryURL = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-browser-markdown-link-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directoryURL) }
+
+        let noteURL = directoryURL.appendingPathComponent("note.md")
+        try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let hashNoteURL = directoryURL.appendingPathComponent("note#draft.md")
+        try "# Draft\n".write(to: hashNoteURL, atomically: true, encoding: .utf8)
+        let pageURL = directoryURL.appendingPathComponent("index.html")
+        try """
+        <a id="same-tab" href="note.md">note</a>
+        <a id="new-tab" href="note.md" target="_blank">note</a>
+        <a id="hash-note" href="note%23draft.md">hash note</a>
+        <a id="subframe" href="note.md" target="preview">subframe</a>
+        <iframe name="preview" onload="window.__subframeLoads = (window.__subframeLoads || 0) + 1"></iframe>
+        """.write(to: pageURL, atomically: true, encoding: .utf8)
+
+        let routeKey = AppCatalogSection().openMarkdownInCmuxViewer.userDefaultsKey
+        let previousRoute = UserDefaults.standard.object(forKey: routeKey)
+        UserDefaults.standard.set(true, forKey: routeKey)
+        defer { UserDefaults.standard.set(previousRoute, forKey: routeKey) }
+
+        let appDelegate = try XCTUnwrap(AppDelegate.shared)
+        let manager = TabManager()
+        let workspace = manager.addWorkspace(select: true, eagerLoadTerminal: false)
+        let windowId = appDelegate.registerMainWindowContextForTesting(tabManager: manager)
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            for panel in workspace.panels.values {
+                panel.close()
+            }
+        }
+        let paneId = try XCTUnwrap(workspace.bonsplitController.allPaneIds.first)
+        let browser = try XCTUnwrap(workspace.newBrowserSurface(inPane: paneId, url: pageURL, focus: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = browser.webView
+        window.orderFrontRegardless()
+        defer { window.close() }
+
+        func waitUntil(_ condition: () -> Bool) async throws -> Bool {
+            let deadline = Date().addingTimeInterval(10)
+            while !condition(), Date() < deadline {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return condition()
+        }
+        let pageLoaded = try await waitUntil {
+            browser.webView.url?.standardizedFileURL == pageURL.standardizedFileURL && !browser.webView.isLoading
+        }
+        XCTAssertTrue(pageLoaded, "index.html should load in the browser")
+
+        // The user's plain click, target="_blank" click and Cmd-click, and the
+        // context menu's Open Link in New Tab, each open note.md in a Markdown
+        // tab and leave index.html in the browser.
+        let noteTabs = { workspace.panels.values.compactMap { $0 as? MarkdownPanel }.filter { $0.filePath == noteURL.path } }
+        let clicks = [
+            "document.getElementById('same-tab').click()",
+            "document.getElementById('new-tab').click()",
+            "document.getElementById('same-tab').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }))",
+        ]
+        for (index, click) in clicks.enumerated() {
+            _ = try await evaluateJavaScript(click, in: browser.webView, describedAs: click)
+            let opened = try await waitUntil { noteTabs().count == index + 1 }
+            XCTAssertTrue(opened, "\(click) should open note.md in a Markdown tab")
+        }
+        browser.openContextMenuLinkInNewTab(url: noteURL)
+        XCTAssertEqual(noteTabs().count, clicks.count + 1, "Open Link in New Tab should open note.md in a Markdown tab")
+        XCTAssertEqual(browser.webView.url?.standardizedFileURL, pageURL.standardizedFileURL)
+        XCTAssertEqual(workspace.panels.values.compactMap { $0 as? BrowserPanel }.count, 1)
+
+        // A Markdown filename containing '#' (linked percent-encoded as %23)
+        // must still open in MarkdownPanel rather than FilePreviewPanel.
+        let hashNoteTabs = { workspace.panels.values.compactMap { $0 as? MarkdownPanel }.filter { $0.filePath == hashNoteURL.path } }
+        _ = try await evaluateJavaScript(
+            "document.getElementById('hash-note').click()",
+            in: browser.webView,
+            describedAs: "click hash-note link"
+        )
+        let openedHashNote = try await waitUntil { hashNoteTabs().count == 1 }
+        XCTAssertTrue(openedHashNote, "note%23draft.md should open in a MarkdownPanel")
+        XCTAssertTrue(workspace.panels.values.compactMap { $0 as? FilePreviewPanel }.isEmpty)
+
+        // A context-menu action from a non-local iframe embedded in a file-backed
+        // page must not open a local Markdown tab.
+        browser.openContextMenuLinkInNewTab(url: noteURL, sourceIsLocalFile: false)
+        XCTAssertEqual(noteTabs().count, clicks.count + 1, "Non-local iframe context menu should not open a Markdown tab")
+
+        // A link targeting a subframe stays in that subframe instead of opening
+        // another Markdown tab.
+        _ = try await evaluateJavaScript(
+            "window.__subframeLoads = 0; document.getElementById('subframe').click()",
+            in: browser.webView,
+            describedAs: "click subframe link"
+        )
+        let subframeDeadline = Date().addingTimeInterval(10)
+        var subframeLoaded = false
+        while Date() < subframeDeadline {
+            if let loads = try await evaluateJavaScript(
+                "window.__subframeLoads || 0",
+                in: browser.webView,
+                describedAs: "read subframe loads"
+            ) as? NSNumber, loads.intValue >= 1 {
+                subframeLoaded = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(subframeLoaded, "Subframe-targeted link should load in the subframe")
+        XCTAssertEqual(noteTabs().count, clicks.count + 1)
+        XCTAssertEqual(browser.webView.url?.standardizedFileURL, pageURL.standardizedFileURL)
+
+        // Non-local file hosts must not open in the Markdown viewer.
+        var remoteHostComponents = URLComponents(url: noteURL, resolvingAgainstBaseURL: false)
+        remoteHostComponents?.host = "remote.example"
+        let remoteHostFileURL = try XCTUnwrap(remoteHostComponents?.url)
+        XCTAssertFalse(browser.openLinkInMarkdownViewer(url: remoteHostFileURL))
+
+        // A page that clicks the link on its own, with no user gesture, still
+        // loads note.md in the browser instead of opening another tab.
+        let autoClickURL = directoryURL.appendingPathComponent("auto-click.html")
+        try #"<a id="link" href="note.md">note</a><script>document.getElementById("link").click()</script>"#
+            .write(to: autoClickURL, atomically: true, encoding: .utf8)
+        browser.webView.loadFileURL(autoClickURL, allowingReadAccessTo: directoryURL)
+        let loadedInBrowser = try await waitUntil { browser.webView.url?.standardizedFileURL == noteURL.standardizedFileURL }
+        XCTAssertTrue(loadedInBrowser, "The page's own click should load note.md in the browser")
+        XCTAssertEqual(noteTabs().count, clicks.count + 1)
+
+        // Turning app.openMarkdownInCmuxViewer off lets clicked links load in
+        // the browser instead of opening a Markdown tab.
+        browser.webView.loadFileURL(pageURL, allowingReadAccessTo: directoryURL)
+        let reloadedPage = try await waitUntil {
+            browser.webView.url?.standardizedFileURL == pageURL.standardizedFileURL && !browser.webView.isLoading
+        }
+        XCTAssertTrue(reloadedPage, "index.html should reload before testing disabled route")
+        UserDefaults.standard.set(false, forKey: routeKey)
+        _ = try await evaluateJavaScript(
+            "document.getElementById('same-tab').click()",
+            in: browser.webView,
+            describedAs: "click same-tab with Markdown route disabled"
+        )
+        let loadedWithRouteOff = try await waitUntil {
+            browser.webView.url?.standardizedFileURL == noteURL.standardizedFileURL
+        }
+        XCTAssertTrue(loadedWithRouteOff, "Disabled Markdown route should load note.md in the browser")
+        XCTAssertEqual(noteTabs().count, clicks.count + 1)
+        UserDefaults.standard.set(true, forKey: routeKey)
+
+        // A web origin must not route file:// links into the Markdown viewer.
+        let remoteBaseURL = try XCTUnwrap(URL(string: "https://example.com/"))
+        browser.webView.loadHTMLString("<a id=\"remote\" href=\"\(noteURL.absoluteString)\">note</a>", baseURL: remoteBaseURL)
+        let remoteLoaded = try await waitUntil {
+            browser.webView.url?.host == "example.com" && !browser.webView.isLoading
+        }
+        XCTAssertTrue(remoteLoaded, "Remote HTML fixture should load")
+        browser.openContextMenuLinkInNewTab(url: noteURL)
+        XCTAssertEqual(noteTabs().count, clicks.count + 1, "Context menu on a web origin should not open a local Markdown tab")
     }
 
     func testOpenMarkdownPanelReloadsWhenFileChangesOnDisk() async throws {

@@ -23,7 +23,10 @@ env:
 
 jobs:
   paste-worker-macos-15:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || 'blacksmith-6vcpu-macos-15') }}
+    # The job asserts macOS 15 (below), so it reads only a source that is macOS 15 by declaration: the
+    # cmux-need-mac15-6c pool (.github/runners.json), never vars.MACOS_RUNNER_15, which the overflow switch
+    # points at the owned std pool on any macOS (tests/test_ci_macos_version_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac15-6c'] || 'blacksmith-6vcpu-macos-15' }}
     timeout-minutes: 10
     defaults:
       run:

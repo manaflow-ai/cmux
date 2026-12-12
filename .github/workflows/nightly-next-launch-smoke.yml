@@ -8,7 +8,10 @@ name: nightly-next launch smoke
 #
 #   pass        nothing happens.
 #   cannot-run  nothing happens (no Mac, no GUI session, a download, harness or
-#               infrastructure error before the app launched); a notice says so.
+#               infrastructure error before the app launched, or the launch step
+#               ran out of time); an infra-fault warning says so and the check
+#               stays green: a host fault is not a product failure.
+#   crash       also fails the check (after the verdict output the rollback reads).
 #   crash       the app exited, wrote a crash report, or never rendered Home, on
 #               both attempts. The feed rolls back through nightly-next-rollback.yml
 #               (bad_build = this build), which serves the earlier Nightly build the
@@ -85,6 +88,7 @@ jobs:
       actions: read # the in-flight read of this workflow's runs
     outputs:
       build: ${{ steps.feed.outputs.build }}
+      tooling_sha: ${{ steps.tooling-pin.outputs.sha }}
       # Another run whose smoke of this build is queued or running, else empty: a scheduled tick then
       # starts no second smoke of it.
       in_flight: ${{ steps.in-flight.outputs.in_flight }}
@@ -119,18 +123,39 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ env.TOOLING_REF }}
+          # The picker uses only this stdlib-only helper and the API call logger.
           sparse: |
-            scripts/ci
+            scripts/ci/nightly_next_launch_smoke.py
+            scripts/ci/api_call_log
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: tooling-checkout
         if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: ${{ env.TOOLING_REF }}
           persist-credentials: false
           sparse-checkout: |
-            scripts/ci
+            scripts/ci/nightly_next_launch_smoke.py
+            scripts/ci/api_call_log
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      # Downstream jobs reuse the exact commit that picked the build. The mirror
+      # can serve a SHA without another network ref lookup, and a moving branch
+      # cannot change the verdict tooling between pick, launch and rollback.
+      - name: Pin the tooling commit
+        id: tooling-pin
+        shell: bash
+        env:
+          MIRROR_SERVED: ${{ steps.mirror-1.outputs.served }}
+          MIRROR_SHA: ${{ steps.mirror-1.outputs.sha }}
+          CHECKOUT_SHA: ${{ steps.tooling-checkout.outputs.commit }}
+        run: |
+          set -euo pipefail
+          sha="$CHECKOUT_SHA"
+          if [ "$MIRROR_SERVED" = true ]; then sha="$MIRROR_SHA"; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'missing exact smoke tooling SHA' >&2; exit 1; }
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
       # The newest build Nightly apps are offered (nightly_next_launch_smoke.py pick):
       # a Dev-ring (cmux-next-dev) or Canary-only item is never smoked, so a newer
@@ -191,11 +216,12 @@ jobs:
     # the side label behind PR jobs while eight slot listeners were idle). A refused attempt is re-run by
     # owned_pool_rescue.SIDE_WORKFLOW_PATHS. With no nightly slot named, a scheduled run takes Blacksmith macOS 26,
     # never the side label, which no rescue watches for it. A dispatch, which the slot refuses, and a same-repository
-    # pull request ask the CI controller for a GUI session on attempt 1 (`cmux-mac` plus `cmux-gui-ready`, CI v2 step
+    # pull request ask the CI controller for a GUI session on attempt 1 (`mac-gui`, the RFD 0185 GUI label; `cmux-mac` plus `cmux-gui-ready` had no carrier, so the job queued forever; CI v2 step
     # 9, hq#49042: a console carrier with a granted CuaDriver, one display job per GUI user session, never a whole
     # Mac), then MACOS_RUNNER_26 or Blacksmith macOS 26. Never a GitHub-hosted Mac.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.event_name == 'schedule' && (vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26') || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && fromJSON('["cmux-mac","cmux-gui-ready"]') || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
-    timeout-minutes: 20
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.event_name == 'schedule' && (vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26') || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui' || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
+    # Checkout 3 + download 10 + launch 16 + verdict and evidence.
+    timeout-minutes: 32
     permissions:
       contents: read
     outputs:
@@ -230,9 +256,10 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           sparse: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -240,29 +267,41 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      # A download that still fails after its retries is a smoke that could not run, like any other: the
+      # launch is skipped, the verdict step reads no attempts as cannot-run, and the check stays green. Plain
+      # --retry never retries a reset (exit 56); on 2026-12-10 one failed the check (run 48496343458).
       - name: Download the feed's DMG
         id: dmg
+        continue-on-error: true
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/smoke.dmg" "$DMG_URL"
+          curl -fsSL --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o "$RUNNER_TEMP/smoke.dmg" "$DMG_URL"
           actual="$(stat -f %z "$RUNNER_TEMP/smoke.dmg")"
           [ "$actual" = "$DMG_LENGTH" ] || { echo "downloaded $actual bytes, the feed says $DMG_LENGTH" >&2; exit 1; }
 
       # Two attempts: one flaky launch never rolls a build back. Exit 0 passes,
-      # 1 is a crash, anything else could not run (and ends the check).
+      # 1 is a crash, anything else could not run (and ends the loop). One attempt
+      # takes up to ~6 min (copy ~2.5 min, Home wait 90 s, stay-up 30 s; run
+      # 48786933999 was cut by the old 8-min bound inside attempt 2), so the step has
+      # room for two. Its own failure or timeout never fails the job: the verdict
+      # step reads the attempts and decides (a cut attempt is cannot-run).
       - name: Launch the app from a fresh home
         id: launch
-        timeout-minutes: 8
+        if: steps.dmg.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 16
         run: |
           set -uo pipefail
           source scripts/ci/lib/signing-runtime-guard.sh
@@ -283,6 +322,8 @@ jobs:
       - name: Record the verdict
         id: verdict
         if: always()
+        env:
+          LAUNCH_OUTCOME: ${{ steps.launch.outcome || 'skipped' }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/launch-smoke"
@@ -312,8 +353,8 @@ jobs:
             cat "$dir/evidence.md"
           } >> "$GITHUB_STEP_SUMMARY"
           case "$verdict" in
-            crash) echo "::error title=nightly-next launch smoke::build $BUILD crashed at launch on every attempt" ;;
-            cannot-run) echo "::notice title=nightly-next launch smoke::build $BUILD could not be smoked here; nothing is rolled back" ;;
+            crash) echo "::error title=nightly-next launch smoke::build $BUILD crashed at launch on every attempt"; exit 1 ;;
+            cannot-run) echo "::warning title=nightly-next launch smoke: infra fault::build $BUILD could not be smoked on this host (launch step: $LAUNCH_OUTCOME); not a product failure, nothing is rolled back" ;;
           esac
 
       - name: Upload the evidence
@@ -405,14 +446,14 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           sparse: |
             scripts/ci/nightly_next_launch_smoke.py
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-2.outputs.served != 'true'
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/nightly_next_launch_smoke.py
@@ -550,7 +591,7 @@ jobs:
     needs: [pick, smoke]
     if: always() && github.event_name == 'schedule' && (needs.smoke.outputs.verdict == 'pass' || needs.smoke.outputs.verdict == 'cannot-run')
     # The owned Linux pool, as the pick.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:

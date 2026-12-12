@@ -1,0 +1,180 @@
+name: cmux-infra scripts/ci at ci-stable
+
+# RFD 0284 step 2 (Leo, 2026-12-09: "78234 is just too big. it conflicts. we need to just not need to do this"). Each
+# workflow whose jobs read scripts/ci calls this as its ci-infra-overlay job, the one job that holds the cmux-infra
+# read token. It uploads cmux-infra's cmux/scripts/ci at ci-stable (moved only after its guards pass;
+# vars.CI_INFRA_PIN, a full sha, freezes it) for one day; each reading job lays it over its checkout ("Lay ci-stable
+# scripts/ci"), so a CI fix there reaches cmux with no pin PR. No token (a fork) or a failed fetch uploads nothing
+# and those jobs run cmux's own copy. Guard: tests/test_ci_infra_overlay_steps.py. Design: cmuxterm-hq
+# docs/design/cmux-ci-live-infra-ref.md.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The calling workflow's file stem, so each caller's upload has its own name.
+        type: string
+        required: true
+      public:
+        description: >-
+          Fetch cmux's public ci-infra/stable copy, with no key. A workflow anyone with write access can dispatch
+          passes this and no CI_INFRA_READ_TOKEN: a dispatchable job that receives a secret must name an environment
+          (tests/test_supplychain_security.py), and the public copy needs none.
+        type: boolean
+        default: false
+    secrets:
+      CI_INFRA_READ_TOKEN:
+        required: false
+
+# Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_READ_TOKEN and the upload the run's runtime token, so any
+# caller (many allow nothing) may call it.
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  # A dispatchable caller (inputs.public) reads cmux's own public ci-infra/stable branch (cmux-infra's
+  # publish_stable.py writes the same scripts/ci there, minutes behind ci-stable; feat-cmux-next's copy of this file
+  # does the same). It holds no secret. The ahead check is the fetch job's, on that branch's layout.
+  fetch-public:
+    name: cmux-infra scripts/ci at ci-infra/stable (public)
+    if: ${{ inputs.public }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy; off cmux-lane-host-linux as feat-cmux-next's (#81200)
+    timeout-minutes: 6
+    permissions: {}
+    steps:
+      - name: Fetch cmux's public ci-infra/stable scripts/ci (vars.CI_INFRA_PIN freezes it)
+        id: fetch
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
+          git sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+          for try in 1 2 3; do
+            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+              echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+              echo "ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD) (cmux-infra $(cat .cmux-infra-sha 2>/dev/null | head -c 12)) scripts/ci: $(find scripts/ci -type f | wc -l) files"
+              timeout 90 git fetch -q --filter=blob:none --shallow-since="21 days ago" origin "$ref" ||
+                echo "::warning::ci-infra/stable history fetch failed: only its tip counts as known (RFD 0284)"
+              exit 0
+            fi
+            echo "fetch try $try failed"; sleep $((try * 3))
+          done
+          echo "::error::ci-infra/stable fetch failed 3 times: jobs run cmux's own scripts/ci (RFD 0284)"
+      - name: Keep this commit's scripts/ci when it is ahead of ci-infra/stable
+        id: ahead
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 2
+        env:
+          CMUX_GIT: https://github.com/${{ github.repository }}.git
+        run: |
+          d="$RUNNER_TEMP/ci-infra"; m="$RUNNER_TEMP/ci-infra-mine"; rm -rf "$m"; mkdir -p "$m"
+          git -C "$m" init -q
+          if ! timeout 60 git -C "$m" fetch -q --depth 1 --filter=blob:none "$CMUX_GIT" "$GITHUB_SHA"; then
+            echo "::error::cannot read $GITHUB_SHA's scripts/ci tree: jobs run this commit's own scripts/ci (RFD 0284)"
+            echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git -C "$m" ls-tree -r FETCH_HEAD scripts/ci | awk -F'\t' '{split($1, a, " "); sub(/^scripts\/ci\//, "", $2); print a[3], $2}' > "$m.mine"
+          git -C "$d" ls-tree -r HEAD scripts/ci | awk -F'\t' '{split($1, a, " "); sub(/^scripts\/ci\//, "", $2); print a[3], $2}' > "$m.stable"
+          { awk '{print $1}' "$m.stable"; git -C "$d" log --format= --raw --no-abbrev --no-renames FETCH_HEAD -- scripts/ci | awk '{print $4}'; } > "$m.known"
+          awk 'FILENAME == ARGV[1] {known[$1] = 1; next} FILENAME == ARGV[2] {stable[$2] = $1; next}
+               ($2 in stable) && stable[$2] != $1 && !($1 in known) {print $2}' "$m.known" "$m.stable" "$m.mine" > "$m.ahead"
+          n=$(wc -l < "$m.ahead" | tr -d ' ')
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$GITHUB_SHA's scripts/ci is ahead of ci-infra/stable in $n file(s) ($(head -5 "$m.ahead" | tr '\n' ' ')): no overlay, jobs run this commit's own copy (RFD 0284)"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "ci-infra/stable is at or ahead of $GITHUB_SHA for every scripts/ci file both have: overlay"
+          fi
+      - name: Upload it for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != '' && steps.ahead.outputs.skip != '1'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/scripts/ci
+          retention-days: 1
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error
+
+  fetch:
+    name: cmux-infra scripts/ci at ci-stable
+    if: ${{ !inputs.public }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra read token
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - name: Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)
+        id: fetch
+        timeout-minutes: 3
+        env:
+          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          ref=ci-stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          [ -n "${CI_INFRA_TOKEN:-}" ] || { echo "::warning::no CI_INFRA_READ_TOKEN (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
+          git sparse-checkout set --no-cone /cmux/scripts/ci/
+          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
+            echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+            echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
+            # The last 21 days of blobs (commits and trees only), so the next step can tell ci-stable's older copy of
+            # a script from a newer one. A failed fetch leaves the tip alone, which only skips more often.
+            timeout 90 git fetch -q --filter=blob:none --shallow-since="21 days ago" origin "$ref" ||
+              echo "::warning::cmux-infra history fetch failed: only ci-stable's tip counts as known (RFD 0284)"
+          else
+            echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
+          fi
+          git config --unset-all http.https://github.com/.extraheader || true
+      # cmux#78539's first main runs (ci-queue-janitor 48456492241, nightly-next-feed-watch 48455939213): main's
+      # scripts/ci was newer than ci-stable (feat-cmux-next's copy), and laying the older files over main's broke the
+      # imports and flags between them. Upload nothing (every job runs this commit's own copy) when any file this
+      # commit and ci-stable both have differs and this commit's blob is not one ci-stable has had: this commit is
+      # ahead or apart, never behind. Guard: tests/test_ci_infra_overlay_main_ahead.py.
+      - name: Keep this commit's scripts/ci when it is ahead of ci-stable
+        id: ahead
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 2
+        env:
+          CMUX_GIT: https://github.com/${{ github.repository }}.git
+        run: |
+          d="$RUNNER_TEMP/ci-infra"; m="$RUNNER_TEMP/ci-infra-mine"; rm -rf "$m"; mkdir -p "$m"
+          git -C "$m" init -q
+          if ! timeout 60 git -C "$m" fetch -q --depth 1 --filter=blob:none "$CMUX_GIT" "$GITHUB_SHA"; then
+            echo "::error::cannot read $GITHUB_SHA's scripts/ci tree: jobs run this commit's own scripts/ci (RFD 0284)"
+            echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git -C "$m" ls-tree -r FETCH_HEAD scripts/ci | awk -F'\t' '{split($1, a, " "); sub(/^scripts\/ci\//, "", $2); print a[3], $2}' > "$m.mine"
+          git -C "$d" ls-tree -r HEAD cmux/scripts/ci | awk -F'\t' '{split($1, a, " "); sub(/^cmux\/scripts\/ci\//, "", $2); print a[3], $2}' > "$m.stable"
+          { awk '{print $1}' "$m.stable"; git -C "$d" log --format= --raw --no-abbrev --no-renames FETCH_HEAD -- cmux/scripts/ci | awk '{print $4}'; } > "$m.known"
+          awk 'FILENAME == ARGV[1] {known[$1] = 1; next} FILENAME == ARGV[2] {stable[$2] = $1; next}
+               ($2 in stable) && stable[$2] != $1 && !($1 in known) {print $2}' "$m.known" "$m.stable" "$m.mine" > "$m.ahead"
+          n=$(wc -l < "$m.ahead" | tr -d ' ')
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$GITHUB_SHA's scripts/ci is ahead of ci-stable in $n file(s) ($(head -5 "$m.ahead" | tr '\n' ' ')): no overlay, jobs run this commit's own copy (RFD 0284)"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "ci-stable is at or ahead of $GITHUB_SHA for every scripts/ci file both have: overlay"
+          fi
+      - name: Upload it for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != '' && steps.ahead.outputs.skip != '1'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/cmux/scripts/ci
+          retention-days: 1
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error

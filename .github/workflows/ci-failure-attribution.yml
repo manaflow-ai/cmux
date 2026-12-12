@@ -1,4 +1,6 @@
 name: CI failure attribution
+# The target CI run is in the title, so a duplicate dispatch for one run is visible (and cancellable) from the run list.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('ci-failure-attribution-{0}', inputs.run_id) || format('ci-failure-attribution-{0}', github.event.workflow_run.id) }}
 
 # Says whether a red pull request CI run failed because of the machine or the
 # code, and re-runs the failed jobs once when every failure is the machine's
@@ -60,8 +62,12 @@ jobs:
     # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
     # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
     # completion. (tests/test_ci_classify_failures.py AttributionGate)
+    # vars.CI_CONTROLLER_ATTRIBUTION_GATE=1 (set 2026-12-10 10:24Z) skips this workflow_run path: the controller's
+    # webhook gate (cmuxterm-hq build-fleet/cmd/controller/webhook_gates.go) already dispatches attribute with
+    # run_id for every completion that needs it (140 dispatched, 0 errors), so with both on every such CI run took
+    # two cmux-need-secret runners: at 10:15Z 78 of the 248 queued Attribute jobs were this path's duplicates.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:
       contents: read
@@ -102,6 +108,8 @@ jobs:
       # record of failures seen on other pull requests in issue 17286's body.
       issues: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -178,6 +186,7 @@ jobs:
           '"app-budget \(env.PROBE) used=\(.resources.core.used) reset=\(.resources.core.reset) at=\(now | floor)"'
 
       - name: Attribute failures and re-run machine failures
+        if: steps.app-spend.outputs.low != 'true'
         env:
           GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}

@@ -1057,7 +1057,9 @@ func TestWebSocketRPCStalledPTYAttachDoesNotBlockHealthyAttach(t *testing.T) {
 	rpcLeasePath := filepath.Join(t.TempDir(), "rpc-lease.json")
 	const authToken = "ws-rpc-token"
 	const authSessionID = "ws-rpc-client"
-	writeTestLease(t, rpcLeasePath, authToken, authSessionID, true, time.Now().Add(time.Minute))
+	// This transport-concurrency test needs daemon-wide PTY access. A lease
+	// with no session_id is intentionally unbound and keeps that behavior.
+	writeTestLease(t, rpcLeasePath, authToken, "", true, time.Now().Add(time.Minute))
 	server := httptest.NewServer(newWebSocketPTYHandler(wsPTYServerConfig{
 		PTYAuthLeaseFile: filepath.Join(t.TempDir(), "unused-pty-lease.json"),
 		RPCAuthLeaseFile: rpcLeasePath,

@@ -153,7 +153,13 @@ LINUX_VARIABLE = "LINUX_RUNNER"
 # The merge-gating checks (CLA, backend migrations) read this; it falls back to
 # Blacksmith, so it leaves with the rest of Linux and comes back with it.
 TRUSTED_VARIABLE = "CI_TRUSTED_RUNNER"
-LINUX_VARIABLES = (LINUX_VARIABLE, TRUSTED_VARIABLE)
+# The size-class overflow variables most Linux jobs' runs-on read (about 100 reads across the workflows), set by hand
+# to Blacksmith sizes. The switch never moved them, so when Blacksmith started nothing they stayed on it, and Linux
+# never fell back to Namespace, the second sponsor (Leo, 2026-12-11: "i already said let's fall back to them and we
+# have already been using them for a while ... we can use their linux runners"). While Blacksmith is down each goes
+# to the Namespace size of its class that started a probe (OVERFLOW_FAILOVER_CHAIN), and back when Blacksmith serves.
+OVERFLOW_VARIABLES = ("CI_OVERFLOW_LINUX", "CI_OVERFLOW_LINUX_L", "CI_OVERFLOW_LINUX_XL")
+LINUX_VARIABLES = (LINUX_VARIABLE, TRUSTED_VARIABLE, *OVERFLOW_VARIABLES)
 # The runner variables whose unset fallback is a Blacksmith label, and so the
 # ones that carry overflow. MACOS_RUNNER_TESTS falls back per lane (the E2E
 # lane goes through e2e_runner_pool.py, the iOS lane through
@@ -294,7 +300,8 @@ def failover_values(xcode_app_pr: str | None, overrides: str | None) -> tuple[di
     macOS variables are left alone (named in the problems).
     """
     problems: list[str] = []
-    values: dict[str, str] = {LINUX_VARIABLE: LINUX_FAILOVER, TRUSTED_VARIABLE: TRUSTED_FAILOVER}
+    values: dict[str, str] = {LINUX_VARIABLE: LINUX_FAILOVER, TRUSTED_VARIABLE: TRUSTED_FAILOVER,
+                              **{name: chain[0] for name, chain in OVERFLOW_FAILOVER_CHAIN.items()}}
     owned = pr_runner_pool.owned_pools(xcode_app_pr)
     if owned:
         std = owned[0]
@@ -479,13 +486,23 @@ def plan_resume(record: Mapping[str, Any], current: Mapping[str, str | None],
     return resumes
 
 
-# Where each Linux variable may go, in order.
-LINUX_FAILOVER_CHAIN = {LINUX_VARIABLE: (LINUX_FAILOVER, ALTERNATE_FAILOVERS[LINUX_FAILOVER]),
-                        TRUSTED_VARIABLE: (TRUSTED_FAILOVER, ALTERNATE_FAILOVERS[TRUSTED_FAILOVER])}
+# Where each Linux variable may go, in order. The switch turns overflow off only when no Blacksmith probe starts, so
+# LINUX_RUNNER's Blacksmith members alone left it nowhere to go (toward_started dropped it) exactly when it had to
+# move: Namespace follows them, the same sizes runner_pools lists after Blacksmith (NAMESPACE_LINUX).
+NAMESPACE_16 = ("nscloud-ubuntu-24.04-amd64-16x32", "nscloud-ubuntu-24.04-amd64-16x64")
+NAMESPACE_32 = ("nscloud-ubuntu-24.04-amd64-32x64",)
+NAMESPACE_4 = ("nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-4x8", "nscloud-ubuntu-24.04-amd64-8x32")
+OVERFLOW_FAILOVER_CHAIN = {"CI_OVERFLOW_LINUX": (*NAMESPACE_4, *NAMESPACE_16),
+                           "CI_OVERFLOW_LINUX_L": (*NAMESPACE_16, *NAMESPACE_32),
+                           "CI_OVERFLOW_LINUX_XL": (*NAMESPACE_32, *NAMESPACE_16)}
+LINUX_FAILOVER_CHAIN = {LINUX_VARIABLE: (LINUX_FAILOVER, ALTERNATE_FAILOVERS[LINUX_FAILOVER], *NAMESPACE_16,
+                                         *NAMESPACE_32),
+                        TRUSTED_VARIABLE: (TRUSTED_FAILOVER, ALTERNATE_FAILOVERS[TRUSTED_FAILOVER]),
+                        **OVERFLOW_FAILOVER_CHAIN}
 
 
 def toward_started(failover: Mapping[str, str], started: Iterable[str]) -> dict[str, str]:
-    """Linux failovers, overrides included, name only a Blacksmith label whose probe started.
+    """Linux failovers, overrides included, name only a Blacksmith or Namespace label whose probe started.
 
     A Linux variable whose failover (and every other label in its chain) did
     not start in this run is left alone: moving it onto a size not seen

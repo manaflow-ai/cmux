@@ -1,8 +1,9 @@
 "use client";
 
+import { useRef } from "react";
 import { GitHubMark, TerminalGlyph, XMark } from "./brand-marks";
-import { ArrowLeft, ArrowRight, Plus } from "./icons";
 import type { DemoWorkspace } from "./interactive-data";
+import { useSidebarReorder } from "./use-sidebar-reorder";
 
 type Props = {
   workspaces: DemoWorkspace[];
@@ -16,20 +17,57 @@ type Props = {
   onSelectWorkspace: (id: string) => void;
   onOpenNewTab: () => void;
   onOpenPalette: () => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
+  /** Drag a workspace to move it before another (null: to the end). */
+  onReorder?: (id: string, beforeId: string | null) => void;
 };
 
 export function SidebarToggleGlyph() {
   return (
-    <svg width="14" height="11.5" viewBox="0 0 15 12" fill="none" aria-hidden="true">
+    <svg width="15" height="12" viewBox="0 0 15 12" fill="none" aria-hidden="true">
       <rect x="0.7" y="0.7" width="13.6" height="10.6" rx="2.4" stroke="currentColor" strokeWidth="1.25" />
       <path d="M5.2 1v10" stroke="currentColor" strokeWidth="1.25" />
     </svg>
   );
 }
 
+/** The titlebar's back and forward arrows: 11 x 12 pt of ink, like the app's toolbar glyphs. */
+function NavArrowGlyph({ forward = false }: { forward?: boolean }) {
+  return (
+    <svg
+      width="11"
+      height="12"
+      viewBox="0 0 11 12"
+      fill="none"
+      aria-hidden="true"
+      style={forward ? { transform: "scaleX(-1)" } : undefined}
+    >
+      <path
+        d="M10.2 6H0.9M5.3 1.4 0.8 6l4.5 4.6"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** New workspace +: 11 x 11 pt of ink. */
+function PlusGlyph() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+      <path d="M5.5 0.75v9.5M0.75 5.5h9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function HouseGlyph() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="cm-sb-house-ic" aria-hidden="true">
+    <svg width="12.8" height="12.8" viewBox="0 0 16 16" fill="none" className="cm-sb-house-ic" aria-hidden="true">
       <path
         d="M1.8 7.5 8 2.2l6.2 5.3"
         stroke="currentColor"
@@ -50,7 +88,7 @@ function HouseGlyph() {
 
 function SearchGlyph() {
   return (
-    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
       <circle cx="5.8" cy="5.8" r="4.6" stroke="currentColor" strokeWidth="1.35" />
       <path d="M9.4 9.4 12.6 12.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
@@ -73,7 +111,14 @@ export function InteractiveSidebar({
   onSelectWorkspace,
   onOpenNewTab,
   onOpenPalette,
+  canGoBack = false,
+  canGoForward = false,
+  onBack,
+  onForward,
+  onReorder,
 }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const { draggingId, rowProps } = useSidebarReorder(listRef, onReorder);
   const visibleWorkspaces = showNewTabRow
     ? workspaces
     : workspaces.filter((ws) => ws.id !== "workspace-22");
@@ -102,11 +147,23 @@ export function InteractiveSidebar({
           >
             <SidebarToggleGlyph />
           </button>
-          <button type="button" className="cm-sb-ctrl-btn" aria-label="Back" tabIndex={-1}>
-            <ArrowLeft size={13} strokeWidth={1.65} />
+          <button
+            type="button"
+            className={`cm-sb-ctrl-btn${canGoBack ? "" : " dim"}`}
+            aria-label="Back"
+            disabled={!canGoBack}
+            onClick={onBack}
+          >
+            <NavArrowGlyph />
           </button>
-          <button type="button" className="cm-sb-ctrl-btn dim" aria-label="Forward" tabIndex={-1}>
-            <ArrowRight size={13} strokeWidth={1.65} />
+          <button
+            type="button"
+            className={`cm-sb-ctrl-btn${canGoForward ? "" : " dim"}`}
+            aria-label="Forward"
+            disabled={!canGoForward}
+            onClick={onForward}
+          >
+            <NavArrowGlyph forward />
           </button>
         </div>
         <button
@@ -117,12 +174,12 @@ export function InteractiveSidebar({
           aria-label="New workspace"
           onClick={onOpenNewTab}
         >
-          <Plus size={14} strokeWidth={1.6} />
+          <PlusGlyph />
         </button>
       </div>
 
       {/* Chief row */}
-      <div className="cm-sb-list">
+      <div ref={listRef} className={`cm-sb-list${draggingId ? " is-reordering" : ""}`}>
         <button
           type="button"
           className={`cm-sb-chief${isChiefActive ? " selected" : ""}`}
@@ -151,18 +208,26 @@ export function InteractiveSidebar({
             <button
               key={ws.id}
               type="button"
-              className={`cm-sb-row${isSelected ? " selected" : ""}${glowClass}`}
+              className={`cm-sb-row${isSelected ? " selected" : ""}${glowClass}${
+                draggingId === ws.id ? " is-dragging" : ""
+              }`}
               data-tour={`sb-ws-${ws.id}`}
+              title="Drag to reorder"
+              {...rowProps(ws.id)}
               onClick={() => onSelectWorkspace(ws.id)}
               aria-current={isSelected ? "page" : undefined}
             >
-              {showXRow ? (
-                <XMark size={11} className="cm-sb-row-ic" />
-              ) : ws.sidebarIcon === "github" ? (
-                <GitHubMark size={12} className="cm-sb-row-ic" />
-              ) : ws.sidebarIcon === "terminal" ? (
-                <TerminalGlyph size={11} className="cm-sb-row-ic" />
-              ) : null}
+              {(showXRow || ws.sidebarIcon === "github" || ws.sidebarIcon === "terminal") && (
+                <span className="cm-sb-row-icbox">
+                  {showXRow ? (
+                    <XMark size={11} className="cm-sb-row-ic" />
+                  ) : ws.sidebarIcon === "github" ? (
+                    <GitHubMark size={12} className="cm-sb-row-ic" />
+                  ) : (
+                    <TerminalGlyph size={11} className="cm-sb-row-ic" />
+                  )}
+                </span>
+              )}
               <span className="cm-sb-row-title">{displayTitle}</span>
               {ws.status === "dot" && <span className="cm-sb-dot" aria-hidden="true" />}
               {ws.status === "spinner" && <span className="cm-sb-spinner" aria-hidden="true" />}

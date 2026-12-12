@@ -99,6 +99,22 @@ class PolicyIsReadFromTheGuard(unittest.TestCase):
                     _shell_local(body, "fleet")
 
 
+# Labels no runner carries (runner census, 2026-12-11: 0 of the org's runners). A runs-on that asks for one queues
+# forever (nightly-next launch smoke, run 48817755300, 15+ min with no carrier). RFD 0185's GUI label is `mac-gui`.
+UNSERVED_RUNS_ON_LABELS = ("cmux-gui-ready",)
+
+
+class NoWorkflowAsksForAnUnservedLabel(unittest.TestCase):
+    def test_no_runs_on_names_a_label_with_no_carrier(self) -> None:
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if not line.lstrip().startswith("runs-on:"):
+                    continue
+                for label in UNSERVED_RUNS_ON_LABELS:
+                    with self.subTest(workflow=path.name, line=number, label=label):
+                        self.assertNotIn(label, line, f"{path.name}:{number} asks for `{label}`, which no runner carries")
+
+
 class ApprovedLabelsPass(unittest.TestCase):
     def test_every_label_the_repository_actually_uses(self) -> None:
         for label in (

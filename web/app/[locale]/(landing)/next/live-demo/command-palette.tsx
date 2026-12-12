@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import {
   Columns2,
   Globe,
@@ -27,11 +27,18 @@ export type BackgroundPreset = {
   title: string;
   section: "Background" | "Art";
   thumb?: string;
-  blendsWebsite?: boolean;
+  /** CSS background image when the wallpaper follows the page theme. */
+  backgroundImage?: string;
 };
 
 export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
-  { id: "desktop", title: "Desktop Wallpaper", section: "Background", blendsWebsite: true },
+  // The page's own wallpaper (--next-wall in next-landing.css).
+  {
+    id: "desktop",
+    title: "Desktop Wallpaper",
+    section: "Background",
+    backgroundImage: "var(--next-wall)",
+  },
   { id: "none", title: "None", section: "Background" },
   {
     id: "monet-sunrise",
@@ -46,25 +53,28 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
     thumb: "/next/live/dahl-cloud-study.avif",
   },
   {
-    id: "bierstadt-rockies",
-    title: "A Storm in the Rocky Mountains · Albert Bierstadt",
-    section: "Art",
-    thumb: "/next/live/bierstadt-storm-rockies.avif",
-    blendsWebsite: true,
-  },
-  {
     id: "starry-night",
     title: "The Starry Night · Vincent van Gogh",
     section: "Art",
     thumb: "/next/live/starry-night.webp",
   },
+  {
+    id: "bierstadt-rockies",
+    title: "A Storm in the Rocky Mountains · Albert Bierstadt",
+    section: "Art",
+    thumb: "/next/live/bierstadt-storm-rockies.avif",
+  },
 ];
 
-export const ART_OVERLAY_LAYERS = DEMO_BACKGROUNDS.filter(
-  (b): b is BackgroundPreset & { thumb: string } => Boolean(b.thumb && !b.blendsWebsite),
-);
+// Every background paints its own layer inside the window, so the window
+// never shows the page (and the faded edges of its painting) through it.
+export const ART_OVERLAY_LAYERS = DEMO_BACKGROUNDS.flatMap((b) => {
+  const backgroundImage = b.backgroundImage ?? (b.thumb && `url(${b.thumb})`);
+  return backgroundImage ? [{ id: b.id, backgroundImage }] : [];
+});
 
-function PhotoFrameIcon({ size = 14, strokeWidth = 1.7, className }: { size?: number; strokeWidth?: number; className?: string }) {
+// `strokeWidth` is in the 24-unit box of the Lucide glyphs beside it, so it draws as thin as they do.
+function PhotoFrameIcon({ size = 16, strokeWidth = 1.6, className }: { size?: number; strokeWidth?: number; className?: string }) {
   return (
     <svg
       width={size}
@@ -72,7 +82,7 @@ function PhotoFrameIcon({ size = 14, strokeWidth = 1.7, className }: { size?: nu
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={strokeWidth}
+      strokeWidth={(strokeWidth * 16) / 24}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
@@ -99,14 +109,6 @@ function NoneIcon() {
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
       <path d="m4.2 4.2 7.6 7.6" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="cp-check" aria-hidden="true">
-      <path d="M2.6 7.4 5.5 10.2 11.4 3.8" />
     </svg>
   );
 }
@@ -173,11 +175,31 @@ function Keys({ keys }: { keys: string[] }) {
   return (
     <span className="cp-keys">
       {keys.map((k, i) => (
-        <span key={`${k}-${i}`} className="cp-key">
+        <span key={`${k}-${i}`} className={`cp-key${[...k].length > 1 ? " word" : ""}`}>
           {k}
         </span>
       ))}
     </span>
+  );
+}
+
+/**
+ * The result list (PaletteListView in ScrollEdgeFadeView): its rows fade out at an edge only while more of them are
+ * hidden past it, as the app's list does; at rest the top is sharp.
+ */
+function FadeList({ label, depKey, children }: { label: string; depKey: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.toggleAttribute("data-fade-top", el.scrollTop > 0.5);
+    el.toggleAttribute("data-fade-bottom", el.scrollTop + el.clientHeight < el.scrollHeight - 0.5);
+  }, []);
+  useLayoutEffect(measure, [measure, depKey]);
+  return (
+    <div ref={ref} className="cp-list" role="listbox" aria-label={label} onScroll={measure}>
+      {children}
+    </div>
   );
 }
 
@@ -206,7 +228,7 @@ function BackgroundList({
   let idxCounter = 0;
 
   return (
-    <div className="cp-list" role="listbox" aria-label="Choose background">
+    <FadeList label="Choose background" depKey={`bg:${query}:${rows.length}`}>
       {sections.map((section, si) => (
         <div key={section.title} className={`cp-section${si === 0 ? " first" : ""}`}>
           <div className="cp-header">{section.title}</div>
@@ -226,21 +248,21 @@ function BackgroundList({
                 onClick={() => onSelect(row.id)}
               >
                 {row.thumb ? (
-                  <img src={row.thumb} alt="" width={20} height={20} className="cp-bg-thumb" />
+                  <img src={row.thumb} alt="" width={22} height={22} className="cp-bg-thumb" />
                 ) : (
                   <span className="cp-tile">
                     {row.id === "desktop" ? <DesktopWallpaperIcon /> : <NoneIcon />}
                   </span>
                 )}
                 <Title text={row.title} query={query} />
-                {checked && <CheckIcon />}
+                {checked && <span className="cp-kind">{"\u2713"}</span>}
               </button>
             );
           })}
         </div>
       ))}
       {rows.length === 0 && <div className="cp-empty">No backgrounds match “{query}”</div>}
-    </div>
+    </FadeList>
   );
 }
 
@@ -375,11 +397,11 @@ export function InteractiveCommandPalette({
         <div className="cp-field">
           {isBg ? (
             <button type="button" className="cp-sub-pill" onClick={onBackToRoot}>
-              <PhotoFrameIcon size={13} />
+              <PhotoFrameIcon />
               <span>Set Background</span>
             </button>
           ) : (
-            <Search className="cp-mag" size={20} strokeWidth={1.8} />
+            <Search className="cp-mag" size={24} strokeWidth={1.6} />
           )}
           <input
             ref={inputRef}
@@ -416,7 +438,7 @@ export function InteractiveCommandPalette({
             onSelect={onSelectBackground}
           />
         ) : (
-          <div className="cp-list" role="listbox" aria-label="Commands">
+          <FadeList label="Commands" depKey={`cmd:${query}:${cmdRows.length}`}>
             {sections.map((section, si) => (
               <div key={section.title} className={`cp-section${si === 0 ? " first" : ""}`}>
                 <div className="cp-header">{section.title}</div>
@@ -439,7 +461,7 @@ export function InteractiveCommandPalette({
                       }}
                     >
                       <span className="cp-tile">
-                        <Icon size={14} strokeWidth={1.8} />
+                        <Icon size={16} strokeWidth={1.6} />
                       </span>
                       <Title text={row.title} query={query} />
                       {row.keys ? (
@@ -453,13 +475,13 @@ export function InteractiveCommandPalette({
               </div>
             ))}
             {cmdRows.length === 0 && <div className="cp-empty">No commands match “{query}”</div>}
-          </div>
+          </FadeList>
         )}
 
         <div className="cp-foot">
           {isBg ? (
             <span className="cp-page">
-              <PhotoFrameIcon size={13} />
+              <PhotoFrameIcon />
               Set Background
             </span>
           ) : !query ? (

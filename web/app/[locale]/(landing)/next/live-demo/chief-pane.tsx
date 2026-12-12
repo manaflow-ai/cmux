@@ -151,6 +151,22 @@ type Props = {
   onUserInteract: () => void;
 };
 
+/** "Yesterday 1:40 PM" -> ["Yesterday", "1:40 PM"]: Home draws the day semibold and the time regular (RowDrawing.receiptParts). */
+function splitCaption(label: string): [string, string] {
+  const m = /^(.*?)\s*(\d{1,2}:\d{2}\s*[AP]M)$/.exec(label);
+  return m ? [m[1], m[2]] : [label, ""];
+}
+
+function Caption({ label }: { label: string }) {
+  const [bold, rest] = splitCaption(label);
+  return (
+    <>
+      <b>{bold}</b>
+      {rest ? ` ${rest}` : null}
+    </>
+  );
+}
+
 /**
  * Exact macOS Messages / cmux Chief hanging tail Bezier curves from CmuxMessagesLab BubblePath.tailPath.
  * ViewBox 0..16 x 0..9 maps (-16..-0, -3..+6) relative to the bubble's bottom corner.
@@ -217,11 +233,11 @@ export function ChiefPane({
         </span>
         <span className="cm-chief-head-pill">
           <span>Chief</span>
-          <svg width="8" height="8" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <svg width="5.5" height="9.5" viewBox="0 0 6 10" fill="none" aria-hidden="true" className="cm-chief-head-chev">
             <path
-              d="M3.5 2 6.8 5 3.5 8"
-              stroke="currentColor"
-              strokeWidth="1.4"
+              d="M1.2 1.5 4.6 5 1.2 8.5"
+              stroke="rgba(255, 255, 255, 0.44)"
+              strokeWidth="1.25"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -234,7 +250,7 @@ export function ChiefPane({
           if (item.kind === "timestamp") {
             return (
               <div key={item.id} className="cm-chief-ts">
-                {item.label}
+                <Caption label={item.label} />
               </div>
             );
           }
@@ -253,7 +269,11 @@ export function ChiefPane({
                   <ChiefBubbleTail outgoing />
                 </div>
                 {item.repliesLabel && <div className="cm-chief-replies">{item.repliesLabel}</div>}
-                {item.receipt && <div className="cm-chief-receipt">{item.receipt}</div>}
+                {item.receipt && (
+                  <div className="cm-chief-receipt">
+                    <Caption label={item.receipt} />
+                  </div>
+                )}
               </div>
             );
           }
@@ -347,7 +367,7 @@ export function ChiefPane({
             inputRef.current?.focus({ preventScroll: true });
           }}
         >
-          <Plus size={15} strokeWidth={1.7} />
+          <Plus size={16} strokeWidth={1.7} />
         </button>
 
         <div
@@ -403,11 +423,11 @@ export function ChiefPane({
           </button>
         ) : (
           <span className="cm-chief-emoji" aria-hidden="true">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55">
               <circle cx="12" cy="12" r="9" />
-              <path d="M8.5 14.4c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" strokeLinecap="round" />
-              <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
-              <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+              <path d="M8.5 14.3c1 1.5 2.2 2.1 3.5 2.1s2.5-.6 3.5-2.1" strokeLinecap="round" />
+              <circle cx="9" cy="10" r="1.05" fill="currentColor" stroke="none" />
+              <circle cx="15" cy="10" r="1.05" fill="currentColor" stroke="none" />
             </svg>
           </span>
         )}

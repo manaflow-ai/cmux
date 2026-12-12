@@ -13,6 +13,13 @@ WORKFLOW = ROOT / ".github/workflows/iroh-v2-production-drift.yml"
 
 
 class DriftIssueTests(unittest.TestCase):
+    def test_issue_bookkeeping_cannot_red_a_healthy_probe(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn(
+            "continue-on-error: ${{ steps.drift.outcome == 'success' }}",
+            workflow,
+        )
+
     def run_monitor(self, outcomes):
         workflow = WORKFLOW.read_text()
         script = textwrap.dedent(workflow.split("          script: |\n", 1)[1].split("      - name:", 1)[0])

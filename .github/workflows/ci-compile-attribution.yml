@@ -54,7 +54,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && contains(fromJSON('[".github/workflows/seed-derived-data.yml",".github/workflows/main-compile-probe.yml"]'), github.event.workflow_run.path)) }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && contains(fromJSON('[".github/workflows/seed-derived-data.yml",".github/workflows/main-compile-probe.yml"]'), github.event.workflow_run.path)) }}
     # Analysis only reads trusted main history and the Actions/PR APIs, but it
     # mints App tokens to read on their budget, so it runs on a literal
     # Blacksmith label no variable can move (tests/test_ci_fork_runner_routing.py).
@@ -69,6 +69,8 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       probes: ${{ steps.analyze.outputs.probes }}
       fix: ${{ steps.analyze.outputs.fix }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -206,6 +208,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -305,6 +309,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -447,7 +453,8 @@ jobs:
           else
             gh label create "$REVERT_LABEL" --repo "$GITHUB_REPOSITORY" --color B60205 \
               --description "Reverts a merge that broke main's compile (ci-compile-attribution.yml)" 2>/dev/null || true
-            gh pr edit "$url" --add-label "$REVERT_LABEL" || true
+            # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so the label never landed).
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/labels" -f "labels[]=$REVERT_LABEL" --silent || true
             echo "revert=$url" >> "$GITHUB_OUTPUT"
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"

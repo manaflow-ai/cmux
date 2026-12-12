@@ -775,11 +775,85 @@ jobs:
               env.setdefault('CARGO_INCREMENTAL', '0')
               return env
 
+          # >>> test-exit witness
+          # A test run whose nonzero exit the command hides (`bun test x > log; echo "exit $?"; exit 0`, `| tail`, `|| true`)
+          # fails the run: a shim for each test runner, first on the command's PATH, records such an exit, and a command that
+          # exits 0 over one exits 1. A run inside a test run is the outer run's business (FAST_CHECKS_IN_TEST); a run whose
+          # failure is the point says so on that run: `FAST_CHECKS_EXPECT_FAIL=1 bun test x`. One text in cmuxterm-hq
+          # scripts/lib/fast_checks_fleet.py (TEST_WITNESS) and both repos' fast-checks.yml; docs/handbook/green-that-judged-nothing.md.
+          WITNESS_RUNNERS = ('bun', 'cargo', 'go', 'pytest', 'py.test', 'python', 'python3', 'swift', 'xcodebuild')
+          WITNESS_SHIM = r'''#!/bin/bash
+          name=__NAME__ self=__DIR__ real=
+          IFS=: read -r -a dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [ "$d" = "$self" ] && continue
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ] && [ ! "$d/$name" -ef "$0" ]; then real="$d/$name"; break; fi
+          done
+          if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
+          run=
+          if [ -z "${FAST_CHECKS_IN_TEST:-}" ] && [ -n "${FAST_CHECKS_TEST_EXITS:-}" ]; then
+            case "$name" in
+              pytest|py.test) run=1 ;;
+              python|python3) prev=; for a in "$@"; do if [ "$prev" = -m ]; then case "$a" in pytest|unittest|unittest.*) run=1 ;; esac; break; fi; case "$a" in -*) prev=$a ;; *) break ;; esac; done ;;
+              xcodebuild) for a in "$@"; do [ "$a" = test ] && run=1; done ;;
+              *) for a in "$@"; do case "$a" in +*|-*) continue ;; esac; case "$name:$a" in bun:test|cargo:test|cargo:nextest|go:test|swift:test) run=1 ;; esac; break; done ;;
+            esac
+          fi
+          [ -n "$run" ] || exec "$real" "$@"
+          FAST_CHECKS_IN_TEST=1 "$real" "$@"
+          code=$?
+          said="$(printf '%s ' "$name" "$@" | tr '\n\t' '  ' | cut -c1-200)"
+          if [ "$code" != 0 ] && [ -n "${FAST_CHECKS_EXPECT_FAIL:-}" ]; then
+            echo "fast checks: expected failure: \`${said% }\` exited $code (FAST_CHECKS_EXPECT_FAIL=1)" >&2
+          elif [ "$code" != 0 ]; then
+            printf '%s\t%s\n' "$code" "${said% }" >> "$FAST_CHECKS_TEST_EXITS"
+          fi
+          exit "$code"
+          '''
+
+
+          def witness_env(env):
+              """ENV with the witness shims first on PATH, and the directory that holds them and their record."""
+              import shutil, tempfile
+              where = tempfile.mkdtemp(prefix='fast-checks-witness-')
+              shims = os.path.join(where, 'bin')
+              os.mkdir(shims)
+              for name in WITNESS_RUNNERS:
+                  if shutil.which(name, path=env.get('PATH')):
+                      path = os.path.join(shims, name)
+                      with open(path, 'w') as f:
+                          f.write(WITNESS_SHIM.replace('__NAME__', name).replace('__DIR__', shims))
+                      os.chmod(path, 0o755)
+              env = dict(env, PATH=shims + os.pathsep + env.get('PATH', ''),
+                         FAST_CHECKS_TEST_EXITS=os.path.join(where, 'test-exits'))
+              env.pop('FAST_CHECKS_IN_TEST', None)
+              env.pop('FAST_CHECKS_EXPECT_FAIL', None)
+              return env, where
+
+
+          def witness_verdict(code, where):
+              """The run's exit: CODE, or 1 when CODE is 0 and a test run inside it exited nonzero; and those runs."""
+              import shutil, sys
+              try:
+                  with open(os.path.join(where, 'test-exits')) as f:
+                      failed = [(line.rstrip('\n') + '\t').split('\t')[:2] for line in f if line.strip()]
+              except OSError:
+                  failed = []
+              shutil.rmtree(where, ignore_errors=True)
+              if code != 0 or not failed:
+                  return code, failed
+              for run_code, run in failed[:4]:
+                  print(f'fast checks: the test run `{run}` exited {run_code}, but the command exited 0 (an `exit 0`, `; echo`, '
+                        '`|| true` or `| tail` after it): this run fails. End the command on the test, or put '
+                        'FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point', file=sys.stderr, flush=True)
+              return 1, failed
+          # <<< test-exit witness
+          env, witness = witness_env(child_env())
           command = subprocess.Popen(
               ['timeout', '--signal=TERM', '--kill-after=30s',
                os.environ['FAST_CHECKS_TIMEOUT'] + 's', 'bash', '-c',
                command_text],
-              cwd=directory, env=child_env(), start_new_session=True)
+              cwd=directory, env=env, start_new_session=True)
           command_pgid = command.pid
           try:
               code = command.wait()
@@ -791,10 +865,11 @@ jobs:
                   os.killpg(command_pgid, signal.SIGTERM)
               except ProcessLookupError:
                   pass
+          code, hidden_test_exits = witness_verdict(code, witness)
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,
               command_started_at=started_at, command_seconds=round(time.monotonic() - start, 3), exit_code=code,
-              command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
+              hidden_test_exits=hidden_test_exits, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
           write_receipt(result)
           raise SystemExit(code if actual == after else 2)
           PY
@@ -1027,8 +1102,82 @@ jobs:
               env['NODE_OPTIONS'] = opts
               return env
 
+          # >>> test-exit witness
+          # A test run whose nonzero exit the command hides (`bun test x > log; echo "exit $?"; exit 0`, `| tail`, `|| true`)
+          # fails the run: a shim for each test runner, first on the command's PATH, records such an exit, and a command that
+          # exits 0 over one exits 1. A run inside a test run is the outer run's business (FAST_CHECKS_IN_TEST); a run whose
+          # failure is the point says so on that run: `FAST_CHECKS_EXPECT_FAIL=1 bun test x`. One text in cmuxterm-hq
+          # scripts/lib/fast_checks_fleet.py (TEST_WITNESS) and both repos' fast-checks.yml; docs/handbook/green-that-judged-nothing.md.
+          WITNESS_RUNNERS = ('bun', 'cargo', 'go', 'pytest', 'py.test', 'python', 'python3', 'swift', 'xcodebuild')
+          WITNESS_SHIM = r'''#!/bin/bash
+          name=__NAME__ self=__DIR__ real=
+          IFS=: read -r -a dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [ "$d" = "$self" ] && continue
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ] && [ ! "$d/$name" -ef "$0" ]; then real="$d/$name"; break; fi
+          done
+          if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
+          run=
+          if [ -z "${FAST_CHECKS_IN_TEST:-}" ] && [ -n "${FAST_CHECKS_TEST_EXITS:-}" ]; then
+            case "$name" in
+              pytest|py.test) run=1 ;;
+              python|python3) prev=; for a in "$@"; do if [ "$prev" = -m ]; then case "$a" in pytest|unittest|unittest.*) run=1 ;; esac; break; fi; case "$a" in -*) prev=$a ;; *) break ;; esac; done ;;
+              xcodebuild) for a in "$@"; do [ "$a" = test ] && run=1; done ;;
+              *) for a in "$@"; do case "$a" in +*|-*) continue ;; esac; case "$name:$a" in bun:test|cargo:test|cargo:nextest|go:test|swift:test) run=1 ;; esac; break; done ;;
+            esac
+          fi
+          [ -n "$run" ] || exec "$real" "$@"
+          FAST_CHECKS_IN_TEST=1 "$real" "$@"
+          code=$?
+          said="$(printf '%s ' "$name" "$@" | tr '\n\t' '  ' | cut -c1-200)"
+          if [ "$code" != 0 ] && [ -n "${FAST_CHECKS_EXPECT_FAIL:-}" ]; then
+            echo "fast checks: expected failure: \`${said% }\` exited $code (FAST_CHECKS_EXPECT_FAIL=1)" >&2
+          elif [ "$code" != 0 ]; then
+            printf '%s\t%s\n' "$code" "${said% }" >> "$FAST_CHECKS_TEST_EXITS"
+          fi
+          exit "$code"
+          '''
+
+
+          def witness_env(env):
+              """ENV with the witness shims first on PATH, and the directory that holds them and their record."""
+              import shutil, tempfile
+              where = tempfile.mkdtemp(prefix='fast-checks-witness-')
+              shims = os.path.join(where, 'bin')
+              os.mkdir(shims)
+              for name in WITNESS_RUNNERS:
+                  if shutil.which(name, path=env.get('PATH')):
+                      path = os.path.join(shims, name)
+                      with open(path, 'w') as f:
+                          f.write(WITNESS_SHIM.replace('__NAME__', name).replace('__DIR__', shims))
+                      os.chmod(path, 0o755)
+              env = dict(env, PATH=shims + os.pathsep + env.get('PATH', ''),
+                         FAST_CHECKS_TEST_EXITS=os.path.join(where, 'test-exits'))
+              env.pop('FAST_CHECKS_IN_TEST', None)
+              env.pop('FAST_CHECKS_EXPECT_FAIL', None)
+              return env, where
+
+
+          def witness_verdict(code, where):
+              """The run's exit: CODE, or 1 when CODE is 0 and a test run inside it exited nonzero; and those runs."""
+              import shutil, sys
+              try:
+                  with open(os.path.join(where, 'test-exits')) as f:
+                      failed = [(line.rstrip('\n') + '\t').split('\t')[:2] for line in f if line.strip()]
+              except OSError:
+                  failed = []
+              shutil.rmtree(where, ignore_errors=True)
+              if code != 0 or not failed:
+                  return code, failed
+              for run_code, run in failed[:4]:
+                  print(f'fast checks: the test run `{run}` exited {run_code}, but the command exited 0 (an `exit 0`, `; echo`, '
+                        '`|| true` or `| tail` after it): this run fails. End the command on the test, or put '
+                        'FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point', file=sys.stderr, flush=True)
+              return 1, failed
+          # <<< test-exit witness
+          env, witness = witness_env(child_env())
           command = subprocess.Popen(['bash', '-c', command_text],
-                                     cwd=directory, env=child_env(), start_new_session=True)
+                                     cwd=directory, env=env, start_new_session=True)
           command_pgid = command.pid
           timed_out = False
           try:
@@ -1054,10 +1203,11 @@ jobs:
                   os.killpg(command_pgid, signal.SIGTERM)
               except ProcessLookupError:
                   pass
+          code, hidden_test_exits = witness_verdict(code, witness)
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,
               command_started_at=started_at, command_seconds=round(time.monotonic() - start, 3), exit_code=code,
-              timed_out=timed_out, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count(),
+              hidden_test_exits=hidden_test_exits, timed_out=timed_out, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count(),
               command_sha256=hashlib.sha256(command_text.encode()).hexdigest())
           print('FAST_CHECKS_RECEIPT=' + json.dumps(result), flush=True)
           pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(json.dumps(result))

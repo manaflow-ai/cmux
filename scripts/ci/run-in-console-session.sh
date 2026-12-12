@@ -305,10 +305,16 @@ else
     && [ "$session_manager" = "Aqua" ]; then
     echo "Console session: already running as console user '$console_user' (uid $console_uid) in Aqua; no sudo hop needed." >&2
   elif [ -n "$console_hop_sudo_refusal" ] && [ "$console_hop_sudo_refusal" != "sudo -n true" ] \
+    && [ "$session_manager" != "Aqua" ] \
     && [ "${CMUX_CI_APP_HOST_ISOLATION_REQUIRED:-0}" = "1" ]; then
-    # Partial sudoers on an isolated app-host run: the current bootstrap cannot
-    # reach testmanagerd, so falling back would spend the shard's whole test
-    # watchdog running zero tests. Say what the host must fix instead.
+    # Partial sudoers on an isolated app-host run outside Aqua: the current
+    # bootstrap cannot reach testmanagerd, so falling back would spend the
+    # shard's whole test watchdog running zero tests. Say what the host must fix
+    # instead. A runner already in its own Aqua session (a LaunchAgent of a user
+    # that is not the console owner) runs in place, exactly as it does when
+    # `sudo -n true` is refused: a stray NOPASSWD for /usr/bin/true alone (a
+    # measurement sudoers) failed every app-host shard on one such runner while
+    # its twin without that line passed.
     echo "::error::Runner ${RUNNER_NAME:-unknown} allows passwordless 'sudo -n true' but asks for a password for '$console_hop_sudo_refusal', which the console-session hop needs; current uid=${current_uid:-unknown}, session=${session_manager:-unknown}. Fix this runner's sudoers (NOPASSWD for the hop's commands) or run the runner as a console-user LaunchAgent." >&2
     exit 1
   else

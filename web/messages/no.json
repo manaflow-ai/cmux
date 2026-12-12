@@ -238,7 +238,9 @@
     "changelog": "Endringslogg",
     "community": "Fellesskap",
     "jobs": "Ledige stillinger",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klassisk dokumentasjon",
+    "tryV2": "Prøv cmux NEXT<description>, neste generasjon av cmux</description>"
   },
   "footer": {
     "product": "Produkt",
@@ -381,7 +383,8 @@
     "typingCodingAgents": "kodeagenter",
     "typingMultitasking": "multitasking",
     "subtitle": "Gratis og åpen kildekode nativ macOS-terminal bygget på Ghostty. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en <cliLink>CLI</cliLink> for programmerbarhet.",
-    "nextCallout": "Nytt: Prøv <link>cmux NEXT</link>, en forhåndsvisning av neste cmux.",
+    "nextCallout": "Nytt: Prøv <link>cmux NEXT</link>, neste generasjon av cmux.",
+    "tryV2Callout": "Prøv <link>cmux v2</link>",
     "features": "Funksjoner",
     "faq": "Vanlige spørsmål",
     "communitySection": "Fellesskap",
@@ -3544,217 +3547,138 @@
     "warning": "Nightly-bygg kan inneholde feil eller uferdige funksjoner. Hvis noe går galt, rapporter det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink> og bytt tilbake til den stabile versjonen."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Kommer snart.",
+      "classicLink": "Ser du etter planer for klassisk cmux? Se <link>priser for cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversjoner av den neste cmux-appen",
-    "metaTitle": "cmux NEXT — terminaler, nettleser og agenter i én Mac-app",
-    "metaDescription": "cmux NEXT samler Ghostty-terminaler, en Chromium-nettleser med Chrome-utvidelsene dine og kodeagentene dine i én native Mac-app, ordnet med vertikale faner, horisontale faner, rullende kolonner, skjermer og rom. Åpen kildekode, skrevet i Rust og Swift.",
+    "metaTitle": "cmux — åpen kildekode-multiplekser for agentisk arbeid",
+    "metaDescription": "cmux: Multiplekseren med åpen kildekode for agentisk arbeid. Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt.",
     "description": "cmux NEXT NIGHTLY er en forhåndsvisning av neste versjon av cmux, bygget automatisk fra siste commit. Den installeres som cmux NIGHTLY (bundle-ID com.cmuxterm.app.nightly), så den erstatter cmux NIGHTLY og kjører ved siden av cmux. Krever en Mac med Apple silicon.",
     "download": "Last ned NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY-bygg kan inneholde feil eller uferdige funksjoner. Hvis noe slutter å virke, rapporter det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og bytt tilbake til den stabile versjonen.",
     "landing": {
-      "tagline": "Terminalene dine, nettleseren din og agentene dine. Én app.",
-      "subtitle": "Ghostty-terminaler, en Chromium-nettleser med Chrome-utvidelsene dine og agentchatter, ordnet med vertikale faner, horisontale faner, ruter og skjermer.",
-      "proof": "Åpen kildekode · Rust + Swift · Ingen Electron",
-      "requirements": "Apple silicon · macOS 14 eller nyere · Kjører ved siden av cmux",
-      "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
+      "classicCallout": "Gammelt: <link>cmux classic</link>",
+      "tagline": "Multiplekseren med åpen kildekode for agentisk arbeid.",
+      "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en CLI for programmerbarhet.",
+      "requirements": "Apple silicon · macOS 14 eller nyere",
+      "heroAlt": "cmux: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
       "docsLink": "Les dokumentasjonen",
-      "oneApp": {
-        "title": "Én app",
-        "items": {
-          "ghostty": {
-            "title": "Ghostty-terminaler",
-            "body": "Hver terminal er Ghostty, tegnet på GPU-en av libghostty. Ghostty-konfigurasjonen, temaene, skriftene og hurtigtastene dine følger med."
-          },
-          "chromium": {
-            "title": "Chromium-nettleser",
-            "body": "Nettleserfaner kjører Chromium, motoren Chrome er bygget på, med DevTools (⌥⌘I) og profiler. Hver fane eller hvert nettsted kan bruke WebKit i stedet."
-          },
-          "extensions": {
-            "title": "Chrome-utvidelser",
-            "body": "Installer dem fra Chrome Web Store: passordbehandlere, annonseblokkere og utviklerverktøy fungerer. Importer informasjonskapsler fra Chrome, så faner starter pålogget."
-          },
-          "sidebar": {
-            "title": "Sidefelt og rom",
-            "body": "Arbeidsområder stables nedover sidefeltet som nettleserfaner. Rom holder sett av dem adskilt, som Jobb og Privat, hvert med egen farge og eget tema."
-          },
-          "layout": {
-            "title": "Oppsett slik du vil",
-            "body": "Vertikale faner, horisontale faner i hver rute, delinger og skjermer. Kolonner ruller sidelengs, som i en flisleggende vindusbehandler."
-          },
-          "agents": {
-            "title": "Agentchatter med ekte GUI",
-            "body": "Claude Code, Codex, OpenCode og Pi kjører som chatfaner som viser verktøykall og diffs. Alle andre agenter kjører i en terminal."
-          },
-          "phone": {
-            "title": "iPhone-app (beta)",
-            "body": "Svar på en agents tillatelsesforespørsel fra telefonen."
-          },
-          "open": {
-            "title": "Åpen kildekode",
-            "body": "Kildekoden ligger på GitHub. En native app skrevet i Rust og Swift: ingen Electron, ingen Tauri."
+      "showcases": {
+        "split": {
+          "title": "Ett vindu. Alle agenter.",
+          "body": "Spør, del, kjør og surf uten å forlate det.",
+          "label": "cmux: et spørsmål til en agentchat, deretter en terminal og en nettleser i delinger",
+          "points": {
+            "ask": {
+              "title": "Spør om hva som helst",
+              "body": "Skriv i en ny fane, så tar en agent det derfra."
+            },
+            "split": {
+              "title": "Del opp",
+              "body": "⌘D åpner et panel til høyre, ⇧⌘D under."
+            },
+            "terminal": {
+              "title": "Hvilken som helst CLI",
+              "body": "Codex, Claude Code eller hva som helst i en Ghostty-terminal."
+            },
+            "models": {
+              "title": "Velg modellen",
+              "body": "Opus, Gemini eller GPT, valgt per chat."
+            },
+            "extensions": {
+              "title": "Utvidelsene dine",
+              "body": "Ekte Chromium-faner med Chrome-utvidelsene dine."
+            },
+            "keepGoing": {
+              "title": "Fortsett",
+              "body": "Agenten fortsetter å svare mens du surfer."
+            }
           }
-        }
-      },
-      "layout": {
-        "title": "Oppsett",
-        "items": {
-          "workspaces": {
-            "title": "Vertikale arbeidsområder",
-            "body": "Arbeidsområder stables nedover sidefeltet. ⌘N lager et nytt, ⌘P hopper til hvilket som helst av dem."
-          },
-          "tabs": {
-            "title": "Horisontale faner",
-            "body": "Hver rute har sin egen fanerad for terminaler, nettlesere, agentchatter, filer og diffs. ⌘T åpner en fane, ⇧⌘L en nettleserfane."
-          },
-          "scroll": {
-            "title": "Rullende kolonner og rader",
-            "body": "Som i Niri: ⌃⌘X åpner en ny kolonne, og stripen ruller sidelengs til den; ⌃⇧⌘X legger til en rad, og kolonnen ruller nedover. Ruter beholder størrelsen i stedet for å bli klemt."
-          },
-          "splits": {
-            "title": "Delinger",
-            "body": "⌘D deler til høyre, ⇧⌘D deler nedover, ⌃⌘N deler langs den lengste siden. ⇧⌘↩ zoomer inn på én rute."
-          },
-          "screens": {
-            "title": "Skjermer",
-            "body": "Ett arbeidsområde, flere oppsett. Hver skjerm er sin egen stripe med kolonner; bytt fra skjermlinjen."
-          },
-          "spaces": {
-            "title": "Rom (Spaces)",
-            "body": "Adskilte sett med vinduer og arbeidsområder, som Jobb og Privat, hver med egen farge, ikon og tema. Bytt med ⌃⌥⌘← og →."
-          },
-          "groups": {
-            "title": "Grupper og farger",
-            "body": "Grupper arbeidsområder (⇧⌘G), faner og skjermer. Gi en gruppe et navn, en farge og et ikon, fell den sammen eller fest den."
-          },
-          "docks": {
-            "title": "Forankrede kolonner",
-            "body": "⌃⌘P forankrer en kolonne til en kant av vinduet, venstre, høyre, topp eller bunn, der den blir værende mens du bytter arbeidsområde. Eller la den sveve over vinduet."
-          },
-          "templates": {
-            "title": "Oppsettsmaler",
-            "body": "⌃⌘S lagrer oppsettet til et arbeidsområde; start nye arbeidsområder fra det."
-          }
-        }
-      },
-      "demosTitle": "Se det",
-      "demosPrevious": "Forrige",
-      "demosNext": "Neste",
-      "demos": {
-        "columns": {
-          "caption": "Kolonner ruller sidelengs; hver beholder bredden sin.",
-          "alt": "Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet"
         },
-        "browser": {
-          "caption": "En Chromium-fane ved siden av en terminal, med utvidelsesknappen i verktøylinjen.",
-          "alt": "En kolonne med en Ghostty-terminal ved siden av en kolonne med Chromium-nettleser som viser Ghostty-dokumentasjonen, med utvidelsesknappen og profilmerket i nettleserens verktøylinje"
-        },
-        "agentsSide": {
-          "caption": "En chat ved siden av Claude Code og Codex, hver i sin egen Ghostty-terminal.",
-          "alt": "Et cmux-vindu med en agentchat til venstre og Claude Code og Codex kjørende i to terminalpaneler til høyre"
-        },
-        "diff": {
-          "caption": "En agents chat ved siden av diffen den lager.",
-          "alt": "Et cmux-vindu med en agentchat til venstre og en Swift-diff med tillagte og fjernede linjer til høyre"
-        },
-        "newTab": {
-          "caption": "Ny fane: ett felt for et spørsmål, en kommando eller en URL.",
-          "alt": "Et cmux-vindu som viser Ny fane over en Starry Night-bakgrunn, med ett felt for å skrive et spørsmål, en kommando eller en URL og prosjekt- og maskinvelgere over"
-        },
-        "screens": {
-          "caption": "Flere skjermer i ett arbeidsområde, i skjermlinjen.",
-          "alt": "Et arbeidsområde med tre skjermer vist som faner i skjermlinjen"
-        },
-        "groups": {
-          "caption": "Fargede grupper for arbeidsområder og faner.",
-          "alt": "Sidefeltet med fargede arbeidsområdegrupper og en rute med fargede fanegrupper"
-        },
-        "rings": {
-          "caption": "En ring viser hvilken rute som trenger deg.",
-          "alt": "Et terminalpanel med en varslingsring, og uleste-prikker på fanen og på arbeidsområdene i sidefeltet"
-        },
-        "spaces": {
-          "caption": "Rom holder adskilt arbeid adskilt.",
-          "alt": "Sidepanelet med områdeveksleren nederst: to fargede områder, Arbeid og Personlig"
-        },
-        "palette": {
-          "caption": "⌘⇧P kjører en hvilken som helst handling ved navn.",
-          "alt": "Kommandopaletten åpen over en samtale"
-        },
-        "docked": {
-          "caption": "Chief festet ved siden av et arbeidsområde.",
-          "alt": "Chief festet til høyre for et terminalarbeidsområde"
-        }
-      },
-      "rings": {
-        "title": "Varslingsringer",
-        "body": "Når en agent trenger deg, lyser ruten dens opp med en ring. Fanen, arbeidsområderaden, skjermlinjen og Dock-merket viser det også, så du ser det uansett hvor du er.",
-        "items": {
-          "jump": "⇧⌘U hopper til den siste uleste. ⌃⌘U går gjennom dem, eldste først.",
-          "any": "Virker med alle agenter: terminalvarsler (OSC 9, 99 og 777), agent-hooks eller cmux notify.",
-          "clear": "Klikk i ruten eller skriv i den, så forsvinner ringen. ⌥⌘U merker en fane som ulest igjen."
-        }
-      },
-      "programmable": {
-        "title": "Programmerbar",
-        "items": {
-          "cli": {
-            "title": "Én CLI for alt",
-            "body": "Hver handling i appen er en cmux-kommando, fra cmux pane new-column til cmux browser screenshot-page."
-          },
-          "socket": {
-            "title": "Socket-API",
-            "body": "Appen, CLI-en, terminalgrensesnittet og eksterne maskiner bruker samme socket-protokoll, så et skript kan gjøre det du kan."
-          },
-          "mcp": {
-            "title": "MCP-server",
-            "body": "cmux mcp serve gir Claude Code, Codex eller en hvilken som helst MCP-klient samme kontroll. Agenter du starter i cmux, får det som standard."
-          },
-          "scripts": {
-            "title": "Skript og hendelser",
-            "body": "cmux script kjører JavaScript mot cmux, og cmux events strømmer det som skjer som JSON-linjer."
-          },
-          "config": {
-            "title": "Konfigurasjon som fil",
-            "body": "Hver innstilling og hurtigtast er en nøkkel i ~/.config/cmux/cmux-next.json, tatt i bruk når du lagrer. Prosjekthandlinger ligger i .cmux/actions.json."
-          }
-        }
-      },
-      "featuresTitle": "Også i cmux NEXT",
-      "features": {
         "chief": {
-          "title": "Chief",
-          "body": "Si hva du vil ha gjort. Den starter agenter, gir store jobber til subagenter og melder tilbake."
+          "title": "Deleger til Chief",
+          "body": "Si til Chief hva du vil ha gjort. Den husker hvordan du jobber, starter agenter i egne arbeidsområder og melder tilbake med lenker.",
+          "label": "cmux: Chief sender agenter av gårde og rapporterer om arbeidsområder",
+          "points": {
+            "status": {
+              "title": "Status når du vil",
+              "body": ": spør hva som venter på deg, og få PR-er, sjekker og neste steg"
+            },
+            "images": {
+              "title": "Skjermbilder",
+              "body": ": lim inn ett, så gir Chief det videre til agenten den starter"
+            },
+            "harness": {
+              "title": "Ditt harness",
+              "body": ": kjør Chief på Claude Code eller Codex med din modell og innsats"
+            },
+            "memory": {
+              "title": "Minne",
+              "body": ": husker det du forteller den på tvers av chatter, i vanlige filer du kan lese og redigere"
+            }
+          }
         },
-        "home": {
-          "title": "Home",
-          "body": "Én chatliste for Chief og alle agentene, med uleste prikker når en trenger deg."
+        "use": {
+          "title": "Agenter som bruker datamaskinen og nettleseren din",
+          "body": "Nevn @Computer Use eller @Browser Use i hvilken som helst chat. Agenten åpner appene dine og klikker seg gjennom nettsteder i en nettleserdeling, i bakgrunnen, uten å ta pekeren din.",
+          "browserLabel": "cmux: en agent åpner cmux.com i en nettleserdeling og finner dokumentasjonen",
+          "computerLabel": "cmux: Computer Use åpner Kalkulator og legger sammen 9 + 10 i bakgrunnen",
+          "points": {
+            "chromium": {
+              "title": "Ekte Chromium",
+              "body": ": de samme fanene, innloggingene og utvidelsene du bruker"
+            },
+            "badge": {
+              "title": "Alltid synlig",
+              "body": ": et merke på siden viser hvilken agent som styrer"
+            },
+            "background": {
+              "title": "I bakgrunnen",
+              "body": ": den tar aldri musen, tastaturet eller fokuset ditt"
+            },
+            "apps": {
+              "title": "Hvilken som helst app",
+              "body": ": Kalkulator her, eller Xcode, Figma og Systeminnstillinger"
+            },
+            "sidebar": {
+              "title": "Fremdrift i sidepanelet",
+              "body": ": en spinner mens den jobber, en ring når den er ferdig"
+            }
+          }
         },
-        "floating": {
-          "title": "Svevende Chief",
-          "body": "⌘I henter Chief inn over arbeidsområdet du er i. ⌥⇧Space henter den fram fra hvilken som helst app."
-        },
-        "search": {
-          "title": "Søk i alt",
-          "body": "⌘⇧A finner arbeidsområder, faner, agentchatter, nettleserhistorikk og tidligere kommandoer."
-        },
-        "machines": {
-          "title": "Maskinene dine",
-          "body": "Kjør arbeidsområder over SSH, eller på cmux Cloud-maskiner som pauser når de er inaktive (cmux Pro)."
-        },
-        "history": {
-          "title": "Ta med historikken din",
-          "body": "Importer Claude Code- og Codex-historikk som søkbare chatter, og fortsett der du slapp."
-        },
-        "sidebar": {
-          "title": "Din egen sidefelt",
-          "body": "Legg til seksjoner i sidefeltet som lister eller rutenett, bygget som små JavaScript-apper."
+        "sessions": {
+          "title": "Chatter som snakker sammen",
+          "body": "Nevn én chat i en annen, så leser agenten den, og arbeidet flyttes mellom agenter uten kopier og lim inn.",
+          "label": "cmux: to agentchatter side om side, der den ene leser og svarer den andre",
+          "points": {
+            "models": {
+              "title": "Hvilken som helst modell per chat",
+              "body": ": Claude i den ene, Gemini i den andre, side om side"
+            },
+            "linked": {
+              "title": "Koblede chatter",
+              "body": ": nevn en chat ved navn for å hente inn konteksten"
+            },
+            "running": {
+              "title": "Kjører alltid",
+              "body": ": chatter og terminaler overlever avslutning, oppdateringer og krasj"
+            }
+          }
         }
       },
       "faqTitle": "Vanlige spørsmål",
+      "faqMore": "Flere spørsmål",
+      "communityMore": "Mer fra fellesskapet",
       "faq": {
         "whatIs": {
-          "q": "Hva er cmux NEXT?",
-          "a": "Neste versjon av cmux, bygget på nytt fra bunnen av: en innebygd Swift-app på en Rust-kjerne, med Ghostty for terminaler og Chromium for nettleserfaner. Den er i forhåndsversjon som NEXT NIGHTLY, oppdaterer seg selv og blir den nye hovedappen for cmux."
+          "q": "Hva er cmux?",
+          "a": "Multiplekseren med åpen kildekode for agentisk arbeid, og neste versjon av cmux. Én innebygd Mac-app, skrevet i Swift på en Rust-kjerne, samler agentene dine, Ghostty-terminaler og Chromium-nettleserfaner, på denne Macen, dine egne maskiner eller i cmux Cloud, koordinert av Chief."
+        },
+        "os": {
+          "q": "Er cmux et operativsystem?",
+          "a": "Nei. cmux er en app du kjører på Macen ved siden av editoren og alt annet. Den samler det du allerede bruker, agentene, terminalene, nettleserfanene og maskinene dine, i ett vindu, og holder dem i gang i bakgrunnen når vinduet lukkes."
         },
         "ghostty": {
           "q": "Hvordan henger cmux sammen med Ghostty?",
@@ -3777,15 +3701,15 @@
           "a": "Alle. Alle agenter som kjører i en terminal, virker i en cmux-terminal: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider og resten. Agenter som bruker Agent Client Protocol, som Claude Code, Codex, OpenCode og Pi, kan også kjøre som chatfaner som viser verktøykall og diffs."
         },
         "orchestration": {
-          "q": "Kan den kjøre mange agenter samtidig?",
-          "a": "Ja. Chief, assistenten på Home-skjermen, starter agenter i egne arbeidsområder, følger med på dem og sier fra når en trenger deg. En subagent får sitt eget arbeidsområde og sin egen chat, så du kan åpne den, lese den og stoppe den som alle andre. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kjører lagkamerater som ruter."
+          "q": "Hva er Chief?",
+          "a": "Chief, assistenten på Home-skjermen, starter agenter i egne arbeidsområder, følger med på dem og sier fra når en trenger deg. En subagent får sitt eget arbeidsområde og sin egen chat, så du kan åpne den, lese den og stoppe den som alle andre. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kjører lagkamerater som ruter."
         },
         "notifications": {
           "q": "Hvordan virker varsler?",
           "a": "Når en terminal eller agent trenger oppmerksomhet, får ruten en varslingsring, og fanen, arbeidsområderaden, skjermlinjen og Dock-merket viser den som ulest. Varslene kommer fra standard terminalvarslingskoder (OSC 9, 99 og 777), fra agent-hooks eller fra <code>cmux notify</code>. Et klikk eller et tastetrykk i ruten fjerner det, ⇧⌘U hopper til det siste, og du velger når ringer forsvinner og om macOS-bannere vises. Se <notificationsLink>Varslingsringer</notificationsLink>."
         },
         "scriptable": {
-          "q": "Er cmux NEXT programmerbar?",
+          "q": "Er cmux programmerbar?",
           "a": "Ja. Rundt 900 kommandoer dekker hver handling i appen, og de fleste er også MCP-verktøy: lag arbeidsområder og kolonner, del ruter, send inndata, les skjermen i en terminal, ta skjermbilder og styr nettleserfaner. Kjør <code>cmux --help</code> i en cmux-terminal, eller se <cliLink>CLI- og MCP-referansen</cliLink>."
         },
         "remote": {
@@ -3801,23 +3725,19 @@
           "a": "Ja. Alle handlinger kan ha en hurtigtast. Endre dem i Innstillinger, eller under <code>shortcuts.bindings</code> i <code>~/.config/cmux/cmux-next.json</code>. ⌘J og så ? søker i alle hurtigtaster, og hurtigtastene i Ghostty-konfigurasjonen din gjelder fortsatt. Se <shortcutsLink>standard hurtigtaster</shortcutsLink>."
         },
         "customize": {
-          "q": "Kan jeg tilpasse cmux NEXT?",
+          "q": "Kan jeg tilpasse cmux?",
           "a": "Ja. Innstillinger (⌘,) har alle valg, og hvert av dem er også en nøkkel i <code>~/.config/cmux/cmux-next.json</code>. Hvert rom kan ha sitt eget tema og egne terminalstandarder, sidefeltet tar imot dine egne seksjoner, og med <code>cmux customize</code> kan du be om en endring med vanlige ord, se den live og så ta den i bruk eller forkaste den."
         },
         "tmux": {
           "q": "Hvordan er den sammenlignet med tmux?",
-          "a": "cmux er også en terminal-multiplekser, med en innebygd Mac-app på toppen: samme økt vises i appen, i et terminalgrensesnitt (kjør <code>cmux</code>) og fra de andre maskinene dine. Den beholder tmux-forkortelser som <code>splitw</code> og <code>send-keys</code> (<code>cmux help shorthands</code>). Mange kjører fortsatt tmux i cmux-terminaler, og det virker som vanlig."
+          "a": "tmux multiplekser terminaler; cmux multiplekser agentisk arbeid: terminaler, agentchatter, nettleserfaner og maskiner, med en innebygd Mac-app på toppen. Samme økt vises i appen, i et terminalgrensesnitt (kjør <code>cmux</code>) og fra de andre maskinene dine. Den beholder tmux-forkortelser som <code>splitw</code> og <code>send-keys</code> (<code>cmux help shorthands</code>). Mange kjører fortsatt tmux i cmux-terminaler, og det virker som vanlig."
         },
         "skills": {
           "q": "Har cmux skills for agenter?",
           "a": "Ja. <code>cmux skill show</code> skriver ut agentguiden til CLI-en, bygget fra selve CLI-en, og agenter du starter i cmux, får cmux-verktøyene som standard. Flere skills finnes i den åpne samlingen <skillsLink>cmux-skills</skillsLink>."
         },
-        "classic": {
-          "q": "Må jeg gi opp cmux?",
-          "a": "Nei. NEXT NIGHTLY installeres som cmux NIGHTLY og kjører ved siden av cmux. Første gang den starter, henter den inn den siste cmux-økten din én gang: arbeidsområder, grupper, ruter, faner og Claude Code- og Codex-chatter. Filene til cmux blir bare lest."
-        },
         "free": {
-          "q": "Er cmux NEXT gratis?",
+          "q": "Er cmux gratis?",
           "a": "Ja. Appen, CLI-en, terminaler, nettleserfaner, eksterne maskiner og Home er gratis, og agenter som bruker din egen Claude Code- eller Codex-pålogging eller din egen API-nøkkel, koster ingenting ekstra. cmux-kreditter betaler bare for det cmux kjører for deg: modeller gjennom cmux og tid på Cloud-maskiner. Kildekoden ligger på <githubLink>GitHub</githubLink>."
         },
         "ios": {
@@ -3833,9 +3753,23 @@
           "a": "Si fra. Opprett en <issuesLink>issue</issuesLink> eller en <prLink>pull request</prLink> på GitHub, skriv i <discordLink>#nightly-bugs på Discord</discordLink>, eller <mailLink>send oss en e-post</mailLink>."
         }
       },
-      "nightlyTitle": "Om NEXT NIGHTLY",
-      "nightlyBody": "En ny build kommer hver natt fra den siste commiten, og appen oppdaterer seg selv.",
-      "iconAlt": "cmux NEXT NIGHTLY-ikon"
+      "ctaTitle": "Agentene dine fortjener et bedre hjem."
+    },
+    "tryInCmux": {
+      "title": "Prøv dette på ekte i cmux",
+      "download": "Last ned for Mac",
+      "notNow": "Ikke nå",
+      "chief": "Dette vinduet er en forhåndsvisning. I cmux svarer Chief og starter agenter for deg.",
+      "agent": "Dette vinduet er en forhåndsvisning. I cmux tar en agent dette og begynner å jobbe.",
+      "unknownTitle": "Åpne {url} i cmux",
+      "unknownDetail": "Denne forhåndsvisningen har bare noen få sider. I cmux er hver fane ekte Chromium, med innlogginger og utvidelser.",
+      "trail": {
+        "browserUse": "Agenter klikker seg gjennom sider som denne med Browser Use i cmux.",
+        "bookmarks": "Bokmerker, historikk og innlogginger følger med deg i cmux.",
+        "extensions": "Chrome-utvidelsene dine kjører i nettleserfanene i cmux.",
+        "profiles": "Hver nettleserprofil beholder sine egne innlogginger i cmux.",
+        "menu": "Hele Chromium-menyen finnes i cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3895,7 +3829,10 @@
     "subtext": "Klikk <link>her</link> hvis nedlastingen ikke har startet."
   },
   "testimonialSubtitles": {
-    "steipete": "Skaperen av OpenClaw. Grunnlegger av PSPDFKit."
+    "steipete": "Skaperen av OpenClaw. Grunnlegger av PSPDFKit.",
+    "mitchellh": "Skaperen av Ghostty og grunnlegger av HashiCorp",
+    "schrockn": "Skaperen av Dagster. Medskaper av GraphQL.",
+    "egrefen": "Forskningsdirektør i Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Merkeressurser",

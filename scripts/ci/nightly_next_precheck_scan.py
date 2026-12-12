@@ -104,8 +104,8 @@ TREE_RESOLVE = 'CMUX_TUI_TREE_SEARCH_COMMITS=1 bash "$script_dir/pin-cmux-tui.sh
 TREE_REFUSAL = "the nightly cannot resolve a published cmux-tui tree for it yet"
 MARKER_CHECK = 'bash "$script_dir/tree-commit-marker.sh" check "$1"'
 MARKER_REFUSAL = "its tree is ready but it has no tree-commit marker yet"
-# NIGHTLY_NEXT_TREE_FALLBACK (RFD 0021 step 1): the script requests a commit whose own tree is missing on the
-# newest published tree, so a missing tree alone is no refusal this read can stand for.
+# NIGHTLY_NEXT_TREE_FALLBACK (RFD 0021 step 1, cmux#75531): the script requests a commit whose own tree is missing on
+# the newest published tree, so a missing tree alone is no refusal this read can stand for.
 TREE_NOT_STOOD_FOR = ("CMUX_TUI_TREE_CHANNEL_LOOK", "NIGHTLY_NEXT_TREE_FALLBACK")
 TREE_OBJECT_READ = 'download "$BASE/tree/$key/cmux-tui-$TARGET.sha256'
 TREE_BASE_LINE = 'BASE="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"'

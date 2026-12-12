@@ -43,6 +43,85 @@ struct AgentHookNotificationPolicyTests {
         #expect(emptyFallback.isFallback == true)
     }
 
+    @Test(arguments: [
+        "No open test failures remain.",
+        "No open test failures remain. The QA failures I hit were fixed and re-verified.",
+        "Finished without errors.",
+        "Without errors or failures.",
+        "No errors (or failures) remain.",
+        "The build error is now fixed.",
+        "The failures are resolved.",
+        "The build error is resolved.",
+        "All test failures have been resolved.",
+        "All errors and failures have been resolved.",
+        "All errors and failures had been resolved.",
+        "The previously found errors and failures were fixed.",
+        "The build error and lint error were fixed.",
+        "The build error and lint error are now fixed.",
+        "The QA failures I hit were fixed and the build error is resolved.",
+        "This is not an error.",
+        "This isn't an error.",
+        "Nothing failed.",
+        "None of the tests failed.",
+    ])
+    func successMentioningFailuresIsNotAnError(_ message: String) {
+        #expect(classify(message).status != .error)
+    }
+
+    @Test(arguments: [
+        "Build failed: exit 1",
+        "2 tests failed, no retries left.",
+        "No tests ran because the build failed.",
+        "No output—command failed.",
+        "No output - command failed.",
+        "No errors (build failed).",
+        "TypeError: cannot read properties of undefined",
+        "File not found error.",
+        "2 tests failed and I fixed one",
+        "2 tests failed and one was fixed.",
+        "Lint failed and the build error was fixed.",
+        "There is still a build error and the exception handler is now fixed.",
+        "There is still a build error and all test failures were fixed.",
+        "The build error and the exception handler that had been fixed are both still broken.",
+        "All errors and some failures were fixed.",
+        "Not all errors are resolved.",
+        "Some test failures were fixed.",
+        "Only one failure was fixed.",
+        "One of the failures was fixed.",
+        "One of the test failures was fixed.",
+        "The failures were partially fixed.",
+        "The build error has not been resolved.",
+        "The build error hasn't been resolved.",
+        "The build error was not fixed.",
+        "The build error needs to be fixed.",
+        "Command exited with code 0 but tests failed.",
+    ])
+    func realFailureIsStillAnError(_ message: String) {
+        #expect(classify(message).status == .error)
+    }
+
+    @Test func failureSignalAndCompletionCueStillWin() {
+        let signaled = AgentHookNotificationClassifier.classify(
+            displayName: "Grok",
+            signal: "error",
+            message: "No open test failures remain.",
+            isFallback: false
+        )
+        #expect(signaled.status == .error)
+
+        let signaledFixed = AgentHookNotificationClassifier.classify(
+            displayName: "Grok",
+            signal: "error",
+            message: "The issue is now fixed.",
+            isFallback: false
+        )
+        #expect(signaledFixed.status == .error)
+
+        let done = classify("Done. No errors, all tests pass.")
+        #expect(done.status == .idle)
+        #expect(done.notifyCategory == .turnComplete)
+    }
+
     @Test func dedupeFingerprintTable() {
         let first = fingerprint(status: .needsInput, body: "waiting for input")
         let same = fingerprint(status: .needsInput, body: "waiting for input")

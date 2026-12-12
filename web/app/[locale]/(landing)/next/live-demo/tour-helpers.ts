@@ -2,6 +2,7 @@ import {
   GLASS_DIFF_LINES,
   INITIAL_WORKSPACES,
   PRIME_DIFF_LINES,
+  TOUR_SWITCH_MODEL,
   type DemoWorkspace,
   type ReasoningLevel,
 } from "./interactive-data";
@@ -17,7 +18,7 @@ import { INITIAL_CHIEF_ITEMS, type ChiefItem } from "./chief-pane";
 
 export const SPAWNED_PRS_WS_ID = "recent-merged-prs";
 export const TOUR_CUSTOM_WS_ID = "ws-tour-23";
-export const TOUR_CHIEF_PROMPT = "send an opus agent to summarize our last merged PRs";
+export const TOUR_CHIEF_PROMPT = "send an Astra agent to summarize our last merged PRs";
 
 export function buildInitialLayouts(list: DemoWorkspace[]): Record<string, LayoutNode> {
   const out: Record<string, LayoutNode> = {};
@@ -123,13 +124,13 @@ export function createChiefSpawnedItems(prompt: string): ChiefItem[] {
       avatar: "CH",
       hideAvatar: true,
       noTail: true,
-      text: "Sending an Opus agent to summarize the latest merged PRs.",
+      text: "Sending an Astra agent to summarize the latest merged PRs.",
     },
     {
       id: "tour-in-2",
       kind: "incoming",
       avatar: "CH",
-      text: "Claude Opus is on it, read-only: ",
+      text: "GPT-6.3 Astra is on it, read-only: ",
       linkText: "Recent merged PRs",
       linkTargetWs: SPAWNED_PRS_WS_ID,
       afterLink: ".",
@@ -215,7 +216,7 @@ export function buildTourSplitLayout(
     "Audit webhook retries",
     createAuditMessages(workingStartedAt),
     undefined,
-    "openai",
+    TOUR_SWITCH_MODEL.provider,
   );
   const browserTab: PaneTab = {
     id: "ts-browser",
@@ -223,7 +224,7 @@ export function buildTourSplitLayout(
     title: "Home / X",
     browserTab: "x-home",
   };
-  const termTab = createTerminalTabItem("git diff", GLASS_DIFF_LINES);
+  const termTab = createTerminalTabItem("zsh", GLASS_DIFF_LINES);
 
   if (draggedToTopRight) {
     const chatPane: PaneLeaf = {

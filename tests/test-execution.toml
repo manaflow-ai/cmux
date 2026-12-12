@@ -11,6 +11,10 @@
 version = 1
 
 [[test]]
+path = "tests/test_swift_typecheck_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cli_new_window_name.py"
 lane = "macos-cli-no-socket"
 requirements = ["cmux-cli"]
@@ -204,6 +208,11 @@ requirements = ["cmux-cli"]
 
 [[test]]
 path = "tests/test_cli_omo_shadow_config_mirror.py"
+lane = "macos-cli-no-socket"
+requirements = ["cmux-cli"]
+
+[[test]]
+path = "tests/test_cli_omo_opencode_v2_launch.py"
 lane = "macos-cli-no-socket"
 requirements = ["cmux-cli"]
 
@@ -771,6 +780,14 @@ path = "tests/test_ci_no_blacksmith_labels.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_feed_dmg_download_retries.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_launch_smoke_host_fault_not_red.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
@@ -968,6 +985,10 @@ path = "tests/test_cloud_probe_team_grant.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_phone_sim_rig_grant.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_vm_skill_coverage.py"
 lane = "linux-guard"
 
@@ -1005,6 +1026,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_feed_watch.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_launch_smoke_tooling_pin.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1065,6 +1090,14 @@ path = "tests/test_ios_testflight_external_distribution.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_asc_assign_internal_group_retry.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_asc_assign_internal_beta_ready.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_testflight_notes.py"
 lane = "linux-guard"
 
@@ -1094,6 +1127,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cloud_upgrade_rollout_retirement.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_main_twin_passes_pq_signing_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1350,6 +1387,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_release_helper_archs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_intel_dry_run_moves_no_ref.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1897,6 +1938,10 @@ path = "tests/test_pr_status.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_pr_target_trust_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_gh_budget_wait.py"
 lane = "linux-guard"
 
@@ -1906,6 +1951,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_scheduled_workflow_gh_retry.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_scheduled_workflows_ci_stable_read.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_infra_overlay_main_ahead.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1957,6 +2010,10 @@ path = "tests/test_ci_overflow_switch_routes.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_overflow_gate_first.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_runner_pools.py"
 lane = "linux-guard"
 
@@ -1978,6 +2035,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_runner_set.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_web_ota_pq_key_wired.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2414,6 +2475,10 @@ path = "tests/test_ci_fix_cause_labels_start_no_jobs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_label_nightly_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_rule_lints.py"
 lane = "linux-guard"
 
@@ -2497,6 +2562,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_cache_runner_cargo_home.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cargo_target_cache_key.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cache_saves_only_built_output.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2705,6 +2778,10 @@ path = "tests/test_ci_risk_tier_never_red.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_gh_pr_edit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_internals_stay_private.py"
 lane = "linux-guard"
 
@@ -2721,6 +2798,10 @@ path = "tests/test_sparse_sibling_import_lint.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_red_fix_qualifier.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_gate_job_names.py"
 lane = "linux-guard"
 
@@ -2733,6 +2814,14 @@ path = "tests/test_ci_apt_ensure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_x64_darwin_on_linux.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rfd0135_gates_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cla_guard_lander_successor.py"
 lane = "linux-guard"
 
@@ -2742,4 +2831,40 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_shell_parses_on_macos_bash.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_version_routing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_netem_route_owned.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_overflow_mac_xcode_pin.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_pool_rescue_overlay_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_need_secret_noop_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_publication_outcome.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sign_cmux_bundle_share_extension.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sign_cmux_bundle_next_parts.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_dry_sim_workflow.py"
 lane = "linux-guard"

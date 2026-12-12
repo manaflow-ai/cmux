@@ -44,6 +44,14 @@ ARTIFACT_SECRETS = {
     "CMUX_CEF_R2_SECRET_ACCESS_KEY",
     "CMUX_CEF_R2_ACCOUNT_ID",
 }
+# Read-only installation tokens may accompany an artifact job's API lookups.
+# They cannot publish or mutate artifacts and are separately constrained by
+# test_ci_api_call_log_blind_spots.py to the job environment that needs them.
+ARTIFACT_READ_SECRETS = {
+    "CI_READ_POOL_TOKEN_1",
+    "CI_READ_POOL_TOKEN_2",
+    "CI_READ_POOL_TOKEN_3",
+}
 
 RELEASE_JOBS = {
     "release.yml": ["build-sign-notarize"],
@@ -155,7 +163,10 @@ def main():
             definition = document["jobs"].get(job, {})
             _check(definition.get("environment") == "artifacts", f"{name} {job} runs in the artifacts environment")
             used = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", yaml.dump(definition)))
-            _check(used <= ARTIFACT_SECRETS, f"{name} {job} uses only R2 upload secrets (found {sorted(used)})")
+            _check(
+                used <= ARTIFACT_SECRETS | ARTIFACT_READ_SECRETS,
+                f"{name} {job} uses only R2 upload or read-only pool secrets (found {sorted(used)})",
+            )
     for name in sorted(os.listdir(WORKFLOWS)):
         if not name.endswith((".yml", ".yaml")):
             continue

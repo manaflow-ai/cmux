@@ -203,6 +203,7 @@
     "nightly-next-canary.yml: Resolve the canary mode": "baseline 2026-11-04",
     "nightly-next-feed-watch.yml: Check how long feat-cmux-next pushes have waited for the feed": "baseline 2026-11-04",
     "nightly-next-feed-watch.yml: Request a nightly-next continuation for an accepted pending build": "baseline 2026-11-04",
+    "nightly-next-release-follow.yml: Compare the tag and release with the feed's newest build": "baseline 2026-12-10",
     "nightly-next-launch-smoke.yml: File the crash": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Roll the feed back": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Skip a build another run is smoking": "baseline 2026-11-04",

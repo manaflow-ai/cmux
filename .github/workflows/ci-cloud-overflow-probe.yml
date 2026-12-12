@@ -120,6 +120,7 @@ jobs:
       contents: read
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -235,6 +236,9 @@ jobs:
           # what each variable holds to put it back (the same reporting read as
           # ci-repo-variables.yml).
           CMUX_CI_RUNNER_VARIABLES: |
+            CI_OVERFLOW_LINUX=${{ vars.CI_OVERFLOW_LINUX }}
+            CI_OVERFLOW_LINUX_L=${{ vars.CI_OVERFLOW_LINUX_L }}
+            CI_OVERFLOW_LINUX_XL=${{ vars.CI_OVERFLOW_LINUX_XL }}
             CI_PAID_MACOS_OVERFLOW=${{ vars.CI_PAID_MACOS_OVERFLOW }}
             CI_TRUSTED_RUNNER=${{ vars.CI_TRUSTED_RUNNER }}
             LINUX_RUNNER=${{ vars.LINUX_RUNNER }}

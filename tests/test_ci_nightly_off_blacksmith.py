@@ -17,6 +17,7 @@ canary off the owned-Mac pickers. A single-host label is refused instead
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -93,6 +94,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                     if bool(result) == (node[0] == "or"):
                         return result
                 return result
+            # fromJSON of a literal list: a runs-on label set (runner vocabulary, RFD 0185).
+            if node[0] == "call" and node[1] == "fromJSON" and len(node[2]) == 1 and node[2][0][0] == "literal":
+                return json.loads(node[2][0][1].strip("'"))
             return evaluate_runner_condition(node, context)
 
         for attempt in ("1", "2"):
@@ -136,7 +140,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           # One-mini mode off (tests/test_classic_nightly_one_mini.py).
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     if attempt == "1":
-                        self.assertEqual(label, "mac-nightly")
+                        # RFD 0185 vocabulary: an owned Mac, small class (mac-nightly retired).
+                        self.assertEqual(label, ["cmux-mac", "cmux-s"])
                     else:
                         self.assertEqual(label, "cmux-need-secret")
         self.assertNotIn("secrets.", body)
@@ -146,6 +151,22 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         names = {path.name for path in nightly_workflows()}
         for required in ("nightly.yml", "auto-resume-nightly-notarization.yml"):
             self.assertIn(required, names)
+
+    def test_continuation_publish_uses_reserved_nightly_pool(self) -> None:
+        jobs = yaml.safe_load(
+            (WORKFLOWS / "auto-resume-nightly-notarization.yml").read_text(encoding="utf-8")
+        )["jobs"]
+        # Release publication needs an ephemeral, credentialed runner, but should
+        # not queue behind the general credentialed PR workload.
+        self.assertEqual(
+            jobs["publish"]["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "'cmux-need-secret-nightly' }}",
+        )
+        # Long Apple polls stay off the publication lane.
+        for name in ("poll", "poll-outer", "poll-stapled"):
+            with self.subTest(job=name):
+                self.assertIn("'cmux-need-secret'", jobs[name]["runs-on"])
 
     def test_nightly_jobs_use_pools_not_single_hosts(self) -> None:
         failures = [

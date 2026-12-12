@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { Link } from "../../../i18n/navigation";
+import { Link, usePathname } from "../../../i18n/navigation";
 import { fallbackContentLocales } from "../../../i18n/locale-availability";
 import { NavLinks } from "./nav-links";
 import { DownloadButton } from "./download-button";
@@ -14,8 +14,10 @@ import {
 } from "./mobile-drawer";
 import { BrandLogoLink } from "./brand-logo-link";
 import { ContentLocaleLink } from "./content-locale-link";
-import { nextEditionHref } from "@/app/lib/next-edition";
-import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
+import { siteHrefs, type SiteEdition } from "./site-hrefs";
+import { ClassicBanner } from "./classic-banner";
+import { nextEditionLaunched } from "@/app/lib/next-edition";
+import { CMUX_RELEASE_PAGE_URLS } from "@/app/lib/download";
 import { ctaButtonStyle } from "./cta-styles";
 
 export function SiteHeader({
@@ -29,13 +31,20 @@ export function SiteHeader({
   hideLogo?: boolean;
   /** Full-width header with a bottom border, for the three-column docs layout. */
   wide?: boolean;
-  /** On the cmux NEXT copy of the site, the logo and Docs link stay in that copy. */
-  edition?: "next";
+  /**
+   * Which copy of the site the page belongs to, so the logo and links stay in it: "next" for
+   * cmux NEXT's own pages, "classic" for classic cmux's. Shared pages leave it out and the path
+   * decides (a /classic URL is classic after launch).
+   */
+  edition?: SiteEdition;
   /** Clean Radius-inspired editorial bar with right-aligned links and single Download pill. */
   editorial?: boolean;
 }) {
-  const docsHref = edition === "next" ? nextEditionHref("/docs") : "/docs/getting-started";
-  const homeHref = edition === "next" ? nextEditionHref("/") : "/";
+  const pathname = usePathname();
+  const hrefs = siteHrefs(edition, pathname);
+  const { home: homeHref, docs: docsHref } = hrefs;
+  const isNext = hrefs.edition === "next";
+  const downloadEdition = isNext || pathname === homeHref ? hrefs.edition : undefined;
   const t = useTranslations("nav");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -43,6 +52,7 @@ export function SiteHeader({
 
   return (
     <>
+      {nextEditionLaunched && hrefs.edition === "classic" && <ClassicBanner />}
       <header
         className={`sticky top-0 z-30 w-full ${
           editorial
@@ -78,7 +88,10 @@ export function SiteHeader({
                 </BrandLogoLink>
               ) : (
                 <>
-                  <BrandLogoLink href={homeHref} className="flex items-center gap-2.5">
+                  <BrandLogoLink
+                    href={homeHref}
+                    className={`flex items-center ${edition === "next" ? "gap-1.5" : "gap-2.5"}`}
+                  >
                     <img
                       src="/logo.png"
                       alt="cmux"
@@ -107,18 +120,18 @@ export function SiteHeader({
                 <Link href={docsHref} className="hover:text-foreground transition-colors">
                   {t("docs")}
                 </Link>
-                <Link href="/docs/changelog" className="hover:text-foreground transition-colors">
+                <Link href={hrefs.changelog} className="hover:text-foreground transition-colors">
                   {t("changelog")}
                 </Link>
-                <Link href="/community" className="hover:text-foreground transition-colors">
+                <Link href={hrefs.community} className="hover:text-foreground transition-colors">
                   {t("community")}
                 </Link>
               </nav>
               <div className="flex items-center gap-3">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <ThemeToggle />
                 <a
-                  href={CMUX_NEXT_DOWNLOAD_PATH}
+                  href={CMUX_RELEASE_PAGE_URLS.next}
                   className="hidden h-8 items-center whitespace-nowrap rounded-full bg-foreground px-4 text-[13px] font-medium transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.96] min-[940px]:inline-flex"
                   style={ctaButtonStyle}
                 >
@@ -135,14 +148,18 @@ export function SiteHeader({
             <>
               {/* Center: nav links */}
               <nav className="hidden min-w-0 items-center justify-center gap-4 text-sm text-muted min-[940px]:flex">
-                <NavLinks docsHref={docsHref} />
+                <NavLinks hrefs={hrefs} />
               </nav>
 
               {/* Right: GitHub stars + Download + theme + mobile */}
               <div className="ml-auto flex min-w-0 items-center justify-end gap-3 min-[940px]:ml-0">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <div className="hidden min-[940px]:block">
-                  <DownloadButton size="sm" location="navbar" />
+                  <DownloadButton
+                    size="sm"
+                    location="navbar"
+                    edition={downloadEdition}
+                  />
                 </div>
                 <ThemeToggle />
                 <MobileDrawerToggle
@@ -198,28 +215,28 @@ export function SiteHeader({
             {t("docs")}
           </Link>
           <Link
-            href="/blog"
+            href={hrefs.blog}
             onClick={close}
             className="hover:text-foreground transition-colors py-1"
           >
             {t("blog")}
           </Link>
           <Link
-            href="/docs/changelog"
+            href={hrefs.changelog}
             onClick={close}
             className="hover:text-foreground transition-colors py-1"
           >
             {t("changelog")}
           </Link>
           <Link
-            href="/community"
+            href={hrefs.community}
             onClick={close}
             className="hover:text-foreground transition-colors py-1"
           >
             {t("community")}
           </Link>
           <ContentLocaleLink
-            href="/pricing"
+            href={hrefs.pricing}
             currentLocale={locale}
             contentLocales={fallbackContentLocales}
             onClick={close}
@@ -229,9 +246,9 @@ export function SiteHeader({
           </ContentLocaleLink>
           <GitHubStarsBadge location="mobile_drawer" />
           <div className="pt-2">
-            {edition === "next" ? (
+            {isNext ? (
               <a
-                href={CMUX_NEXT_DOWNLOAD_PATH}
+                href={CMUX_RELEASE_PAGE_URLS.next}
                 onClick={close}
                 className="inline-flex h-8 items-center whitespace-nowrap rounded-full bg-foreground px-4 text-[13px] font-medium transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.96]"
                 style={ctaButtonStyle}
@@ -239,7 +256,7 @@ export function SiteHeader({
                 {tc("download")}
               </a>
             ) : (
-              <DownloadButton size="sm" location="mobile_drawer" />
+              <DownloadButton size="sm" location="mobile_drawer" edition={downloadEdition} />
             )}
           </div>
         </div>

@@ -1053,6 +1053,63 @@ def test_an_evicted_request_without_a_green_compile_falls_back_to_the_request() 
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
 
 
+def test_red_evicted_request_cannot_hide_a_newer_admissible_request() -> None:
+    # The newer request's golden fallback may be the current target (skip)
+    # or an older unpromoted commit (promote). Neither is the newest viable
+    # source when the original request has its own green compile.
+    for golden in (CURRENT, MID):
+        case = with_evicted(NEWER)
+        case.update(requireApproval=False, goldenRef=golden,
+                    goldenStatuses={NEWER: "failure", SHA: "success"})
+        out = run(case)
+        assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+        assert out["calls"]["markerReads"] == [golden, SHA], out["calls"]
+
+
+def test_red_evicted_request_checks_the_next_newest_candidate() -> None:
+    case, sha2 = two_evicted()
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", sha2: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == sha2, out
+    assert out["calls"]["markerReads"] == [MID, sha2], out["calls"]
+
+
+def test_red_evicted_request_keeps_a_valid_fallback_when_candidates_are_red() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_red_evicted_request_cannot_bypass_the_original_candidates_marker_gate() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "success"},
+                treeMarkers={SHA: {"status": 200, "body": {"commit": CURRENT}}})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+    assert out["calls"]["markerReads"] == [MID, SHA], out["calls"]
+
+
+def test_a_green_evicted_request_needs_no_extra_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+    assert out["calls"]["markerReads"] == [NEWER], out["calls"]
+
+
+def test_evicted_fallback_at_the_requested_sha_reuses_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=SHA, goldenStatuses={NEWER: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+    assert out["calls"]["markerReads"] == [SHA], out["calls"]
+
+
 def test_a_request_a_person_cancelled_is_not_recovered() -> None:
     out = run(with_evicted(NEWER, message="The run was canceled by @lawrencecchen."))
     assert out["decision"]["sha"] == SHA, out["decision"]

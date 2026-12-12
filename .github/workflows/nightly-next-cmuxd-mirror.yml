@@ -1,0 +1,83 @@
+name: nightly-next cmuxd-remote mirror
+
+# The app's signed cmuxd-remote manifest names
+# https://github.com/manaflow-ai/cmux/releases/download/nightly-next/cmuxd-remote-*-BUILD. A nightly-next build
+# published outside nightly.yml (no publish-nightly-next-github job) puts its cmuxd-remote set on the feed host
+# (files-next.cmux.com/nightly-next) only. Every 5 minutes this copies the newest build's set from the feed host
+# to the nightly-next release with this job's own GITHUB_TOKEN, checks the checksums, and fails unless all 5
+# manifest URLs (checksums plus 4 binaries) serve 200. No secret beyond GITHUB_TOKEN. Bridge until the manifest
+# names the feed host itself (RFD 0265, GitHub Zero).
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# No concurrency group: a shared cron group replaces a waiting run. Two overlapping runs are harmless (an upload of a
+# name already on the release fails, and the next tick sees all 5 URLs served).
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  mirror:
+    if: github.repository_owner == 'manaflow-ai'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload assets to the nightly-next release
+    steps:
+      - name: Copy the newest build's cmuxd-remote set to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: https://files-next.cmux.com/nightly-next
+        run: |
+          set -uo pipefail
+          tag=nightly-next; GH="https://github.com/$REPO/releases/download/$tag"
+          code() { curl -s -o /dev/null -w '%{http_code}' -IL --max-time "${2:-20}" "$1"; }
+          b=$(curl -fsS --max-time 30 "$BASE/appcast-arm64.xml?m=$(date +%s)" | grep -o -m1 '<sparkle:version>[0-9]*' | grep -o '[0-9]*$') \
+            || { echo "::error::feed unreadable"; exit 1; }
+          names=("cmuxd-remote-checksums-$b.txt" "cmuxd-remote-linux-arm64-$b" "cmuxd-remote-linux-amd64-$b"
+                 "cmuxd-remote-darwin-arm64-$b" "cmuxd-remote-darwin-amd64-$b" "cmuxd-remote-manifest-$b.json"
+                 "cmuxd-remote-THIRD_PARTY_LICENSES-$b.txt")
+          missing=0; for n in "${names[@]:0:5}"; do [ "$(code "$GH/$n")" = 200 ] || missing=1; done
+          [ $missing = 0 ] && { echo "$b: all 5 manifest URLs already serve 200"; exit 0; }
+          # The feed host keeps a build's set under cmuxd-remote/BUILD/ (or, from older publishers, at the top).
+          SRC="$BASE/cmuxd-remote/$b"; [ "$(code "$SRC/${names[0]}")" = 200 ] || SRC="$BASE"
+          [ "$(code "$SRC/${names[0]}")" = 200 ] || { echo "$b: the feed host has no cmuxd-remote set yet"; exit 0; }
+          # Which names the release already has, from its public download URLs, not the API: the repository's
+          # GITHUB_TOKEN hour is spent within minutes of each reset, and `gh release view` then answered
+          # "release not found" for a release that was there (runs 48851828131, 48853142196, 48859057645).
+          # Only an upload spends the token, once per build.
+          tmp=$(mktemp -d); up=()
+          for n in "${names[@]}"; do
+            curl -fsS --max-time 300 -o "$tmp/$n" "$SRC/$n" || { echo "::error::fetch $SRC/$n failed"; exit 1; }
+            [ "$(code "$GH/$n")" = 200 ] || up+=("$tmp/$n")
+          done
+          (cd "$tmp" && for n in "${names[@]:1:4}"; do
+             grep -q "^$(sha256sum "$n" | cut -d' ' -f1) " "${names[0]}" || { echo "::error::$n does not match ${names[0]}"; exit 1; }
+           done) || exit 1
+          [ ${#up[@]} = 0 ] || timeout 600 gh release upload "$tag" --repo "$REPO" "${up[@]}" || exit 1
+          # Release uploads can finish before the public download URLs start serving the files.
+          pending=("${names[@]:0:5}")
+          for delay in 0 5 10 20 25; do
+            if (( delay > 0 )); then sleep "$delay"; fi
+            unavailable=()
+            failures=()
+            for n in "${pending[@]}"; do
+              if c=$(code "$GH/$n" 5) && [[ "$c" == 200 ]]; then
+                continue
+              fi
+              unavailable+=("$n")
+              failures+=("::error::$GH/$n serves ${c:-no HTTP status}")
+            done
+            if (( ${#unavailable[@]} == 0 )); then
+              echo "$b: ${#up[@]} uploaded; all 5 manifest URLs serve 200"
+              exit 0
+            fi
+            pending=("${unavailable[@]}")
+          done
+          printf '%s\n' "${failures[@]}"
+          exit 1

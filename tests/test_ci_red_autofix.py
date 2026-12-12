@@ -7,6 +7,7 @@ reds (TS2339 rollingSummary, E0063 overlay, pack-objects signal 6); a temporary 
 Run: python3 -I tests/test_ci_red_autofix.py"""
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -19,15 +20,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import red_autofix as ra  # noqa: E402
 
+# Loaded by path (suites run under python3 -I). `git commit` starts a detached `git maintenance run --auto`; with
+# git 2.56 it held .git/objects/maintenance.lock while FixerPatchTests ran `cp -a` of the repo, and cp failed with
+# "cannot stat .../maintenance.lock" (CI fast guards on cmux#78692). docs: hq handbook temp-repo-git-maintenance.
+_FIXTURE_SPEC = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).with_name("git_fixture_env.py"))
+git_fixture_env = importlib.util.module_from_spec(_FIXTURE_SPEC)
+_FIXTURE_SPEC.loader.exec_module(git_fixture_env)
 
 
 def sanitized_git_env(env) -> dict:
     """No inherited git config reaches the tests' repositories (CodeRabbit 4691805887): no global or system file,
-    no GIT_CONFIG_COUNT/KEY/VALUE or GIT_CONFIG_PARAMETERS (a runner's auth header, a developer's hooks)."""
+    no GIT_CONFIG_COUNT/KEY/VALUE or GIT_CONFIG_PARAMETERS (a runner's auth header, a developer's hooks). The one
+    pair it carries is the fixture's maintenance.auto=false, so no detached git writer outlives a command."""
     out = {k: v for k, v in env.items() if not (k.startswith("GIT_CONFIG") or k in {"GIT_DIR", "GIT_WORK_TREE",
                                                                                    "GIT_INDEX_FILE"})}
     out.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
-    return out
+    return dict(git_fixture_env.without_auto_maintenance(out))
 
 
 def setUpModule():
@@ -458,6 +466,13 @@ class RegenTests(unittest.TestCase):
 class FixerPatchTests(unittest.TestCase):
     """CodeRabbit 4691805797: the fixer edits a plain copy; only its tracked-file diff, as a patch, reaches a fresh
     clone where the trusted helper commits and pushes."""
+
+    def test_the_tests_git_runs_no_detached_maintenance(self):
+        # The race: a commit's detached auto maintenance still held .git/objects/maintenance.lock during `cp -a`.
+        for env in (ENV, os.environ):
+            got = subprocess.run(["git", "config", "maintenance.auto"], env=env, cwd=ROOT, capture_output=True,
+                                 text=True).stdout.strip()
+            self.assertEqual(got, "false")
 
     def test_diff_of_the_fixer_copy_applies_to_a_fresh_clone(self):
         with tempfile.TemporaryDirectory() as tmp:

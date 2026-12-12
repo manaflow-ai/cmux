@@ -60,7 +60,11 @@ jobs:
       source_run_id: ${{ steps.check.outputs.source_run_id }}
       source_run_attempt: ${{ steps.check.outputs.source_run_attempt }}
       metadata_only: ${{ steps.check.outputs.metadata_only }}
+      # The run whose cmux-continuation-tools-<sha> artifact the hosted jobs download: a live one of
+      # an earlier run of the same commit, or this run's own upload.
+      tools_pack_run: ${{ steps.tools-pack-reuse.outputs.run || github.run_id }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id || github.event.workflow_run.id }}
       SOURCE_RUN_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
@@ -244,9 +248,29 @@ jobs:
       # Only a ready source run has jobs that read the pack (poll, wait-and-staple). Preflight
       # used to pack and upload it on every trigger, and most triggers stop at ready=false,
       # so nothing read those uploads. It is packed and uploaded only when ready.
+      # One pack per commit: every run of main's tip packed and uploaded the same ~150 MB tree again
+      # (200 uploads of 8 commits, 29 GiB, on 2026-12-04 when the org's artifact storage quota stopped
+      # every publish). A live pack of this commit that outlasts this run is reused by its run id.
+      - name: Reuse a live tools pack of this commit
+        id: tools-pack-reuse
+        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          NAME: cmux-continuation-tools-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq \
+            '[.artifacts[] | select(.expired | not) | select((.expires_at | fromdateiso8601) > (now + 4 * 3600))]
+             | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          if [ -n "$run" ]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "reusing run $run's $NAME (no pack, no upload)"
+          fi
+
       - name: Pack the trusted tools for hosted runners
         id: pack
-        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true'
+        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true' && steps.tools-pack-reuse.outputs.run == ''
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -295,6 +319,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -344,6 +369,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -517,6 +544,7 @@ jobs:
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that launch the recovered app do not inherit them.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -567,6 +595,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -640,6 +670,8 @@ jobs:
         run: |
           set -euo pipefail
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
           npm install --global "create-dmg@${CREATE_DMG_VERSION}"
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
@@ -849,6 +881,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -896,6 +929,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1000,6 +1035,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 150
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -1046,6 +1082,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1152,6 +1190,8 @@ jobs:
         run: |
           set -euo pipefail
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
           npm install --global "create-dmg@${CREATE_DMG_VERSION}"
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
@@ -1309,6 +1349,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -1356,6 +1397,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1460,6 +1503,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -1506,6 +1550,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1710,6 +1756,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1793,12 +1841,14 @@ jobs:
       actions: read
       contents: write
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    # Publication is on the nightly critical path; keep it off the general credentialed queue.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     env:
       # One writer at a time, newest first, without a concurrency group (a
       # group replaces a pending publisher): scripts/ci/classic_publish_lease.py.
       # Publish and republish-deltas of every run share one R2 lease, renewed
       # by a heartbeat while the holder lives; waiters queue by build.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       LEASE_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-lease.json
       CLAIM_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-claim.json
       LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -2281,6 +2331,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 45
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       CHANNEL: ${{ needs.preflight.outputs.channel }}
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
@@ -2328,6 +2379,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -2440,6 +2493,7 @@ jobs:
       # group replaces a pending publisher): scripts/ci/classic_publish_lease.py.
       # Publish and republish-deltas of every run share one R2 lease, renewed
       # by a heartbeat while the holder lives; waiters queue by build.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       LEASE_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-lease.json
       CLAIM_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-claim.json
       LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -2490,6 +2544,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack

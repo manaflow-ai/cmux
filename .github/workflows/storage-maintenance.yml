@@ -53,7 +53,7 @@ jobs:
     concurrency:
       group: actions-artifact-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 50
     permissions:
       contents: read
@@ -151,6 +151,7 @@ jobs:
       actions: read
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -196,22 +197,40 @@ jobs:
           # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
           # Their resolver bundles the newest published cmux-tui commit in the head's history,
           # which can lie far behind it, so they get the release tags' depth.
+          # A build whose run was deleted answers 404 (run 48452601090, 2026-12-10: nightly build
+          # 4568891821601's run 45688918216 is gone, so every daily prune failed). Its head is then
+          # read from git below: the branch's commit when the build's first DMG was uploaded, with
+          # 200 commits of slack, since the real head is that commit or one of its ancestors.
           : > "$RUNNER_TEMP/nightly-heads.txt"
+          : > "$RUNNER_TEMP/nightly-orphans.txt"
           for release in nightly-next nightly; do
             depth=64
-            if [ "$release" = nightly ]; then depth=500; fi
-            gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
-              sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
-              while read -r build; do
-                head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
-                echo "$depth $head_sha"
-              done >> "$RUNNER_TEMP/nightly-heads.txt"
+            branch=nightly-next
+            if [ "$release" = nightly ]; then depth=500; branch=main; fi
+            gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.createdAt)"' |
+              sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg (.+)$/\2 \3/p' |
+              sort -k1,1 -k2,2 | awk '!seen[$1]++' |
+              while read -r build created; do
+                if head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha 2> "$RUNNER_TEMP/run-read.err")"; then
+                  echo "$depth $head_sha" >> "$RUNNER_TEMP/nightly-heads.txt"
+                elif grep -q 'HTTP 404' "$RUNNER_TEMP/run-read.err"; then
+                  echo "::warning::$release build $build: run $((build / 100)) is gone; its window starts at origin/$branch as of $created"
+                  echo "$((depth + 200)) $branch $created" >> "$RUNNER_TEMP/nightly-orphans.txt"
+                else
+                  cat "$RUNNER_TEMP/run-read.err" >&2
+                  exit 1
+                fi
+              done
           done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
           git fetch --quiet --no-recurse-submodules --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
             "+refs/heads/nightly-next:refs/remotes/origin/nightly-next"
           git rev-list origin/main origin/feat-cmux-next origin/nightly-next > "$RUNNER_TEMP/trunk-commits.txt"
+          while read -r depth branch created; do
+            orphan_head="$(git rev-list -1 --before="$created" "origin/$branch")"
+            if [ -n "$orphan_head" ]; then echo "$depth $orphan_head" >> "$RUNNER_TEMP/nightly-heads.txt"; fi
+          done < "$RUNNER_TEMP/nightly-orphans.txt"
           wc -l < "$RUNNER_TEMP/trunk-commits.txt"
           # Every commit a pin file ever named on either branch, not only the tips: a Release build of
           # an older commit installs its pin's prefix, and some pins were PR heads squashed away.

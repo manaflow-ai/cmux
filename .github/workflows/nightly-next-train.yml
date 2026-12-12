@@ -95,6 +95,8 @@ jobs:
     concurrency:
       group: ${{ inputs.pulled_build != '' && format('nightly-next-train-fix-{0}-{1}', inputs.pulled_build, github.run_id) || inputs.tip != '' && format('nightly-next-train-tip-{0}', github.run_id) || 'nightly-next-train' }}
       cancel-in-progress: false
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # The scripts always run from the dispatched feat-cmux-next head, never
       # from inputs.tip: the drive job holds the release App token, so it must
@@ -203,6 +205,8 @@ jobs:
       # this job and its outputs, so it reads `blacksmith` and leaves the owned
       # label (GitHubBuilder in nightly_next_train_drive.py re-runs a refused one).
       attempt: ${{ steps.pick.outputs.attempt }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout the runner picker at the workflow commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

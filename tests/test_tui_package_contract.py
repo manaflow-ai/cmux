@@ -61,6 +61,12 @@ def host_npm_target() -> str:
     raise RuntimeError(f"unsupported test host: {system}-{machine}")
 
 
+# Build fixtures and packages under 022, as a release build does. The validators check packed modes (0644/0755),
+# and some pool runners run jobs under umask 027 ("packed mode 640 != 644: package/package.json"). This file runs as
+# its own process (ci-guards.yml, cmux-tui-sdks.yml), so the process-wide umask is this test's alone.
+os.umask(0o022)
+
+
 def write_executable(path: Path, output: str = "cmux-tui 1.2.3") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{output}'\n")

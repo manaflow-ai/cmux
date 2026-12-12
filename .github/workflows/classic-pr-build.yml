@@ -134,8 +134,9 @@ jobs:
             exit 0
           fi
           status=0
+          # KEY identifies a reusable passing compile. The client's step key also binds the head and run attempt.
           "$client" run --class light --script scripts/ci/classic-nightly-release-compile.sh --ref "$SHA" \
-            --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" --key "$KEY" \
+            --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" \
             --reason "classic nightly pr build #$PR $ARCH" --timeout 3600 --queue-timeout 3600 || status=$?
           case "$status" in
             0) echo "passed=true" >> "$GITHUB_OUTPUT" ;;

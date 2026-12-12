@@ -11,7 +11,9 @@ import os
 import pathlib
 import re
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROMOTE = ROOT / "scripts/ci/promote-nightly-next.mjs"
@@ -27,7 +29,8 @@ def gate_branch() -> str:
 
 def gate_workflow_text() -> tuple[str | None, str]:
     """The gate workflow as the gate runs see it, and where it was read from (or why it could not be)."""
-    local = (ROOT / GATE_WORKFLOW).read_text()
+    local_path = ROOT / GATE_WORKFLOW
+    local = local_path.read_text() if local_path.exists() else ""
     if GATE_JOB_NAME.search(local):
         return local, f"this tree's {GATE_WORKFLOW}"
     branch = gate_branch()
@@ -56,6 +59,17 @@ def gate_job_names() -> list[str]:
 
 
 class NightlyGateJobNames(unittest.TestCase):
+    def test_missing_local_workflow_reads_the_gate_branch(self):
+        workflow = "    name: cmux-next fleet Release compile\n"
+        shown = subprocess.CompletedProcess([], 0, stdout=workflow, stderr="")
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch(f"{__name__}.ROOT", pathlib.Path(directory)), \
+                 mock.patch(f"{__name__}.gate_branch", return_value="feat-cmux-next"), \
+                 mock.patch(f"{__name__}.subprocess.run", return_value=shown):
+                text, source = gate_workflow_text()
+        self.assertEqual(text, workflow)
+        self.assertEqual(source, f"origin/feat-cmux-next's {GATE_WORKFLOW}")
+
     def test_every_gate_job_name_exists_in_the_gate_workflow(self):
         names = gate_job_names()
         self.assertTrue(names, "GATE_JOBS is empty")

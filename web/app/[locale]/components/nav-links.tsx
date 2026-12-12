@@ -5,43 +5,44 @@ import { Link } from "../../../i18n/navigation";
 import { fallbackContentLocales } from "../../../i18n/locale-availability";
 import posthog from "posthog-js";
 import { ContentLocaleLink } from "./content-locale-link";
+import { siteHrefs, type SiteHrefs } from "./site-hrefs";
 
 export function NavLinks({
-  docsHref = "/docs/getting-started",
+  hrefs = siteHrefs(undefined, "/"),
 }: {
-  /** Where Docs goes: the cmux NEXT copy of the site passes /next/docs. */
-  docsHref?: string;
+  /** Where each link goes, for the copy of the site the page is on (site-hrefs.ts). */
+  hrefs?: SiteHrefs;
 } = {}) {
   const t = useTranslations("nav");
   const locale = useLocale();
   return (
     <>
       <Link
-        href={docsHref}
+        href={hrefs.docs}
         className="hover:text-foreground transition-colors"
       >
         {t("docs")}
       </Link>
       <Link
-        href="/blog"
+        href={hrefs.blog}
         className="hover:text-foreground transition-colors"
       >
         {t("blog")}
       </Link>
       <Link
-        href="/docs/changelog"
+        href={hrefs.changelog}
         className="hover:text-foreground transition-colors"
       >
         {t("changelog")}
       </Link>
       <Link
-        href="/community"
+        href={hrefs.community}
         className="hover:text-foreground transition-colors"
       >
         {t("community")}
       </Link>
       <ContentLocaleLink
-        href="/pricing"
+        href={hrefs.pricing}
         currentLocale={locale}
         contentLocales={fallbackContentLocales}
         onClick={() =>

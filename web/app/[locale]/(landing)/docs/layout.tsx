@@ -34,14 +34,15 @@ export default async function DocsLayout({
   children: React.ReactNode;
 }) {
   const channel = docsChannel();
+  const nav = await getTranslations("nav");
   // Docs client components read the `docs` namespace, which the shared
   // catalog omits. A nested provider replaces the catalog for this subtree.
   const messages = pruneClientMessages(await getMessages());
   return (
     <NextIntlClientProvider messages={messages}>
       <div className="min-h-screen">
-        <SiteHeader section="docs" wide />
-        <DocsNav channel={channel} footer={<SiteFooter />}>
+        <SiteHeader section={nav("classicDocs")} edition="classic" wide />
+        <DocsNav channel={channel} footer={<SiteFooter edition="classic" />}>
           {children}
         </DocsNav>
       </div>

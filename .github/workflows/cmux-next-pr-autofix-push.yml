@@ -39,14 +39,30 @@ env:
   SOURCE_WORKFLOW_PATHS: .github/workflows/cmux-next-pr-autofix.yml
 
 # One push at a time per branch; a running push is never cut short (a newer repair run queues behind it and
-# finds the head moved).
-concurrency:
-  group: cmux-next-pr-autofix-push-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
+# finds the head moved). That group sits on the push job only. The probe has its own group per branch with
+# cancel-in-progress false: a newer repair run's probe still replaces an older one still queued (one pending run
+# per group), and a running probe is never cut short (tests/test_ci_cron_concurrency.py).
+# With the group on the whole workflow, every repair run of a branch waited behind the older ones'
+# probes: on 2026-12-11, 83 runs were open at once and 55 probes sat queued on the shared Linux label.
 
 jobs:
-  push:
-    name: push the PR autofix repairs
+  # The lookup below needs no secret: GITHUB_TOKEN reads the repair run's artifacts and the pull request. It
+  # ran first inside `push`, so every wake took a credentialed one-job cmux-need-secret runner only to print
+  # "made no repairs" or "moved": 2026-12-10 10:15Z, 67 of 612 queued cmux-need-secret jobs were this job,
+  # and of 30 sampled that finished in the half hour before, none pushed (26 failed in this lookup on
+  # GITHUB_TOKEN's rate limit, 4 found nothing). Now the lookup runs on the rented gate label (the one
+  # ci-failure-attribution.yml's gate job uses) and
+  # `push` takes the credentialed runner only when there is a patch to push
+  # (tests/test_ci_need_secret_noop_gate.py).
+  # Only a re-run of a repair can have a patch: on pull_request, cmux-next-pr-autofix.yml's `repair` job (the one
+  # job that uploads pr-autofix-patch) runs when github.run_attempt > 1. Every first attempt woke this probe for
+  # one artifacts GET on the job token that every workflow shares, NIGHTLY's attest included, and found nothing.
+  # Leo: "we need to route our tokens better." (RFD 0006, RFD 0265: no read that cannot find anything.)
+  probe:
+    name: anything to push
+    concurrency:
+      group: cmux-next-pr-autofix-probe-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     if: >-
       github.repository == 'manaflow-ai/cmux'
       && (vars.CMUX_PR_AUTOFIX_PUSH || '1') != '0'
@@ -56,15 +72,16 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_branch != 'main'
       && github.event.workflow_run.head_branch != 'feat-cmux-next'
-    # The environment that holds CMUX_PR_AUTOFIX_APP_ID/KEY. This job runs from main (workflow_run), so its
-    # deployment, if GitHub logs one, is on main's commit, never on the pull request.
-    environment: cmux-pr-autofix
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a contents write token for a pull request branch; ephemeral Blacksmith VM
-    timeout-minutes: 10
+      && github.event.workflow_run.run_attempt > 1
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 4
     permissions:
       actions: read
-      contents: read
       pull-requests: read
+    outputs:
+      push: ${{ steps.pr.outputs.push }}
+      number: ${{ steps.pr.outputs.number }}
+      ref: ${{ steps.pr.outputs.ref }}
     steps:
       # The pull request this run repaired, read now: still open, into feat-cmux-next, from this repository,
       # and its head still the commit the repair ran on. Anything else ends here (a newer push has its own run).
@@ -101,8 +118,26 @@ jobs:
           fi
           { echo "push=true"; echo "number=$number"; echo "ref=$ref"; } >> "$GITHUB_OUTPUT"
 
+  push:
+    name: push the PR autofix repairs
+    needs: probe
+    concurrency:
+      group: cmux-next-pr-autofix-push-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    if: needs.probe.outputs.push == 'true'
+    # The environment that holds CMUX_PR_AUTOFIX_APP_ID/KEY. This job runs from main (workflow_run), so its
+    # deployment, if GitHub logs one, is on main's commit, never on the pull request.
+    environment: cmux-pr-autofix
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a contents write token for a pull request branch; ephemeral Blacksmith VM
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+    steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        if: steps.pr.outputs.push == 'true'
         with:
           name: pr-autofix-patch
           path: ${{ runner.temp }}/pr-autofix
@@ -112,7 +147,6 @@ jobs:
       # The apply script comes from the base branch's tip, as the repair's scripts do: the patch was made by
       # the pull request's code, and the script decides what of it may be pushed.
       - name: Check out the base's apply script
-        if: steps.pr.outputs.push == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/feat-cmux-next
@@ -122,7 +156,6 @@ jobs:
           sparse-checkout-cone-mode: true
 
       - name: Check out the pull request head
-        if: steps.pr.outputs.push == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
@@ -131,11 +164,10 @@ jobs:
 
       - name: Apply and commit
         id: commit
-        if: steps.pr.outputs.push == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          PR: ${{ steps.pr.outputs.number }}
+          PR: ${{ needs.probe.outputs.number }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
           set -euo pipefail
@@ -182,7 +214,7 @@ jobs:
         working-directory: head
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
-          HEAD_REF: ${{ steps.pr.outputs.ref }}
+          HEAD_REF: ${{ needs.probe.outputs.ref }}
         run: |
           set -euo pipefail
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"

@@ -316,6 +316,46 @@ def gh_json_lines(args: list[str], sleep=time.sleep) -> list[dict]:
     return [json.loads(line) for line in output.splitlines() if line.strip()]
 
 
+# gh's stderr when GitHub's secondary (content-creation) rate limit or a 429 refuses a write. The refused write
+# never happened, so it is safe to send again. Run 48236585982 (2026-12-09 05:40Z) failed the whole issue sync on
+# one `POST .../issues/76082/comments` 403 ("... For more on scraping GitHub ... (HTTP 403)"): the issue gets a
+# comment every few hours, so the limit is the org's shared workflow-token budget, not this script's volume.
+SECONDARY_LIMIT = re.compile(r"secondary rate limit|abuse detection|scraping GitHub|HTTP 429|"
+                             r"exceeded a secondary|API rate limit exceeded", re.I)
+RETRY_AFTER = re.compile(r"retry[- ]after:?\s*(\d+)", re.I)
+# GitHub asks for at least a minute before a write retry after a secondary limit; the whole retry stays under
+# WRITE_DEADLINE_S so the report job never waits long on a tracking-issue comment.
+WRITE_BACKOFF_S = (60, 120)
+WRITE_DEADLINE_S = 240
+
+
+def gh_write(args: list[str], sleep=time.sleep) -> bool:
+    """A tracking-issue write (`gh api` POST/PATCH). A secondary-limit or 429 refusal is retried with backoff
+    (Retry-After when gh prints one, within WRITE_DEADLINE_S); still refused, it is a warning and False, not a
+    failed job: the next report run sees the run unreported and posts it then. Any other failure raises."""
+    waited = 0
+    for attempt, pause in enumerate((*WRITE_BACKOFF_S, None)):
+        try:
+            subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True)
+            return True
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+            if not SECONDARY_LIMIT.search(stderr):
+                raise
+            hinted = RETRY_AFTER.search(stderr)
+            if hinted and pause is not None:
+                pause = max(pause, int(hinted.group(1)))
+            if pause is None or waited + pause > WRITE_DEADLINE_S:
+                print(f"::warning::GitHub rate-limited the tracking-issue write after {attempt + 1} attempt(s); "
+                      f"the next report run retries it: {failed_command_message(error)}", file=sys.stderr)
+                return False
+            print(f"::warning::GitHub rate-limited the tracking-issue write (attempt {attempt + 1}), retrying in "
+                  f"{pause}s: {' '.join(stderr.split())[-200:]}", file=sys.stderr)
+            sleep(pause)
+            waited += pause
+    return False
+
+
 def list_runs(repo: str, branch: str, extra: list[str]) -> list[dict]:
     return gh_json_lines([
         "-X", "GET", f"repos/{repo}/actions/workflows/{CI_WORKFLOW_FILE}/runs",
@@ -434,10 +474,10 @@ def command_report(args: argparse.Namespace) -> int:
         body = failure_body(run, jobs, read_extra_section(args.extra_section), failures, signature)
         if plan == "open":
             ensure_label(args.repo)
-            subprocess.run([
-                "gh", "api", f"repos/{args.repo}/issues",
+            gh_write([
+                f"repos/{args.repo}/issues",
                 "-f", f"title={ISSUE_TITLE}", "-f", f"body={body}", "-f", f"labels[]={ISSUE_LABEL}",
-            ], check=True, capture_output=True, text=True)
+            ])
         else:
             comments = gh_json_lines([
                 f"repos/{args.repo}/issues/{issue['number']}/comments", "--paginate",
@@ -446,22 +486,20 @@ def command_report(args: argparse.Namespace) -> int:
             repeat = repeat_report(comments, signature)
             if repeat is not None:
                 print(f"Same failures as comment {repeat}; editing it in place.")
-                subprocess.run([
-                    "gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/comments/{repeat}", "-f", f"body={body}",
-                ], check=True, capture_output=True, text=True)
+                gh_write(["-X", "PATCH", f"repos/{args.repo}/issues/comments/{repeat}", "-f", f"body={body}"])
             else:
-                subprocess.run([
-                    "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}",
-                ], check=True, capture_output=True, text=True)
+                gh_write([f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}"])
     elif plan == "close":
-        subprocess.run([
-            "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments",
+        # A rate-limited green comment skips the close too, so the issue never closes without its reason;
+        # the next report run finds it still open and does both.
+        if gh_write([
+            f"repos/{args.repo}/issues/{issue['number']}/comments",
             "-f", f"body=Full-suite CI on `main` is green again at {run.get('head_sha')}: {run_url}",
-        ], check=True, capture_output=True, text=True)
-        subprocess.run([
-            "gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/{issue['number']}",
-            "-f", "state=closed", "-f", "state_reason=completed",
-        ], check=True, capture_output=True, text=True)
+        ]):
+            gh_write([
+                "-X", "PATCH", f"repos/{args.repo}/issues/{issue['number']}",
+                "-f", "state=closed", "-f", "state_reason=completed",
+            ])
     return 0
 
 

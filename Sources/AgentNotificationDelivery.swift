@@ -37,6 +37,10 @@ struct AgentNotificationDelivery: Sendable {
         coalesces: Bool = false
     ) -> Bool {
         guard allows(category: category, pending: pending) else { return false }
+        // Finished-turn notices remain visible and participate in policy/hooks, but
+        // do not make an audible alert. Apply this at the shared delivery boundary
+        // so every producer (journal, prompt detection, and in-app sessions) agrees.
+        let effectiveSoundContext = category == .turnComplete ? nil : soundContext
         TerminalMutationBus.shared.enqueueNotification(
             tabId: workspaceID,
             surfaceId: surfaceID,
@@ -51,7 +55,7 @@ struct AgentNotificationDelivery: Sendable {
                 isSubagent: isSubagent,
                 sessionId: sessionId
             ),
-            soundContext: soundContext,
+            soundContext: effectiveSoundContext,
             correlationKey: correlationKey,
             coalesces: coalesces
         )

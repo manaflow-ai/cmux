@@ -61,6 +61,11 @@ on:
         required: false
         default: ""
         type: string
+      macos_x64_on_linux:
+        description: "Cross-compile x86_64-apple-darwin on a Linux runner (scripts/ci/macos-cross.sh) instead of a Mac"
+        required: false
+        default: false
+        type: boolean
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -107,6 +112,7 @@ jobs:
           LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (inputs.linux_runner != '' && inputs.linux_runner || vars.LINUX_RUNNER || 'cmux-linux') }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || vars.LINUX_ARM64_RUNNER || 'blacksmith-4vcpu-ubuntu-2404-arm' }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
+          MACOS_X64_ON_LINUX: ${{ inputs.macos_x64_on_linux }}
         shell: bash
         run: |
           python3 <<'PY' >> "$GITHUB_OUTPUT"
@@ -125,7 +131,11 @@ jobs:
               {
                   "target": "x86_64-apple-darwin",
                   "build_target": "x86_64-apple-darwin",
-                  "runner": os.environ["MACOS_RUNNER"],
+                  # Intel-Mac builds leave the Macs (Leo: "i thought we were already
+                  # skipping intel"): the Linux leg links against the same frameworks
+                  # through scripts/ci/macos-cross.sh.
+                  "runner": os.environ["LINUX_RUNNER"] if os.environ.get("MACOS_X64_ON_LINUX") == "true" else os.environ["MACOS_RUNNER"],
+                  "darwin_on_linux": os.environ.get("MACOS_X64_ON_LINUX") == "true",
                   "cross": True,
                   "ext": "",
                   "compatibility_target": "",
@@ -197,7 +207,7 @@ jobs:
   build:
     name: build ${{ matrix.target }}
     needs: plan-build
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && inputs.macos_retry_runner || matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && matrix.darwin_on_linux != true && inputs.macos_retry_runner || matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -250,8 +260,20 @@ jobs:
         shell: bash
         run: rustup target add ${{ matrix.target }}
 
+      - name: Install macOS cross toolchain (darwin on Linux)
+        if: matrix.darwin_on_linux == true
+        env:
+          XC_ROOT: ${{ runner.temp }}/macos-cross
+          XC_TARGETS: ${{ matrix.build_target }}
+        shell: bash
+        run: |
+          bash scripts/ci/apt-ensure.sh clang-19 lld-19 llvm-19
+          # The zig on PATH is Ghostty's pin (setup-zig above); its darwin headers and
+          # libSystem stub are the sysroot, with the committed framework stubs.
+          bash scripts/ci/macos-cross.sh toolchain 26.5
+
       - name: Install cargo-zigbuild
-        if: matrix.cross == true && runner.os == 'Linux'
+        if: matrix.cross == true && runner.os == 'Linux' && matrix.darwin_on_linux != true
         shell: bash
         run: cargo install --locked cargo-zigbuild@0.20.0
 
@@ -278,7 +300,7 @@ jobs:
           cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target ${{ matrix.build_target }}
 
       - name: Build cmux-tui (Linux cross)
-        if: matrix.cross == true && runner.os == 'Linux'
+        if: matrix.cross == true && runner.os == 'Linux' && matrix.darwin_on_linux != true
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -321,10 +343,36 @@ jobs:
           cargo build -p cmux-relay --bin cmux-relay --release --locked --target ${{ matrix.build_target }}
           cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target ${{ matrix.build_target }}
 
+      - name: Build cmux-tui (macOS on Linux)
+        if: matrix.darwin_on_linux == true
+        env:
+          CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
+          PACKAGE_NPM: ${{ inputs.package_npm }}
+          XC_ROOT: ${{ runner.temp }}/macos-cross
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset CMUX_GHOSTTY_SRC
+          CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"
+          CMUX_TUI_GHOSTTY_COMMIT="$(git -C ../ghostty rev-parse HEAD)"
+          export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT CMUX_TUI_DISTRIBUTION_VERSION
+          if [[ "$PACKAGE_NPM" == "true" ]]; then
+            CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"
+            export CMUX_TUI_NPM_BOOTSTRAP_VERSION
+          fi
+          xc=../scripts/ci/macos-cross.sh
+          t=${{ matrix.build_target }}
+          "$xc" cargo "$t" build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --release --locked --target "$t"
+          "$xc" cargo "$t" build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
+          "$xc" cargo "$t" build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
+
       - name: Build agent screen-detection plugin
         if: inputs.build_agent_plugin && runner.os != 'Windows'
         env:
           AGENT_PLUGIN_CROSS: ${{ matrix.cross }}
+          AGENT_PLUGIN_DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux == true }}
+          XC_ROOT: ${{ runner.temp }}/macos-cross
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
           RUNNER_OS: ${{ runner.os }}
         working-directory: cmux-tui
@@ -336,7 +384,11 @@ jobs:
           # target directory so staging has one predictable path and the
           # plugin can reuse SDK dependencies from the TUI build.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
-          if [[ "$AGENT_PLUGIN_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
+          if [[ "$AGENT_PLUGIN_DARWIN_ON_LINUX" == "true" ]]; then
+            ../scripts/ci/macos-cross.sh cargo "$AGENT_PLUGIN_TARGET" build \
+              --manifest-path "$plugin_manifest" \
+              --release --locked --target "$AGENT_PLUGIN_TARGET"
+          elif [[ "$AGENT_PLUGIN_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild \
               --manifest-path "$plugin_manifest" \
               --release --locked --target "$AGENT_PLUGIN_TARGET"

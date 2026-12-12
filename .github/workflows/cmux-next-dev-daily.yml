@@ -73,6 +73,7 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
@@ -88,8 +89,13 @@ jobs:
       TIP_APP_FLOOR_SHA: df21458196edaaf3de5192da56ecd2a315aacae7
       # A source run may have unrelated red checks while its app-producing Mac
       # job succeeded. Those independent reds must not suppress this channel.
+      # Every job name in cmux-next.yml that uploads cmux-next-dev-daily-unsigned-<sha>. A daily run whose
+      # only successful compile was the build-fleet one went unpublished: run 48664265227 (ce59a9f76bb6) built
+      # its app on 2026-12-11 and the publisher skipped it ("no successful app-producing job").
+      # The build-fleet name is cmux-next.yml's dev-release-fleet job (feat-cmux-next).
       SOURCE_APP_PRODUCER_JOBS: |-
         cmux NEXT DEV Release compile
+        cmux NEXT DEV Release compile (build fleet)
         cmux app scheme compile (Debug)
         cmux-next Release compile (Xcode 26)
     steps:
@@ -476,6 +482,8 @@ jobs:
       attempt: ${{ steps.cloud.outputs.attempt }}
       # 'true' when every Blacksmith macOS 26 label shows dead: `cloud` then starts nothing.
       cloud_dead: ${{ steps.cloud.outputs.dead }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Only main's own dispatch of this workflow (the sign job's condition)
       # is offered an owned Mac, and only on its first attempt.
@@ -677,6 +685,7 @@ jobs:
       contents: read
     outputs:
       verified: ${{ steps.check.outputs.verified }}
+      archive_sha256: ${{ steps.check.outputs.archive_sha256 }}
     env:
       APP_NAME: cmux NEXT DEV
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
@@ -727,6 +736,9 @@ jobs:
           scripts="$PWD/scripts"
           entitlements="$PWD/cmux.next-dev.entitlements"
           cd "$VERIFY_DIR"
+          receipt="$(cat "signed-handoff/$APP_ARCHIVE_NAME.sha256")"
+          digest="${receipt%% *}"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$receipt" == "$digest  $APP_ARCHIVE_NAME" ]] || { echo "invalid signed archive receipt" >&2; exit 1; }
           (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           mkdir -p signed
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
@@ -741,7 +753,8 @@ jobs:
             --archs "$(lipo -archs "$APP_PATH/Contents/MacOS/cmux")" \
             --require-signed
           mkdir -p tested
-          cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tested/tested.sha256
+          printf '%s\n' "$receipt" > tested/tested.sha256
+          echo "archive_sha256=$digest" >> "$GITHUB_OUTPUT"
           echo "verified=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload the tested digest
@@ -781,15 +794,23 @@ jobs:
     permissions:
       contents: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       RELEASE_TAG: cmux-next-dev
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
       SOURCE_SHA: ${{ needs.sign.outputs.source_sha }}
+      VERIFIED_SHA256: ${{ needs.verify.outputs.archive_sha256 }}
     steps:
+      - name: Make a fresh publication directory
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/cmux-next-dev-publish.XXXXXX")"
+          echo "PUBLISH_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Download the signed app
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-next-dev-daily-signed
-          path: signed-handoff
+          path: ${{ env.PUBLISH_ARCHIVE_DIR }}
 
       - name: Checkout the gh token wrapper from main
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -831,8 +852,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sign job gave no source SHA" >&2; exit 1; }
-          cp "signed-handoff/$APP_ARCHIVE_NAME" "$RUNNER_TEMP/$APP_ARCHIVE_NAME"
-          (cd signed-handoff && shasum -a 256 "$APP_ARCHIVE_NAME") > "$RUNNER_TEMP/$APP_ARCHIVE_NAME.sha256"
+          [[ "$VERIFIED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "verify job gave no archive digest" >&2; exit 1; }
+          cd "$PUBLISH_ARCHIVE_DIR"
+          receipt="$(shasum -a 256 "$APP_ARCHIVE_NAME")"
+          [[ "$receipt" == "$VERIFIED_SHA256  $APP_ARCHIVE_NAME" ]] || { echo "the publication archive differs from the verified archive" >&2; exit 1; }
+          printf '%s\n' "$receipt" > "$APP_ARCHIVE_NAME.sha256"
 
       - name: Checkout trusted R2 scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -883,7 +907,7 @@ jobs:
           LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/$APP_ARCHIVE_NAME"
+          archive="$PUBLISH_ARCHIVE_DIR/$APP_ARCHIVE_NAME"
           notes="$(cat <<EOF
           Rolling cmux NEXT DEV Release build from feat-cmux-next commit $SOURCE_SHA.
 
@@ -1033,6 +1057,13 @@ jobs:
           write
           echo "Published $RELEASE_TAG for $SOURCE_SHA"
 
+      - name: Remove the publication directory
+        if: always()
+        run: |
+          if [[ "${PUBLISH_ARCHIVE_DIR:-}" == "$RUNNER_TEMP"/cmux-next-dev-publish.* ]]; then
+            rm -rf -- "$PUBLISH_ARCHIVE_DIR"
+          fi
+
   # The tip feed (Leo, 2026-10-24: "a separate app ... that is able to just
   # track the latest tip"). cmux NEXT DEV reads it with Sparkle and installs
   # each build by itself; deltas from the last builds keep a pull small.
@@ -1123,7 +1154,7 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      # The download, unpack and DMG happen in a new directory, removed in
+      # The feed check, download, unpack and DMG happen in a new directory, removed in
       # the always() step below, never in the reused workspace.
       - name: Make a fresh work directory
         run: |
@@ -1133,12 +1164,6 @@ jobs:
           mkdir -p "$dir"
           echo "TIP_WORK_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Download the signed app
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-next-dev-daily-signed
-          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
-
       # Never roll the feed back (tip-deltas fetches the delta bases later).
       - name: Read the live tip feed
         id: feed
@@ -1146,7 +1171,6 @@ jobs:
           set -euo pipefail
           scripts="$PWD/scripts"
           cd "$TIP_WORK_DIR"
-          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           [[ "$TIP_BUILD" =~ ^[0-9]+$ ]] || { echo "tip build '$TIP_BUILD' is not a number" >&2; exit 1; }
           if [[ -n "${PR_HEAD_SHA:-}" ]]; then
             echo "Candidate $PR_HEAD_SHA: a DMG for this run's artifact only; the feed is not read"
@@ -1169,7 +1193,14 @@ jobs:
           fi
           echo "fresh=true" >> "$GITHUB_OUTPUT"
 
-      # The signed archive the sign job made (its sha256 was checked above).
+      - name: Download the signed app
+        if: steps.feed.outputs.fresh == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-next-dev-daily-signed
+          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
+
+      # Verify the signed archive before any unpack or DMG work.
       # Apple's codesign check of it is verify's: tip publishes this DMG only
       # after verify passed, for the digest verify tested.
       - name: Build the tip DMG
@@ -1178,11 +1209,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$TIP_WORK_DIR"
+          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           mkdir -p signed tip-unsigned
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
           dmg_root="$TIP_WORK_DIR/dmg-root"
           mkdir -p "$dmg_root"
-          /usr/bin/ditto "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
+          # Both directories are in this attempt’s fresh work directory; rename the app in place.
+          mv "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
           ln -s /Applications "$dmg_root/Applications"
           hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$dmg_root" -format ULMO -ov "tip-unsigned/$TIP_DMG_NAME"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-unsigned/built-from.sha256
@@ -1405,9 +1438,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/rcodesign-notarize-dmg-dev.sh "tip-unsigned/$TIP_DMG_NAME"
-          # The archive name carries the build so each item keeps its own URL.
-          mkdir -p tip-new
-          cp "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
 
       # The full DMG alone: no previous archives, so no deltas (tip-deltas
       # adds them once tip has published this item). The script refuses an
@@ -1426,7 +1456,7 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "the sign job named no pull request" >&2; exit 1; }
           name="cmux-next-candidate-pr$PR_NUMBER-$PR_HEAD_SHA"
           mkdir -p candidate-out
-          cp "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
+          mv "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" candidate-out/built-from.sha256
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "Candidate DMG for #$PR_NUMBER at $PR_HEAD_SHA: artifact $name" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1450,7 +1480,9 @@ jobs:
           RELEASE_NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ needs.sign.outputs.source_sha }}
         run: |
           set -euo pipefail
-          mkdir -p tip-out
+          # The archive name carries the build so each item keeps its own URL.
+          mkdir -p tip-new tip-out
+          mv "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
           python3 scripts/ci/tip_appcast_linux.py SPARKLE_PRIVATE_KEY "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" \
             "signed-handoff/$APP_ARCHIVE_NAME" "$APP_NAME" "$DOWNLOAD_URL_PREFIX" "$RELEASE_NOTES_URL" "$TIP_BUILD" \
             "tip-out/$TIP_APPCAST"
@@ -1462,7 +1494,7 @@ jobs:
           # What tip publishes: the stapled DMG, the appcast, and the digest of
           # the archive the DMG holds (tip compares it with verify's).
           mkdir -p tip-handoff-out
-          cp "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
+          mv "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-handoff-out/built-from.sha256
           echo "handoff=cmux-next-dev-tip-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "run_tag=$TIP_RUN_TAG" >> "$GITHUB_OUTPUT"
@@ -1795,10 +1827,36 @@ jobs:
             exit 0
           fi
           mkdir -p tip-previous
-          tail -n +2 tip-bases.txt | while read -r url; do
-            curl --fail --silent --show-error --location --retry 3 -o "tip-previous/$(basename "$url")" "$url" \
-              || echo "::warning::could not fetch $url; no delta from it"
-          done
+          fetch_base() {
+            local url="$1" dest="$2" part
+            part="$(mktemp "tip-previous/.download.XXXXXX")" || return 1
+            if curl --fail --silent --show-error --location --retry 3 -o "$part" "$url"; then
+              mv -- "$part" "$dest" || { rm -f -- "$part"; return 1; }
+            else
+              rm -f -- "$part"
+              echo "::warning::could not fetch $url; no delta from it"
+            fi
+          }
+          # At most two transfers; skip duplicate names rather than race their writes.
+          pids=() seen=() active=0
+          while IFS= read -r url; do
+            [[ -n "$url" ]] || continue
+            dest="tip-previous/$(basename "$url")"
+            duplicate=false
+            for prior in ${seen[@]+"${seen[@]}"}; do
+              [[ "$prior" != "$dest" ]] || duplicate=true
+            done
+            [[ "$duplicate" == false ]] || continue
+            seen+=("$dest")
+            fetch_base "$url" "$dest" &
+            pids+=("$!")
+            active=$((active + 1))
+            if (( active == 2 )); then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=() active=0
+            fi
+          done < <(tail -n +2 tip-bases.txt)
+          for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
           if ! ls tip-previous/*.dmg >/dev/null 2>&1; then
             echo "::notice::no older build to make a delta from"
             exit 0
@@ -1910,6 +1968,7 @@ jobs:
       - name: Delete cmux-next-dev-daily-signed from this run
         env:
           GH_TOKEN: ${{ github.token }}
+          UNSIGNED_HANDOFF: ${{ needs.tip-dmg.result == 'success' && needs.tip-dmg-build.outputs.unsigned || '' }}
         run: |
           set -euo pipefail
           # needs.*.result reads a failed continue-on-error job (tip-dmg-build, supersede) as success, and the owned
@@ -1924,10 +1983,18 @@ jobs:
             echo "keeping cmux-next-dev-daily-signed for a re-run; jobs not clean:"; cat unclean.txt
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=cmux-next-dev-daily-signed&per_page=10" \
-            --jq '.artifacts[] | "\(.id) \(.size_in_bytes)"' > artifacts.txt
-          [[ -s artifacts.txt ]] || { echo "no cmux-next-dev-daily-signed artifact in this run"; exit 0; }
-          while read -r id size; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            echo "deleted cmux-next-dev-daily-signed ($id, $(( size / 1000000 )) MB)" | tee -a "$GITHUB_STEP_SUMMARY"
-          done < artifacts.txt
+          # Only same-run private handoffs. Keep the candidate and signed tip DMG.
+          # Use the producer's exact name, including on a consumer-only retry.
+          names=(cmux-next-dev-daily-signed)
+          if [[ "${UNSIGNED_HANDOFF:-}" =~ ^cmux-next-dev-tip-unsigned-[1-9][0-9]*$ ]]; then
+            names+=("$UNSIGNED_HANDOFF")
+          fi
+          for name in "${names[@]}"; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" \
+              --jq '.artifacts[] | "\(.name) \(.id) \(.size_in_bytes)"' > artifacts.txt
+            while read -r actual id size; do
+              [[ "$actual" == "$name" && "$id" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || continue
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+              echo "deleted $name ($id, $(( size / 1000000 )) MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+            done < artifacts.txt
+          done

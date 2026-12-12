@@ -192,6 +192,26 @@ class TestboxBrokerGuardTests(unittest.TestCase):
         )
         self.assertIn("$TESTBOX_GUARD_PYTHON", validate["run"])
 
+    def test_every_begin_testbox_job_runs_on_a_blacksmith_label(self) -> None:
+        # begin-testbox reads metadata_port from a Blacksmith VM's kernel command line; any other runner fails
+        # it at "Discover metadata service". Twice on 2026-12-09 (runs 48287716188, 48335697124) the warmup
+        # took cmux-linux-32vcpu, a non-Blacksmith runner served it, and main went red until #78644.
+        offenders = []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                steps = job.get("steps") or []
+                if not any(str(step.get("uses", "")).startswith(BEGIN_TESTBOX + "@") for step in steps):
+                    continue
+                label = job.get("runs-on")
+                if not (isinstance(label, str) and label.startswith("blacksmith-")):
+                    offenders.append(f"{path.name}:{name}: runs-on {label!r}")
+                for step in steps:
+                    runner_label = (step.get("env") or {}).get("RUNNER_LABEL")
+                    if runner_label is not None and runner_label != label:
+                        offenders.append(f"{path.name}:{name}: RUNNER_LABEL {runner_label!r} != runs-on {label!r}")
+        self.assertEqual(offenders, [], "a begin-testbox job runs only on a Blacksmith runner")
+
     def test_the_runner_label_is_declared_for_actionlint(self) -> None:
         label = self.job["runs-on"]
         config = (ROOT / ".github" / "actionlint.yaml").read_text(encoding="utf-8")

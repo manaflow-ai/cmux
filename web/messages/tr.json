@@ -238,7 +238,9 @@
     "changelog": "Değişiklik Günlüğü",
     "community": "Topluluk",
     "jobs": "Kariyer",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klasik belgeler",
+    "tryV2": "cmux NEXT'i deneyin<description>, cmux'un yeni nesli</description>"
   },
   "footer": {
     "product": "Ürün",
@@ -381,7 +383,8 @@
     "typingCodingAgents": "kodlama ajanları",
     "typingMultitasking": "çoklu görev",
     "subtitle": "Ghostty üzerine kurulu ücretsiz ve açık kaynaklı yerel macOS terminali. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir <cliLink>CLI</cliLink>.",
-    "nextCallout": "Yeni: Bir sonraki cmux'un önizlemesi olan <link>cmux NEXT</link>'i deneyin.",
+    "nextCallout": "Yeni: cmux'un yeni nesli olan <link>cmux NEXT</link>'i deneyin.",
+    "tryV2Callout": "<link>cmux v2</link>'yi deneyin",
     "features": "Özellikler",
     "faq": "SSS",
     "communitySection": "Topluluk",
@@ -3545,217 +3548,138 @@
     "warning": "Nightly derlemeler hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun oluşursa <githubLink>GitHub</githubLink> veya <discordLink>Discord daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geçin."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Çok yakında.",
+      "classicLink": "Klasik cmux planlarını mı arıyorsunuz? <link>cmux classic fiyatlarına</link> bakın."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Yeni cmux uygulamasının önizleme sürümleri",
-    "metaTitle": "cmux NEXT — terminaller, tarayıcı ve ajanlar tek bir Mac uygulamasında",
-    "metaDescription": "cmux NEXT; Ghostty terminallerini, Chrome uzantılarınızla çalışan Chromium tarayıcıyı ve kodlama ajanlarınızı tek bir yerel Mac uygulamasında toplar. Dikey sekmeler, yatay sekmeler, kayan sütunlar, ekranlar ve Alanlar ile düzenlenir. Açık kaynak, Rust ve Swift ile yazıldı.",
+    "metaTitle": "cmux — Ajanlarla çalışmak için açık kaynaklı çoklayıcı",
+    "metaDescription": "cmux: Ajan tabanlı çalışma için açık kaynaklı çoklayıcı. Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder.",
     "description": "cmux NEXT NIGHTLY, son commit'ten otomatik olarak derlenen bir sonraki cmux sürümünün önizlemesidir. cmux NIGHTLY olarak yüklenir (bundle ID com.cmuxterm.app.nightly); bu yüzden cmux NIGHTLY'nin yerini alır ve cmux ile yan yana çalışır. Apple çipli bir Mac gerektirir.",
     "download": "Mac için NEXT NIGHTLY'yi indir",
     "warning": "NEXT NIGHTLY sürümleri hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun olursa <githubLink>GitHub</githubLink> üzerinden veya <discordLink>Discord'daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geri dönün.",
     "landing": {
-      "tagline": "Terminalleriniz, tarayıcınız ve ajanlarınız. Tek uygulama.",
-      "subtitle": "Ghostty terminalleri, Chrome uzantılarınızla Chromium tarayıcı ve ajan sohbetleri; dikey sekmeler, yatay sekmeler, bölmeler ve ekranlarla düzenlenir.",
-      "proof": "Açık kaynak · Rust + Swift · Electron yok",
-      "requirements": "Apple silicon · macOS 14 veya üzeri · cmux ile yan yana çalışır",
-      "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
+      "classicCallout": "Eski: <link>cmux classic</link>",
+      "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
+      "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
+      "requirements": "Apple silicon · macOS 14 veya üzeri",
+      "heroAlt": "cmux: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
-      "oneApp": {
-        "title": "Tek uygulama",
-        "items": {
-          "ghostty": {
-            "title": "Ghostty terminalleri",
-            "body": "Her terminal Ghostty'dir ve libghostty ile GPU üzerinde çizilir. Ghostty yapılandırmanız, temalarınız, yazı tipleriniz ve kısayollarınız aynen gelir."
-          },
-          "chromium": {
-            "title": "Chromium tarayıcı",
-            "body": "Tarayıcı sekmeleri, Chrome'un temelindeki motor olan Chromium ile çalışır; DevTools (⌥⌘I) ve profiller de vardır. İstediğiniz sekme veya site bunun yerine WebKit kullanabilir."
-          },
-          "extensions": {
-            "title": "Chrome uzantıları",
-            "body": "Chrome Web Store'dan yükleyin: parola yöneticileri, reklam engelleyiciler ve geliştirici araçları çalışır. Sekmelerin oturum açık başlaması için çerezleri Chrome'dan içe aktarın."
-          },
-          "sidebar": {
-            "title": "Kenar çubuğu ve Alanlar",
-            "body": "Çalışma alanları, tarayıcı sekmeleri gibi kenar çubuğunda alt alta dizilir. Alanlar bunları İş ve Kişisel gibi kümelere ayırır; her birinin kendi rengi ve teması vardır."
-          },
-          "layout": {
-            "title": "İstediğiniz gibi düzen",
-            "body": "Dikey sekmeler, her bölmede yatay sekmeler, bölmeler ve ekranlar. Sütunlar, döşemeli pencere yöneticilerindeki gibi yana kayar."
-          },
-          "agents": {
-            "title": "Gerçek arayüzlü ajan sohbetleri",
-            "body": "Claude Code, Codex, OpenCode ve Pi, araç çağrılarını ve diff'lerini gösteren sohbet sekmeleri olarak çalışır. Diğer tüm ajanlar terminalde çalışır."
-          },
-          "phone": {
-            "title": "iPhone uygulaması (beta)",
-            "body": "Bir ajanın izin isteğini telefonunuzdan yanıtlayın."
-          },
-          "open": {
-            "title": "Açık kaynak",
-            "body": "Kaynak kodu GitHub'da. Rust ve Swift ile yazılmış yerel bir uygulama: Electron yok, Tauri yok."
+      "showcases": {
+        "split": {
+          "title": "Tek pencere. Tüm ajanlar.",
+          "body": "Sorun, bölün, çalıştırın ve gezinin; pencereden çıkmadan.",
+          "label": "cmux: bir ajan sohbetine soru sorup ardından bölmelerde terminal ve tarayıcı açmak",
+          "points": {
+            "ask": {
+              "title": "Her şeyi sorun",
+              "body": "Yeni bir sekmeye yazın, gerisini bir ajan halletsin."
+            },
+            "split": {
+              "title": "Bölün",
+              "body": "⌘D sağda, ⇧⌘D altta bir bölme açar."
+            },
+            "terminal": {
+              "title": "Her CLI",
+              "body": "Codex, Claude Code ya da başka herhangi biri, bir Ghostty terminalinde."
+            },
+            "models": {
+              "title": "Modeli seçin",
+              "body": "Opus, Gemini ya da GPT; her sohbet için ayrı."
+            },
+            "extensions": {
+              "title": "Uzantılarınız",
+              "body": "Chrome uzantılarınızla gerçek Chromium sekmeleri."
+            },
+            "keepGoing": {
+              "title": "Devam edin",
+              "body": "Siz gezinirken ajan yanıtlamaya devam eder."
+            }
           }
-        }
-      },
-      "layout": {
-        "title": "Düzen",
-        "items": {
-          "workspaces": {
-            "title": "Dikey çalışma alanları",
-            "body": "Çalışma alanları kenar çubuğunda alt alta dizilir. ⌘N yeni bir tane açar, ⌘P herhangi birine atlar."
-          },
-          "tabs": {
-            "title": "Yatay sekmeler",
-            "body": "Her bölmenin terminaller, tarayıcılar, ajan sohbetleri, dosyalar ve diff'ler için kendi sekme şeridi vardır. ⌘T bir sekme, ⇧⌘L bir tarayıcı sekmesi açar."
-          },
-          "scroll": {
-            "title": "Kayan sütunlar ve satırlar",
-            "body": "Niri tarzı: ⌃⌘X yeni bir sütun açar ve şerit yana kayar; ⌃⇧⌘X bir satır ekler ve sütun aşağı kayar. Bölmeler sıkışmaz, boyutlarını korur."
-          },
-          "splits": {
-            "title": "Bölmeler",
-            "body": "⌘D sağa, ⇧⌘D aşağı böler, ⌃⌘N uzun kenar boyunca böler. ⇧⌘↩ tek bir bölmeyi büyütür."
-          },
-          "screens": {
-            "title": "Ekranlar",
-            "body": "Tek çalışma alanı, birden çok düzen. Her ekran kendi sütun şerididir; ekran çubuğundan geçiş yapın."
-          },
-          "spaces": {
-            "title": "Alanlar (Spaces)",
-            "body": "İş ve Kişisel gibi ayrı pencere ve çalışma alanı kümeleri; her birinin kendi rengi, simgesi ve teması vardır. ⌃⌥⌘← ve → ile geçiş yapın."
-          },
-          "groups": {
-            "title": "Gruplar ve renkler",
-            "body": "Çalışma alanlarını (⇧⌘G), sekmeleri ve ekranları gruplayın. Gruba ad, renk ve simge verin; daraltın veya sabitleyin."
-          },
-          "docks": {
-            "title": "Sabitlenmiş sütunlar",
-            "body": "⌃⌘P bir sütunu pencerenin sol, sağ, üst veya alt kenarına sabitler; çalışma alanı değiştirseniz de orada kalır. Ya da pencerenin üzerinde yüzdürün."
-          },
-          "templates": {
-            "title": "Düzen şablonları",
-            "body": "⌃⌘S bir çalışma alanının düzenini kaydeder; yeni çalışma alanlarını ondan başlatın."
-          }
-        }
-      },
-      "demosTitle": "Görün",
-      "demosPrevious": "Önceki",
-      "demosNext": "Sonraki",
-      "demos": {
-        "columns": {
-          "caption": "Sütunlar yana kayar; her biri genişliğini korur.",
-          "alt": "Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları"
         },
-        "browser": {
-          "caption": "Bir terminalin yanında bir Chromium sekmesi; araç çubuğunda uzantılar düğmesi var.",
-          "alt": "Ghostty belgelerini gösteren bir Chromium tarayıcı sütununun yanında bir Ghostty terminal sütunu; tarayıcı araç çubuğunda uzantılar düğmesi ve profil rozeti var"
-        },
-        "agentsSide": {
-          "caption": "Claude Code ve Codex’in yanında bir sohbet; her biri kendi Ghostty terminalinde.",
-          "alt": "Solda bir ajan sohbeti, sağda iki terminal bölmesinde çalışan Claude Code ve Codex bulunan bir cmux penceresi"
-        },
-        "diff": {
-          "caption": "Ajanın oluşturduğu diff’in yanında sohbeti.",
-          "alt": "Solda bir ajan sohbeti, sağda eklenen ve kaldırılan satırları gösteren bir Swift diff’i bulunan cmux penceresi"
-        },
-        "newTab": {
-          "caption": "Yeni Sekme: soru, komut veya URL için tek kutu.",
-          "alt": "Starry Night duvar kâğıdı üzerinde Yeni Sekme’yi gösteren bir cmux penceresi; soru, komut veya URL yazmak için bir kutu ve üstünde proje ve makine seçicileri"
-        },
-        "screens": {
-          "caption": "Tek çalışma alanında birden çok ekran, ekran çubuğunda.",
-          "alt": "Ekran çubuğunda sekme olarak gösterilen üç ekranlı bir çalışma alanı"
-        },
-        "groups": {
-          "caption": "Çalışma alanları ve sekmeler için renkli gruplar.",
-          "alt": "Renkli çalışma alanı gruplarıyla kenar çubuğu ve renkli sekme gruplarıyla bir bölme"
-        },
-        "rings": {
-          "caption": "Halka, hangi bölmenin size ihtiyaç duyduğunu gösterir.",
-          "alt": "Bildirim halkalı bir terminal bölmesi; sekmesinde ve kenar çubuğundaki çalışma alanlarında okunmamış noktaları"
-        },
-        "spaces": {
-          "caption": "Alanlar ayrı işleri birbirinden ayırır.",
-          "alt": "Altta alan değiştiricinin yer aldığı kenar çubuğu: Work ve Personal adlı iki renkli alan"
-        },
-        "palette": {
-          "caption": "⌘⇧P, herhangi bir eylemi adıyla çalıştırır.",
-          "alt": "Bir konuşmanın üzerinde açık komut paleti"
-        },
-        "docked": {
-          "caption": "Chief, bir çalışma alanının yanına sabitlenmiş.",
-          "alt": "Chief, bir terminal çalışma alanının sağına sabitlenmiş"
-        }
-      },
-      "rings": {
-        "title": "Bildirim halkaları",
-        "body": "Bir ajan size ihtiyaç duyduğunda bölmesi bir halkayla yanar. Sekmesi, çalışma alanı satırı, ekran çubuğu ve Dock rozeti de bunu gösterir; böylece her yerden görürsünüz.",
-        "items": {
-          "jump": "⇧⌘U en son okunmamışa atlar. ⌃⌘U en eskiden başlayarak hepsini dolaşır.",
-          "any": "Her ajanla çalışır: terminal bildirimleri (OSC 9, 99 ve 777), ajan hook'ları veya cmux notify.",
-          "clear": "Bölmeye tıklayın veya yazın, halka kaybolur. ⌥⌘U bir sekmeyi yeniden okunmamış yapar."
-        }
-      },
-      "programmable": {
-        "title": "Programlanabilir",
-        "items": {
-          "cli": {
-            "title": "Her şey için tek CLI",
-            "body": "Uygulamadaki her eylem bir cmux komutudur; cmux pane new-column'dan cmux browser screenshot-page'e kadar."
-          },
-          "socket": {
-            "title": "Soket API'si",
-            "body": "Uygulama, CLI, terminal arayüzü ve uzak makineler aynı soket protokolünü konuşur; bu yüzden bir betik sizin yapabildiğiniz her şeyi yapabilir."
-          },
-          "mcp": {
-            "title": "MCP sunucusu",
-            "body": "cmux mcp serve, Claude Code, Codex veya herhangi bir MCP istemcisine aynı kontrolü verir. cmux'ta başlattığınız ajanlar bunu varsayılan olarak alır."
-          },
-          "scripts": {
-            "title": "Betikler ve olaylar",
-            "body": "cmux script, cmux üzerinde JavaScript çalıştırır; cmux events ise olanları JSON satırları olarak akıtır."
-          },
-          "config": {
-            "title": "Dosya olarak yapılandırma",
-            "body": "Her ayar ve kısayol ~/.config/cmux/cmux-next.json içinde bir anahtardır ve kaydettiğiniz anda uygulanır. Proje eylemleri .cmux/actions.json içinde durur."
-          }
-        }
-      },
-      "featuresTitle": "cmux NEXT'te ayrıca",
-      "features": {
         "chief": {
-          "title": "Chief",
-          "body": "Ne yapılmasını istediğinizi söyleyin. Ajanları başlatır, büyük işleri alt ajanlara verir ve size bilgi verir."
+          "title": "Chief'e devredin",
+          "body": "Chief'e ne yapılmasını istediğinizi söyleyin. Nasıl çalıştığınızı hatırlar, ajanları kendi çalışma alanlarında başlatır ve bağlantılarla rapor verir.",
+          "label": "cmux: Chief ajanları gönderip çalışma alanlarını raporluyor",
+          "points": {
+            "status": {
+              "title": "İstediğinizde durum",
+              "body": ": sizi neyin beklediğini sorun, PR'ları, kontrolleri ve sonraki adımları alın"
+            },
+            "images": {
+              "title": "Ekran görüntüleri",
+              "body": ": bir tane yapıştırın, Chief onu başlattığı ajana iletsin"
+            },
+            "harness": {
+              "title": "Kendi harness'ınız",
+              "body": ": Chief'i Claude Code veya Codex üzerinde, kendi modeliniz ve efor seviyenizle çalıştırın"
+            },
+            "memory": {
+              "title": "Hafıza",
+              "body": ": ona söylediklerinizi sohbetler boyunca hatırlar; okuyup düzenleyebileceğiniz düz dosyalarda"
+            }
+          }
         },
-        "home": {
-          "title": "Home",
-          "body": "Chief ve tüm ajanlar için tek bir sohbet listesi. Biri size ihtiyaç duyduğunda okunmamış noktası görünür."
+        "use": {
+          "title": "Bilgisayarını ve tarayıcını kullanan ajanlar",
+          "body": "Herhangi bir sohbette @Computer Use veya @Browser Use'u anın. Ajan uygulamalarını açar ve sitelerde bir tarayıcı bölmesinde tıklayarak ilerler; arka planda, imlecini almadan.",
+          "browserLabel": "cmux: bir ajan tarayıcı bölmesinde cmux.com'u açıp belgeleri buluyor",
+          "computerLabel": "cmux: Computer Use arka planda Hesap Makinesi'ni açıp 9 + 10'u topluyor",
+          "points": {
+            "chromium": {
+              "title": "Gerçek Chromium",
+              "body": ": kullandığınız sekmeler, oturumlar ve uzantılar"
+            },
+            "badge": {
+              "title": "Her zaman görünür",
+              "body": ": sayfadaki bir rozet hangi ajanın kullandığını gösterir"
+            },
+            "background": {
+              "title": "Arka planda",
+              "body": ": farenizi, klavyenizi ya da odağınızı asla almaz"
+            },
+            "apps": {
+              "title": "Her uygulama",
+              "body": ": burada Hesap Makinesi; Xcode, Figma ve Sistem Ayarları da olur"
+            },
+            "sidebar": {
+              "title": "Kenar çubuğunda ilerleme",
+              "body": ": çalışırken dönen simge, bitince halka"
+            }
+          }
         },
-        "floating": {
-          "title": "Yüzen Chief",
-          "body": "⌘I, Chief'i bulunduğunuz çalışma alanının üzerine getirir. ⌥⇧Space, onu herhangi bir uygulamadan çağırır."
-        },
-        "search": {
-          "title": "Her şeyi arayın",
-          "body": "⌘⇧A; çalışma alanlarını, sekmeleri, ajan sohbetlerini, tarayıcı geçmişini ve eski komutları bulur."
-        },
-        "machines": {
-          "title": "Makineleriniz",
-          "body": "Çalışma alanlarını SSH üzerinden ya da boştayken duraklayan cmux Cloud makinelerinde çalıştırın (cmux Pro)."
-        },
-        "history": {
-          "title": "Geçmişinizi getirin",
-          "body": "Claude Code ve Codex geçmişini aranabilir sohbetler olarak içe aktarın ve kaldığınız yerden devam edin."
-        },
-        "sidebar": {
-          "title": "Kendi kenar çubuğunuz",
-          "body": "Kenar çubuğuna liste veya ızgara olarak bölümler ekleyin; küçük JavaScript uygulamaları olarak yazılır."
+        "sessions": {
+          "title": "Birbiriyle konuşan sohbetler",
+          "body": "Bir sohbeti başka bir sohbette anın, ajan onu okusun; iş kopyala-yapıştır olmadan ajanlar arasında ilerlesin.",
+          "label": "cmux: yan yana iki ajan sohbeti, biri diğerini okuyup yanıtlıyor",
+          "points": {
+            "models": {
+              "title": "Her sohbete farklı model",
+              "body": ": birinde Claude, diğerinde Gemini, yan yana"
+            },
+            "linked": {
+              "title": "Bağlantılı sohbetler",
+              "body": ": bağlamını almak için bir sohbeti adıyla anın"
+            },
+            "running": {
+              "title": "Hep çalışır",
+              "body": ": sohbetler ve terminaller kapatma, güncelleme ve çökmelerden sonra da sürer"
+            }
+          }
         }
       },
       "faqTitle": "SSS",
+      "faqMore": "Daha fazla soru",
+      "communityMore": "Topluluktan daha fazlası",
       "faq": {
         "whatIs": {
-          "q": "cmux NEXT nedir?",
-          "a": "cmux'ın sıfırdan yeniden yazılmış bir sonraki sürümü: Rust çekirdeği üzerinde yerel bir Swift uygulaması; terminaller için Ghostty, tarayıcı sekmeleri için Chromium. NEXT NIGHTLY olarak önizlemede, kendini günceller ve ana cmux uygulaması olacak."
+          "q": "cmux nedir?",
+          "a": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı ve cmux'ın bir sonraki sürümü. Rust çekirdeği üzerinde Swift ile yazılmış tek bir yerel Mac uygulaması; ajanlarınızı, Ghostty terminallerini ve Chromium tarayıcı sekmelerini bu Mac'te, kendi makinelerinizde ya da cmux Cloud'da bir araya getirir ve Chief bunları koordine eder."
+        },
+        "os": {
+          "q": "cmux bir işletim sistemi mi?",
+          "a": "Hayır. cmux, Mac'inizde düzenleyicinizin ve diğer her şeyin yanında çalıştırdığınız bir uygulamadır. Zaten kullandıklarınızı, yani ajanlarınızı, terminallerinizi, tarayıcı sekmelerinizi ve makinelerinizi tek bir pencerede toplar ve pencere kapandığında arka planda çalışmaya devam ettirir."
         },
         "ghostty": {
           "q": "cmux'ın Ghostty ile ilişkisi nedir?",
@@ -3778,15 +3702,15 @@
           "a": "Hepsiyle. Terminalde çalışan her ajan bir cmux terminalinde çalışır: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider ve diğerleri. Claude Code, Codex, OpenCode ve Pi gibi Agent Client Protocol konuşan ajanlar, araç çağrılarını ve diff'lerini gösteren sohbet sekmeleri olarak da çalışabilir."
         },
         "orchestration": {
-          "q": "Aynı anda çok sayıda ajan çalıştırabilir mi?",
-          "a": "Evet. Home ekranındaki asistan Chief, ajanları kendi çalışma alanlarında başlatır, izler ve biri size ihtiyaç duyduğunda haber verir. Her alt ajanın kendi çalışma alanı ve sohbeti olur; böylece onu diğerleri gibi açabilir, okuyabilir ve durdurabilirsiniz. <code>cmux agent launch-claude-teams</code> ve <code>launch-codex-teams</code> takım arkadaşlarını bölmeler olarak çalıştırır."
+          "q": "Chief nedir?",
+          "a": "Home ekranındaki asistan Chief, ajanları kendi çalışma alanlarında başlatır, izler ve biri size ihtiyaç duyduğunda haber verir. Her alt ajanın kendi çalışma alanı ve sohbeti olur; böylece onu diğerleri gibi açabilir, okuyabilir ve durdurabilirsiniz. <code>cmux agent launch-claude-teams</code> ve <code>launch-codex-teams</code> takım arkadaşlarını bölmeler olarak çalıştırır."
         },
         "notifications": {
           "q": "Bildirimler nasıl çalışır?",
           "a": "Bir terminal veya ajan ilgi beklediğinde bölmesinde bir bildirim halkası belirir; sekmesi, çalışma alanı satırı, ekran çubuğu ve Dock rozeti onu okunmamış olarak gösterir. Bildirimler standart terminal bildirim kodlarından (OSC 9, 99 ve 777), ajan hook'larından veya <code>cmux notify</code> ile tetiklenir. Bölmede bir tıklama veya tuş vuruşu onu temizler, ⇧⌘U en sonuncusuna atlar; halkaların ne zaman temizleneceğini ve macOS bildirimlerinin gösterilip gösterilmeyeceğini siz seçersiniz. Bkz. <notificationsLink>Bildirim halkaları</notificationsLink>."
         },
         "scriptable": {
-          "q": "cmux NEXT programlanabilir mi?",
+          "q": "cmux programlanabilir mi?",
           "a": "Evet. Yaklaşık 900 komut uygulamadaki her eylemi kapsar ve çoğu aynı zamanda MCP aracıdır: çalışma alanları ve sütunlar oluşturun, bölmeleri bölün, girdi gönderin, bir terminalin ekranını okuyun, ekran görüntüsü alın ve tarayıcı sekmelerini yönetin. Bir cmux terminalinde <code>cmux --help</code> çalıştırın veya <cliLink>CLI ve MCP başvurusuna</cliLink> bakın."
         },
         "remote": {
@@ -3802,23 +3726,19 @@
           "a": "Evet. Her eyleme bir kısayol atanabilir. Bunları Ayarlar'dan veya <code>~/.config/cmux/cmux-next.json</code> içindeki <code>shortcuts.bindings</code> altından değiştirin. ⌘J ardından ? tüm kısayollarda arama yapar; Ghostty yapılandırmanızdaki kısayollar da geçerli kalır. Bkz. <shortcutsLink>varsayılan kısayollar</shortcutsLink>."
         },
         "customize": {
-          "q": "cmux NEXT'i özelleştirebilir miyim?",
+          "q": "cmux'i özelleştirebilir miyim?",
           "a": "Evet. Ayarlar'da (⌘,) her seçenek vardır ve her biri <code>~/.config/cmux/cmux-next.json</code> içinde bir anahtardır. Her alanın kendi teması ve terminal varsayılanları olabilir, kenar çubuğu kendi bölümlerinizi alır ve <code>cmux customize</code> ile bir değişikliği sade sözlerle isteyip canlı önizleyebilir, sonra uygulayabilir veya atabilirsiniz."
         },
         "tmux": {
           "q": "tmux ile karşılaştırıldığında nasıl?",
-          "a": "cmux da bir terminal çoklayıcıdır, üstünde yerel bir Mac uygulaması vardır: aynı oturum uygulamada, bir terminal arayüzünde (<code>cmux</code> çalıştırın) ve diğer makinelerinizden görünür. <code>splitw</code> ve <code>send-keys</code> gibi tmux tarzı kısaltmaları korur (<code>cmux help shorthands</code>). Pek çok kişi hâlâ cmux terminallerinde tmux çalıştırıyor ve bu her zamanki gibi çalışır."
+          "a": "tmux terminalleri çoklar; cmux ise ajan tabanlı çalışmayı çoklar: terminaller, ajan sohbetleri, tarayıcı sekmeleri ve makineler, üstünde de yerel bir Mac uygulaması. Aynı oturum uygulamada, bir terminal arayüzünde (<code>cmux</code> çalıştırın) ve diğer makinelerinizden görünür. <code>splitw</code> ve <code>send-keys</code> gibi tmux tarzı kısaltmaları korur (<code>cmux help shorthands</code>). Pek çok kişi hâlâ cmux terminallerinde tmux çalıştırıyor ve bu her zamanki gibi çalışır."
         },
         "skills": {
           "q": "cmux'ın ajanlar için skill'leri var mı?",
           "a": "Evet. <code>cmux skill show</code>, CLI'ın kendisinden üretilen CLI ajan rehberini yazdırır ve cmux'ta başlattığınız ajanlar cmux araçlarını varsayılan olarak alır. Daha fazla skill, açık <skillsLink>cmux-skills</skillsLink> koleksiyonunda."
         },
-        "classic": {
-          "q": "cmux'tan vazgeçmem gerekir mi?",
-          "a": "Hayır. NEXT NIGHTLY, cmux NIGHTLY olarak yüklenir ve cmux'ın yanında çalışır. İlk açılışta son cmux oturumunuzu bir kez getirir: çalışma alanları, gruplar, bölmeler, sekmeler ve Claude Code ile Codex sohbetleri. cmux'ın kendi dosyaları yalnızca okunur."
-        },
         "free": {
-          "q": "cmux NEXT ücretsiz mi?",
+          "q": "cmux ücretsiz mi?",
           "a": "Evet. Uygulama, CLI, terminaller, tarayıcı sekmeleri, uzak makineler ve Home ücretsizdir; kendi Claude Code veya Codex oturumunuzu ya da kendi API anahtarınızı kullanan ajanlar ek ücret gerektirmez. cmux kredileri yalnızca cmux'ın sizin için çalıştırdıklarını öder: cmux üzerinden modeller ve Cloud makine süresi. Kaynak kodu <githubLink>GitHub</githubLink>'da."
         },
         "ios": {
@@ -3834,9 +3754,23 @@
           "a": "Bize söyleyin. GitHub'da bir <issuesLink>issue</issuesLink> veya <prLink>pull request</prLink> açın, <discordLink>Discord'daki #nightly-bugs</discordLink> kanalına yazın ya da <mailLink>bize e-posta gönderin</mailLink>."
         }
       },
-      "nightlyTitle": "NEXT NIGHTLY hakkında",
-      "nightlyBody": "En son commit'ten her gece yeni bir derleme çıkar ve uygulama kendini günceller.",
-      "iconAlt": "cmux NEXT NIGHTLY simgesi"
+      "ctaTitle": "Ajanlarınız daha iyi bir evi hak ediyor."
+    },
+    "tryInCmux": {
+      "title": "Bunu cmux'ta gerçekten deneyin",
+      "download": "Mac için indir",
+      "notNow": "Şimdi değil",
+      "chief": "Bu pencere bir önizleme. cmux'ta Chief yanıt verir ve sizin için ajanları başlatır.",
+      "agent": "Bu pencere bir önizleme. cmux'ta bir ajan bunu üstlenir ve çalışmaya başlar.",
+      "unknownTitle": "{url} adresini cmux'ta aç",
+      "unknownDetail": "Bu önizlemede yalnızca birkaç sayfa var. cmux'ta her sekme, oturumlarınız ve uzantılarınızla gerçek Chromium'dur.",
+      "trail": {
+        "browserUse": "Ajanlar cmux'ta Browser Use ile bunun gibi sayfalarda gezinir.",
+        "bookmarks": "Yer imleri, geçmiş ve oturumlar cmux'a sizinle gelir.",
+        "extensions": "Chrome uzantılarınız cmux'un tarayıcı sekmelerinde çalışır.",
+        "profiles": "Her tarayıcı profili cmux'ta kendi oturumlarını tutar.",
+        "menu": "Chromium menüsünün tamamı cmux'ta."
+      }
     }
   },
   "languageSwitcher": {
@@ -3896,7 +3830,10 @@
     "subtext": "İndirme başlamadıysa <link>buraya</link> tıklayın."
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw yaratıcısı. PSPDFKit kurucusu."
+    "steipete": "OpenClaw yaratıcısı. PSPDFKit kurucusu.",
+    "mitchellh": "Ghostty'nin yaratıcısı ve HashiCorp'un kurucusu",
+    "schrockn": "Dagster'ın yaratıcısı. GraphQL'in ortak yaratıcısı.",
+    "egrefen": "Google DeepMind Araştırma Direktörü"
   },
   "brandAssets": {
     "metaTitle": "Marka varlıkları",

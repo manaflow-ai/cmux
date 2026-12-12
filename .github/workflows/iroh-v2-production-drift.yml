@@ -79,6 +79,9 @@ jobs:
         run: bun scripts/check-production-drift.ts --base "$GITHUB_SHA" | tee drift-report.txt
       - name: Open, update, or close the drift issue
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        # Issue bookkeeping is secondary to the probe. A shared GitHub API quota outage
+        # must not report a healthy production service as drifted.
+        continue-on-error: ${{ steps.drift.outcome == 'success' }}
         env:
           DRIFT_OUTCOME: ${{ steps.drift.outcome }}
           HEAD_SHA: ${{ github.sha }}

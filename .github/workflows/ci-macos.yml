@@ -384,7 +384,10 @@ jobs:
       CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS: ${{ vars.CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS }}
       CMUX_ARTIFACT_PEER_URLS: ${{ vars.CMUX_ARTIFACT_PEER_URLS }}
       CMUX_ARTIFACT_PEER_TOKEN_FILE: ${{ vars.CMUX_ARTIFACT_PEER_TOKEN_FILE }}
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
+      # No fixed Xcode off the pull-request lane: MACOS_RUNNER_15 and MACOS_RUNNER_DISPLAY name whatever pool
+      # cloud_overflow_switch.py moves them to, so an empty pin lets select-ci-xcode.sh take xcode-pins.txt's
+      # Xcode for the booted macOS (tests/test_ci_macos_version_routing.py).
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) || '' }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       # Where an owned Mac keeps this job's build state (owned_build_state.py).
       CMUX_OWNED_STATE_ROOT: /Users/Shared/cmux-build-fleet/ci
@@ -4086,7 +4089,10 @@ jobs:
       CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS: ${{ vars.CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS }}
       CMUX_ARTIFACT_PEER_URLS: ${{ vars.CMUX_ARTIFACT_PEER_URLS }}
       CMUX_ARTIFACT_PEER_TOKEN_FILE: ${{ vars.CMUX_ARTIFACT_PEER_TOKEN_FILE }}
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
+      # No fixed Xcode off the pull-request lane: MACOS_RUNNER_15 and MACOS_RUNNER_DISPLAY name whatever pool
+      # cloud_overflow_switch.py moves them to, so an empty pin lets select-ci-xcode.sh take xcode-pins.txt's
+      # Xcode for the booted macOS (tests/test_ci_macos_version_routing.py).
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) || '' }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
     steps:
       - name: Validate display runner identity
@@ -4513,28 +4519,30 @@ jobs:
           # Every workflow shares one GITHUB_TOKEN budget an hour, so this reads
           # the jobs once every POLL_SECONDS (not every 5 s), and a 403/429 is
           # waited out by what GitHub says (Retry-After, else the reset time):
-          # at most RATE_LIMIT_TRIES waits and RATE_LIMIT_BUDGET_SECONDS in all,
-          # each announced. When they run out the step fails with the reason;
-          # it never reports a verdict it did not read.
+          # Allow a primary quota reset to use the job's remaining time. Keep
+          # a shorter cumulative budget for secondary or unidentified limits.
           POLL_SECONDS = 20
           RATE_LIMIT_TRIES = 3
-          RATE_LIMIT_BUDGET_SECONDS = 300
+          SECONDARY_RATE_LIMIT_BUDGET_SECONDS = 300
           rate_limit_waits = 0
           rate_limit_spent = 0.0
+          secondary_limit_spent = 0.0
           # The job's own end (timeout-minutes: 20, this is its first step): a wait
           # that would run past it, less 90 s, fails here with the reason instead
           # of sleeping into the runner's kill (JOB_END_EPOCH, scripts/ci/job_deadline.py).
           job_end = int(os.environ.get("JOB_END_EPOCH") or time.time() + 20 * 60)
 
           def rate_limit_delay(headers):
-              retry_after = headers.get("Retry-After")
-              if retry_after and retry_after.isdigit():
-                  return float(retry_after), f"Retry-After {retry_after} s"
               remaining = headers.get("x-ratelimit-remaining")
-              reset = headers.get("x-ratelimit-reset")
-              if remaining == "0" and reset and reset.isdigit():
-                  return max(float(reset) - time.time(), 1.0) + 1, f"x-ratelimit-reset in {int(float(reset) - time.time())} s"
-              return 60.0, "no Retry-After or x-ratelimit-reset header (assuming a secondary limit)"
+              reset = headers.get("x-ratelimit-reset") or ""
+              primary_limit = remaining == "0" and reset.isdigit()
+              retry_after = headers.get("Retry-After") or ""
+              if retry_after.isdigit():
+                  return float(retry_after), f"Retry-After {retry_after} s", primary_limit
+              if primary_limit:
+                  until_reset = float(reset) - time.time()
+                  return max(until_reset, 1.0) + 1, f"x-ratelimit-reset in {int(until_reset)} s", True
+              return 60.0, "no Retry-After or x-ratelimit-reset header (assuming a secondary limit)", False
 
           last_state = "job has not appeared yet"
           for attempt in range(55):
@@ -4545,10 +4553,10 @@ jobs:
               except urllib.error.HTTPError as exc:
                   last_state = f"GitHub API error: {exc}"
                   if exc.code in (403, 429):
-                      delay, why = rate_limit_delay(exc.headers)
+                      delay, why, primary_limit = rate_limit_delay(exc.headers)
                       if (
                           rate_limit_waits >= RATE_LIMIT_TRIES
-                          or rate_limit_spent + delay > RATE_LIMIT_BUDGET_SECONDS
+                          or (not primary_limit and secondary_limit_spent + delay > SECONDARY_RATE_LIMIT_BUDGET_SECONDS)
                           or time.time() + delay + 90 > job_end
                       ):
                           print(
@@ -4559,6 +4567,8 @@ jobs:
                           sys.exit(1)
                       rate_limit_waits += 1
                       rate_limit_spent += delay
+                      if not primary_limit:
+                          secondary_limit_spent += delay
                       print(
                           f"Rate limited (HTTP {exc.code}, {why}); wait {int(delay)} s, "
                           f"try {rate_limit_waits} of {RATE_LIMIT_TRIES}"
@@ -4587,6 +4597,8 @@ jobs:
 
               if attempt % 3 == 0:
                   print(f"Waiting for {target_job}: {last_state}")
+              if time.time() + POLL_SECONDS + 30 > job_end:
+                  break
               time.sleep(POLL_SECONDS)
 
           print(f"Timed out waiting for {target_job}: {last_state}", file=sys.stderr)
@@ -4886,7 +4898,8 @@ jobs:
           test "$(shasum -a 256 "$HELPER_BINARY" | awk '{print $1}')" = "$EXPECTED_GHOSTTY_SHA256"
           codesign --verify --strict --verbose=4 "$CMUX_CUA_BINARY"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"
-          [[ "$SDK_VERSION" == 26.* ]]
+          # The SDK of the Xcode this job selected: 26, or 27 when it selected an Xcode 27 (#61194).
+          [[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]
           ended="$(date +%s)"
           echo "validation_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
 

@@ -39,7 +39,7 @@ extension Workspace {
                     focus: shouldFocusNewTabs,
                     targetIndex: nextIndex
                 )
-            } else if MarkdownPanelFileLinkResolver.isMarkdownPathLike(filePath) {
+            } else if MarkdownPanelFileLinkResolver.isMarkdownFilePath(filePath) {
                 if reuseExisting {
                     panel = openOrFocusMarkdownSurface(
                         inPane: paneId,

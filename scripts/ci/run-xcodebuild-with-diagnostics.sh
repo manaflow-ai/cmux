@@ -65,7 +65,34 @@ terminate_child() {
   done
 }
 
-"$@" &
+# Keep the first attempt's output so we can distinguish a broken Git transfer
+# during SwiftPM resolution from a bad pin, a compiler failure, or cancellation.
+attempt_log="$(mktemp "${TMPDIR:-/tmp}/cmux-xcodebuild.XXXXXX")" || attempt_log=""
+if [[ -n "$attempt_log" ]]; then
+  trap 'rm -f -- "$attempt_log"' EXIT
+fi
+
+run_xcodebuild() {
+  local status
+  if [[ -z "$attempt_log" ]]; then
+    exec "$@"
+  fi
+
+  "$@" 2>&1 | tee "$attempt_log"
+  status=${PIPESTATUS[0]}
+  if [[ "$status" -eq 74 ]] \
+    && grep -Fq 'xcodebuild: error: Could not resolve package dependencies:' "$attempt_log" \
+    && grep -Eiq \
+      -e '^[[:space:]]*fatal: unable to access .*: (Recv failure|Connection reset|Failed to connect|.*timed out|Proxy CONNECT.*timeout)' \
+      -e '^[[:space:]]*error: RPC failed; curl (18|28|52|55|56|92)([[:space:]]|$)' \
+      "$attempt_log"; then
+    echo 'xcodebuild: retrying once after a transient Git failure during Swift package resolution' >&2
+    exec "$@"
+  fi
+  return "$status"
+}
+
+run_xcodebuild "$@" &
 child_pid=$!
 interrupted_signal=0
 handle_signal() {

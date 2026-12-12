@@ -264,14 +264,14 @@ func TestHighLevelSocketPathPreservesLegacySafeNames(t *testing.T) {
 func TestHighLevelLongSessionUsesSharedDigestFallback(t *testing.T) {
 	t.Setenv("CMUX_TUI_SOCKET", "")
 	t.Setenv("CMUX_MUX_SOCKET", "")
-	t.Setenv("XDG_RUNTIME_DIR", "/run/user/501")
+	t.Setenv("XDG_RUNTIME_DIR", "/r")
 	session := "legacy-" + strings.Repeat("x", 200)
 	path, err := resolveSocketPath("", session)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(
-		"/run/user/501",
+		"/r",
 		fmt.Sprintf("cmux-tui-hashed-%d", os.Getuid()),
 		"e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2.sock",
 	)

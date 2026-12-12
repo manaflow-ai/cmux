@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "./icons";
 import type { ModelOption, PermissionMode } from "./interactive-data";
 
 type PermRow = {
@@ -19,21 +18,25 @@ const CLAUDE_PERM_ROWS: PermRow[] = [
     label: "Auto",
     badge: "Recommended",
     description: "Claude handles permission decisions",
+    shortcut: "1",
   },
   {
     id: "default",
     label: "Manual",
     description: "Always ask before making changes",
+    shortcut: "2",
   },
   {
     id: "accept-edits",
     label: "Accept edits",
     description: "Automatically accept all file edits",
+    shortcut: "3",
   },
   {
     id: "bypass",
     label: "Bypass permissions",
     description: "Accepts all permissions",
+    shortcut: "4",
   },
 ];
 
@@ -68,7 +71,8 @@ const AGENT_PERM_ROWS: PermRow[] = [
   },
 ];
 
-function ShieldGlyph({ kind, size = 14 }: { kind: "check" | "outline" | "warn"; size?: number }) {
+/** The agent pane's access shield (acpmux-icon, 16-unit grid, 1.25 stroke; data-shield alert for full access). */
+function ShieldGlyph({ kind, size = 16 }: { kind: "check" | "outline" | "warn"; size?: number }) {
   return (
     <svg
       width={size}
@@ -76,17 +80,17 @@ function ShieldGlyph({ kind, size = 14 }: { kind: "check" | "outline" | "warn"; 
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.35"
+      strokeWidth="1.25"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M8 1.75 13 3.65v3.9c0 3.3-2.1 5.65-5 6.7-2.9-1.05-5-3.4-5-6.7v-3.9L8 1.75Z" />
-      {kind === "check" && <path d="M5.8 8.1 7.3 9.6 10.3 6.5" />}
+      <path d="M8 1.9 13 3.7v4.1c0 3.1-2.3 5.3-5 6.3-2.7-1-5-3.2-5-6.3V3.7Z" />
+      {kind === "check" && <path d="M5.9 8 7.4 9.5 10.2 6.6" />}
       {kind === "warn" && (
         <>
-          <path d="M8 5.2v3.1" />
-          <circle cx="8" cy="10.8" r="0.65" fill="currentColor" stroke="none" />
+          <path d="M8 5.2v3.3" />
+          <circle cx="8" cy="10.9" r=".35" fill="currentColor" />
         </>
       )}
     </svg>
@@ -98,16 +102,16 @@ function CheckMark() {
     <svg
       width="12"
       height="12"
-      viewBox="0 0 14 14"
+      viewBox="0 0 12 12"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
       className="cm-perm-check"
       aria-hidden="true"
     >
-      <path d="M2.6 7.4 5.5 10.2 11.4 3.8" />
+      <path d="M2.4 6.3 4.9 8.7 9.6 3.3" />
     </svg>
   );
 }
@@ -169,9 +173,22 @@ export function PermissionMenuButton({
         data-tour="perm-trigger"
         onClick={() => setOpen((v) => !v)}
       >
-        <ShieldGlyph kind={triggerShield} size={13} />
+        <ShieldGlyph kind={triggerShield} />
         <span>{activeRow.label}</span>
-        <ChevronDown size={10} strokeWidth={1.85} className="cm-foot-chev" />
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="cm-foot-chev"
+          aria-hidden="true"
+        >
+          <path d="M4.6 6.3 8 9.6l3.4-3.3" />
+        </svg>
       </button>
 
       {open && (
@@ -200,7 +217,7 @@ export function PermissionMenuButton({
                     className={`cm-perm-row-ic${row.iconKind === "warn" ? " is-warn" : ""}`}
                     aria-hidden="true"
                   >
-                    <ShieldGlyph kind={row.iconKind} size={14.5} />
+                    <ShieldGlyph kind={row.iconKind} />
                   </span>
                 )}
                 <span className="cm-perm-row-body">
@@ -234,24 +251,17 @@ export function ContextRingHover() {
   return (
     <div className="cm-ctx-anchor" data-tour="ctx-ring">
       <button type="button" className="cm-ctx-ring" aria-label="Context window: 20% used">
-        <svg width="13.5" height="13.5" viewBox="0 0 14 14" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeOpacity="0.5" strokeWidth="1.75" />
           <circle
             cx="7"
             cy="7"
-            r="5"
+            r="6"
             fill="none"
-            stroke="rgba(255,255,255,0.2)"
-            strokeWidth="1.55"
-          />
-          <circle
-            cx="7"
-            cy="7"
-            r="5"
-            fill="none"
-            stroke="rgba(255,255,255,0.82)"
-            strokeWidth="1.55"
-            strokeDasharray="31.4"
-            strokeDashoffset="25.1"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            pathLength={1}
+            strokeDasharray="0.2131 1"
             transform="rotate(-90 7 7)"
           />
         </svg>

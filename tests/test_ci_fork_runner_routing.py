@@ -33,6 +33,8 @@ MACOS_15_FORK_JOBS = {
     ("ci-macos-compat.yml", "compat-tests"),
     # Exists to exercise the paste worker on macOS 15.
     ("plain-paste-worker.yml", "paste-worker-macos-15"),
+    # Runs under Xcode 16.2, which only the macOS 15 image carries.
+    ("relay-tls.yml", "system-keychain"),
     # Seeds the macOS 15 pool's SwiftPM manifest cache, keyed on its Xcode.
     ("seed-swiftpm-manifests.yml", "seed"),
 }
