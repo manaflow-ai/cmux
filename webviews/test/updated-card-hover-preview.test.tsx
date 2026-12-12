@@ -531,8 +531,8 @@ describe("the card", () => {
     expect(opened).toEqual([{ area: "agentChat", title: "Unread and Running chats" }]);
   });
 
-  // Leo 2026-11-08: "the sections should be more obvious what's what". Beside the sidebar (the shipped
-  // look, UpdatedNotes) the changes stand under their app areas in What's New's order, each header
+  // Leo 2026-11-08: "the sections should be more obvious what's what". Beside the sidebar (UpdatedNotes)
+  // the changes stand under their app areas in What's New's order, each header
   // naming the area and its count; What's New opens the page at the top, a row opens it at its change.
   test("beside the sidebar, the changes stand under their areas' headers and a row opens What's New at it", async () => {
     const { createRoot } = await import("react-dom/client");
@@ -806,9 +806,7 @@ async function withSurface(
   try {
     const { mountUpdateSurface } = await import("../src/pages/changelog/surface");
     const host = dom.window.document.getElementById("root")!;
-    // The in-card preview is the look before the popover beside the sidebar: the host sends it in
-    // the theme's slot (UpdatedCardPreviewMode `above`).
-    dom.window.document.documentElement.setAttribute("data-cmux-decoration-updated-card-preview", "above");
+    expect(dom.window.document.documentElement.hasAttribute("data-cmux-decoration-updated-card-preview")).toBe(false);
     await act(async () => mountUpdateSurface(host, "updated", client));
     await until(() => sizes.length > 0 && pointer !== undefined);
     expect(pointer).toBeDefined();
