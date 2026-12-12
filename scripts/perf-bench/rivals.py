@@ -85,6 +85,7 @@ import json
 import os
 import platform
 import pwd
+import re
 import shutil
 import statistics
 import subprocess
@@ -214,8 +215,96 @@ def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
         out.append({"pid": pid, "kind": entry["kind"], "group": group_of(entry["kind"]),
                     "command": entry.get("command", "")[:120], "first_mb": round(settled[0][1], 1),
                     "last_mb": round(settled[-1][1], 1), "growth_mb_per_min": slope_per_min(settled),
-                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone})
+                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone,
+                    "page": entry.get("page")})
     return sorted(out, key=lambda row: -row["added_mb"])
+
+
+SOAK_LOG_PATTERN = re.compile(r"spare|extension|warm|background|renderer|window|wake|hibernat|restart", re.I)
+
+
+def soak_log_lines(text: str, limit: int = 300) -> list[str]:
+    """The lines of `log show` output that say why Chromium made a window or a renderer, at most `limit`."""
+    return [line[:300] for line in text.splitlines() if SOAK_LOG_PATTERN.search(line)][:limit]
+
+
+def soak_log(pid: int, seconds: float) -> list[str]:
+    """The app process's own log notices of the last `seconds` (macOS `log show`), filtered by `soak_log_lines`."""
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", f"{int(seconds) + 1}s",
+                              "--predicate", f"processID == {int(pid)}"],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return soak_log_lines(out)
+
+
+def soak_log_window(pid: int, start: float, end: float, limit: int = 400) -> list[str]:
+    """Every info and debug line of the app process and of cmux's own subsystem from `start` to `end` (epoch
+    seconds), unfiltered: the notices of `soak_log` never said what opens at a late renderer's birth (RFD 0062 r5:
+    nothing at notice level near it), so the seconds before a birth are read whole."""
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--debug",
+                              "--start", stamp(start), "--end", stamp(end), "--predicate",
+                              f'processID == {int(pid)} OR subsystem BEGINSWITH "com.cmuxterm"'],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return [line[:300] for line in out.splitlines() if line.strip()][:limit]
+
+
+def renderer_pages(pages: list[dict], commands: dict, helpers: list | None = None) -> dict[int, str]:
+    """{pid: page} for the cmux renderers that host `pages` (`renderers.list`, Release too, or `debug.cef_pages` on
+    bench and DEV builds: origin, path, hidden, renderer_clients, owner), matched by `renderers.list`'s helper
+    {pid, client} or else the renderer's `--renderer-client-id` (as bench_power.renderer_roles). Names which page a
+    renderer born mid-soak loads (RFD 0062: 3 renderers born after the settle cut on an idle first screen). Pure."""
+    by_client = {int(h["client"]): int(h["pid"]) for h in helpers or []
+                 if isinstance(h, dict) and isinstance(h.get("client"), (int, float)) and isinstance(h.get("pid"), (int, float))}
+    for pid, cmd in commands.items():
+        found = re.search(r"--renderer-client-id=(\d+)", cmd or "")
+        if found:
+            by_client.setdefault(int(found.group(1)), pid)
+    names: dict[int, set] = {}
+    for page in pages or []:
+        origin = str(page.get("origin") or "")
+        role = (origin[len("cmux-page://"):].removeprefix("cmux.") or "page") if origin.startswith("cmux-page://") \
+            else "browser-tab" if origin.startswith(("http://", "https://")) else (origin.split(":", 1)[0] or "blank")
+        role += str(page.get("path") or "") if origin.startswith("cmux-page://") and page.get("path") not in (None, "", "/") else ""
+        owner = page.get("owner") if isinstance(page.get("owner"), dict) else {}
+        role += f" [{owner['kind']} tab]" if owner.get("kind") else ""
+        role += " (hidden)" if page.get("hidden") else ""
+        for client in page.get("renderer_clients") or []:
+            if int(client) in by_client:
+                names.setdefault(by_client[int(client)], set()).add(role)
+    # An extension's renderer hosts no page the app lists (the built-in uBlock Origin's background page): name it, so
+    # a pageless renderer born mid-soak reads as an extension or as Chromium's spare (RFD 0062).
+    extensions = {int(h["pid"]) for h in helpers or [] if isinstance(h, dict) and h.get("extension")
+                  and isinstance(h.get("pid"), (int, float))}
+    extensions |= {pid for pid, cmd in commands.items() if "--extension-process" in (cmd or "")}
+    for pid in extensions:
+        names.setdefault(pid, set()).add("(extension)")
+    return {pid: " + ".join(sorted(roles)) for pid, roles in names.items()}
+
+
+def rpc(sock: str, method: str, params: dict | None = None, timeout: float = 10) -> dict:
+    """One cmux control-socket call: the result, or {"error": ...}."""
+    import socket as socketlib
+    reply = b""
+    try:
+        with socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM) as stream:
+            stream.settimeout(timeout)
+            stream.connect(sock)
+            stream.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            while not reply.endswith(b"\n"):
+                chunk = stream.recv(65536)
+                if not chunk:
+                    break
+                reply += chunk
+        got = json.loads(reply or b"{}")
+    except (OSError, ValueError) as error:
+        return {"error": str(error)}
+    return got.get("result") if isinstance(got.get("result"), dict) else {"error": got.get("error")}
 
 
 def growth_split(rows: list[dict], group: str, minutes: float) -> dict:
@@ -471,6 +560,7 @@ class App:
         self.bundle = self.source
         self.helper = helper
         self.instance = None
+        self.socket = None  # cmux: its control socket, to name the page each renderer hosts (debug.cef_pages)
         self.translocated = False  # quarantined launch: look for the app under AppTranslocation too
 
     def launch(self, profile: str, urls: list[str] | None = None):
@@ -487,9 +577,17 @@ class App:
             config = os.path.join(profile, "cmux.json")
             if not os.path.exists(config):
                 with open(config, "w") as handle:
-                    json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
+                    # updates.automatic replaced checkAutomatically/downloadAutomatically; a bool under the old keys
+                    # no longer turns updates off, so nightly 4635901076201 downloaded a newer build and Sparkle's
+                    # install on quit took the copy away mid-run (cmux-ci steps e9b589d9, b92e35fe: "no such file").
+                    json.dump({"updates": {"automatic": "off", "installOnQuit": False}}, handle)
+            # CMUX_DISABLE_AUTO_UPDATE is the forced policy (ManagedUpdatePolicy): no check, whatever the config says.
             env.update({"USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1"})
+                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1",
+                        "CMUX_DISABLE_AUTO_UPDATE": "1"})
+            # A short path (a socket path caps at 104 bytes): the soak asks it which page a new renderer hosts.
+            self.socket = f"/tmp/rivals-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
+            env.update({"CMUX_NEXT_SOCKET_PATH": self.socket, "CMUX_NEXT_SOCKET_MODE": "automation"})
         if self.name in CHROMIUM:
             args = [f"--user-data-dir={os.path.join(profile, 'data')}", "--password-store=basic", "--use-mock-keychain"]
         elif self.name in ELECTRON:
@@ -694,9 +792,29 @@ class Run:
             memory = app.instance.memory(per_pid=True)
             now = time.monotonic() - began
             points.append((now, memory["mb"]))
+            unnamed = []
             for row in memory.get("pids", []):
                 entry = series.setdefault(row["pid"], {"kind": row["kind"], "command": row["command"], "points": []})
                 entry["points"].append((now, row["footprint_mb"]))
+                if row["kind"] == "renderer" and "page" not in entry and entry.setdefault("asked", 0) < 3:
+                    unnamed.append(row["pid"])
+            if unnamed and app.socket:
+                # Only when a renderer is new: one socket read and one process-table read, none on a steady app.
+                listed = rpc(app.socket, "renderers.list", {"interval_ms": 0})
+                if not isinstance(listed.get("pages"), list):
+                    listed = rpc(app.socket, "debug.cef_pages") | {"first_error": listed.get("error")}
+                pages = listed.get("pages")
+                named = renderer_pages(pages, app.instance.pids(), listed.get("helpers")) if isinstance(pages, list) else {}
+                failed = None if isinstance(pages, list) else f"(no reply: {str(listed.get('first_error') or listed.get('error'))[:60]})"
+                spare = None
+                for pid in unnamed:  # a renderer with no page yet (a spare, or one still loading) is asked again, 3 times
+                    series[pid]["asked"] += 1
+                    if named.get(pid) or series[pid]["asked"] >= 3:
+                        if not named.get(pid) and not failed and spare is None:
+                            # The app's spare web window (CEFSpareWindow) when the bench build answers debug.cef.
+                            spare = str(rpc(app.socket, "debug.cef").get("spare_window") or "")
+                        series[pid]["page"] = named.get(pid) or failed or \
+                            (f"(no page; spare window {spare})" if spare else "(no page)")
             groups.append(by_group(memory["kinds"], window["kinds"]))
             if last_round:
                 last_window, detail_memory = window, memory
@@ -716,6 +834,19 @@ class Run:
                     pressure = False
         if not points:
             return
+        born_late = [pid for pid, entry in series.items()
+                     if entry["kind"] == "renderer" and entry["points"] and entry["points"][0][0] > points[0][0]]
+        mains = [pid for pid, entry in series.items() if entry["kind"] == "main"]
+        if born_late and mains and sys.platform == "darwin":
+            # Why a renderer was born mid-soak: the app's own notices from the soak (spare windows, warmup,
+            # extensions), read once at the end so the soak's samples carry no extra work (RFD 0062).
+            self.record(app.name, round_no, f"{prefix}-born-log", len(born_late), born=born_late,
+                        lines=soak_log(mains[0], time.monotonic() - began + 30))
+            # The 25 s before the first late birth, whole (sample times are seconds after `began`, monotonic).
+            first = min(series[pid]["points"][0][0] for pid in born_late)
+            birth = time.time() - (time.monotonic() - began - first)
+            self.record(app.name, round_no, f"{prefix}-born-window", first, born=born_late,
+                        lines=soak_log_window(mains[0], birth - 25, birth + 2))
         settled = [p for p in points if p[0] >= a.settle_cut]
         self.record(app.name, round_no, f"{prefix}-memory-start", points[0][1])
         self.record(app.name, round_no, f"{prefix}-memory-end", points[-1][1], kinds=(last_memory or {}).get("kinds"))
@@ -1022,12 +1153,12 @@ def growth_by_process_lines(samples: list[dict], present: list[str], top: int = 
             if row and (row["steady"] or row["churn"] or row["born"] or row["gone"]):
                 lines.append(f"| {GROUP_LABELS[group]} | {row['steady']:+.3f} | {row['churn']:+.3f} | {row['born']} | "
                              f"{row['gone']} |")
-        lines += ["", "| pid | group | kind | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
-                  "|---:|---|---|---:|---:|---:|---:|---|"]
+        lines += ["", "| pid | group | kind | page | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
+                  "|---:|---|---|---|---:|---:|---:|---:|---|"]
         for row in (last.get("pids") or [])[:top]:
             slope = row.get("growth_mb_per_min")
             when = " / ".join(str(v) if v is not None else "-" for v in (row.get("born_s"), row.get("gone_s")))
-            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row['first_mb']:,.1f} | "
+            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row.get('page') or '–'} | {row['first_mb']:,.1f} | "
                          f"{row['last_mb']:,.1f} | {row['added_mb']:+,.1f} | "
                          f"{'–' if slope is None else f'{slope:+.3f}'} | {when} |")
         lines.append("")
