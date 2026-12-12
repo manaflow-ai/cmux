@@ -231,7 +231,7 @@ pub const NOTE_RAN_THERE: &str = "[run-vm] ran on a run VM";
 /// The router's verdict note when the command ran here, then the cause.
 pub const NOTE_RAN_HERE: &str = "[run-vm] ran here: ";
 /// What the start note says between the class and the target: it asks, the verdict says where.
-const NOTE_ASKING: &str = ": asking for a ";
+pub(super) const NOTE_ASKING: &str = ": asking for a ";
 
 /// Whether `line` is one of the router's own notes on stderr (the start note and the verdict):
 /// not the command's output. The conformance suite drops exactly these (`exec_conformance.rs`),
@@ -333,6 +333,10 @@ pub async fn on_fork<M: Machines, L: ForkLink>(
     row.fork_ms = Some(fork_began.elapsed().as_millis() as u64);
     row.fork = Some(fork.clone());
     let guard = ForkGuard::new(machines, fork.clone());
+    if let Err(e) = link.prepare(&fork, &checkout, &base).await {
+        row.fork_deleted = Some(guard.delete().await);
+        return here(row, format!("sending the files: {e}"));
+    }
     let ran = stream(link, &fork, &checkout, &base, call, &began, &mut row, out).await;
     row.fork_deleted = Some(guard.delete().await);
     row.wall_ms = Some(began.elapsed().as_millis() as u64);
@@ -459,7 +463,7 @@ fn toplevel(cwd: &Path) -> Result<PathBuf, String> {
 /// its exit code.
 pub async fn main(command: &str) -> anyhow::Result<i32> {
     use super::exec_router::{Force, route};
-    let machine = sub_fork::this_machine();
+    let machine = super::exec_hosts::place();
     let force = Force::from_env();
     let class = route(run_vms_on(), machine.as_deref(), command, force);
     if let (Some(machine), Some(class)) = (machine, class)
@@ -517,6 +521,9 @@ pub async fn fork_or_here(
     command: &str,
     via: &'static str,
 ) -> anyhow::Result<Option<i32>> {
+    if machine == super::exec_hosts::PLACE {
+        return super::exec_hosts::host_or_here(class, command, via).await;
+    }
     let machines = match sub_fork::CloudMachines::from_env(|k| std::env::var(k).ok()) {
         Ok(m) => Arc::new(m),
         Err(e) => {
@@ -559,11 +566,6 @@ pub async fn fork_or_here(
         }
     }
     eprintln!("{}", start_notice(class, sized.as_ref()));
-    let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u8, Vec<u8>)>();
-    let mut push = move |fd: u8, data: &[u8]| {
-        let _ = tx.send((fd, data.to_vec()));
-    };
     let call = Call {
         class,
         command,
@@ -572,7 +574,26 @@ pub async fn fork_or_here(
         merged: super::run_vm_shell::stdio_merged(),
         size: sized.map(|s| s.size),
     };
-    let run = on_fork(machines, &link, machine, &call, &mut push);
+    replayed(machines, &link, machine, &call, via, &|d: &[u8]| d.to_vec()).await
+}
+
+/// Run `call` with [`on_fork`], its output replayed on this process's stdout and stderr as it
+/// comes (through `map`), the row written: `Some(exit)` when it ran there, None to run it here.
+#[cfg(unix)]
+pub(super) async fn replayed<M: sub_fork::Machines, L: ForkLink>(
+    machines: Arc<M>,
+    link: &L,
+    machine: &str,
+    call: &Call<'_>,
+    via: &'static str,
+    map: &(dyn Fn(&[u8]) -> Vec<u8> + Sync),
+) -> anyhow::Result<Option<i32>> {
+    let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u8, Vec<u8>)>();
+    let mut push = move |fd: u8, data: &[u8]| {
+        let _ = tx.send((fd, map(data)));
+    };
+    let run = on_fork(machines, link, machine, call, &mut push);
     tokio::pin!(run);
     // Each chunk on its own fd, written whole and flushed before the next: the order holds.
     let ran = loop {

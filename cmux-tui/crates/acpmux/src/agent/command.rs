@@ -631,6 +631,7 @@ fn build_harness_command(
             .unwrap_or_default();
         if let Some(path) = crate::placement::exec_router::session_path(&current) {
             cmd.env("PATH", path);
+            cmd.env(crate::placement::exec_router::SESSION_ENV, "1");
         }
     }
     // The collate shims first (`collate.rs`): with `agents.collate.enabled`, one `git fetch` or

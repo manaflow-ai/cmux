@@ -793,7 +793,8 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     // (`placement/work_wire.rs`); off, nothing changes.
     let run_vm = crate::placement::run_vm::heavy_class(command)
         .and_then(|_| {
-            let machine = crate::placement::sub_fork::this_machine();
+            // A Cloud machine's id, or an exec host source's place (`placement/exec_hosts.rs`).
+            let machine = crate::placement::exec_hosts::place();
             let on = crate::placement::run_vm::run_vms_on();
             if crate::placement::work_place::enabled() {
                 return crate::placement::work_wire::hook_goes(on, machine.as_deref(), command);

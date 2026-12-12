@@ -158,7 +158,8 @@ pub const NORMALIZED: &[&str] = &[
     "a duration such as `0.52s` reads `<t>s` (cargo's and libtest's timings differ run to run)",
     "in `whole-env`'s `env -0`, the names `run_vm_env::DROPPED` holds back (host identity and \
      secrets: a run VM has its own) and `CMUX_EXEC_ROUTE` (the suite's switch, `local` or `routed` \
-     by design) are left out",
+     by design) are left out; on an exec host source, also the names `exec_hosts::portable` holds \
+     back from this caller's environment (this host's own paths: the exec host uses its own)",
 ];
 
 /// The rewrite [`NORMALIZED`] names.
@@ -181,7 +182,10 @@ pub fn normalize_case(case: &Case, bytes: &[u8]) -> Vec<u8> {
     for entry in bytes.split_inclusive(|b| *b == 0) {
         let body = entry.strip_suffix(b"\0").unwrap_or(entry);
         let name = body.split(|b| *b == b'=').next().unwrap_or(body);
-        if name == super::exec_router::FORCE_ENV.as_bytes() || env_held(name) {
+        if name == super::exec_router::FORCE_ENV.as_bytes()
+            || env_held(name)
+            || super::exec_hosts::held_here(name)
+        {
             continue;
         }
         kept.extend_from_slice(entry);
@@ -366,8 +370,9 @@ impl Runner for ProcessRunner {
             (Mode::Routed, None) => (
                 "here",
                 Some(
-                    "never tried a run VM: no Cloud machine id (CMUX_VM_ID), or run VMs off \
-                     (CMUX_RUN_VMS=0, cloud.runVms: false)"
+                    "never tried a run VM: no Cloud machine id (CMUX_VM_ID) and no exec host \
+                     (registry role agent-exec-source), or run VMs off (CMUX_RUN_VMS=0, \
+                     cloud.runVms: false)"
                         .to_owned(),
                 ),
             ),

@@ -449,6 +449,15 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Another host's heavy command on this exec host: the job JSON on stdin, its frames on
+    /// stdout, the working copy set to `--at` first (`placement/exec_hosts.rs`; the source's
+    /// router starts it over ssh).
+    #[command(name = "exec-host-job", hide = true)]
+    ExecHostJob {
+        /// The commit the working copy is set to before the command runs.
+        #[arg(long)]
+        at: Option<String>,
+    },
     /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
     /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
     #[command(name = "fork-merge", hide = true)]
@@ -1750,7 +1759,8 @@ pub enum ExecCmd {
     /// checkout, once with CMUX_EXEC_ROUTE=local and once routed, and compare exit code, output
     /// and the resulting file tree. One row per case, then `identical N/M`; exits 1 unless every
     /// case was routed and none differed beyond its documented divergence. Run it in a Cloud
-    /// machine session with run VMs on: elsewhere the routed side runs here and proves nothing.
+    /// machine session with run VMs on, or on an exec host source (`placement/exec_hosts.rs`):
+    /// elsewhere the routed side runs here and proves nothing.
     Conformance {
         /// Only these cases (repeatable); default every case.
         #[arg(long = "case", value_name = "NAME")]

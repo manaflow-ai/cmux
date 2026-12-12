@@ -963,6 +963,12 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),
         },
+        Some(Command::ExecHostJob { at }) => {
+            match crate::placement::exec_hosts::host_job_main(at.as_deref()).await {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, cli.json),
+            }
+        }
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),

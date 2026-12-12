@@ -32,6 +32,15 @@ use std::path::{Path, PathBuf};
 /// Set on every command whose placement is decided: `fork` on a run VM's shell, `here` when it
 /// runs here. A shim that sees it runs the real program at once.
 pub const ROUTED_ENV: &str = "CMUX_EXEC_ROUTED";
+/// Set on every session whose `PATH` starts with the shim folder, routing on (`CMUX_RUN_VMS` not
+/// `0`): a shim hands a heavy command to acpmux only under it (or a Cloud machine id). A guard
+/// hook, which cannot see [`ROUTED_ENV`] (set only inside a routed command), reads it to let a
+/// heavy command whose program is in [`ROUTES_FILE`] through to the shim.
+pub const SESSION_ENV: &str = "CMUX_EXEC_ROUTER";
+/// The file in the shim folder that lists, one per line, the programs whose heavy runs leave this
+/// host (a Cloud machine: every [`SHIMMED`] program; an exec host source: those an exec host runs,
+/// `exec_hosts.rs`). Written with the shims; a dotfile, so it is never a command on `PATH`.
+pub const ROUTES_FILE: &str = ".routed-programs";
 /// The conformance suite's switch: `local` or `routed` (unset or `auto`: the placer decides).
 pub const FORCE_ENV: &str = "CMUX_EXEC_ROUTE";
 /// The shim folder's name under `$ACPMUX_HOME`.
@@ -90,9 +99,16 @@ impl Force {
 /// `machine`, then the switch, then the heavy table. Run VMs off or no machine is here even when
 /// forced `routed`: the kill switch wins.
 pub fn route(on: bool, machine: Option<&str>, command: &str, force: Force) -> Option<&'static str> {
-    machine.map(str::trim).filter(|m| !m.is_empty())?;
+    let machine = machine.map(str::trim).filter(|m| !m.is_empty())?;
     if !on {
         return None;
+    }
+    if machine == super::exec_hosts::PLACE {
+        if force == Force::Local {
+            return None;
+        }
+        let t = super::exec_hosts::plan()?;
+        return super::exec_hosts::class_of(command, &t, force == Force::Routed).map(|(c, _)| c);
     }
     match force {
         Force::Local => None,
@@ -123,7 +139,7 @@ pub fn shim_script(bin: &Path, dir: &Path, program: &str) -> String {
         "#!/bin/sh\n\
          # acpmux exec router shim for {program} (written by acpmux; `acpmux exec-router trace` shows\n\
          # where each routed command ran). CMUX_RUN_VMS=0 turns it into a plain pass-through.\n\
-         if [ -z \"${{{ROUTED_ENV}:-}}\" ] && [ -n \"${{CMUX_VM_ID:-}}\" ] && [ \"${{CMUX_RUN_VMS:-1}}\" != 0 ]; then\n\
+         if [ -z \"${{{ROUTED_ENV}:-}}\" ] && [ -n \"${{CMUX_VM_ID:-}}${{{SESSION_ENV}:-}}\" ] && [ \"${{CMUX_RUN_VMS:-1}}\" != 0 ]; then\n\
          \x20 exec {bin} run-vm --shim {prog} -- \"$@\"\n\
          fi\n\
          _d={dir}\n\
@@ -140,6 +156,20 @@ pub fn shim_script(bin: &Path, dir: &Path, program: &str) -> String {
          export PATH\n\
          exec {prog} \"$@\"\n"
     )
+}
+
+/// Write every shim into `dir` for `bin`, leaving one that already reads the same alone, and the
+/// [`ROUTES_FILE`] listing `routed`.
+pub fn install_routes(dir: &Path, bin: &Path, routed: &[&str]) -> std::io::Result<()> {
+    install(dir, bin)?;
+    let want: String = routed.iter().map(|p| format!("{p}\n")).collect();
+    let path = dir.join(ROUTES_FILE);
+    if std::fs::read_to_string(&path).is_ok_and(|have| have == want) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".routes.{}", std::process::id()));
+    crate::home_fs::write(&tmp, &want)?;
+    crate::home_fs::rename(&tmp, &path)
 }
 
 /// Write every shim into `dir` for `bin`, leaving one that already reads the same alone.
@@ -173,16 +203,21 @@ pub fn strip(path: &str, dir: &str) -> String {
 }
 
 /// The `PATH` a session acpmux starts gets: the shim folder first, when this is a Cloud machine
-/// with run VMs on and the shims are written. Anything else (no machine, killed, a write that
-/// failed) is None: the session keeps the `PATH` it had.
+/// with run VMs on, or a host that sends heavy commands to an exec host (`exec_hosts.rs`), and
+/// the shims are written. Anything else (no machine, killed, a write that failed) is None: the
+/// session keeps the `PATH` it had. The caller sets [`SESSION_ENV`] when this answers a `PATH`.
 pub fn session_path(current: &str) -> Option<String> {
-    super::sub_fork::this_machine()?;
+    let routed: Vec<&str> = if super::sub_fork::this_machine().is_some() {
+        SHIMMED.to_vec()
+    } else {
+        super::exec_hosts::routed_programs(&super::exec_hosts::plan()?)
+    };
     if !super::run_vm::run_vms_on() {
         return None;
     }
     let dir = shim_dir();
     let bin = crate::cli_caller::own_bin().or_else(|| std::env::current_exe().ok())?;
-    if let Err(e) = install(&dir, &bin) {
+    if let Err(e) = install_routes(&dir, &bin, &routed) {
         tracing::warn!(error = %e, dir = %dir.display(), "exec router: shims not written");
         return None;
     }
@@ -205,8 +240,13 @@ pub async fn shim_main(program: &str, args: &[String]) -> anyhow::Result<i32> {
     let mut words = vec![program.to_owned()];
     words.extend(args.iter().cloned());
     let command = crate::agent_tools::quoted(&words);
-    let machine = super::sub_fork::this_machine();
     let force = Force::from_env();
+    // The text first: a light call (`cargo check`) reads no settings and no registry.
+    let machine = if force == Force::Auto && super::run_vm::heavy_class(&command).is_none() {
+        None
+    } else {
+        super::exec_hosts::place()
+    };
     let class = route(super::run_vm::run_vms_on(), machine.as_deref(), &command, force);
     if let (Some(machine), Some(class)) = (machine, class)
         && let Some(exit) = super::run_vm::fork_or_here(&machine, class, &command, "shim").await?
