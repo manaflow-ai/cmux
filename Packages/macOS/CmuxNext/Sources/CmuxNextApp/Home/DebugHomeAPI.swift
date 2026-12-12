@@ -152,6 +152,7 @@ enum DebugHomeAPI {
 
     static func message(_ message: Message) -> JSONValue {
         .object(["id": .string(message.id.rawValue), "seq": JSONValue(Int(message.seq)), "author": .string(message.author.rawValue),
+                 "client_key": .string(message.clientMessageID.rawValue),
                  "text": .string(message.plainText), "edited": .bool(message.editedAt != nil),
                  "retracted": .bool(message.retractedAt != nil),
                  "reactions": .array(message.reactions.map { reaction in

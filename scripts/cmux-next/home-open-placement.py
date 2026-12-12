@@ -12,7 +12,7 @@ channel), so the place has to come from the store. As in Messages:
 Two local channels with 60 messages each, through the real Home data path (`debug.home.api`), are
 switched with `home.openConversation`, the action the sidebar's Chief item and Home's list run.
 The place is read from the transcript's drawn rows (`debug.home.drive` `rows`, window points);
-`scroll` moves it as a wheel does. Socket only, no system input. Runs on cmux-lawrence-2 through
+`scroll` moves it as a wheel does. Socket only, no system input. Run on a fleet GUI worker through
 `nx-remote --needs gui --app-from-fleet cmux --tag <tag> --ref <sha> -- 'python3 scripts/cmux-next/home-open-placement.py'`
 with an isolated HOME and Chief home under /tmp; it launches the app itself and ends with
 quitEndSessions, endAgents and the tag's acpmux daemon shutdown. Reads NX_APP, NX_APP_TAG, NX_APP_STOP,
@@ -84,61 +84,105 @@ def shot(name):
     rpc("debug.window_snapshot", {"kind": "main", "path": os.path.join(OUT, name + ".png")}, 60)
 
 
-def shown():
-    return ((rpc("debug.home") or {}).get("dock") or {}).get("messages_shown")
+def dock():
+    return (rpc("debug.home") or {}).get("dock") or {}
 
 
-def message_ids(conversation):
-    return [m.get("id") for m in api(call="snapshot", conversation=conversation, tail=COUNT + 10).get("messages") or []]
+def require(name, ok, detail):
+    if not ok:
+        print("SETUP %s  %s" % (name, json.dumps(detail)[:1200]), flush=True)
+        sys.exit(2)
 
 
-def rows():
-    """The drawn bubble rows: {message id: bottom edge of its last bubble, window points from the bottom}."""
+def snapshot(conversation):
+    return api(call="snapshot", conversation=conversation, tail=COUNT + 10)
+
+
+def messages(conversation, count):
+    def complete():
+        records = snapshot(conversation).get("messages") or []
+        if len(records) >= count and all(record.get("client_key") for record in records):
+            return sorted(records, key=lambda record: record["seq"])
+
+    records = poll(complete, 60)
+    require("expected %d messages in %s" % (count, conversation), records, snapshot(conversation) if not records else {})
+    return records
+
+
+def rows(reply, message_keys):
+    """Map each message's renderer key to its lowest visible bubble edge in window points."""
     out = {}
-    for r in (rpc("debug.home.drive", {"action": "rows"}) or {}).get("rows") or []:
-        parts = r.get("key", "").split(":")
-        if len(parts) >= 2 and parts[0] == "part":
-            out[parts[1]] = min(out.get(parts[1], 1e9), r["y"])
+    # AppKit's Y axis starts at the bottom; the flipped host's origin is at the top.
+    top = min(reply["hostY"], reply["windowHeight"])
+    for row in reply.get("rows") or []:
+        balloon = row["balloon"]
+        y = balloon["y"]
+        if y >= top or y + balloon["height"] <= 0:
+            continue
+        prefix, separator, _ = row.get("key", "").rpartition(":")
+        if separator and prefix.startswith("part:"):
+            message = prefix[len("part:"):]
+            if message in message_keys:
+                out[message] = min(out.get(message, float("inf")), y)
     return out
 
 
-def settled_rows():
+def settled_rows(conversation, records):
     """The rows once two reads half a second apart agree (the open's width measure has landed)."""
-    last = [None]
+    message_keys = {record["client_key"] for record in records}
+    last = None
+    reply = {}
 
     def same():
-        now = rows()
-        stable = bool(now) and now == last[0]
-        last[0] = now
+        nonlocal last, reply
+        reply = rpc("debug.home.drive", {"action": "rows"}) or {}
+        now = rows(reply, message_keys) if reply.get("ok") is True else {}
+        stable = bool(now) and now == last
+        last = now
         if not stable:
             time.sleep(0.5)  # test harness: the next read, not app code
         return now if stable else None
-    return poll(same, 20) or last[0] or {}
+
+    settled = poll(same, 20)
+    selection = dock()
+    require("expected visible rows for %s" % conversation,
+            settled and selection.get("messages_shown") == conversation and selection.get("messages_visible"),
+            {"selected": selection.get("messages_shown"), "rows": reply})
+    return settled
 
 
-def at_newest(_now=None):
-    """The view shows its newest message, pinned there (the transcript's own state)."""
-    return (rpc("debug.home.drive", {"action": "rows"}) or {}).get("atNewest") is True
+def open_chat(conversation, records):
+    reply = run("home.openConversation", {"conversation": conversation})
+    require("open %s" % conversation, reply.get("ok") is not False and "error" not in reply, reply)
+    newest_text = records[-1]["text"]
+
+    def loaded():
+        state = dock()
+        return (state.get("messages_shown") == conversation and state.get("messages_visible")
+                and newest_text in (state.get("transcript_tail") or []))
+
+    ready = poll(loaded, 30)
+    require("Home loaded fixture transcript %s" % conversation, ready, dock() if not ready else {})
+    return settled_rows(conversation, records)
 
 
-def open_chat(conversation):
-    def opened():
-        if shown() == conversation:
-            return True
-        run("home.openConversation", {"conversation": conversation})
-        time.sleep(0.5)  # test harness: one request per half second while Home starts, not app code
-        return None
-    ok = poll(opened, 120)
-    if not ok:
-        return {}
-    return settled_rows()
+def send(conversation, text):
+    reply = api(call="submit", op={"kind": "send", "conversation": conversation, "text": text})
+    require("send to %s" % conversation, reply.get("ok") is True, reply)
+
+
+def scroll(dy):
+    reply = rpc("debug.home.drive", {"action": "scroll", "dy": dy}) or {}
+    require("scroll Home transcript", reply.get("ok") is True, reply)
 
 
 def same_place(before, after):
     """The rows both show sit where they were (within 2 pt); the largest move, and how many rows matched."""
-    common = [k for k in before if k in after]
+    common = before.keys() & after.keys()
     worst = max((abs(before[k] - after[k]) for k in common), default=None)
-    return bool(common) and worst <= 2, {"matched": len(common), "worst_move": worst}
+    return bool(common) and not before.keys() - common and worst <= 2, {
+        "matched": len(common), "expected": len(before), "worst_move": worst
+    }
 
 
 def body(i, letter):
@@ -166,8 +210,7 @@ env.update({"HOME": HOME, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO
             "CMUX_NEXT_CHIEF_HOME": CHIEF, "ACPMUX_AGENT_LAUNCH": "deny"})
 env.pop("CMUX_NEXT_CLASSIC_HOME", None)  # the default, docked Home
 for path in SOCKETS:
-    if os.path.exists(path):
-        os.unlink(path)
+    require("the app tag must have an unused socket", not os.path.exists(path), path)
 app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/cmux DEV")], env=env, cwd=OUT, stdin=subprocess.DEVNULL,
                        stdout=open(os.path.join(OUT, "app.log"), "a"), stderr=subprocess.STDOUT, start_new_session=True)
 print("launched pid %d" % app.pid, flush=True)
@@ -186,64 +229,76 @@ try:
     if not poll(lambda: (rpc("debug.windows") or {}).get("windows"), 30):
         print("automation socket has no windows", flush=True)
         sys.exit(2)
-    poll(lambda: "error" not in run("home.show"), 120)
-    check("the docked Home shows its Messages view", poll(lambda: ((rpc("debug.home") or {}).get("dock") or {}).get("mode") == "messages", 60),
-          (rpc("debug.home") or {}).get("dock"))
-    check("the local owner answers inbox", bool(poll(lambda: "conversations" in api(call="inbox"), 180)), api(call="inbox"))
+    run("home.show")
+    ready = poll(lambda: (state := dock()).get("mode") == "messages" and
+                 state.get("messages_visible") and state.get("channels_enabled"), 60)
+    require("the docked Home Messages view is visible and Channels is enabled", ready, dock() if not ready else {})
+    me = poll(lambda: api(call="inbox").get("me"), 180)
+    require("the local owner answers inbox", me, api(call="inbox") if not me else {})
     stamp = str(int(time.time()))
     chats = {}
+    seeded = {}
     for letter in ("A", "B"):
-        created = api(call="submit", op={"kind": "create_group", "title": "scroll-%s-%s" % (letter, stamp), "participants": []})
-        if not check("channel %s is made" % letter, bool(created.get("conversation")), created):
-            sys.exit(1)
+        # An empty list adds Chief and makes the channel subject to the multiple-Chiefs filter.
+        created = api(call="submit", op={"kind": "create_group", "title": "scroll-%s-%s" % (letter, stamp), "participants": [me]})
+        require("create channel %s" % letter, created.get("ok") is True and created.get("conversation"), created)
         chats[letter] = created["conversation"]
         for i in range(1, COUNT + 1):
-            api(call="submit", op={"kind": "send", "conversation": chats[letter], "text": body(i, letter)})
-        check("channel %s holds %d messages" % (letter, COUNT), poll(lambda: len(message_ids(chats[letter])) >= COUNT, 60),
-              len(message_ids(chats[letter])))
+            send(chats[letter], body(i, letter))
+        seeded[letter] = messages(chats[letter], COUNT)
+    listed = poll(lambda: set(chats.values()) <= {row["id"] for row in dock().get("messages_list", [])}, 60)
+    require("the Messages list shows both created channels", listed, dock() if not listed else {})
     a, b = chats["A"], chats["B"]
+    a_messages, b_messages = seeded["A"], seeded["B"]
+    a_newest, b_newest = a_messages[-1]["client_key"], b_messages[-1]["client_key"]
 
     # 1. First open: the newest message.
-    now = open_chat(a)
-    check("1. A, first open: its newest message shows", at_newest(now), sorted(now.items(), key=lambda kv: kv[1]))
+    now = open_chat(a, a_messages)
+    check("1. A, first open: its newest message shows", a_newest in now, now)
     shot("1-a-first-open")
 
     # 2. Scrolled up in A, then B, then A: the same rows where they were.
-    rpc("debug.home.drive", {"action": "scroll", "dy": -900})
-    reading = settled_rows()
-    check("2. A, scrolled up: no longer at its newest message", bool(reading) and not at_newest(), reading)
+    scroll(-900)
+    reading = settled_rows(a, a_messages)
+    require("A scrolled away from its newest message", a_newest not in reading, reading)
     shot("2a-a-scrolled-up")
-    now = open_chat(b)
-    check("2. B, first open: its newest message shows", at_newest(now), now)
+    now = open_chat(b, b_messages)
+    check("2. B, first open: its newest message shows", b_newest in now, now)
     shot("2b-b-open")
-    now = open_chat(a)
+    now = open_chat(a, a_messages)
     ok, detail = same_place(reading, now)
-    check("2. A, reopened: the rows the person read, where they were", ok and not at_newest(), dict(detail, rows=now))
+    check("2. A, reopened: the rows the person read, where they were", ok and a_newest not in now, dict(detail, rows=now))
     shot("2c-a-reopened")
 
     # 3. Still scrolled up; a message comes while B shows: A still opens at the reading place (Messages does).
-    open_chat(b)
-    api(call="submit", op={"kind": "send", "conversation": a, "text": "A late: came while B showed"})
-    poll(lambda: len(message_ids(a)) >= COUNT + 1, 30)
-    now = open_chat(a)
+    open_chat(b, b_messages)
+    late = "A late: came while B showed"
+    send(a, late)
+    a_messages = messages(a, COUNT + 1)
+    require("the late message is A's newest", a_messages[-1].get("text") == late, a_messages[-1])
+    a_newest = a_messages[-1]["client_key"]
+    now = open_chat(a, a_messages)
     ok, detail = same_place(reading, now)
-    check("3. A, a new message meanwhile: still opens where the person was reading", ok, dict(detail, rows=now))
+    check("3. A, a new message meanwhile: still opens where the person was reading", ok and a_newest not in now, dict(detail, rows=now))
     shot("3-a-reopened-after-new")
 
     # 4. Back down to the newest, B, a new message in A, A: the newest message, the new one included.
-    rpc("debug.home.drive", {"action": "scroll", "dy": 100000})
-    now = settled_rows()
-    check("4. A, scrolled back down: its newest message shows", at_newest(now), now)
-    open_chat(b)
-    api(call="submit", op={"kind": "send", "conversation": a, "text": "A newest: came while B showed"})
-    poll(lambda: len(message_ids(a)) >= COUNT + 2, 30)
-    now = open_chat(a)
-    check("4. A, left at the bottom: opens at its newest message, the one that came meanwhile", at_newest(now), now)
+    scroll(100000)
+    now = settled_rows(a, a_messages)
+    require("A scrolled back to its newest message", a_newest in now, now)
+    open_chat(b, b_messages)
+    newest = "A newest: came while B showed"
+    send(a, newest)
+    a_messages = messages(a, COUNT + 2)
+    require("the new message is A's newest", a_messages[-1].get("text") == newest, a_messages[-1])
+    now = open_chat(a, a_messages)
+    check("4. A, left at the bottom: opens at its newest message, the one that came meanwhile",
+          a_messages[-1]["client_key"] in now, now)
     shot("4-a-reopened-at-newest")
 
     # 5. B was left at its newest: it opens there.
-    now = open_chat(b)
-    check("5. B, left at the bottom: opens at its newest message", at_newest(now), now)
+    now = open_chat(b, b_messages)
+    check("5. B, left at the bottom: opens at its newest message", b_newest in now, now)
     shot("5-b-reopened")
 finally:
     rpc("action.run", {"id": "quitEndSessions"}, timeout=10)
