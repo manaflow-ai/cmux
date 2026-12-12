@@ -522,17 +522,16 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        workflow = self.workflow()
-        jobs = workflow["jobs"]
-        # The fetcher receives the deploy key through a reusable-workflow call.
-        # The plan and the jobs that inspect the car may not read any secrets.
-        overlay = jobs.pop("ci-infra-overlay")
-        self.assertEqual(overlay["uses"], "./.github/workflows/ci-infra-overlay.yml")
-        self.assertFalse(set(overlay) - {"uses", "with", "secrets", "if"})
-        self.assertEqual(overlay["secrets"], {"CI_INFRA_DEPLOY_KEY": "${{ secrets.CI_INFRA_DEPLOY_KEY }}"})
-        self.assertEqual(workflow_jobs.secret_names(overlay), {"CI_INFRA_DEPLOY_KEY"})
-        self.assertEqual(workflow_jobs.secret_names(workflow), set())
-        for name, job in jobs.items():
+        # RFD 0284's overlay caller (cmux#78543) is a bare call of ci-infra-overlay.yml, which runs on its own runner and
+        # holds only the read-only CI_INFRA_DEPLOY_KEY; its shape is tests/test_ci_infra_overlay_steps.py's. Every job
+        # that runs here, on vendor runners, still holds no secret at all.
+        overlay = self.workflow()["jobs"][workflow_jobs.CI_INFRA_OVERLAY_JOB]
+        self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        self.assertEqual(set(overlay.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
+        self.assertEqual(set(overlay) - {"if", "uses", "with", "secrets"}, set(), "the overlay caller runs nothing here")
+        here = workflow_jobs.without_ci_infra_overlay(self.workflow())
+        self.assertEqual(workflow_jobs.secret_names(here), set())
+        for name, job in here["jobs"].items():
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 cells = workflow_jobs.runs_on_cells(job)
@@ -541,7 +540,7 @@ class CarGuardsWorkflow(unittest.TestCase):
                 for runs_on in cells:
                     self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26|\bcmux-(?:linux|mac)\b")
                     self.assertNotRegex(runs_on.lower(), r"self-hosted|glaeda|cosmic|air-blue")
-        mac_steps = jobs["mac"]["steps"]
+        mac_steps = self.workflow()["jobs"]["mac"]["steps"]
         restore = next(s for s in mac_steps if "cache-restore" in str(s.get("uses", "")))
         self.assertEqual(restore["env"]["CI_CACHE_R2_PUBLIC_URL"], "https://ci-cache-next.cmux.com",
                          "the Mac leg reads the fast-tier seed read-only")
