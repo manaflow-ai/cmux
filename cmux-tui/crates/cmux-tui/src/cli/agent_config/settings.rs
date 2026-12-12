@@ -16,8 +16,8 @@ use super::super::OutputMode;
 
 const HELP: &str = "\
 Usage: cmux agent-config settings get --agent claude|codex [--cwd DIR] [--json]
-       cmux agent-config settings set --agent claude|codex --key KEY --value VALUE [--scope SCOPE] [--cwd DIR] [--json]
-       cmux agent-config settings unset --agent claude|codex --key KEY [--scope SCOPE] [--cwd DIR] [--json]
+       cmux agent-config settings set --agent claude|codex --key KEY --value VALUE [--scope SCOPE] [--if-value V | --if-unset] [--cwd DIR] [--json]
+       cmux agent-config settings unset --agent claude|codex --key KEY [--scope SCOPE] [--if-value V | --if-unset] [--cwd DIR] [--json]
        cmux agent-config settings allow|deny|ask --rule RULE [--remove] [--scope SCOPE] [--cwd DIR] [--json]
        cmux agent-config settings env set --agent claude|codex --name NAME (--value VALUE | --value-stdin) [--scope SCOPE] [--cwd DIR] [--json]
        cmux agent-config settings env unset --agent claude|codex --name NAME [--scope SCOPE] [--cwd DIR] [--json]
@@ -51,6 +51,10 @@ before cmux's first edit (never replaced), NAME-HASH.cmux-backup-last before the
 folder is ~/Library/Application Support/cmux-tui/agent-config/backups on macOS,
 $XDG_STATE_HOME/cmux-tui/agent-config/backups (~/.local/state/...) elsewhere; set and unset print
 the backup's path.
+--if-value V writes only while the key's value (as `get` shows it, across every scope) is still V;
+--if-unset only while no scope sets it. Otherwise nothing is written and the refusal
+(agent_config.changed) names the value it has now: a save from a stale read never overwrites an
+edit made since (Claude Code's /model, Codex, a hand edit).
 --cwd names the project the project scopes resolve in (default: this folder).
 ";
 
@@ -74,6 +78,8 @@ struct Request {
     /// `env set --value-stdin`: the value is stdin's first line.
     value_stdin: bool,
     scope: Option<String>,
+    /// `--if-value V` (`Some(Some)`) or `--if-unset` (`Some(None)`): the value the caller last read.
+    expect: Option<Option<String>>,
     cwd: Option<PathBuf>,
     rule: Option<String>,
     remove: bool,
@@ -144,12 +150,13 @@ pub(in crate::cli) fn run_if_requested(args: &[String]) -> Option<i32> {
             )
             .map(|written| written.json())
         }
-        Verb::Set | Verb::Unset => settings::apply(
+        Verb::Set | Verb::Unset => settings::apply_if(
             &ctx,
             request.agent,
             request.key.as_deref().unwrap_or_default(),
             request.value.as_deref(),
             request.scope.as_deref(),
+            request.expect.as_ref().map(Option::as_deref),
         )
         .map(|written| written.json()),
         Verb::Rule(list) => settings::rule(
@@ -236,6 +243,7 @@ fn parse(words: &[String]) -> Result<Request, String> {
     };
     let env = matches!(verb, Verb::EnvSet | Verb::EnvUnset);
     let (mut agent, mut key, mut value, mut scope, mut cwd) = (None, None, None, None, None);
+    let mut expect: Option<Option<String>> = None;
     let (mut rule, mut remove) = (None, false);
     let mut value_stdin = false;
     while let Some(word) = iter.next() {
@@ -263,6 +271,12 @@ fn parse(words: &[String]) -> Result<Request, String> {
             "--value" => value = Some(take()?),
             "--scope" => scope = Some(take()?),
             "--cwd" => cwd = Some(PathBuf::from(take()?)),
+            "--if-value" | "--if-unset" if expect.is_some() => {
+                return Err("give one of --if-value and --if-unset".to_owned());
+            }
+            "--if-value" => expect = Some(Some(take()?)),
+            "--if-unset" if inline.is_none() => expect = Some(None),
+            "--if-unset" => return Err("--if-unset takes no value".to_owned()),
             "--rule" => rule = Some(take()?),
             "--remove" if inline.is_none() => remove = true,
             other => return Err(format!("settings does not take {other:?}")),
@@ -282,14 +296,25 @@ fn parse(words: &[String]) -> Result<Request, String> {
             return Err(format!("{list} needs --rule RULE, as in --rule 'Bash(npm run test:*)'"));
         }
         let agent = Agent::Claude;
-        return Ok(Request { verb, agent, key, value, value_stdin, scope, cwd, rule, remove });
+        return Ok(Request {
+            verb,
+            agent,
+            key,
+            value,
+            value_stdin,
+            scope,
+            expect,
+            cwd,
+            rule,
+            remove,
+        });
     }
     if rule.is_some() || remove {
         return Err("--rule and --remove go with allow, deny or ask".to_owned());
     }
     let agent = agent.ok_or("settings needs --agent claude or --agent codex")?;
     match verb {
-        Verb::Get if key.is_some() || value.is_some() || scope.is_some() => {
+        Verb::Get if key.is_some() || value.is_some() || scope.is_some() || expect.is_some() => {
             return Err("get takes only --agent and --cwd".to_owned());
         }
         Verb::Set if key.is_none() || value.is_none() => {
@@ -304,7 +329,7 @@ fn parse(words: &[String]) -> Result<Request, String> {
         Verb::EnvUnset if value.is_some() => return Err("env unset takes no --value".to_owned()),
         _ => {}
     }
-    Ok(Request { verb, agent, key, value, value_stdin, scope, cwd, rule, remove })
+    Ok(Request { verb, agent, key, value, value_stdin, scope, expect, cwd, rule, remove })
 }
 
 /// The answer for a person at a terminal.
