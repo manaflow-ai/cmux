@@ -324,8 +324,10 @@ impl Hub {
         for r in recent(&list, now_ms()).into_iter().filter(|r| r.cwd == folder) {
             let Remembered { harness, preset, cwd, model, .. } = r;
             // A harness whose model probe failed here (not signed in on this machine) would
-            // only start, take a core and fail "Authentication required".
-            if self.probe_view(&harness).0.is_some() {
+            // only start, take a core and fail "Authentication required". One being retried
+            // (checking) is skipped too, as the base skipped it on its first failure.
+            let (reason, _, checking) = self.probe_view(&harness);
+            if reason.is_some() || checking {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }
