@@ -64,6 +64,43 @@ import Testing
         #expect(store.unchangedMessagePrefix(since: revision) == 0)
     }
 
+    /// A page that lands above the window moves every message under it and changes none:
+    /// what keeps the device's history compares the page alone, not the window. Before,
+    /// each landed page compared (and copied) every loaded message on the main thread,
+    /// about a sixth of its time for a reader paging through a long history.
+    @Test func anOlderPageLeavesTheMessagesUnderItAsTheyWere() async throws {
+        let (store, backend) = try await loadedStore()
+        let loaded = store.messages.count
+        let revision = store.transcriptRevision
+        store.loadOlder()
+        try await waitUntil { store.messages.count == 40 }
+        #expect(store.unchangedMessageSuffix(since: revision) == loaded)
+        // And a second change since counts too: an arrival at the end leaves no end unchanged.
+        store.apply(.message(backend.makeMessage(seq: 41, sender: "lc"), eventSeq: 500))
+        #expect(store.unchangedMessageSuffix(since: revision) == 0)
+    }
+
+    @Test func theOldestSideGoingLeavesTheRestAsItWas() async throws {
+        let (store, _) = try await loadedStore()
+        let revision = store.transcriptRevision
+        #expect(store.trimOlder(keepingNewest: 10))
+        #expect(store.messages.count == 10)
+        #expect(store.unchangedMessageSuffix(since: revision) == 10)
+    }
+
+    @Test func anArrivalOrAnEditLeavesNoEndUnchanged() async throws {
+        let (store, backend) = try await loadedStore()
+        var revision = store.transcriptRevision
+        #expect(store.unchangedMessageSuffix(since: revision) == store.messages.count)
+        store.apply(.message(backend.makeMessage(seq: 41, sender: "lc"), eventSeq: 500))
+        #expect(store.unchangedMessageSuffix(since: revision) == 0)
+        revision = store.transcriptRevision
+        var edited = store.messages[7]
+        edited.text = "edited"
+        store.apply(.message(edited, eventSeq: 501))
+        #expect(store.unchangedMessageSuffix(since: revision) == 0)
+    }
+
     @Test func translationChangesEveryRow() async throws {
         let (store, _) = try await loadedStore()
         let revision = store.transcriptRevision
