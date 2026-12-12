@@ -27,10 +27,10 @@ extension SSHService {
         writeSavedHosts("save") { $0.upsert(id: id, transport: transport, nowMs: now) }
     }
 
-    /// Keeps a saved, never-connected host's `connect` flag in step.
-    func updateSavedHost(_ session: SSHMachineSession) {
+    /// Keeps a saved, never-connected host's `connect` flag in step; the task ends with the write.
+    func updateSavedHost(_ session: SSHMachineSession) -> Task<Void, Never>? {
         let id = session.machineID, transport = Self.transport(session).stringFields ?? [:]
-        writeSavedHosts("update") { document in
+        return writeSavedHosts("update") { document in
             guard document.hosts.contains(where: { $0.id == id }) else { return }
             document.upsert(id: id, transport: transport, nowMs: 0)
         }
@@ -60,10 +60,10 @@ extension SSHService {
         }
     }
 
-    private func writeSavedHosts(_ what: String, _ change: @escaping @Sendable (inout SavedHostsDocument) -> Void) {
-        guard let store = savedHostsStore() else { return }
+    @discardableResult private func writeSavedHosts(_ what: String, _ change: @escaping @Sendable (inout SavedHostsDocument) -> Void) -> Task<Void, Never>? {
+        guard let store = savedHostsStore() else { return nil }
         // task-owner: one CAS write (bounded retries inside the store)
-        Task { [weak self] in
+        return Task { [weak self] in
             do {
                 try await store.load()
                 try await store.update(change)

@@ -255,7 +255,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     /// Reads what `showWorkspace` depends on (the request, each machine's workspace list): O(machines), no id list.
     private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
-        _ = (state.workspaceID, state.page, state.machineID, state.profileID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value, windows.services.remoteSpaces.coordinator.keepsWindows(in: state.profileID)) // the Space and its computer: the fallback's filter, the host wait
+        _ = (state.workspaceID, state.page, state.machineID, state.profileID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value, windows.services.remoteSpaces.coordinator.isHostSpace(state.profileID), windows.services.remoteSpaces.coordinator.hostForgotten(state.profileID)) // the Space and its computer: the fallback's filter, the host wait
         _ = windows.registry.members(of: state.id)
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
@@ -283,7 +283,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         let members = WindowProfiles.shown(services.windows.registry.members(of: state.id), profile: state.profileID, machines: machines, registry: services.windows.registry) // only what the Space shows (the reconcile's rule): an empty Space never shows another Space's workspace (remote-spaces-DESIGN.md D3)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         // Keep what is shown (it stays until the manager closes or refills this window), but not another Space's workspace in a window that keeps to its SSH host's Space (D3): parked, the waiting view shows.
-        if let shown = content, !members.contains(shown.workspace.id), services.remoteSpaces.coordinator.keepsWindows(in: state.profileID) { park(shown); content = nil; showConnecting(); return arrangeOnScreen() }; if content == nil { showConnecting() }
+        if let shown = content, !members.contains(shown.workspace.id), services.remoteSpaces.coordinator.isHostSpace(state.profileID) { park(shown); content = nil; showConnecting(); return arrangeOnScreen() }; if content == nil { showConnecting() }
     }
 
     /// The local daemon's first connection, connecting or unavailable, until a workspace shows.

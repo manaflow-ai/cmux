@@ -14,6 +14,8 @@ import os
 public final class SessionRegistration<Record: Hashable & Sendable> {
     private var ledger: SessionRegistrationLedger<Record>
     private var retries: [String: DemandTimer] = [:]
+    /// Each session's latest `put-session` task, which ``recorded(session:)`` awaits.
+    private var sends: [String: Task<Void, Never>] = [:]
     private var stopped = false
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "session-registration")
     /// Records the home daemon refused since launch (each is logged with the daemon's text).
@@ -44,7 +46,7 @@ public final class SessionRegistration<Record: Hashable & Sendable> {
         let token = ledger.begin(session: session, record: record, connection: link)
         guard let token else { return nil }
         // task-owner: one put-session; its answer goes to the ledger on the main actor
-        return Task { [weak self] in
+        let task = Task { [weak self] in
             do {
                 try await send()
                 self?.answered(session: session, token: token, machine: machine, error: nil)
@@ -52,11 +54,25 @@ public final class SessionRegistration<Record: Hashable & Sendable> {
                 self?.answered(session: session, token: token, machine: machine, error: error)
             }
         }
+        sends[session] = task
+        return task
+    }
+
+    /// Waits for the answer to `session`'s latest send (and to each send that replaced it meanwhile), then
+    /// says whether the home daemon recorded its current record. A failed send is not waited for again: its
+    /// retry is the ledger's backoff. A person's Disconnect awaits this, so a quit right after keeps it (R13).
+    public func recorded(session: String) async -> Bool {
+        while let send = sends[session] {
+            await send.value
+            if sends[session] == send { break }
+        }
+        return ledger.isRecorded(session: session)
     }
 
     /// Forgets the sessions not in `sessions` (gone from the machine list) and their pending retries.
     public func retain(sessions: Set<String>) {
         ledger.retain(sessions: sessions)
+        sends = sends.filter { sessions.contains($0.key) }
         for (session, timer) in retries where !sessions.contains(session) {
             timer.cancel()
             retries[session] = nil

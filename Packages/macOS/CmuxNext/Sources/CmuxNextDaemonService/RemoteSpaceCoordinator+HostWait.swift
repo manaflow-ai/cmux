@@ -11,7 +11,14 @@ extension RemoteSpaceCoordinator {
     /// does not show there. It shows the waiting view until the Space's own workspace comes. A host the person forgot
     /// (``hostForgotten(_:)``) keeps no window: its Space falls back as any other, or the window would wait with no end.
     public func keepsWindows(in space: ProfileID) -> Bool {
-        resolution(for: space).isHost && !hostForgotten(space)
+        isHostSpace(space) && !hostForgotten(space)
+    }
+
+    /// Whether `space` is bound to an SSH host, live, connecting or forgotten: no window ever draws, lands or reveals a
+    /// workspace of another Space or of This Mac there (D3). A launch leaves such a window as restored, and the window
+    /// repair decides (``keepsWindows(in:)``, ``RemoteSpaceCoordinator/spaceAway(from:)``): one rule at launch and later.
+    public func isHostSpace(_ space: ProfileID) -> Bool {
+        resolution(for: space).isHost
     }
 
     /// Whether a window in `space`, which shows no workspace there, stays in it instead of falling back to another

@@ -1,6 +1,7 @@
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextRemote
 import Foundation
 import Observation
 
@@ -15,17 +16,14 @@ import Observation
 final class SessionRegistrar {
     private unowned let machines: MachineRegistry
     private var observation: Task<Void, Never>?
-    /// Sends each record and acts on the answer (`SessionRegistration`): a refusal is logged and counted
-    /// and not sent again unchanged; a failure with no answer backs off.
-    private let registration: SessionRegistration<SessionRegistrationRecord>
+    private let registration: SessionRegistration<SessionRegistrationRecord> // sends each record and acts on the answer: a refusal is logged and counted and not sent again unchanged; a failure with no answer backs off
     private var importing: Set<String> = []
-    /// This Mac's name, resolved off the main actor (`MacName`).
-    private var computerName: String?
+    private var computerName: String? // This Mac's name, resolved off the main actor (`MacName`)
 
     init(machines: MachineRegistry) {
         self.machines = machines
         registration = SessionRegistration<SessionRegistrationRecord>(policy: .sessionRegistration)
-        registration.onRetryDue = { [weak self] in self?.sync() }
+        registration.onRetryDue = { [weak self] in _ = self?.sync() }
     }
 
     func start() {
@@ -65,25 +63,28 @@ final class SessionRegistrar {
         }
     }
 
-    /// Whether records can be sent to home now.
-    static func canRegister(_ state: DaemonConnectionState) -> Bool {
+    static func canRegister(_ state: DaemonConnectionState) -> Bool { // whether records can be sent to home now
         if case .connected = state { return true }
         return false
     }
 
-    /// Records the home daemon refused, and records that got no answer, since launch (diagnostics).
-    var refusedCount: Int { registration.refusedCount }
-    var unansweredCount: Int { registration.unansweredCount }
+    var refusedCount: Int { registration.refusedCount }; var unansweredCount: Int { registration.unansweredCount } // records the home daemon refused, and records that got no answer, since launch (diagnostics)
 
     func stop() {
         observation?.cancel()
         registration.stop()
     }
 
-    private func sync() {
+    func recorded(machine: String) async -> Bool { // sends `machine`'s record now (not on the next observation turn) and waits for home's answer: false when home did not record it
+        guard sync(), let connection = machines.local.connection else { return false } // home cannot take records now
+        if let session = machines.daemons.first(where: { $0.machineID == machine && $0.store.isLoaded })?.store.registryID { return await registration.recorded(session: session) }; guard let ssh = machines.sshSession(machine), let record = machines.local.store.personal.sessions.first(where: { $0.transport?.stringFields.flatMap(SSHHost.init(transportFields:))?.machineID == machine }) else { return true } // no record: its saved host holds it
+        return (try? await connection.putSession(PutSessionRequest(sessionID: record.id, machineName: record.machineName, sessionName: record.sessionName, transport: SSHService.transport(ssh), capabilities: record.capabilities))) != nil // not loaded this run (still connecting): its record, which a launch reads
+    }
+
+    @discardableResult private func sync() -> Bool {
         let home = machines.local
         guard home.store.personal.isLoaded, !home.store.isProvisional, Self.canRegister(home.store.connectionState),
-              let connection = home.connection else { return }
+              let connection = home.connection else { return false }
         var present = Set<String>()
         for daemon in machines.daemons.filter({ $0.store.isLoaded }).onePerRegistryID(\.store.registryID, \.isLocal, \.machineID) {
             guard let session = daemon.store.registryID, let identity = daemon.store.identity else { continue }
@@ -106,11 +107,10 @@ final class SessionRegistrar {
                 }
             }
         }
-        registration.retain(sessions: present)
+        registration.retain(sessions: present); return true
     }
 
-    /// A remote daemon's shared groups and sidebar order, as the one-time
-    /// import payload.
+    /// A remote daemon's shared groups and sidebar order, as the one-time import payload.
     static func organization(of store: DaemonStore, session: String) -> ImportSessionOrganizationRequest {
         let groups = store.groups.sorted { $0.index < $1.index }.map {
             ImportSessionOrganizationRequest.Group(id: $0.id, name: $0.name, color: $0.color, collapsed: $0.collapsed)

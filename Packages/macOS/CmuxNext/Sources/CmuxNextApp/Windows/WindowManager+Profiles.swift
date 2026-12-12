@@ -20,7 +20,7 @@ extension WindowManager {
     /// workspaces no open window showing that profile holds, else a new
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
     func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction()) {
-        guard profile != state.profileID else { return }
+        guard profile != state.profileID else { return }; if services.remoteSpaces.coordinator.hostForgotten(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its host was removed: never entered (no wait would end)
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
         if incognitoSpaces[state.id] != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }

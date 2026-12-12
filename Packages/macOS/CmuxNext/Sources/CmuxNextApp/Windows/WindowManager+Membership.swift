@@ -592,6 +592,6 @@ extension WindowManager {
         let pins = personal.pins.map { "\($0.sessionID)/\($0.workspaceKey.rawValue)=\($0.profile.rawValue)" }
         let follows = personal.follows.map { "\($0.key.rawValue)>\($0.value.sorted().joined(separator: "+"))" }.sorted()
         return "\(personal.isLoaded)|" + pins.joined(separator: ",") + "|" + follows.joined(separator: ",") + "|"
-            + daemon.store.profileIDs.map(\.rawValue).joined(separator: ",")
+            + daemon.store.profileIDs.map { "\($0.rawValue)>\(daemon.store.profile($0)?.defaultSessionID ?? "")" }.joined(separator: ",") + "|" + personal.sessions.map(\.id).joined(separator: ",") // each Space's computer and the records: a Forget (or a bind to an id no record names) leaves a Space's computer gone with no follow or pin change
     }
 }

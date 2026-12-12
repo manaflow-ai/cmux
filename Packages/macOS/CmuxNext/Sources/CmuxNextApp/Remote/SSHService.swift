@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
@@ -29,10 +30,9 @@ final class SSHService {
     @ObservationIgnored private let installer: RemoteInstaller
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.ssh")
-    /// Runs `remote.install` through the registry's confirmation (set by the handlers).
-    @ObservationIgnored var offerInstall: ((SSHMachineSession) -> Void)?
-    /// The acting window (`WindowManager.active`): a connect records it as `connectingWindow`.
-    @ObservationIgnored var actingWindow: () -> String? = { nil }
+    @ObservationIgnored var offerInstall: ((SSHMachineSession) -> Void)? // runs `remote.install` through the registry's confirmation (set by the handlers)
+    @ObservationIgnored var recorded: (String) async -> Bool = { _ in true } // home's put-session of a machine's record (`SessionRegistrar.recorded`, set by the handlers)
+    @ObservationIgnored var actingWindow: () -> String? = { nil } // the acting window (`WindowManager.active`): a connect records it as `connectingWindow`
     /// A written Forget's acpmux peer removal (HQ #4877 break 8); tests replace its `remove`.
     @ObservationIgnored let peerForgets: SSHPeerForgets
     /// Forgotten machines, so a stale registry echo does not bring them back.
@@ -238,10 +238,10 @@ final class SSHService {
         if byPerson { session.personConnectPending = session.daemon.startup == .connecting }
     }
 
-    func disconnect(_ session: SSHMachineSession) {
-        session.disconnect()
-        updateSavedHost(session)
+    func disconnect(_ session: SSHMachineSession) -> ActionWork { // at once; the work ends when home holds `connect=false` (registry record, saved host), so a quit right after keeps it (R13)
+        session.disconnect(); let saved = updateSavedHost(session), machineID = session.machineID, recorded = recorded, logger = logger
         logger.info("disconnected \(session.host.destination.description, privacy: .public)")
+        return Task { await saved?.value; if await !recorded(machineID) { logger.error("disconnect of \(machineID, privacy: .public): home did not record connect=false") }; return nil } // home's answers to the saved hosts write and the put-session
     }
 
     /// Disconnects and removes the machine from the saved list, with its

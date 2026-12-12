@@ -33,9 +33,9 @@ enum RemoteHandlers {
         // known. Explicit callers still get machine()'s missing-target refusal.
         let hasMachine = available
         ssh.offerInstall = { [weak registry] session in
-            // Asks through the registry's confirmation sheet (remote.install is destructive).
-            _ = registry?.perform("remote.install", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID)))
+            _ = registry?.perform("remote.install", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID))) // asks through the registry's confirmation sheet (remote.install is destructive)
         }
+        ssh.recorded = { [weak services = context.services] in await services?.windows.sessionRegistrar.recorded(machine: $0) ?? false }
         CloudHandlers.bind("remote.connect", registry, reason: available) { invocation in
             // A CLI/MCP run stays headless unless it explicitly requests focus;
             // capture and automation must not steal the person's active window.
@@ -101,7 +101,7 @@ enum RemoteHandlers {
             ssh.reconnect(try machine(invocation, context), byPerson: invocation.isPersonsRequest)
         }
         CloudHandlers.bind("remote.disconnect", registry, reason: hasMachine) { invocation in
-            ssh.disconnect(try machine(invocation, context))
+            registry.track(ssh.disconnect(try machine(invocation, context)))
         }
         // Destructive: the registry confirmed it (sheet, or `confirm: true`).
         CloudHandlers.bind("remote.install", registry, reason: hasMachine) { invocation in
