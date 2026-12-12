@@ -145,7 +145,7 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "list_flight_tests.rs"]
 mod list_flight_tests;
 #[cfg(test)]
