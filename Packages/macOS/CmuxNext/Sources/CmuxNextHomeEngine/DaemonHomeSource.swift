@@ -14,6 +14,8 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         var connection: DaemonConnection?
         /// Where the agents of this owner's Chief are read (``agentSessions(_:of:)``); nil before a connection.
         var agents: HomeAgentSessionReader?
+        /// The Chief home of this owner, whose acpmux starts the Chief's turns (``personStartPass``).
+        var chiefHome: ChiefHome?
         var lastEvent: [HomeEvent] = []
         /// An inbox read runs (`rereadInbox`); another is due after it.
         var inboxRead = false
@@ -33,12 +35,19 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     /// The Chief's subagents (`a<n>`) that have a session on its acpmux, and when each session began, read on the
     /// main actor; an observable read, so ``agentStarts()`` yields each change. The app passes its Chief's lane watch.
     let startedAgents: @MainActor @Sendable () -> HomeAgentStarts
+    /// Before the local user's message goes out: asks the Chief home's acpmux for the person's pass
+    /// through its fleet hold, keyed by the message's client id, so the Chief's turn that answers it
+    /// starts while the machine's sessions are held (acpmux `hub/person_start.rs`). Bounded and best
+    /// effort: the message is sent whatever it answers.
+    let personStartPass: @Sendable (ChiefHome?, String) async -> Void
 
     public init(me: Participant, attachmentCache: URL = DaemonHomeSource.defaultAttachmentCache,
          attachmentCacheLimit: Int = DaemonHomeSource.defaultAttachmentCacheLimit,
-         startedAgents: @escaping @MainActor @Sendable () -> HomeAgentStarts = { HomeAgentStarts() }) {
+         startedAgents: @escaping @MainActor @Sendable () -> HomeAgentStarts = { HomeAgentStarts() },
+         personStartPass: @escaping @Sendable (ChiefHome?, String) async -> Void = { _, _ in }) {
         self.me = me
         self.startedAgents = startedAgents
+        self.personStartPass = personStartPass
         self.attachmentCache = attachmentCache
         self.attachmentCacheLimit = attachmentCacheLimit
     }
@@ -56,6 +65,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         state.withLock {
             $0.connection = connection
             $0.agents = agents
+            $0.chiefHome = chiefHome
         }
         guard connection != nil else {
             publish(.connection(.offline(since: Date())))
@@ -249,6 +259,10 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         let request = ConversationOpRequest(conversation: mapped.conversation, idempotencyKey: intent.key.rawValue,
                                             transaction: ClientTransactionID(rawValue: intent.key.rawValue), op: mapped.op)
         let connection = try requireOwner()
+        if case .sendMessage = intent.op {
+            // message.send's client_msg_id is the intent's key (HomeCoreMapping.op).
+            await personStartPass(state.withLock { $0.chiefHome }, intent.key.rawValue)
+        }
         let result = try await Self.mapped { try await ConversationClient(connection).op(request) }
         // A daemon from before conversation-threads-v1 does not move the
         // sender's cursor: move it here, so my own sends never count as unread.
