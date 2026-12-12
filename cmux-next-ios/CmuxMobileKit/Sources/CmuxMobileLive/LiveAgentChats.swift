@@ -258,9 +258,13 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
         guard let acpmux else {
+            // retry-prompt-ok: this explicit workspace, archive, terminal, or folder action
+            // may have side effects, so replaying it automatically could duplicate the action.
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
         }
         if !acpmux.isReady, !(await acpmux.waitUntilReady(timeout: acpmux.readyGrace, clock: ContinuousClock())) {
+            // retry-prompt-ok: this explicit workspace, archive, terminal, or folder action
+            // may have side effects, so replaying it automatically could duplicate the action.
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
         }
         return acpmux

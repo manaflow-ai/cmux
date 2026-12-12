@@ -1681,7 +1681,18 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard !done.isEmpty else { return }
         // Short, with nothing to decode: the draft is back in the composer and Send is the action
         // (Leo 2026-11-23: the old copy was "way too long and unactionable").
-        let reason = "Not sent: \(summary.macName) is offline."
+        let seconds = max(
+            1,
+            Int(
+                (Double(heldPromptWindow.components.seconds)
+                    + Double(heldPromptWindow.components.attoseconds) / 1e18)
+                    .rounded(.up)
+            )
+        )
+        let reason = AgentChatStore.unreachableNotSentReason(
+            macName: summary.macName,
+            seconds: seconds
+        )
         log.notice("\(done.count, privacy: .public) held prompt(s) of \(self.sessionID, privacy: .public) not sent: the link was down past the window")
         for prompt in done {
             guard let held = promptPayloads.removeValue(forKey: prompt.promptId) else { continue }
@@ -2339,6 +2350,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let ready: Bool
         if let hub { ready = hub.isReady ? true : await hub.waitUntilReady(timeout: hub.readyGrace, clock: ContinuousClock()) } else { ready = false }
         guard let hub, ready else {
+            // retry-prompt-ok: this shared helper serves explicit bookmark, permission, event,
+            // and handoff actions whose automatic replay could duplicate a side effect.
             throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected. Try again in a moment."))
         }
         do {
