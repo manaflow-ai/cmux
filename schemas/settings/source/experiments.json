@@ -445,7 +445,7 @@
             "text": "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "experiments",
             "experimental",

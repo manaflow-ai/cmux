@@ -5126,7 +5126,7 @@
       "type" : "boolean"
     },
     "experiments.terminalAgentMark" : {
-      "default" : false,
+      "default" : true,
       "description" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat.",
       "title" : "Terminal Agent Marks",
       "type" : "boolean"
