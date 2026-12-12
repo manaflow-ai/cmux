@@ -18,7 +18,7 @@
 //! and a workspace's creator runs on its machine.
 
 use super::{
-    Intent, Location, Member, Node, Position, Section, SectionId, Workspace, can_place,
+    Intent, Location, Member, Node, Position, Section, SectionId, Workspace, can_join, can_place,
     remove_workspaces, tree_order, wire, workspace,
 };
 use std::collections::{HashMap, HashSet};
@@ -219,7 +219,9 @@ fn container<'a>(
     let Some(section) = sections.iter().find(|candidate| &candidate.id == section) else {
         return Vec::new();
     };
-    let Some(group) = group else { return links(&section.nodes) };
+    let Some(group) = group else {
+        return links(&section.nodes);
+    };
     section
         .nodes
         .iter()
@@ -286,7 +288,14 @@ pub(super) fn carrying(
 ) -> (Vec<String>, Position) {
     let target = sections.iter().find(|section| section.id == position.section);
     let named: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let carried = carried(&named, sections, |ws| target.is_none_or(|target| can_place(ws, target)));
+    let into_group = position.group.is_some();
+    let carried = carried(&named, sections, |ws| {
+        target.is_none_or(
+            |target| {
+                if into_group { can_join(ws, target) } else { can_place(ws, target) }
+            },
+        )
+    });
     if carried.is_empty() {
         return (ids.to_vec(), position.clone());
     }
@@ -447,7 +456,9 @@ pub(super) fn toggle_children(id: &str, sections: &mut [Section]) -> bool {
     if carried(&HashSet::from([id]), sections, |_| true).is_empty() {
         return false;
     }
-    let Some(ws) = workspaces_mut(sections).find(|ws| ws.id == id) else { return false };
+    let Some(ws) = workspaces_mut(sections).find(|ws| ws.id == id) else {
+        return false;
+    };
     ws.collapsed_children = !ws.collapsed_children;
     true
 }
@@ -491,7 +502,9 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
     else {
         return false;
     };
-    let Some(home) = locate_on(creator, &machine, sections) else { return false };
+    let Some(home) = locate_on(creator, &machine, sections) else {
+        return false;
+    };
     let named: HashSet<&str> = ordered.iter().map(String::as_str).collect();
     // A loop: the creator is (by its stored links) under one of the ids.
     let up: HashMap<&str, &str> = sections
@@ -511,7 +524,9 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
         at = up.get(row).copied();
         steps += 1;
     }
-    let Some(section) = sections.get(home.section) else { return false };
+    let Some(section) = sections.get(home.section) else {
+        return false;
+    };
     if already_children(&named, creator, &home, section) {
         return false;
     }

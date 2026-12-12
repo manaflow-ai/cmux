@@ -24,8 +24,7 @@ extension SidebarBridge {
             let before = model.sections
             placePersonal(ids, at: position, in: before, edit: rows.edits.add(intent)) // pending until the store holds it (cx-odqn)
         case .move(let ids, let group):
-            // The drag's rule for every path: a group holds one machine row's workspaces.
-            guard SidebarEdits.canMove(ids, toGroup: group, in: model.sections) else { resync(); return true }
+            guard SidebarEdits.canMove(ids, toGroup: group, in: model.sections, machines: savedMachines(ids)) else { resync(); return true }
             groupFlow.move(ids, into: group, intent)
         case .createGroup(let group, let name, let color, let ids, _, let collapsed, let index):
             // `index` is the group's place among the personal groups (nil, or `Int.max`: last, the daemon's default).
@@ -141,6 +140,8 @@ extension SidebarBridge {
     /// The home session serves its personal groups as v2 state resources
     /// (`workspace_group.*`, `workspace.place`).
     var statePersonal: Bool { services.machines.local.store.servesStateResources }
+
+    func savedMachines(_ ids: [SidebarWorkspaceID]) -> [SidebarWorkspaceID: MachineID] { Dictionary(ids.compactMap { id in services.machines.daemon(forWorkspace: id.rawValue).map { (id, MachineID($0.machineID)) } }) { a, _ in a } } // saved record: a closed chat's workspace has no row, yet joins a group
 
     func placements(_ ids: [SidebarWorkspaceID]) -> [PersonalSidebarPlanner.Placement] {
         PersonalSidebarPlanner(machines: services.machines).placements(ids)

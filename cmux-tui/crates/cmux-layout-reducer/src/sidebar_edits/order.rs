@@ -3,11 +3,11 @@
 //! group choices of a workspace's Move to Group.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use super::{
-    Member, Node, Position, Section, can_place, creator, locate, locate_group, position_of,
-    remove_workspaces, tree_order, wire, workspace,
+    Member, Node, Position, Section, Workspace, can_join, creator, locate, locate_group,
+    position_of, remove_workspaces, tree_order, wire, workspace,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +108,9 @@ pub(super) fn slots(section: &Section) -> Vec<Position> {
 pub fn group_index(group: &str, step: GroupMove, sections: &[Section]) -> Option<i64> {
     let (section, node) = locate_group(group, sections)?;
     let mut staying = sections.get(section)?.nodes.clone();
-    let Node::Group { group: moved } = staying.remove(node) else { return None };
+    let Node::Group { group: moved } = staying.remove(node) else {
+        return None;
+    };
     if moved.parent.is_some() {
         return None;
     }
@@ -152,14 +154,35 @@ fn groups(sections: &[Section]) -> impl Iterator<Item = &super::Group> {
 }
 
 /// Whether every workspace `ids` names may join `group`: the group exists
-/// and each may live in its section (a group holds one machine row's
-/// workspaces). The one rule for a drag, the palette and the CLI.
+/// and each one is listed ([`can_join`]: a group holds workspaces of any
+/// machine, each keeping its own). The one rule for a drag, the palette
+/// and the CLI.
 pub fn can_move(ids: &[String], group: &str, sections: &[Section]) -> bool {
+    can_move_saved(ids, group, sections, &BTreeMap::new())
+}
+
+/// [`can_move`] where `machines` names the machine of each workspace
+/// `sections` leaves out, by id, from its saved record: a workspace whose
+/// chat is closed has no sidebar row, so it was refused as "on another
+/// machine" (Leo's sidebar, 2026-12-06). A listed row's own machine wins.
+pub fn can_move_saved(
+    ids: &[String],
+    group: &str,
+    sections: &[Section],
+    machines: &BTreeMap<String, String>,
+) -> bool {
     let Some(home) = locate_group(group, sections).and_then(|(s, _)| sections.get(s)) else {
         return false;
     };
     !ids.is_empty()
-        && ids.iter().all(|id| workspace(id, sections).is_some_and(|ws| can_place(ws, home)))
+        && ids.iter().all(|id| match workspace(id, sections) {
+            Some(ws) => can_join(ws, home),
+            None => machines.get(id).is_some_and(|machine| {
+                let saved =
+                    Workspace { id: id.clone(), machine: machine.clone(), ..Workspace::default() };
+                can_join(&saved, home)
+            }),
+        })
 }
 
 /// The groups a workspace's Move to Group lists, in sidebar order: every

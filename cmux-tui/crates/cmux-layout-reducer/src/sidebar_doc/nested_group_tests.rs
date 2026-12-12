@@ -1,5 +1,5 @@
 //! Nested groups (plans/cmux-next/remote-groups-DESIGN.md R1-R4): a group
-//! may hold groups up to [`MAX_GROUP_DEPTH`] levels (16), a subtree never mixes machines, a moved group carries its whole
+//! may hold groups up to [`MAX_GROUP_DEPTH`] levels (16), a subtree holds workspaces of any machine, a moved group carries its whole
 //! subtree, closing the last workspace removes emptied ancestors, and view
 //! rows carry the depth.
 
@@ -157,11 +157,11 @@ fn moving_a_group_under_a_group_respects_the_height_of_its_subtree() {
 }
 
 #[test]
-fn a_subtree_never_mixes_machines() {
+fn a_subtree_holds_workspaces_of_any_machine() {
     let mut doc = doc();
     // In a custom section (no machine of its own): project holds branch,
-    // branch holds a workspace of A; a workspace of B may not join anywhere
-    // in that subtree.
+    // branch holds a workspace of A; a workspace of B joins anywhere in that
+    // subtree and keeps its machine (mixed groups: a Cloud machine's beside this Mac's).
     apply(
         &mut doc,
         &[
@@ -178,7 +178,7 @@ fn a_subtree_never_mixes_machines() {
             ..Target::default()
         },
     };
-    assert_eq!(apply(&mut doc, &[b_into_project]), Err(Refusal::CrossMachine));
+    assert!(apply(&mut doc, &[b_into_project]).is_ok());
     let b_into_sibling_group = [
         group("g_b", "b-stuff", "sec_custom", Some("g_project"), vec![]),
         Op::Move {
@@ -190,7 +190,7 @@ fn a_subtree_never_mixes_machines() {
             },
         },
     ];
-    assert_eq!(apply(&mut doc, &b_into_sibling_group), Err(Refusal::CrossMachine));
+    assert!(apply(&mut doc, &b_into_sibling_group).is_ok());
     check(&doc).unwrap();
 }
 
@@ -592,4 +592,26 @@ fn rows_live() -> Vec<LiveWorkspace> {
     ["a1", "a2", "a3"]
         .map(|id| LiveWorkspace { session_id: A.into(), workspace_id: id.into(), title: None })
         .to_vec()
+}
+
+/// Mixed groups: a Cloud machine's workspace joins a group in this Mac's
+/// section and keeps its own machine; loose, it still stays in its own
+/// machine's section.
+#[test]
+fn another_machines_workspace_joins_a_group_but_not_the_section() {
+    let mut doc = doc();
+    let home = machine_section_id(A);
+    apply(&mut doc, &[group("g_mixed", "mixed", &home, None, vec![ws(A, "a1")])]).unwrap();
+    let into_group = Op::Move {
+        items: vec![ws(B, "b1")],
+        to: Target { section: home.clone(), parent: Some("g_mixed".into()), ..Target::default() },
+    };
+    assert!(apply(&mut doc, &[into_group]).is_ok());
+    let joined = doc.item(&ws(B, "b1")).expect("b1 placed");
+    assert_eq!(joined.parent.as_deref(), Some("g_mixed"));
+    assert_eq!(joined.body.workspace().map(|r| r.session_id.as_str()), Some(B));
+    check(&doc).expect("a mixed group passes the invariants");
+    let loose =
+        Op::Move { items: vec![ws(B, "b1")], to: Target { section: home, ..Target::default() } };
+    assert_eq!(apply(&mut doc, &[loose]), Err(Refusal::CrossMachine));
 }

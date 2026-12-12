@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Node, Section, Workspace, can_move, can_place, workspace};
+use super::{Node, Section, Workspace, can_join, can_move, can_place, workspace};
 
 /// The machine id of this Mac.
 const LOCAL_MACHINE: &str = "local";
@@ -49,6 +49,8 @@ pub fn same_group_name(listed: &str, asked: &str) -> bool {
 /// same label (`same_group_name`). `machine`: the workspace's machine, for
 /// a workspace `sections` leaves out (a new one held until it lists in its
 /// group): a group whose section may hold that machine's workspaces takes it.
+/// A group may hold any machine's workspaces, so among the groups of that
+/// name one in the workspace's own machine section wins.
 pub fn group_named(
     name: &str,
     id: &str,
@@ -60,8 +62,9 @@ pub fn group_named(
         machine: machine.to_owned(),
         ..Workspace::default()
     });
+    let own = unlisted.clone().or_else(|| workspace(id, sections).cloned());
     let ids = [id.to_owned()];
-    let find = |exact: bool| {
+    let find_in = |exact: bool, home: bool| {
         sections.iter().find_map(|section| {
             section.nodes.iter().find_map(|node| match node {
                 Node::Group { group }
@@ -72,15 +75,17 @@ pub fn group_named(
                     }) =>
                 {
                     let accepts = match &unlisted {
-                        Some(ws) => can_place(ws, section),
+                        Some(ws) => can_join(ws, section),
                         None => can_move(&ids, &group.id, sections),
                     };
-                    accepts.then(|| group.id.clone())
+                    let homed = !home || own.as_ref().is_some_and(|ws| can_place(ws, section));
+                    (accepts && homed).then(|| group.id.clone())
                 }
                 _ => None,
             })
         })
     };
+    let find = |exact: bool| find_in(exact, true).or_else(|| find_in(exact, false));
     // A listed exact group that cannot hold the workspace still gets a new group of that name.
     if let Some(exact) = find(true) {
         return Some(exact);

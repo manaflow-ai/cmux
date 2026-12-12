@@ -505,7 +505,7 @@ fn position_counts_a_groups_item_rows() {
 }
 
 #[test]
-fn a_group_holds_one_machines_workspaces() {
+fn a_group_holds_workspaces_of_any_machine() {
     let sections = vec![
         section(vec![node(group("g", &["a"])), loose("b"), node(group("h", &[]))]),
         Section {
@@ -515,10 +515,41 @@ fn a_group_holds_one_machines_workspaces() {
         },
     ];
     assert!(can_move(&ids(&["b"]), "g", &sections));
-    assert!(!can_move(&ids(&["v"]), "g", &sections));
+    // A Cloud machine's workspace joins this Mac's group and keeps its machine.
+    assert!(can_move(&ids(&["v"]), "g", &sections));
     assert!(!can_move(&[], "g", &sections));
-    assert_eq!(joinable_groups("a", &sections), ids(&["h"]));
-    assert_eq!(joinable_groups("v", &sections), ids(&["vg"]));
+    assert!(!can_move(&ids(&["unlisted"]), "g", &sections));
+    // A closed chat's workspace has no row: its saved record names its machine.
+    let saved = BTreeMap::from([("closed".to_owned(), "vm".to_owned())]);
+    assert!(can_move_saved(&ids(&["closed", "b"]), "g", &sections, &saved));
+    assert!(!can_move_saved(&ids(&["closed", "unlisted"]), "g", &sections, &saved));
+    let request = serde_json::json!({"op": "can_move", "sections": sections, "ids": ["closed"],
+        "group": "g", "machines": {"closed": "vm"}});
+    let request: Request = serde_json::from_value(request).expect("request");
+    assert!(matches!(&request, Request::CanMove { machines, .. } if machines == &saved));
+    let mut moved = sections.clone();
+    assert!(apply(&Intent::Move { ids: ids(&["v"]), group: "g".into() }, &mut moved));
+    let joined = moved[0].nodes.iter().find_map(|n| match n {
+        Node::Group { group } if group.id == "g" => Some(group.clone()),
+        _ => None,
+    });
+    let members: Vec<(String, String)> = joined
+        .expect("group g")
+        .members
+        .iter()
+        .filter_map(|m| match m {
+            Member::Workspace { workspace } => {
+                Some((workspace.id.clone(), workspace.machine.clone()))
+            }
+            Member::Item { .. } => None,
+        })
+        .collect();
+    assert!(members.contains(&("v".to_owned(), "vm".to_owned())));
+    // Loose rows still stay in their own machine's section.
+    let mut loose_move = sections.clone();
+    assert!(!apply(&Intent::Reorder { ids: ids(&["v"]), position: at(None, 0) }, &mut loose_move));
+    assert_eq!(joinable_groups("a", &sections), ids(&["h", "vg"]));
+    assert_eq!(joinable_groups("v", &sections), ids(&["g", "h", "vg"]));
 }
 
 // MARK: Named groups
@@ -555,7 +586,7 @@ fn the_first_group_of_that_name_that_may_hold_the_workspace() {
         section(vec![loose("a"), named("lanes", &[ws("b")])]),
     ];
     assert_eq!(group_named("lanes", "a", &sections, None), Some("id-lanes-b".into()));
-    // Only the vm's group may hold a vm workspace.
+    // Of two groups of that name, the one on the workspace's own machine.
     assert_eq!(group_named("lanes", "new", &sections, Some("vm")), Some("id-lanes-v".into()));
     assert_eq!(group_named("other", "a", &sections, None), None);
 }
@@ -564,7 +595,8 @@ fn the_first_group_of_that_name_that_may_hold_the_workspace() {
 fn a_variant_label_joins_only_when_no_exact_group_is_listed() {
     let sections = vec![section(vec![loose("a"), named("GUI push", &[ws("b")])])];
     assert_eq!(group_named("gui push ", "a", &sections, None), Some("id-GUI push-b".into()));
-    // An exact group that cannot hold the workspace means a new group of that name, not the variant.
+    // A group holds any machine's workspaces: the exact name wins over the
+    // variant even on another machine's section.
     let mixed = vec![
         Section {
             id: machine("vm"),
@@ -573,7 +605,7 @@ fn a_variant_label_joins_only_when_no_exact_group_is_listed() {
         },
         section(vec![loose("a"), named("GUI push", &[ws("b")])]),
     ];
-    assert_eq!(group_named("gui push", "a", &mixed, None), None);
+    assert_eq!(group_named("gui push", "a", &mixed, None), Some("id-gui push-v".into()));
 }
 
 #[test]

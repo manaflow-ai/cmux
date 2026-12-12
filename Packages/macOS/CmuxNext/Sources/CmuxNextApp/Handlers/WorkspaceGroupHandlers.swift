@@ -52,8 +52,7 @@ enum WorkspaceGroupHandlers {
             // The right-clicked row, or the multi-selection it belongs to.
             let sidebar = try WorkspaceVerbHandlers.sidebar(showing: workspace, context)
             let ids = try WindowMembershipHandlers.workspaces(invocation, context).map(SidebarWorkspaceID.init)
-            // The drag's rule (SidebarEdits.canMove): a group holds one machine row's workspaces.
-            guard SidebarEdits.canMove(ids, toGroup: sidebar.model.groupID(personal: group.id.rawValue), in: sidebar.model.sections) else {
+            guard SidebarEdits.canMove(ids, toGroup: sidebar.model.groupID(personal: group.id.rawValue), in: sidebar.model.sections, machines: sidebar.savedMachines(ids)) else {
                 throw ActionFailure(message: RefusalStrings.groupOnAnotherMachine)
             }
             sidebar.handle(.move(ids, toGroup: sidebar.model.groupID(personal: group.id.rawValue)))
