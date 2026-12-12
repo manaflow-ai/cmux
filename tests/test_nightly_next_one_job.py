@@ -251,6 +251,25 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
+    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        pack = names.index("Pack the one-job build source for the shelf")
+        upload = names.index("Upload the one-job build source for the shelf")
+        release = names.index("Build nightly app (Release)")
+        self.assertLess(pack, release)
+        self.assertLess(upload, release)
+        self.assertEqual(steps[pack].get("id"), "one-source-pack")
+        self.assertEqual(steps[upload].get("id"), "one-source-upload")
+        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
+        self.assertEqual(
+            (steps[upload].get("with") or {}).get("name"),
+            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+        )
+        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
+        self.assertIsNone(steps[pack].get("continue-on-error"))
+
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
@@ -273,6 +292,21 @@ echo provenance > "$2.ref"
         self.assertEqual(steps[upload].get("continue-on-error"), True)
         self.assertEqual((steps[upload].get("with") or {}).get("retention-days"), 1)
         self.assertEqual((steps[retry].get("with") or {}).get("overwrite"), True)
+        shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
+        shadow_join = names.index("Finish signer shadow upload before secrets")
+        stray_first = names.index("Refuse stray processes before secrets")
+        self.assertLess(digest, shadow_start)
+        self.assertLess(shadow_start, upload)
+        self.assertLess(retry, shadow_join)
+        self.assertLess(shadow_join, stray_first)
+        self.assertLess(stray_first, first_secret)
+        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
+        self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
+        for index in (shadow_start, shadow_join):
+            self.assertEqual(steps[index].get("continue-on-error"), True)
+            condition = one_line(steps[index].get("if"))
+            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
+            self.assertIn("!env.LEFT_SLOT", condition)
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes

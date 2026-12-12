@@ -38,7 +38,10 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
-import git_fixture_env  # noqa: E402
+import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
+_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
 import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
@@ -48,6 +51,8 @@ STICKY = "useblacksmith/stickydisk@"
 SHIPPED = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin")
 # The run-to-completion dispatch runs on the same feat-cmux-next tree as its push.
 NEXT_TREE = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'"
+# The pool darwin leg runs on the trees cmux-next dispatches, not only pushes (which skip it).
+DISPATCH_OR_PUSH = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 
 
 def steps() -> list[dict]:
@@ -419,9 +424,11 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
+        # The runner this test runs on may be an owned slot: its own marks never leak into a case.
+        base = {k: v for k, v in self.env.items() if k not in ("CMUX_RUNNER_HOME", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")}
         out = subprocess.run(
             ["bash", str(self.repo / "scripts/ci/machine-channel-warm-target.sh"), "pool-dir", "aarch64-apple-darwin"],
-            env={**self.env, **env}, capture_output=True, text=True, check=True,
+            env={**base, **env}, capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
 
@@ -583,11 +590,14 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertEqual(os.readlink(registry), str(self.disk / "cargo-registry"))
 
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
-        locate = step("Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)")
+        locate = step("Locate the slot warm target (fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
         self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
-        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
+        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", DISPATCH_OR_PUSH, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
+        # pool-dir picks the runner (pool and owned-box slots), and a chip build of a lane branch warms too.
+        self.assertNotIn("cmux-runner-pool-", cond)
+        self.assertNotIn("refs/heads/feat-cmux-next", cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))
         stamp = str(step("Build the macOS binaries on Linux (no Apple SDK)")["env"]["MACHINE_CHANNEL_WARM_TOOLCHAIN"])
@@ -609,9 +619,8 @@ import importlib.util  # noqa: E402
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
-_plan_spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")
-plan_module = importlib.util.module_from_spec(_plan_spec)
-_plan_spec.loader.exec_module(plan_module)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")))
+import cmux_tui_linux_retry_plan as plan_module  # by name: one module object per file (tests/test_script_module_loads.py)
 COLD_X64 = "Hand a cold owned Linux x86_64 leg to the warm route"
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"

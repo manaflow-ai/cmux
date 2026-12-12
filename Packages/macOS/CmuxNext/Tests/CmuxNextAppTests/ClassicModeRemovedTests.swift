@@ -67,7 +67,7 @@ import Testing
         #expect(SettingsSchema.descriptor(for: ["labs", "hostsSidebar"]) == nil)
         #expect(SettingsSchema.isRetired(["labs", "hostsSidebar"]))
         #expect(!ActionCatalog.all.contains { $0.id == "machine.switch" })
-        #expect(SidebarModel.topItems().allSatisfy { !$0.id.rawValue.contains("hosts") })
+        #expect(SidebarModel.topItems().allSatisfy { !$0.item.id.rawValue.contains("hosts") })
     }
 
     @Test func settingsPaletteAndStoreOfferNeither() {
