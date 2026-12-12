@@ -132,7 +132,7 @@ pub fn default_device<'a>(
 /// phone a command uses (``default_device``), and the pane's picker offers the rest.
 pub fn pane_device<'a>(devices: &'a [PhoneDevice], shown: &[String]) -> Option<&'a PhoneDevice> {
     let mut free = devices.iter().filter(|device| {
-        mode_of(device) == Some(PhoneMode::Simulator) && !shown.iter().any(|id| *id == device.id)
+        mode_of(device) == Some(PhoneMode::Simulator) && !shown.contains(&device.id)
     });
     free.clone()
         .find(|device| device.state == PhoneDeviceState::Ready)
