@@ -1048,6 +1048,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 120
     env:
+      TOOLCHAIN_R2_ALL: "1"
       CMUX_PROOF_TAG: ccp-${{ github.run_id }}
       CMUX_PROOF_BUILD: ${{ inputs.cleanup_machine != '' && 'published' || inputs.build }}
       CMUX_SKIP_ZIG_BUILD: "1"
