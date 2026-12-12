@@ -2468,8 +2468,12 @@ export class AcpmuxDirectClient {
       // ends: shrinks to WARMED_ROWS_KEPT
       while (this.warmedRows.size > WARMED_ROWS_KEPT) this.warmedRows.delete(this.warmedRows.keys().next().value!);
       const family = client.summary?.family;
-      const harness = client.summary?.harness;
-      const model = client.summary?.model ?? client.summary?.confirmedModel ?? client.summary?.sessionStart?.model;
+      const harness = client.summary?.harness ?? client.summary?.sessionStart?.harness;
+      const configModel = client.summary?.configOptions?.find(
+        (opt) => opt.category === "model" || opt.id === "model",
+      )?.currentValue;
+      const model =
+        client.summary?.model ?? client.summary?.confirmedModel ?? client.summary?.sessionStart?.model ?? configModel;
       return {
         sessionId,
         rows,
