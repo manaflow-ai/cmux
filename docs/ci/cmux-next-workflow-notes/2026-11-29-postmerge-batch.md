@@ -9,3 +9,7 @@ the feat-cmux-next push's heavy jobs run on the first push of each CI_POSTMERGE_
 bisects a red over that range (base-coalesce.yml). A coalesced push reads as superseded (push-head-preflight
 current=false), the state every push already takes when a newer one lands. 'off': this job is skipped, its
 output is empty and push-head-preflight answers as before.
+
+Push-only consumers of the batch decision, including `web-bundles`, declare `push-head-preflight` in `needs` and gate
+their non-pull-request path on `needs.push-head-preflight.outputs.current == 'true'`. The regression detector is
+`scripts/measure/ci-web-bundle-preflight.py`.
