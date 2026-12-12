@@ -115,6 +115,7 @@ members = [
     "crates/cmux-holder",
     "crates/cmux-launch-preread",
     "crates/cmux-flow-trace",
+    "crates/cmux-perf",
     "crates/cmux-critpath",
     "crates/cmux-holder-v3",
     "crates/cmux-process",
@@ -575,6 +576,7 @@ cmux-hub-host = { path = "crates/cmux-hub-host" }
 cmux-signed-bundle = { path = "crates/cmux-signed-bundle" }
 cmux-scope = { path = "crates/cmux-scope" }
 cmux-flow-trace = { path = "crates/cmux-flow-trace" }
+cmux-perf = { path = "crates/cmux-perf" }
 cmux-felt = { path = "crates/cmux-felt" }
 cmux-remote-protocol = { path = "crates/cmux-remote-protocol" }
 cmux-braid-session = { path = "crates/cmux-braid-session" }

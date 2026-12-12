@@ -26,6 +26,7 @@ mod machine_agent;
 mod menu;
 mod notification_banners;
 mod pairing;
+mod perf;
 mod pane_cli;
 mod remote;
 mod remote_client;
@@ -70,6 +71,7 @@ pub(crate) use machine_agent::MachineAgentMessages;
 pub(crate) use menu::MenuMessages;
 pub(crate) use notification_banners::NotificationBannersMessages;
 pub(crate) use pairing::PairingMessages;
+pub(crate) use perf::PerfMessages;
 pub(crate) use pane_cli::PaneCliMessages;
 pub(crate) use remote::RemoteMessages;
 pub(crate) use remote_client::RemoteClientMessages;
@@ -185,6 +187,7 @@ pub(crate) struct Catalog {
     pub auth_token: AuthTokenMessages,
     pub auth_handoff: AuthHandoffMessages,
     pub live_code: LiveCodeMessages,
+    pub perf: PerfMessages,
     pub sandbox_run: SandboxRunMessages,
     pub update_notice: UpdateNoticeMessages,
     pub welcome: WelcomeMessages,
@@ -209,6 +212,7 @@ static ENGLISH: Catalog = Catalog {
     auth_token: auth_token::ENGLISH,
     auth_handoff: auth_handoff::ENGLISH,
     live_code: live_code::ENGLISH,
+    perf: perf::ENGLISH,
     sandbox_run: sandbox_run::ENGLISH,
     update_notice: update_notice::ENGLISH,
     welcome: welcome::ENGLISH,
@@ -252,6 +256,7 @@ static JAPANESE: Catalog = Catalog {
     auth_token: auth_token::JAPANESE,
     auth_handoff: auth_handoff::JAPANESE,
     live_code: live_code::JAPANESE,
+    perf: perf::JAPANESE,
     sandbox_run: sandbox_run::JAPANESE,
     update_notice: update_notice::JAPANESE,
     welcome: welcome::JAPANESE,

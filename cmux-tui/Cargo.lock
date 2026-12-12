@@ -2874,6 +2874,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-perf"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-phone-core"
 version = "0.1.0"
 dependencies = [
@@ -3757,6 +3766,7 @@ dependencies = [
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
+ "cmux-perf",
  "cmux-phone-page",
  "cmux-process",
  "cmux-projection",

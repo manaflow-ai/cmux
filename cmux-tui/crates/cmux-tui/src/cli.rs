@@ -214,6 +214,8 @@ mod lifecycle;
 #[cfg(unix)]
 mod live_code;
 #[cfg(unix)]
+mod perf;
+#[cfg(unix)]
 mod mcp_loopback;
 #[cfg(unix)]
 mod mcp_servers;
@@ -1149,6 +1151,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
+        .or_else(|| perf::run_if_requested(args))
         .or_else(|| sandbox_run::run_if_requested(args))
         .or_else(|| cloud_journey::run_if_requested(args))
         .or_else(|| repro::run_if_requested(args))
