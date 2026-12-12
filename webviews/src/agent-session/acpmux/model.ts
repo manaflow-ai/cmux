@@ -1561,6 +1561,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;
