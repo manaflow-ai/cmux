@@ -181,8 +181,8 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     cancelRunning();
     // A box a close left pinned shut reopens at its own size.
     if (node) pin(node, undefined);
-    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for") plays no fade; the thread's slide is the motion.
-    const full = node && !node.closest("[data-bottom-fold]") && animates() ? foldMs(node) : 0;
+    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for", `data-bottom-stack-fold`: a bottom-pinned disclosure collapse) plays no fade; the thread's slide is the motion.
+    const full = node && !node.closest("[data-bottom-fold], [data-bottom-stack-fold]") && animates() ? foldMs(node) : 0;
     const shut = () => {
       if (node) pin(node, 0);
       setClosing(false);
