@@ -37,7 +37,9 @@ const KEYS: &[&str] = &["chatId", "threadId", "local", "session", "shown"];
 /// The bridge's move registry: `$CMUX_CLOUD_V2_STATE/moves.json`, else `~/.cmux/cloud-v2/moves.json`
 /// (cloud-ts config.ts `stateDir`, moves.ts `movePaths`).
 pub(super) fn registry_path(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let dir = state.filter(|dir| !dir.as_os_str().is_empty()).or_else(|| Some(home?.join(".cmux").join("cloud-v2")))?;
+    let dir = state
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .or_else(|| Some(home?.join(".cmux").join("cloud-v2")))?;
     Some(dir.join("moves.json"))
 }
 
@@ -58,22 +60,38 @@ fn names_cloud(on: &str) -> bool {
 
 /// The Cloud v2 chat this send goes to, or None for `chat_send`'s other routes: the moved thread
 /// (with no `--on`, or `--on` naming Cloud), else with `--on` naming Cloud the session id itself.
-pub(super) fn chat_for(on: Option<&str>, session: &str, registry: Option<&Value>) -> Option<String> {
+pub(super) fn chat_for(
+    on: Option<&str>,
+    session: &str,
+    registry: Option<&Value>,
+) -> Option<String> {
     let cloud = match on {
         None => false,
         Some(on) if names_cloud(on) => true,
         Some(_) => return None,
     };
-    registry.and_then(|registry| moved_thread(registry, session)).or_else(|| cloud.then(|| session.to_owned()))
+    registry
+        .and_then(|registry| moved_thread(registry, session))
+        .or_else(|| cloud.then(|| session.to_owned()))
 }
 
 /// The bridge's words for the send. The chat keeps the model login it moved or started with, so
 /// none goes again (`--no-model-login`), and `--` keeps a prompt that starts with `-` a prompt.
-pub(super) fn bridge_words(chat: &str, text: &str, wait: bool, timeout: Option<Duration>) -> Vec<String> {
-    let mut words: Vec<String> = ["cloud", "send", "--no-model-login", "--json"].map(str::to_owned).into();
+pub(super) fn bridge_words(
+    chat: &str,
+    text: &str,
+    wait: bool,
+    timeout: Option<Duration>,
+) -> Vec<String> {
+    let mut words: Vec<String> =
+        ["cloud", "send", "--no-model-login", "--json"].map(str::to_owned).into();
     if wait {
         let timeout = timeout.unwrap_or(turn::DEFAULT_TIMEOUT).min(turn::MAX_TIMEOUT);
-        words.extend(["--wait".to_owned(), "--timeout".to_owned(), timeout.as_secs().max(1).to_string()]);
+        words.extend([
+            "--wait".to_owned(),
+            "--timeout".to_owned(),
+            timeout.as_secs().max(1).to_string(),
+        ]);
     }
     words.extend(["--".to_owned(), chat.to_owned(), text.to_owned()]);
     words
@@ -82,15 +100,25 @@ pub(super) fn bridge_words(chat: &str, text: &str, wait: bool, timeout: Option<D
 /// The bridge's answer as `chat send`'s: on success its `{thread_id, session_id, sent, state,
 /// reply, timed_out, ...}` with `session` (the id the person named) and the route, and its exit
 /// (0 ok, 1 the turn failed, 3 the wait ran out); else its `{"error": ...}` and exit.
-pub(super) fn read_answer(code: Option<i32>, session: &str, stdout: &str, stderr: &str) -> turn::Outcome {
-    let parsed = |text: &str| serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object);
+pub(super) fn read_answer(
+    code: Option<i32>,
+    session: &str,
+    stdout: &str,
+    stderr: &str,
+) -> turn::Outcome {
+    let parsed =
+        |text: &str| serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object);
     let exit = code.unwrap_or(1);
     match parsed(stdout) {
-        Some(mut answer) if answer.get("error").is_none() => {
+        // A turn's answer (its `error` a failed turn's words); `{"error": {...}}` is a refusal.
+        Some(mut answer) if !answer.get("error").is_some_and(Value::is_object) => {
             let exit = answer.get("exit").and_then(Value::as_i64).map_or(exit, |exit| exit as i32);
             if let Some(object) = answer.as_object_mut() {
                 object.remove("exit");
-                object.insert("cloud_session_id".into(), object.get("session_id").cloned().unwrap_or(Value::Null));
+                object.insert(
+                    "cloud_session_id".into(),
+                    object.get("session_id").cloned().unwrap_or(Value::Null),
+                );
                 object.insert("session_id".into(), json!(session));
                 object.insert("path".into(), json!("cloud_v2"));
             }
@@ -178,7 +206,10 @@ fn send_on(global: &GlobalArgs, exe: &Path, bridge: &Path, chat: &str, send: &Se
         turn::Outcome::Done(answer) if global.output == OutputMode::Human => {
             match answer.get("reply").and_then(Value::as_str) {
                 Some(reply) => println!("{}", wire::sanitize_remote_text(reply)),
-                None => println!("Sent to Cloud chat {}.", answer.get("thread_id").and_then(Value::as_str).unwrap_or(chat)),
+                None => println!(
+                    "Sent to Cloud chat {}.",
+                    answer.get("thread_id").and_then(Value::as_str).unwrap_or(chat)
+                ),
             }
             0
         }
