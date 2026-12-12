@@ -10,7 +10,6 @@ use std::path::Path;
 /// Whether the program at `path` (its real file) lives in a folder a tool manager owns. npm
 /// globals under a Node that mise installed (`mise/installs/node/…`) belong to that npm.
 pub(super) fn owned(path: &Path, home: &Path) -> bool {
-(path: &Path, home: &Path) -> bool {
     let text = path.to_string_lossy();
     if path.starts_with("/nix/store") {
         return true;
