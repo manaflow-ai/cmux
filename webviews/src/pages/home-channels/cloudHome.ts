@@ -43,8 +43,7 @@ export class CloudHome {
   private readonly hydrating = new Set<string>();
   private readonly hydrationQueue: string[] = [];
   private hydrationWorkers = 0;
-  private readonly subscribed: string[] = [];
-  /** Each subscribed conversation's `cloud-conversation-subscribe`: whether it took. */
+  /** Pending or live subscriptions, ordered from least to most recently opened. */
   private readonly subscriptions = new Map<string, Promise<boolean>>();
   /** The last presence send of each conversation (the next one waits for it). */
   private readonly presenceSends = new Map<string, Promise<boolean>>();
@@ -351,7 +350,7 @@ export class CloudHome {
         // A conversation's socket closed for good: the daemon dropped the subscription, so the
         // next open or view subscribes again (a kept one would send presence it refuses).
         if (event.scope === "conversation" && event.state === "closed" && typeof event.conversation === "string")
-          this.unsubscribed(event.conversation);
+          this.subscriptions.delete(event.conversation);
         // A conversation's socket that is not live hears no presence: its viewers go until the
         // owner's next `conversation-presence` (it sends one after each subscribe).
         if (event.scope === "conversation" && event.state !== "live" && typeof event.conversation === "string")
@@ -398,35 +397,25 @@ export class CloudHome {
   }
 
   private subscribe(id: string): void {
-    const at = this.subscribed.indexOf(id);
-    if (at >= 0) this.subscribed.splice(at, 1);
-    else {
-      const subscribed = this.daemon.request("cloud-conversation-subscribe", { conversation: id }).then(
+    const current = this.subscriptions.get(id);
+    if (current) this.subscriptions.delete(id);
+    const subscription: Promise<boolean> =
+      current ?? this.daemon.request("cloud-conversation-subscribe", { conversation: id }).then(
         () => true,
         () => {
-          // Not subscribed: the next open tries again.
-          if (this.subscriptions.get(id) === subscribed) this.unsubscribed(id);
+          // A refusal clears this attempt only, so the next open can try again.
+          if (this.subscriptions.get(id) === subscription) this.subscriptions.delete(id);
           return false;
         },
       );
-      this.subscriptions.set(id, subscribed);
-    }
-    this.subscribed.push(id);
-    while (this.subscribed.length > MAX_SUBSCRIPTIONS) {
-      // The least recent one the person does not view: an unsubscribe would end the viewing.
-      const at = this.subscribed.findIndex((other) => !this.viewing.has(other));
-      if (at < 0) break;
-      const oldest = this.subscribed.splice(at, 1)[0]!;
+    this.subscriptions.set(id, subscription);
+    for (const oldest of this.subscriptions.keys()) {
+      if (this.subscriptions.size <= MAX_SUBSCRIPTIONS) break;
+      // Unsubscribing would end the person's viewing.
+      if (this.viewing.has(oldest)) continue;
       this.subscriptions.delete(oldest);
       void this.daemon.request("cloud-conversation-unsubscribe", { conversation: oldest }).catch(() => undefined);
     }
-  }
-
-  /** Forgets `id`'s subscription (refused, or closed by the daemon): the next open subscribes. */
-  private unsubscribed(id: string): void {
-    const at = this.subscribed.indexOf(id);
-    if (at >= 0) this.subscribed.splice(at, 1);
-    this.subscriptions.delete(id);
   }
 
   /** Reads a one-message snapshot of each entry without a head: the inbox names no people. */

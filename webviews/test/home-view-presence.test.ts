@@ -440,13 +440,17 @@ test("the subscription cap never evicts the conversation the person views", asyn
   await home.call(HomeOps.inbox, {});
   const viewed = await home.call<{ sent: boolean }>(HomeOps.view, { conversation: "conv_0", viewing: true });
   expect(viewed).toEqual({ sent: true });
-  // 18 more reads: past the cap of 16, the least recent ones the person does not view end.
-  for (const id of cloud.slice(1, 19)) await home.call(HomeOps.page, { conversation: id });
-  expect(sentFor(requests, "cloud-conversation-unsubscribe")).toEqual(["conv_1", "conv_2", "conv_3"]);
+  for (const id of cloud.slice(1, 16)) await home.call(HomeOps.page, { conversation: id });
+  // Reopening a subscribed conversation makes it recent without subscribing again.
+  await home.call(HomeOps.page, { conversation: "conv_1" });
+  expect(sentFor(requests, "cloud-conversation-subscribe").filter((id) => id === "conv_1")).toHaveLength(1);
+  // Past the cap of 16, the least recent ones the person does not view end.
+  for (const id of cloud.slice(16, 19)) await home.call(HomeOps.page, { conversation: id });
+  expect(sentFor(requests, "cloud-conversation-unsubscribe")).toEqual(["conv_2", "conv_3", "conv_4"]);
   // Once the person leaves it, it is the least recent again and goes first.
   await home.call(HomeOps.view, { conversation: "conv_0", viewing: false });
   await home.call(HomeOps.page, { conversation: "conv_19" });
-  expect(sentFor(requests, "cloud-conversation-unsubscribe")).toEqual(["conv_1", "conv_2", "conv_3", "conv_0"]);
+  expect(sentFor(requests, "cloud-conversation-unsubscribe")).toEqual(["conv_2", "conv_3", "conv_4", "conv_0"]);
 });
 
 test("a conversation socket the daemon closed is subscribed again before the next presence", async () => {
