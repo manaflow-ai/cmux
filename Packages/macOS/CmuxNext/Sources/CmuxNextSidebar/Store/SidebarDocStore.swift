@@ -402,13 +402,13 @@ public final class SidebarDocStore {
 
     /// Folds or opens `group` in the document (the owner of record; other clients follow it). The
     /// sidebar already shows the fold (it is view state the window applies at once): this sends one
-    /// `group.update` with the value, not a toggle, so fast clicks each send what they show, and it
-    /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
+    /// `group.update` with the value, not a toggle, one fold of a group at a time (a click during one waits behind
+    /// it, `SidebarDocFolds`), and it rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
     public func setGroupCollapsed(_ group: String, _ collapsed: Bool, refused: @escaping @MainActor () -> Void) {
         let ops: [[String: Any]] = [["op": "group.update", "id": Self.item(group: GroupID(group), in: records), "patch": ["collapsed": collapsed]]]
         guard let data = try? JSONSerialization.data(withJSONObject: ops) else { return refused() }
         let intent = SidebarMirrorIntent.apply(data, key: Self.newKey())
-        folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused)
+        guard folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused, then: { [weak self] in self?.setGroupCollapsed($0.group, $0.collapsed, refused: $0.refused) }) else { return }
         do {
             try submit(intent, title: Self.moveTitle, undoable: false, redraws: false) { remote, key, stamped in
                 try await remote.apply(ops: stamped ?? data, key: key)

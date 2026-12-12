@@ -581,12 +581,25 @@ impl Folds {
     /// Over the composed rows (`shown`: each pending fold's group found there, with its shown fold): the
     /// groups to draw folded otherwise. A document fold the rows show already leaves.
     pub fn apply(&mut self, shown: &BTreeMap<String, bool>) -> Vec<(String, bool)> {
+        self.apply_holding(shown, &BTreeSet::new())
+    }
+
+    /// `apply` for a window whose document store still has a fold of the groups `out` on its way (in
+    /// flight, or waiting behind one). Rows that show such a group's fold are from before an earlier
+    /// click, so they do not end its hold: a group folded and opened again at once has rows that still
+    /// show it open, and without the hold the fold's echo folds it until the open's echo. The hold
+    /// leaves by its own echo (`echo`), by a refusal (`drop_fold`), or here once nothing is out.
+    pub fn apply_holding(
+        &mut self,
+        shown: &BTreeMap<String, bool>,
+        out: &BTreeSet<String>,
+    ) -> Vec<(String, bool)> {
         let mut writes = Vec::new();
         let mut done = Vec::new();
         for (group, fold) in &self.folds {
             let Some(&shown) = shown.get(group) else { continue };
             if shown == fold.collapsed {
-                if fold.until_shown {
+                if fold.until_shown && !out.contains(group) {
                     done.push(group.clone());
                 }
                 continue;
@@ -601,12 +614,17 @@ impl Folds {
 
     /// The document's fold-only batch (`lastFolds`): what the caller writes. A held click's look is
     /// never replaced by an earlier echo; a document fold whose echo matches leaves and is confirmed.
+    /// An echo under a held document fold of another value is the document's confirmed fold all the
+    /// same: it is answered as confirmed and not drawn, so a hold that is dropped later (a refusal)
+    /// falls back to it and not to the fold from before the clicks.
     pub fn echo(&mut self, last: &[(String, bool)]) -> Vec<FoldWrite> {
         let mut writes = Vec::new();
         for (group, collapsed) in last {
             if let Some(held) = self.folds.get(group) {
-                if held.until_shown && held.collapsed == *collapsed {
-                    self.folds.remove(group);
+                if held.until_shown {
+                    if held.collapsed == *collapsed {
+                        self.folds.remove(group);
+                    }
                     writes.push(FoldWrite {
                         group: group.clone(),
                         collapsed: *collapsed,
@@ -736,6 +754,9 @@ pub enum Request {
         #[serde(default)]
         folds: Folds,
         shown: BTreeMap<String, bool>,
+        /// The groups the window's document store has a fold on its way for (`apply_holding`).
+        #[serde(default)]
+        out: BTreeSet<String>,
     },
     FoldEcho {
         #[serde(default)]
@@ -810,8 +831,8 @@ pub fn respond(request: Request) -> Value {
             let dropped = folds.drop_fold(&group);
             json!({ "folds": folds, "dropped": dropped })
         }
-        Request::FoldApply { mut folds, shown } => {
-            let writes = folds.apply(&shown);
+        Request::FoldApply { mut folds, shown, out } => {
+            let writes = folds.apply_holding(&shown, &out);
             json!({ "folds": folds, "writes": writes })
         }
         Request::FoldEcho { mut folds, last } => {
