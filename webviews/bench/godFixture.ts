@@ -45,11 +45,14 @@ export type GodOptions = {
   imageEvery?: number;
   /// Turn indices of the streamed checkpoints; default the log's fifths.
   checkpoints?: number[];
+  /// "gemini": each ordinary turn is a Gemini CLI / agy-style run of many tool calls (pushGeminiTurn) in place of
+  /// pushTurn's one or two reads. Default "ordinary".
+  shape?: "ordinary" | "gemini";
   /// The PRNG seed: another seed, another log of the same shape.
   seed?: number;
 };
 
-const PRESETS: Record<Scale, Required<Omit<GodOptions, "checkpoints">>> = {
+const PRESETS: Record<Scale, Required<Omit<GodOptions, "checkpoints" | "shape">>> = {
   small: { turns: 300, days: 1, mbOutputs: [], depth: 2, chainEvery: 1000, imageEvery: 1000, seed: 1 },
   god: { turns: 7000, days: 120, mbOutputs: [1, 2, 3, 4], depth: 5, chainEvery: 800, imageEvery: 250, seed: 1 },
 };
@@ -314,6 +317,152 @@ function pushTurn(
   return clock;
 }
 
+/// One Gemini CLI / agy-style turn (pure but for `random`): Leo, 2026-12-10, of Lucas's screen: "the situation where
+/// there are a lot of tool calls in the transcript e.g. from gemini and scrolling up will cause hitches up and down".
+/// Gemini sends no input and its tool descriptions as titles (toolNamesFixture.ts), often long enough to wrap, and an
+/// agent turn runs 8 to 40 calls of mixed kinds and body heights: reads, searches with a match list, globs, fetches of
+/// long URLs, shell runs of 0 to 120 lines, and edits with a diff.
+function pushGeminiTurn(push: Push, turn: number, at: number, random: () => number): number {
+  let clock = at;
+  push(clock, {
+    mux: "user_message",
+    msg: { text: `Turn ${turn}: find why the step ${turn} check is flaky and fix it.` },
+  });
+  push(clock, { mux: "turn_started" });
+  push((clock += 900), { update: text(`I'll look for where step ${turn} is scheduled, then read the callers.`) });
+  const calls = 8 + Math.floor(random() * 33);
+  for (let call = 0; call < calls; call++) {
+    const id = `gem-${turn}-${call}`;
+    // agy and Gemini CLI think between calls (a bold title, then a paragraph) and often say a short line before
+    // the next call; both fold into the turn's run (thoughts drawn from Thinking up, notes always).
+    const between = random();
+    if (between < 0.35)
+      push((clock += 300), {
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: {
+            type: "text",
+            text: `**Examining step ${turn} scheduling**\n\nI'm checking whether scheduleStep${turn} is retried before its timeout fires, since the flaky failures line up with the retry path in packages/feature${(turn + call) % 37}.`,
+          },
+        },
+      });
+    else if (between < 0.55)
+      push((clock += 300), {
+        update: text(
+          call % 2
+            ? `Now I'll check the callers of scheduleStep${turn} in packages/feature${(turn + call) % 37} to see which one passes a retry count.`
+            : `Let me run the step ${turn} tests.`,
+        ),
+      });
+    const dir = `packages/feature${(turn + call) % 37}/src/internal/scheduling`;
+    const file = `${dir}/step${turn}_${call}.ts`;
+    const pick = random();
+    let update: Record<string, unknown>;
+    if (pick < 0.3) {
+      update = {
+        kind: "read",
+        title: file,
+        locations: [{ path: `/mock/project/${file}` }],
+        content: output(sourceFile(turn + call, 4 + Math.floor(random() * 30))),
+      };
+    } else if (pick < 0.5) {
+      const hits = Math.floor(random() * 24);
+      const lines = Array.from(
+        { length: hits },
+        (_, hit) => `${dir}/m${hit}.ts:${10 + hit * 7}: scheduleStep${turn}(ctx, { retry: ${hit % 3} })`,
+      );
+      update = {
+        kind: "search",
+        title: `'scheduleStep${turn}\\(' within ${dir}`,
+        content: output(lines.join("\n") || "No matches found"),
+      };
+    } else if (pick < 0.6) {
+      update = {
+        kind: "search",
+        title: `'**/*step${turn}*.{ts,tsx,json}' within ./packages/feature${turn % 37}`,
+        content: output(
+          Array.from({ length: Math.floor(random() * 12) }, (_, n) => `${dir}/step${turn}_${n}.ts`).join("\n"),
+        ),
+      };
+    } else if (pick < 0.7) {
+      update = {
+        kind: "fetch",
+        title: `Fetching content from: https://github.com/example-org/example-repo/issues/${4000 + turn}?q=step+${turn}+flaky+scheduling+retry+timeout`,
+        content: output(
+          `Issue ${4000 + turn}: step ${turn} times out under load.\n`.repeat(1 + Math.floor(random() * 6)),
+        ),
+      };
+    } else if (pick < 0.88) {
+      const command = `npx vitest run packages/feature${turn % 37} --reporter=verbose -t "step ${turn}"`;
+      const n = Math.floor(random() * 120);
+      update = {
+        kind: "execute",
+        title: `${command} (Run the step ${turn} tests verbosely to see which retry path fails)`,
+        rawOutput: { exit_code: n % 5 === 0 ? 1 : 0 },
+        content: output(
+          Array.from(
+            { length: n },
+            (_, l) => ` ${l % 7 === 0 ? "FAIL" : "PASS"}  step${turn}.test.ts > case ${l} (${(l * 13) % 400} ms)`,
+          ).join("\n"),
+        ),
+      };
+    } else {
+      const n = 2 + Math.floor(random() * 18);
+      const diff = Array.from(
+        { length: n },
+        (_, l) => `${l % 2 ? "+" : "-"}  if (attempt > ${l}) return scheduleStep${turn}(ctx, { retry: ${l} });`,
+      ).join("\n");
+      update = {
+        kind: "edit",
+        title: `${file}: => if (attempt > limit) return scheduleStep${turn}(ctx, { retry: attempt + 1 }); ...`,
+        locations: [{ path: `/mock/project/${file}` }],
+        content: [
+          {
+            type: "diff",
+            path: `/mock/project/${file}`,
+            oldText: diff.replace(/^\+.*$/gm, ""),
+            newText: diff.replace(/^-.*$/gm, ""),
+          },
+        ],
+      };
+    }
+    // agy sends each call twice: `tool_call` in progress with its name and arguments, then `tool_call_update`
+    // completed with its content (subagents_antigravity_tests.rs).
+    const { content, rawOutput, ...head } = update;
+    const name = {
+      read: "view_file",
+      search: "grep_search",
+      fetch: "read_url_content",
+      execute: "run_command",
+      edit: "replace_file_content",
+    }[head.kind as string];
+    push((clock += 100), {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        status: "in_progress",
+        name,
+        rawInput: { title: head.title },
+        ...head,
+      },
+    });
+    push((clock += 250 + Math.floor(random() * 1500)), {
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        status: "completed",
+        ...(content === undefined ? {} : { content }),
+        ...(rawOutput === undefined ? {} : { rawOutput }),
+      },
+    });
+  }
+  push((clock += 800), {
+    update: text(`\n\nTurn ${turn} done: the retry now reschedules once, and the step ${turn} tests pass.`),
+  });
+  push(clock, { mux: "turn_result", msg: { status: "completed" } });
+  return clock;
+}
+
 /// The generated log at `scale` (pure, deterministic): see the header. `opts` overrides the preset's numbers.
 export function godLog(scale: Scale, opts: GodOptions = {}): ReplayLog {
   const o = { ...PRESETS[scale], ...opts };
@@ -356,7 +505,8 @@ export function godLog(scale: Scale, opts: GodOptions = {}): ReplayLog {
       continue;
     }
     const image = turn % o.imageEvery === o.imageEvery - 3 || (scale === "small" && turn === Math.floor(o.turns / 3));
-    pushTurn(push, turn, at, random, { image, mb: mbAt.get(turn) });
+    if (opts.shape === "gemini") pushGeminiTurn(push, turn, at, random);
+    else pushTurn(push, turn, at, random, { image, mb: mbAt.get(turn) });
   }
   const last = (events.at(-1)?.at ?? end) + 60_000;
   push(last, { mux: "user_message", msg: { text: "Where does it stand?" } });
@@ -371,8 +521,8 @@ export function godLog(scale: Scale, opts: GodOptions = {}): ReplayLog {
       cwd: "/mock/project",
       title:
         scale === "god" ? `God session: ${o.turns} turns over ${o.days} days` : `Ordinary session: ${o.turns} turns`,
-      harness: "claude",
-      name: "claude",
+      harness: opts.shape === "gemini" ? "gemini" : "claude",
+      name: opts.shape === "gemini" ? "gemini" : "claude",
       createdAt: events[0]!.at,
       updatedAt: events.at(-1)!.at,
     },

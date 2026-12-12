@@ -24,6 +24,7 @@ import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsMod
 import { runStretches, toolGroups } from "./conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
 import { setExperimentSwitches } from "../../experiments/switches";
+import { resetChatDetails, setChatDetail } from "./conversation/chatDetailChoice";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -33,6 +34,7 @@ const saved = new Map<string, unknown>();
 afterEach(async () => {
   setExperimentSwitches({});
   if (root) await act(async () => root!.unmount());
+  resetChatDetails();
   resetTranscriptDisclosure();
   root = undefined;
   await settleReact();
@@ -87,6 +89,9 @@ const run = (id: string, items: AcpmuxActivity[]): AcpmuxRow =>
   ({ id, version: 1, at: 0, kind: "activity", settled: true, foldRun: true, items }) as AcpmuxRow;
 const estimate = (row: AcpmuxRow, sessionId: string) =>
   layoutConversation([row], 800, undefined, undefined, undefined, undefined, sessionId).heights[0];
+/// The chat menu's level pick, as a reader makes it (the mounted lines hear it).
+const setLevel = async (sessionId: string, level: "normal" | "thinking" | "verbose") =>
+  act(async () => setChatDetail(sessionId, level));
 const keyOf = (row: AcpmuxRow) => {
   const stretch = runStretches(row, toolGroups(row.items!))[0]!;
   return stretch.fold ? runDisclosureKey(stretch, row.id) : groupDisclosureKey(stretch.groups[0]!, 0, row.id)!;
@@ -146,4 +151,46 @@ test("an opened edits group is estimated at its files' diff cards, not its close
   // head and 18px rows (3, then 2) over the 6px scrollbar lane WebKit keeps (no CSS here: WebKit's).
   // Before, its closed line alone: the rows under it were placed 194px too high (drawn 216 in WebKit).
   expect(estimate(row, "opened-edits")).toBe(LINE + 4 + (4 + 32 + 3 * 18 + 6 + 8) + (4 + 32 + 2 * 18 + 6 + 8));
+});
+
+// The chat's view opens what Normal keeps closed (transcriptView.ts): Verbose every run, group and call's output, Thinking a
+// run that holds a thought. The estimate read Normal's defaults in every view, so at Verbose each finished run drew its
+// 224px box under a line estimated closed, and grew by 228px as it mounted above a reader scrolling up (Leo, 2026-12-10,
+// of Lucas's screen: "a lot of tool calls in the transcript e.g. from gemini and scrolling up will cause hitches up and
+// down a little bit"). The bench probe at a 520px pane: every Verbose run row 228px over its estimate.
+test("at Verbose a folded run is estimated open, and the reader's choice there is Verbose's own", async () => {
+  const thirty = run(
+    "verbose-thirty",
+    Array.from({ length: 30 }, (_, at) => command(`verbose-${at}`, `echo ${at}`)),
+  );
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE);
+  await setLevel("verbose-chat", "verbose");
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE + 4 + 224);
+  // Closed in Verbose: closed there, and Normal keeps its own (closed by default).
+  await setLine("verbose-chat", keyOf(thirty), false);
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE);
+  await setLevel("verbose-chat", "normal");
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE);
+  // Opened in Normal: open in Normal only; Verbose finds its own choice (closed) where it was left.
+  await setLine("verbose-chat", keyOf(thirty), true);
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE + 4 + 224);
+  await setLevel("verbose-chat", "verbose");
+  expect(estimate(thirty, "verbose-chat")).toBe(LINE);
+  // Another chat at Normal is not this one.
+  expect(estimate(thirty, "another-chat")).toBe(LINE);
+});
+
+test("at Thinking a run holding a thought is estimated open, one without stays its line", async () => {
+  const thought: AcpmuxActivity = {
+    kind: "thought",
+    text: "**Checking the retry**\n\nThe flaky step retries before its timeout fires, so the scheduler runs it twice under load.",
+    startedAt: 0,
+    endedAt: 9000,
+  } as AcpmuxActivity;
+  const holds = run("thinking-holds", [read("t1", "a.ts"), thought, command("t2", "bun test")]);
+  const plain = run("thinking-plain", [read("p1", "a.ts"), command("p2", "bun test")]);
+  await setLevel("thinking-chat", "thinking");
+  expect(estimate(plain, "thinking-chat")).toBe(LINE);
+  // Its line, the fold's 4px, a line per call and the thought's line over its opened text.
+  expect(estimate(holds, "thinking-chat")).toBeGreaterThan(LINE + 4 + 3 * LINE);
 });

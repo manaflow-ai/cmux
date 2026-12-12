@@ -1,6 +1,8 @@
 export type UpwardAnchorFrame = {
   frame: number;
   paint: number;
+  /** When this frame was read (performance.now): page-side traces stamped between two reads belong to the later. */
+  readAt: number;
   topRowId: string | null;
   topRowY: number | null;
   requestedPixels: number;
@@ -308,6 +310,7 @@ export async function traceUpwardAnchors({
         samples.push({
           frame: samples.length,
           paint,
+          readAt: performance.now(),
           topRowId: top?.id ?? null,
           topRowY: top?.y ?? null,
           requestedPixels: command.asked,

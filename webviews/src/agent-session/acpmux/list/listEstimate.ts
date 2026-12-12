@@ -19,6 +19,7 @@ import { type NativeRegistry } from "../rows/rowProps";
 import { gridScale } from "../transcriptGrid";
 import { keptLayouts } from "../transcriptKeptLayouts";
 import { rowKind } from "../virtualTranscriptModel";
+import type { TranscriptView } from "../conversation/transcriptView";
 
 /// What an estimate is made with besides the rows and their width: another one starts over.
 export type EstimateSource = {
@@ -26,6 +27,8 @@ export type EstimateSource = {
   sessionId: string | undefined;
   look: unknown;
   attachments: unknown;
+  /// The transcript view the rows open by (transcriptView.ts): model.ts estimates what each view opens.
+  view?: TranscriptView;
 };
 
 /// Serializes `ResolvedTranscriptLook` (`{ look, tokens }`) deterministically with sorted token keys
@@ -53,7 +56,7 @@ function serializeTranscriptLook(tl: unknown): string {
 /// The look a height in the page's height cache was measured with: serializes layout-affecting
 /// `ChatDisplay` fields instead of `String(look)` (`"[object Object]"`) so custom font/scale/look
 /// settings never read stale row heights from another look.
-export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">) => {
+export const heightLook = (source: Pick<EstimateSource, "look" | "attachments" | "view">) => {
   const look = source.look;
   let lookKey: string;
   if (look && typeof look === "object") {
@@ -79,7 +82,9 @@ export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">)
   } else {
     lookKey = String(look ?? "");
   }
-  return `${lookKey}:${String(source.attachments)}`;
+  // Normal keeps the key it had; a row's height in Thinking or Verbose is another height.
+  const view = source.view && source.view !== "normal" ? `:${source.view}` : "";
+  return `${lookKey}:${String(source.attachments)}${view}`;
 };
 
 export class ListEstimator {
@@ -101,7 +106,8 @@ export class ListEstimator {
       before.registry !== source.registry ||
       before.sessionId !== source.sessionId ||
       before.look !== source.look ||
-      before.attachments !== source.attachments
+      before.attachments !== source.attachments ||
+      before.view !== source.view
     ) {
       // Row ids and versions are local to a session, and a look or registry measures every row anew.
       this.prepared = new Map();

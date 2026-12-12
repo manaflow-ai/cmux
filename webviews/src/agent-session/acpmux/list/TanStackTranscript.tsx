@@ -78,6 +78,8 @@ import { installWheelGlide } from "../wheelGlide";
 import { installDockWheelHold, installWheelPassThrough, wheelPixels } from "../wheelPassThrough";
 import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
+import { useTranscriptView } from "../conversation/transcriptView";
+import { viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
 import { ReservePlanner } from "./reservePlanner";
@@ -610,15 +612,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const [refinedSession, setRefinedSession] = useState<string | undefined | typeof UNPOSITIONED>(UNPOSITIONED);
   const roughAbove = !openAt && refinedSession !== sessionId ? ROUGH_ABOVE_PX : undefined;
   const [estimator] = useState(() => new ListEstimator());
+  // The view its rows open by (Normal, Thinking, Verbose): the estimate opens what they open.
+  const view = useTranscriptView(viewChat(sessionId));
   const estimate = useMemo(
     () =>
       estimator.estimate(
         rows,
         rowWidth,
-        { registry, sessionId, look: chatLook, attachments: attachmentView },
+        { registry, sessionId, look: chatLook, attachments: attachmentView, view },
         roughAbove,
       ),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, roughAbove],
+    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, view, roughAbove],
   );
   useEffect(() => {
     if (!estimate.rough) return;
@@ -627,6 +631,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // Only switch off rough offscreen estimates while still following at the tail; if the reader
       // already scrolled up, keep estimates steady so unmeasured rows above the viewport never jump.
       timer = setTimeout(() => {
+        // The scroll-up bench reads each refine (`__cmuxRefineTrace`) and whether it was skipped.
+        (globalThis as { __cmuxRefineTrace?: { at: number; following: boolean }[] }).__cmuxRefineTrace?.push({
+          at: performance.now(),
+          following: followingRef.current,
+        });
         if (followingRef.current) setRefinedSession(sessionId);
       }, 0);
     });

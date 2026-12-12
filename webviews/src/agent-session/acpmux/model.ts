@@ -2152,13 +2152,41 @@ function noteHeight(text: string | undefined, width: number): number {
 /// chat (`sessionId`) and a thought's id (`thought`, TurnRows.tsx `${rowId}:thought:<n>`). Without them a step is
 /// estimated closed.
 type StepState = { sessionId?: string; thought?: string };
+
+/// The chat's transcript view (transcriptView.ts) as its rows open by: Normal, Thinking (thoughts open, and the runs
+/// and groups that hold one) or Verbose (every run, group and call's output open too). Read once per layout
+/// (`layoutConversation`), as the scale is.
+let chatView: TranscriptView = "normal";
+/// Whether line `key` draws open, as `useTranscriptDisclosure` reads it (transcriptDisclosureModel.ts): the reader's
+/// choices are kept per view (`<chat>#<view>` outside Normal), and `verboseOpen` lines open by default in Verbose. The
+/// estimate read Normal's choices and defaults in every view, so at Verbose each run drawn open (its 228 px scroll
+/// box) was estimated as its closed line, and every such row grew by that much as it mounted above the reader
+/// scrolling up: the offset had to follow each one (Leo, 2026-12-10, of Lucas's screen: "a lot of tool calls in the
+/// transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit ... the tool calling not
+/// being calculated correctly").
+function lineOpen(
+  sessionId: string | undefined,
+  key: string,
+  defaultOpen: boolean,
+  verboseOpen: boolean,
+  links?: Parameters<typeof disclosureOpen>[3],
+): boolean {
+  const session = sessionId && chatView !== "normal" ? `${sessionId}#${chatView}` : sessionId;
+  return disclosureOpen(session, key, defaultOpen || (verboseOpen && chatView === "verbose"), links);
+}
+
 function activityStepHeight(item: AcpmuxActivity, width: number, state: StepState = {}): number {
   const tool = item.tool;
   if (!tool) {
     if (item.kind === "note") return noteHeight(item.text, width);
-    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened.
+    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened: the reader's choice,
+    // kept per view, else open in Thinking and Verbose (ThoughtRow.tsx `open`).
     if (isThought(item)) {
-      const open = state.thought !== undefined && thoughtChoices.get(state.thought) === true;
+      const open =
+        state.thought !== undefined &&
+        (chatView === "normal"
+          ? thoughtChoices.get(state.thought) === true
+          : thoughtChoices.get(`${chatView}:${state.thought}`) !== false);
       return toolRowHeight() + (open ? openThoughtBody(item.text, width) : 0);
     }
     return callRow();
@@ -2200,10 +2228,10 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     case "move":
     case "fileChange":
     case "search":
-      return toolRowHeight();
+      return toolRowHeight() + openCallBody(tool, state.sessionId);
     // A web call's sources chip draws a 24px line 4px below it (WebSources.tsx).
     case "fetch":
-      return toolRowHeight() + (webSources(tool).length ? 28 : 0);
+      return toolRowHeight() + (webSources(tool).length ? 28 : 0) + openCallBody(tool, state.sessionId);
     default:
       return callRow();
   }
@@ -2270,8 +2298,20 @@ function noticeHeight(text: string, width: number): number {
 /// PREVIEW_LINES before the box scrolls; a long output's Show all (toolOutputModel.ts `outputTail`, ShellBlock.tsx
 /// `OutputMore`) is 4px over a 16px line, same height shown or not. Closed: nothing.
 const SHELL_LINE = 18;
+/// An opened call that is not a shell (ToolRow.tsx, its row disclosure; Verbose opens every one): the fold's gap over
+/// its output, or its diff, on 18px lines up to PREVIEW_LINES before the box scrolls, in a card with 12px padding.
+/// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
+/// Verbose run of them (each drawn open) was estimated a few hundred px short.
+function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
+  const text = tool.diffs?.length
+    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
+    : (tool.output ?? "");
+  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
+  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
+}
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
-  if (!tool.command || !disclosureOpen(sessionId, callDisclosureKey(tool.id))) return 0;
+  if (!tool.command || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
   // A monospace cell is about 0.6 of the 12px font; the card's sides take 12px padding.
   const perLine = Math.max(20, Math.floor((width - 24) / 7.2));
   const command = tool.command
@@ -2298,7 +2338,7 @@ function openSendBody(
   if (!sends) return 0;
   let height = 0;
   for (const send of sends) {
-    if (!send.text?.trim() || !disclosureOpen(sessionId, sendDisclosureKey(tool.id, send.index))) continue;
+    if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
     if (openedPrepared.size > 256) openedPrepared.clear();
     height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
   }
@@ -2336,7 +2376,9 @@ function foldedRunSteps(
     const start = stretchStart(row, stretch);
     const runKey = runDisclosureKey(stretch, row.id);
     if (stretch.fold) {
-      const open = disclosureOpen(sessionId, runKey, start.lineOpen, {
+      // ToolRun.tsx: Thinking opens a run that holds a thought; Verbose, every run.
+      const holdsThought = chatView === "thinking" && stretch.items.some(isThought);
+      const open = lineOpen(sessionId, runKey, start.lineOpen || holdsThought, true, {
         ...runLinks(stretch, row.id),
         members: callDisclosureKeys(stretch.items),
       });
@@ -2352,11 +2394,18 @@ function foldedRunSteps(
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
-            inherits: edits ? undefined : [runKey],
-            closedBy: edits ? undefined : [runKey],
-            members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-          });
+          lineOpen(
+            sessionId,
+            key,
+            (!edits && !start.groupsClosed) ||
+              (chatView === "thinking" && "items" in group && group.items.some(isThought)),
+            true,
+            {
+              inherits: edits ? undefined : [runKey],
+              closedBy: edits ? undefined : [runKey],
+              members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+            },
+          );
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -4224,6 +4273,7 @@ export function layoutConversation(
   const scale = gridScale();
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
+  chatView = transcriptViewOf(viewChat(sessionId));
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
@@ -4820,7 +4870,9 @@ import {
   callDisclosureKeys,
   disclosureOpen,
   sendDisclosureKey,
+  viewChat,
 } from "./conversation/transcriptDisclosureModel";
+import { transcriptViewOf, type TranscriptView } from "./conversation/transcriptView";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";
