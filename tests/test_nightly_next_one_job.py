@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -167,6 +168,65 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(steps.index(restore), steps.index(build))
         self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
         self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
+
+    def test_background_wrapper_builds_on_miss_and_skips_build_on_hit(self):
+        temp = tempfile.TemporaryDirectory(prefix="nightly-mobile-host-build-test-")
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        root = tmp / "repo"
+        scripts = ROOT / "scripts/ci"
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "scripts/cmux-next").mkdir()
+
+        def write(path, contents):
+            fixture = root / path
+            fixture.write_text(contents)
+            fixture.chmod(0o755)
+            return fixture
+
+        for name in ("nightly_mobile_host_reuse.py", "background_build.py"):
+            shutil.copyfile(scripts / name, root / "scripts/ci" / name)
+        write("scripts/cmux-next/build-mobile-host.sh", """#!/bin/sh
+set -eu
+echo built >> builds
+if [ -n "${CMUX_NEXT_MOBILE_HOST_CACHE:-}" ]; then
+    mkdir -p "$CMUX_NEXT_MOBILE_HOST_CACHE"
+fi
+mkdir -p "$(dirname "$2")"
+echo host > "$2"
+echo provenance > "$2.ref"
+""")
+        write("scripts/cmux-next/build-screen-sharing-helper.sh", "#!/bin/sh\nexit 0\n")
+        wrapper = scripts / "nightly-steps/app-build-mobile-host.sh"
+        builds = root / "builds"
+
+        def run_wrapper(name, keys):
+            runner = tmp / name
+            runner.mkdir()
+            state = runner / "nightly-helper-builds"
+            env = dict(os.environ, RUNNER_TEMP=str(runner), GITHUB_ENV=str(runner / "env"),
+                       GITHUB_WORKSPACE=str(root), NIGHTLY_COMPILE_ARCHS="arm64", RUNNER_NAME="test", **keys)
+            env.pop("CMUX_NEXT_MOBILE_HOST_CACHE", None)
+            subprocess.run(["bash", str(wrapper)], cwd=root, env=env, check=True, capture_output=True)
+            for helper in ("mobile-host", "screen-sharing-helper"):
+                log = subprocess.check_output([sys.executable, "scripts/ci/background_build.py", "join",
+                                               "--state", str(state), helper, "--timeout", "5"],
+                                              cwd=root, text=True)
+                if helper == "mobile-host":
+                    host_log = log
+            output = runner / "cmux-next-mobile-host/cmux-mobile-host"
+            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_PENDING_BIN={output}", (runner / "env").read_text())
+            self.assertEqual(output.read_text(), "host\n")
+            self.assertEqual(output.with_name(output.name + ".ref").read_text(), "provenance\n")
+            return host_log
+
+        keys = {"REUSE_KEY": "a" * 64, "TOOLCHAIN_KEY": "b" * 64}
+        self.assertNotIn("Reusing the published iPhone host", run_wrapper("cold", keys))
+        self.assertIn("Reusing the published iPhone host", run_wrapper("warm", keys))
+        self.assertEqual(builds.read_text().splitlines(), ["built"])
+        self.assertNotIn("Reusing the published iPhone host",
+                         run_wrapper("legacy", {"REUSE_KEY": "", "TOOLCHAIN_KEY": ""}))
+        self.assertEqual(builds.read_text().splitlines(), ["built", "built"])
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
@@ -486,15 +546,15 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs once, after the job's last checkout (cmux-infra
-        # cmux/live_ref_steps.py), and reads no secret (tests/test_nightly_overlay_tokenless.py).
-        bootstrap_matches = [
-            i for i, name in enumerate(names) if name.startswith("Run cmux-infra's CI scripts")
-        ]
-        self.assertEqual(len(bootstrap_matches), 1)
-        bootstrap = bootstrap_matches[0]
+        # Load publication tooling from the workflow commit before any secret-backed step.
+        tooling = names.index("Checkout publication tooling at the workflow commit")
+        self.assertTrue(steps[tooling]["uses"].startswith("actions/checkout@"))
+        self.assertEqual(steps[tooling]["with"]["ref"], "${{ github.sha }}")
+        self.assertEqual(steps[tooling]["with"]["path"], ".nightly-next-deltas/.publish-tooling")
+        self.assertIs(steps[tooling]["with"]["persist-credentials"], False)
+        self.assertLess(0, tooling)
+        self.assertLess(tooling, select)
         self.assertEqual(secrets, [read_r2, build, upload])
-        self.assertLess(0, bootstrap)
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},

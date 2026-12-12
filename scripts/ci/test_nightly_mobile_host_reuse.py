@@ -4,9 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -139,54 +137,6 @@ class MobileReuseTests(unittest.TestCase):
         binary.rename(other)
         binary.symlink_to(other)
         self.assertFalse(reuse.reusable(cache, key))
-
-    def test_background_wrapper_builds_on_miss_and_skips_build_on_hit(self):
-        scripts = Path(__file__).resolve().parent
-        for name in ("nightly_mobile_host_reuse.py", "background_build.py"):
-            shutil.copyfile(scripts / name, self.root / "scripts/ci" / name)
-        builder = self.write("scripts/cmux-next/build-mobile-host.sh", """#!/bin/sh
-set -eu
-echo built >> builds
-if [ -n "${CMUX_NEXT_MOBILE_HOST_CACHE:-}" ]; then
-    mkdir -p "$CMUX_NEXT_MOBILE_HOST_CACHE"
-fi
-mkdir -p "$(dirname "$2")"
-echo host > "$2"
-echo provenance > "$2.ref"
-""")
-        builder.chmod(0o755)
-        screen = self.write("scripts/cmux-next/build-screen-sharing-helper.sh", "#!/bin/sh\nexit 0\n")
-        screen.chmod(0o755)
-        wrapper = scripts / "nightly-steps/app-build-mobile-host.sh"
-        builds = self.root / "builds"
-
-        def run_wrapper(name, keys):
-            runner = Path(self.temp.name) / name
-            runner.mkdir()
-            state = runner / "nightly-helper-builds"
-            env = dict(os.environ, RUNNER_TEMP=str(runner), GITHUB_ENV=str(runner / "env"),
-                       GITHUB_WORKSPACE=str(self.root), NIGHTLY_COMPILE_ARCHS="arm64", **keys)
-            env.pop("CMUX_NEXT_MOBILE_HOST_CACHE", None)
-            subprocess.run(["bash", str(wrapper)], cwd=self.root, env=env, check=True, capture_output=True)
-            for helper in ("mobile-host", "screen-sharing-helper"):
-                log = subprocess.check_output([sys.executable, "scripts/ci/background_build.py", "join",
-                                               "--state", str(state), helper, "--timeout", "5"],
-                                              cwd=self.root, text=True)
-                if helper == "mobile-host":
-                    host_log = log
-            output = runner / "cmux-next-mobile-host/cmux-mobile-host"
-            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_PENDING_BIN={output}", (runner / "env").read_text())
-            self.assertEqual(output.read_text(), "host\n")
-            self.assertEqual(output.with_name(output.name + ".ref").read_text(), "provenance\n")
-            return host_log
-
-        keys = {"REUSE_KEY": "a" * 64, "TOOLCHAIN_KEY": "b" * 64}
-        self.assertNotIn("Reusing the published iPhone host", run_wrapper("cold", keys))
-        self.assertIn("Reusing the published iPhone host", run_wrapper("warm", keys))
-        self.assertEqual(builds.read_text().splitlines(), ["built"])
-        self.assertNotIn("Reusing the published iPhone host",
-                         run_wrapper("legacy", {"REUSE_KEY": "", "TOOLCHAIN_KEY": ""}))
-        self.assertEqual(builds.read_text().splitlines(), ["built", "built"])
 
 
 if __name__ == "__main__":
