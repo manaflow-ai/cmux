@@ -5,7 +5,8 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PANE_MARK, PaneSpinner, paneMarkBox, paneRing } from "./PaneMark";
+import { PaneSpinner } from "./PaneMark";
+import { PANE_MARK, paneMarkBox, paneRing } from "./paneMarkGeometry";
 
 const repo = path.resolve(import.meta.dir, "../../../..");
 const swift = (file: string) => fs.readFileSync(path.join(repo, "Packages/macOS/CmuxNext/Sources", file), "utf8");
