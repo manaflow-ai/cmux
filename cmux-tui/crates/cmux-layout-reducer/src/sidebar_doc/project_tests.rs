@@ -2,7 +2,7 @@
 //! `SidebarDocProjection`, moved here with its tests).
 
 use super::project::{Node, ProjectedSection, Projection, project};
-use super::view::{LiveWorkspace, Row, ViewRequest, view};
+use super::view::{LiveWorkspace, Row, ViewRequest, WindowFilter, view};
 use super::*;
 use serde_json::json;
 
@@ -333,4 +333,68 @@ fn projection_round_trips_as_json() {
     let text = serde_json::to_string(&projection).expect("serializes");
     let back: Projection = serde_json::from_str(&text).expect("reads back");
     assert_eq!(back, projection);
+}
+
+#[test]
+fn titleless_app_sections_keep_their_band_and_document_order() {
+    let mut app = Section::new(
+        "sec_app",
+        SectionKind::App { contribution: "example#cmux.section/1".into() },
+        Region::Top,
+    );
+    app.title = Some("Example".into());
+    app.shows_title = false;
+    app.order = "b".into();
+    let mut bottom = app.clone();
+    bottom.id = "sec_bottom_app".into();
+    bottom.region = Region::Bottom;
+    bottom.order = "z".into();
+    let sec = machine_section_id(S);
+    let doc = Doc::from_parts(
+        1,
+        vec![pinned(), app.clone(), machine(), bottom.clone()],
+        vec![url("itm_link", PINNED_SECTION_ID, None, "a"), workspace("a1", &sec, None, "a")],
+    );
+    let (rows, projected) = projection(&doc, &["a1"]);
+    assert!(rows.iter().any(|row| row.section == app.id && row.kind == "app_section"));
+    assert!(!rows.iter().any(|row| row.section == app.id && row.kind == "section"));
+    assert!(matches!(
+        projected.sections.as_slice(),
+        [
+            ProjectedSection::Band { section: pinned, .. },
+            ProjectedSection::Band { section: top, items, order },
+            ProjectedSection::Workspaces { .. },
+            ProjectedSection::Band { section: last, .. },
+        ] if pinned.id == PINNED_SECTION_ID
+            && top == &app && items.is_empty() && order.is_empty()
+            && last == &bottom
+    ));
+}
+
+#[test]
+fn titleless_app_sections_respect_room_and_text_filters() {
+    let mut app = Section::new(
+        "sec_app_room",
+        SectionKind::App { contribution: "example#cmux.section/1".into() },
+        Region::Top,
+    );
+    app.title = Some("Example".into());
+    app.shows_title = false;
+    app.order = "a".into();
+    app.room = Some("work".into());
+    let doc = Doc::from_parts(1, vec![app.clone()], vec![]);
+    let request = |room: &str, filter: Option<&str>| ViewRequest {
+        window: WindowFilter { room: Some(room.into()), sessions: None },
+        filter: filter.map(str::to_string),
+        ..Default::default()
+    };
+    let has_app = |request: ViewRequest| {
+        let rows = view(&doc, &request);
+        project(&doc, &rows).sections.iter().any(|band| {
+            matches!(band, ProjectedSection::Band { section, .. } if section.id == app.id)
+        })
+    };
+    assert!(has_app(request("work", None)));
+    assert!(!has_app(request("home", None)));
+    assert!(!has_app(request("work", Some("absent"))));
 }
