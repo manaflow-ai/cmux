@@ -26,7 +26,7 @@ export function turnSource(env: Env): TurnSource {
  * - `platform-first`: ask the platform; on a non-200, a timeout, a bad body or an
  *   empty list, warn and mint locally (which is [] without TURN_KEY_*, also logged).
  * - `platform`: the platform only, [] on any failure.
- * Before all of these: when TURN_SELF_URLS and TURN_SELF_SECRET are set and TURN_SELF_ACCOUNTS
+ * Before all of these: when TURN_SELF_URLS has a URL whose relay has a secret and TURN_SELF_ACCOUNTS
  *   names the user (or is `*`), the hub mints for our own relay (selfTurn) and calls neither
  *   Cloudflare nor the platform.
  * Without the DEVICE_HUB_TURN_TOKEN secret or PLATFORM_TURN_ORIGIN, every mode
@@ -35,7 +35,7 @@ export function turnSource(env: Env): TurnSource {
  */
 export async function mintTurn(env: Env, opts: { timeoutMs?: number; now?: number; userId?: string } = {}): Promise<IceServer[]> {
   const own = selfTurnFor(env, opts.userId) ? await selfTurn(env, ICE_TTL_S, opts.now) : undefined;
-  if (own) return [own];
+  if (own) return own;
   const source = turnSource(env);
   const origin = platformOrigin(env.PLATFORM_TURN_ORIGIN);
   if (source === "local" || !env.DEVICE_HUB_TURN_TOKEN || !origin) return mintLocalTurn(env);
@@ -54,27 +54,64 @@ export function selfTurnFor(env: Env, userId: string | undefined): boolean {
   return names.includes("*") || (!!userId && names.includes(userId));
 }
 
-/** The accepted own-relay URLs (turn:/turns: only), or undefined when the relay is not configured. */
+/**
+ * The Worker secret that holds HOST's own-relay secret: `TURN_SELF_SECRET_` plus the host
+ * uppercased, every non-alphanumeric as `_` (relay-a.example.net:
+ * TURN_SELF_SECRET_RELAY_A_EXAMPLE_NET). One secret per relay, so each relay keeps the
+ * secret it generated and adding a region puts one new name without touching the others (a
+ * Worker secret cannot be read back, so one JSON of every relay would have to be rewritten whole).
+ */
+export function selfTurnSecretName(host: string): string {
+  return `TURN_SELF_SECRET_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+/** The host of a turn:/turns: URL (`turns:h:443?transport=tcp`, `turn:[::1]:3478`), lowercased. */
+export function turnUrlHost(url: string): string {
+  const rest = url.replace(/^turns?:/, "").split("?")[0] ?? "";
+  const v6 = /^\[([^\]]+)\]/.exec(rest);
+  return (v6 ? v6[1]! : rest.split(":")[0]!).toLowerCase();
+}
+
+/** HOST's own-relay secret: its per-relay secret, else TURN_SELF_SECRET, else none. */
+export function selfTurnSecret(env: Env, host: string): string | undefined {
+  const own = (env as unknown as Record<string, unknown>)[selfTurnSecretName(host)];
+  return (typeof own === "string" && own) || env.TURN_SELF_SECRET || undefined;
+}
+
+/** The accepted own-relay URLs (turn:/turns: whose host has a secret), or undefined when none is. */
 export function selfTurnUrls(env: Env): string[] | undefined {
-  const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u));
-  return urls.length && env.TURN_SELF_SECRET ? urls : undefined;
+  const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim())
+    .filter((u) => /^turns?:/.test(u) && !!selfTurnSecret(env, turnUrlHost(u)));
+  return urls.length ? urls : undefined;
 }
 
 /**
- * Our own TURN relay (RFD 0088; eturnal `credentials: ephemeral`, coturn `use-auth-secret`):
+ * Our own TURN relays (RFD 0088; eturnal `credentials: ephemeral`, coturn `use-auth-secret`):
  * the TURN REST scheme, the same as cmux-next-ios/backend/src/ice.ts `selfTurn`. Username
- * `<expiry unix s>:cmux`, credential base64 HMAC-SHA1 of it under TURN_SELF_SECRET, so the
- * mint is a local computation with no Cloudflare key and no platform call. Off (undefined)
- * unless both TURN_SELF_URLS and TURN_SELF_SECRET are set.
+ * `<expiry unix s>:cmux`, credential base64 HMAC-SHA1 of it under the relay's secret, so the
+ * mint is a local computation with no Cloudflare key and no platform call. One ICE server per
+ * secret, in TURN_SELF_URLS order: each relay checks the credential under its own secret
+ * (selfTurnSecret). A URL whose host has no secret is dropped. Off (undefined) when no URL is left.
  */
-export async function selfTurn(env: Env, ttl: number, now = Date.now()): Promise<IceServer | undefined> {
+export async function selfTurn(env: Env, ttl: number, now = Date.now()): Promise<IceServer[] | undefined> {
   const urls = selfTurnUrls(env);
-  if (!urls || !env.TURN_SELF_SECRET) return undefined;
+  if (!urls) return undefined;
+  const groups = new Map<string, string[]>();
+  for (const u of urls) {
+    const secret = selfTurnSecret(env, turnUrlHost(u))!;
+    const group = groups.get(secret);
+    if (group) group.push(u);
+    else groups.set(secret, [u]);
+  }
   const username = `${Math.floor(now / 1000) + ttl}:cmux`;
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(env.TURN_SELF_SECRET), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(username)));
-  return { urls, username, credential: btoa(String.fromCharCode(...sig)) };
+  const out: IceServer[] = [];
+  for (const [secret, group] of groups) {
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(username)));
+    out.push({ urls: group, username, credential: btoa(String.fromCharCode(...sig)) });
+  }
+  return out;
 }
 
 function platformOrigin(value: string | undefined): string | null {

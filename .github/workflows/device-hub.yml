@@ -18,6 +18,15 @@
 # backend.yml uses, cmux-next-development and cmux-next-production, whose branch policy bounds who
 # gets the token (tests/test_supplychain_security.py wants every dispatchable credential job in an
 # environment). The account id is not a secret: backend.yml and DEPLOY.md name it too.
+#
+# One exception, dispatch only (RFD 0088, our own TURN relays): with inputs relay_machine and
+# relay_host, job relay-secret runs on that fleet machine (a cmux-lane-host-linux runner; any other
+# host fails before reading anything, rerun) after the deploy and pipes two root-only files there
+# into `wrangler secret put` on stdin: /etc/cmux-turn/secret (the relay's own secret, generated on
+# that machine) as TURN_SELF_SECRET_<HOST> (src/turn.ts selfTurnSecretName), and, when present,
+# /etc/cmux-turn/hub-urls (the hub's whole TURN_SELF_URLS, every relay's URLs) as TURN_SELF_URLS. No
+# value is printed, written elsewhere or passed as an argument; the log shows a 12-char sha256 prefix.
+# So no relay secret ever leaves the machine that made it, and the addresses stay out of this repo.
 
 name: device-hub
 
@@ -40,6 +49,14 @@ on:
           - prod
           - dev
         default: prod
+      relay_machine:
+        description: "Optional (RFD 0088): the fleet machine (hostname -s) that runs our own TURN relay. Set: after the deploy, a job on that machine puts its relay secret and the hub's TURN_SELF_URLS"
+        required: false
+        default: ""
+      relay_host:
+        description: "With relay_machine: the relay's host in its turn: URLs, e.g. relay-a.example.net (names the secret TURN_SELF_SECRET_<HOST>)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -222,3 +239,78 @@ jobs:
           done
           echo "::error::https://cmux-device-hub.debussy.workers.dev/v1/health did not answer after the deploy."
           exit 1
+
+  relay-secret:
+    needs: [deploy-dev, deploy-prod]
+    # Dispatch only, after that target's deploy (so the code that reads TURN_SELF_SECRET_<HOST> is live first).
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
+      && inputs.relay_machine != '' && inputs.relay_host != ''
+      && ((inputs.target == 'prod' && needs.deploy-prod.result == 'success')
+        || (inputs.target == 'dev' && needs.deploy-dev.result == 'success'))
+    environment: ${{ inputs.target == 'dev' && 'cmux-next-development' || 'cmux-next-production' }}
+    runs-on: cmux-lane-host-linux # owned-pool-unfit: must run on the relay's own machine, the only place its secret is
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: workers/device-hub
+    steps:
+      - name: On the relay's machine
+        working-directory: .
+        env:
+          WANT: ${{ inputs.relay_machine }}
+        run: |
+          here="$(hostname -s)"
+          if [ "$here" != "$WANT" ]; then
+            echo "::error::This runner is $here, not $WANT: nothing read or put. Rerun until it lands on $WANT."
+            exit 1
+          fi
+          sudo -n test -s /etc/cmux-turn/secret || { echo "::error::$WANT has no /etc/cmux-turn/secret (root 0600)."; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version-22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Put the relay secret and TURN_SELF_URLS
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          RELAY_HOST: ${{ inputs.relay_host }}
+          WR_ENV: ${{ inputs.target == 'dev' && 'dev' || '' }}
+        run: |
+          set -o pipefail
+          name="TURN_SELF_SECRET_$(printf '%s' "$RELAY_HOST" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')"
+          # TURN_SELF_URLS replaces the whole list and cannot be read back: before anything is put, refuse a list that
+          # would drop a relay the hub has a secret for (a TURN_SELF_SECRET_* name no URL host maps to, or a
+          # TURN_SELF_SECRET with no URL left on the default). Names only: wrangler lists no values.
+          if sudo -n test -s /etc/cmux-turn/hub-urls; then
+            npx wrangler secret list --format json --env="$WR_ENV" > "$RUNNER_TEMP/names.json"
+            sudo -n cat /etc/cmux-turn/hub-urls | NEW="$name" NAMES="$RUNNER_TEMP/names.json" node -e '
+              const fs = require("fs");
+              const names = new Set(JSON.parse(fs.readFileSync(process.env.NAMES, "utf8")).map((s) => s.name));
+              names.add(process.env.NEW);
+              const hostName = (u) => { const r = u.replace(/^turns?:/, "").split("?")[0]; const v6 = /^\[([^\]]+)\]/.exec(r);
+                return "TURN_SELF_SECRET_" + (v6 ? v6[1] : r.split(":")[0]).toUpperCase().replace(/[^A-Z0-9]/g, "_"); };
+              const urls = fs.readFileSync(0, "utf8").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u));
+              const covered = new Set(urls.map(hostName));
+              const dropped = [...names].filter((n) => n.startsWith("TURN_SELF_SECRET_") && !covered.has(n));
+              if (names.has("TURN_SELF_SECRET") && !urls.some((u) => !names.has(hostName(u)))) dropped.push("TURN_SELF_SECRET");
+              if (!covered.has(process.env.NEW)) dropped.push(process.env.NEW + " (the relay being put)");
+              if (dropped.length) { console.log("::error::hub-urls has no URL for: " + dropped.join(", ") + "; nothing put."); process.exit(1); }
+              console.log("hub-urls: " + urls.length + " URLs, every relay with a secret kept");'
+          fi
+          # Values go file -> stdin only; the log names the secret and a 12-char sha256 prefix.
+          echo "$name sha256 $(sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | sha256sum | cut -c1-12)"
+          sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | npx wrangler secret put "$name" --env="$WR_ENV"
+          echo "Put \`$name\` (sha256 $(sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | sha256sum | cut -c1-12))." >> "$GITHUB_STEP_SUMMARY"
+          if sudo -n test -s /etc/cmux-turn/hub-urls; then
+            sudo -n cat /etc/cmux-turn/hub-urls | tr -d '\n' | npx wrangler secret put TURN_SELF_URLS --env="$WR_ENV"
+            echo "Put \`TURN_SELF_URLS\` ($(sudo -n cat /etc/cmux-turn/hub-urls | tr ',' '\n' | grep -c .) URLs)." >> "$GITHUB_STEP_SUMMARY"
+          fi

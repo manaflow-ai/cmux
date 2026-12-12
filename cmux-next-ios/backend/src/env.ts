@@ -65,6 +65,7 @@ export interface Env {
   readonly TURN_KEY_API_TOKEN?: string
   /** Our own TURN relay (deploy/turn): comma list of turn:/turns: URLs and its shared secret. When both are set, Cloudflare TURN is not used. */
   readonly TURN_SELF_URLS?: string
+  /** Default own-relay secret; a relay with its own has it in `TURN_SELF_SECRET_<HOST>` (src/ice.ts selfTurnSecretName). */
   readonly TURN_SELF_SECRET?: string
   readonly ICE_TTL_SECONDS?: string
   /**
