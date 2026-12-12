@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.iphoneUse.driver.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف يتحكم cmux في iPhone حقيقي. «تلقائي» يستخدم أول طريقة مُعدّة: المطوّر، ثم Bluetooth، ثم «انعكاس iPhone»."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kako cmux upravlja stvarnim iPhoneom. Automatski koristi prvi koji je podešen: Developer, zatim Bluetooth, zatim iPhone Mirroring."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux styrer en rigtig iPhone. Automatisk bruger den første, der er sat op: Udvikler, derefter Bluetooth, derefter iPhone-spejling."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie cmux ein echtes iPhone steuert. Automatisch nimmt die erste eingerichtete Methode: Entwickler, dann Bluetooth, dann iPhone-Synchronisierung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo cmux controla un iPhone real. Automático usa el primero que esté configurado: Desarrollador, luego Bluetooth, luego Duplicación del iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment cmux pilote un vrai iPhone. Automatique utilise le premier configuré : Développeur, puis Bluetooth, puis Recopie de l’iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come cmux controlla un iPhone reale. Automatico usa il primo configurato: Sviluppatore, poi Bluetooth, poi Duplicazione iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmuxが実機のiPhoneを操作する方法。自動では設定済みの最初の方法を使います（デベロッパ、Bluetooth、iPhoneミラーリングの順）。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "របៀបដែល cmux បញ្ជា iPhone ពិត។ ស្វ័យប្រវត្តិ ប្រើវិធីដំបូងដែលបានរៀបចំ៖ អ្នកអភិវឌ្ឍ បន្ទាប់មក Bluetooth បន្ទាប់មក iPhone Mirroring។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 실제 iPhone을 조작하는 방식. 자동은 설정된 첫 번째 방식을 씁니다: 개발자, Bluetooth, iPhone 미러링 순."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux styrer en ekte iPhone. Automatisk bruker den første som er satt opp: Utvikler, så Bluetooth, så iPhone-speiling."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak cmux steruje prawdziwym iPhone’em. Automatycznie używa pierwszego skonfigurowanego: Deweloper, potem Bluetooth, potem Odbicie iPhone’a."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como o cmux controla um iPhone real. Automático usa o primeiro configurado: Desenvolvedor, depois Bluetooth, depois Espelhamento do iPhone."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как cmux управляет настоящим iPhone. «Автоматически» берёт первый настроенный способ: «Разработчик», затем Bluetooth, затем «Повтор экрана iPhone»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิธีที่ cmux ควบคุม iPhone จริง อัตโนมัติจะใช้วิธีแรกที่ตั้งค่าไว้: นักพัฒนา จากนั้น Bluetooth จากนั้นการสะท้อน iPhone"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux’un gerçek bir iPhone’u nasıl yönettiği. Otomatik, kurulu ilk yöntemi kullanır: Geliştirici, sonra Bluetooth, sonra iPhone Yansıtma."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як cmux керує справжнім iPhone. «Автоматично» бере перший налаштований спосіб: «Розробник», потім Bluetooth, потім «Дублювання iPhone»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách cmux điều khiển iPhone thật. Tự động dùng cách đầu tiên đã thiết lập: Nhà phát triển, rồi Bluetooth, rồi Phản chiếu iPhone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 驱动真实 iPhone 的方式。“自动”使用第一个已设置好的方式：开发者，然后蓝牙，然后 iPhone 镜像。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 驅動真實 iPhone 的方式。「自動」使用第一個已設定好的方式：開發者，然後藍牙，然後 iPhone 鏡像輸出。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

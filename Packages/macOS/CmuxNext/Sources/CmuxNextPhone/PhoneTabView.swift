@@ -40,12 +40,16 @@ public final class PhoneTabView: NSView {
     private(set) var closed = false
     /// The last error the status line shows, so a screen that then works clears it.
     private var shownError: String?
+    /// The driver note the status line shows now, so a later state replaces it.
+    private var shownDriverHint: String?
     /// A wheel swipe is playing on the phone; notches meanwhile add up in ``wheelPending``.
     private var wheelBusy = false
     private var wheelPending: (from: CGPoint, to: CGPoint)?
     let status = NSTextField(labelWithString: "")
     /// "An agent is using this iPhone" with Stop (iPhone Use).
     let agentBanner = PhoneAgentBanner()
+    /// "Set up iPhone Use…" for a real iPhone no driver drives yet.
+    let setupLink = PhoneSetupLink()
     private var observation: Task<Void, Never>?
     private var iPhoneUseObservation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
@@ -57,6 +61,7 @@ public final class PhoneTabView: NSView {
         super.init(frame: .zero)
         notesField.focusRingType = .none
         build()
+        buildSetupLink()
         buildAgentBanner()
         iPhoneUseObservation = followIPhoneUse()
         observation = Task { [weak self] in
@@ -137,8 +142,12 @@ public final class PhoneTabView: NSView {
         let hint = recording ? PhoneStrings.recordingHint
             : booting ? PhoneStrings.booting
             : selected?.state == .shutdown ? PhoneStrings.shutDownHint
-            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ""
-        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) { status.stringValue = hint }
+            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ready ? driverHint : ""
+        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) || status.stringValue == shownDriverHint {
+            status.stringValue = hint
+        }
+        shownDriverHint = hint == driverHint ? hint : nil
+        syncSetupLink()
     }
 
     override public func layout() {

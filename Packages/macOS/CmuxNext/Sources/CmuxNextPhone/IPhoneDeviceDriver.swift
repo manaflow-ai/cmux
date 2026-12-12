@@ -76,7 +76,7 @@ public struct IPhoneDrivers: Sendable {
             case .unavailable: continue
             }
         }
-        throw PhoneError.unsupported(mode: .device, what: steps.isEmpty ? "input" : "input until one driver is set up (\(steps.joined(separator: "; ")))")
+        throw PhoneError.unsupported(mode: .device, what: steps.isEmpty ? "input" : "input until one driver is set up (\(steps.joined(separator: "; ")); \(IPhoneSetupGuide.agentPointer))")
     }
 }
 
@@ -90,6 +90,8 @@ public final class IPhoneDriverRegistry: Sendable {
         var readiness: [String: [IPhoneDriverKind: IPhoneDriverReadiness]] = [:]
         /// The driver an action last named for a phone (`driver` argument): later calls on that phone use it too.
         var preferred: [String: IPhoneDriverKind] = [:]
+        /// The person's `iphoneUse.driver` (the app keeps it current from settings).
+        var setting = IPhoneDriverSetting.auto
     }
 
     private let state = Mutex(State())
@@ -143,6 +145,22 @@ public final class IPhoneDriverRegistry: Sendable {
     /// The driver named for `udid`, nil: the first ready one.
     public func preferred(_ udid: String) -> IPhoneDriverKind? {
         state.withLock { $0.preferred[udid] }
+    }
+
+    /// The person's `iphoneUse.driver` now; the app sets it at launch and whenever settings change.
+    public var setting: IPhoneDriverSetting {
+        get { state.withLock { $0.setting } }
+        set { state.withLock { $0.setting = newValue } }
+    }
+
+    /// The drivers to try for `udid`: the one an action named, else the setting's, else all in order.
+    public func plan(_ udid: String) -> IPhoneDriverPlan {
+        IPhoneDriverPlan.make(named: preferred(udid), setting: setting)
+    }
+
+    /// The driver that drives `udid` now (the plan against the last readiness read), nil when none is ready.
+    public func activeDriver(_ udid: String) -> IPhoneDriverKind? {
+        plan(udid).active(lastReadiness(udid))
     }
 
     /// The drivers that ship inside this module, registered once at app launch. A new in-module driver adds one

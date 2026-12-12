@@ -3295,6 +3295,8 @@ export const settingsPageActions = [
   "computerUse.approval.set",
   // Settings > Computer Use > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
   "phone.approval.forget",
+  // Settings > Computer Use > iPhone Use: Set Up a Phone… opens the iPhone Use setup guide (args `{}`).
+  "phone.setupGuide",
   "import.card",
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).
