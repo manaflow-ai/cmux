@@ -19,10 +19,15 @@ struct StripFrameTests {
     }
 
     @Test func stripSharesTheHostRowBelowTheIPadTabBar() {
-        // 11-inch Air: the detail starts at y 96, the sidebar and Tabs buttons center at 128.
+        // The iPad detail starts at y 96, with the 54-point navigation bar at y 106.
+        let bar = CGRect(x: 0, y: 106 - 96, width: size.width, height: 54)
+        let center = WindowTopInsetProbe.iPadInlineCenter(in: bar)
+        #expect(center == 32)
+        #expect(WindowTopInsetProbe.iPadInlineCenter(in: CGRect(x: 0, y: 0, width: 400, height: 44)) == 22)
+        #expect(WindowTopInsetProbe.iPadInlineCenter(in: CGRect(x: 0, y: 4, width: 400, height: 32)) == 20)
         var m = metrics
         m.hostBar = true
-        let inset = CGFloat(128 - 96) - m.control / 2 - m.topBarGap
+        let inset = center - m.control / 2 - m.topBarGap
         #expect(ToolbarLayout.topBarY(metrics: m, safeTop: inset) == 20 + m.topBarGap)
         m.minimumTopInset = 0
         #expect(ToolbarLayout.topBarY(metrics: m, safeTop: inset) + m.control / 2 == 32)
