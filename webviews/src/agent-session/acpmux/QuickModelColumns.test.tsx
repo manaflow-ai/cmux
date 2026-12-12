@@ -5,7 +5,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
-import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
+import { menuSizeNames, useAccountList, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { SignInContext, type SignIn } from "./signIn";
 import { translate } from "./i18n";
@@ -193,6 +193,7 @@ function Harness({
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
+      if (session.setDefault) await session.setDefault(family, routeId);
       if (session.failSwitch) throw new Error("route.unavailable");
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
@@ -321,6 +322,7 @@ type Session = {
   noSessionId?: boolean;
   noEffort?: boolean;
   failSwitch?: boolean;
+  setDefault?: (family: string, routeId: string | null) => Promise<void>;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
@@ -2651,6 +2653,118 @@ test("New Tab lists and switches family accounts via listFamily and setDefault w
   ]);
   expect(rows[2]!.hasAttribute("data-current")).toBe(true);
 });
+
+
+test("rapid family account picks keep the latest selection and serialize mutations", async () => {
+  let finishFirst: () => void = () => {};
+  let finishSecond: () => void = () => {};
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: (family) => ({
+      family,
+      active: "initial",
+      scope: "family",
+      accounts: [
+        { id: "initial", name: "Initial", kind: "direct-subscription" },
+        { id: "first", name: "First account", kind: "direct-subscription" },
+        { id: "second", name: "Second account", kind: "direct-subscription" },
+      ],
+    }),
+    setDefault: (_family, routeId) => new Promise<void>((resolve, reject) => {
+      if (routeId === "first") finishFirst = () => reject(new Error("route.unavailable"));
+      else finishSecond = resolve;
+    }),
+  });
+  const chooseAccount = async (name: string) => {
+    await openCard();
+    const accountRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === name,
+    )!;
+    await click(accountRow);
+  };
+  const activeName = () => profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent;
+  await chooseAccount("First account");
+  expect(activeName()).toBe("First account");
+  await chooseAccount("Second account");
+  expect(activeName()).toBe("Second account");
+  expect(calls.defaults).toEqual(["codex:first"]);
+  await act(async () => finishFirst());
+  await settle();
+  expect(calls.defaults).toEqual(["codex:first", "codex:second"]);
+  expect(accountsPanel()).toBeNull();
+  expect(activeName()).toBe("Second account");
+  await act(async () => finishSecond());
+  await settle();
+  expect(activeName()).toBe("Second account");
+  expect(accountsPanel()).toBeNull();
+});
+
+// List replies are independent of mutation replies. Exercise both the New Tab
+// family default and the started chat's account using controlled promises.
+for (const binding of ["family", "chat"] as const) {
+  test(`a stale ${binding} list cannot overwrite a newer pick`, async () => {
+    const container = installDom();
+    const reads: ((list: ChatAccountList) => void)[] = [];
+    const writes: (() => void)[] = [];
+    const read = () => new Promise<ChatAccountList>((resolve) => reads.push(resolve));
+    const write = () => new Promise<void>((resolve) => writes.push(resolve));
+    const accounts: ChatAccounts = {
+      list: read,
+      listFamily: read,
+      set: write,
+      setDefault: binding === "family" ? write : async () => {},
+    };
+    const account = binding === "chat" ? { sessionId: "chat", accounts } : { family: "codex", accounts };
+    const snapshot = (active: string): ChatAccountList => ({
+      accounts: [{ id: active, name: active }],
+      family: "codex",
+      active,
+      scope: binding,
+    });
+    function Reader() {
+      const state = useAccountList(true, account, "codex");
+      return (
+        <>
+          <span data-testid="active">{state.list?.active}</span>
+          <button data-testid="reload" onClick={state.reload}>Reload</button>
+          <button data-testid="pick-b" onClick={() => void state.pick("b")}>B</button>
+          <button data-testid="pick-c" onClick={() => void state.pick("c")}>C</button>
+        </>
+      );
+    }
+    const press = (id: string) => click(container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!);
+    const active = () => container.querySelector('[data-testid="active"]')?.textContent;
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Reader />);
+    });
+    expect(reads).toHaveLength(1);
+    await act(async () => reads[0]!(snapshot("a")));
+    expect(active()).toBe("a");
+
+    // A list already on its way at pick time may arrive after the write reply.
+    await press("reload");
+    expect(reads).toHaveLength(2);
+    await press("pick-b");
+    expect(active()).toBe("b");
+    expect(writes).toHaveLength(1);
+    await act(async () => writes[0]!());
+    await act(async () => reads[1]!(snapshot("a")));
+    expect(active()).toBe("b");
+
+    // A list requested during a pick must read the post-mutation binding.
+    await press("pick-c");
+    expect(active()).toBe("c");
+    await press("reload");
+    expect(reads).toHaveLength(2);
+    await act(async () => writes[1]!());
+    expect(reads).toHaveLength(3);
+    await act(async () => reads[2]!(snapshot("c")));
+    expect(active()).toBe("c");
+  });
+}
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
   const codexAppServer: QuickFamily = {

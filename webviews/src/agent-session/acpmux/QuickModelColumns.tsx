@@ -1837,7 +1837,7 @@ function Columns({
     const pickedOn = owner?.id;
     returnToModels();
     const ok = await accounts.pick(routeId);
-    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
+    if (ok === false && shownOwner.current === pickedOn) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
