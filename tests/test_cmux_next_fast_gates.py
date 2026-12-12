@@ -181,13 +181,13 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
-            # post holds the App key and a statuses write, so it reads the hosted gate switch (Blacksmith, then the gate
-            # label on attempt 1, Namespace on a re-run) like pr-router's gate jobs, not cmux-linux (cmux#77433; Leo,
-            # 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least").
+            # post holds the App key and a statuses write: since cmux#79871 a secret-holding job reads neither the
+            # overflow switch nor a vendor label, so it takes the gate label on attempt 1 and cmux-linux on a re-run.
             # tests/test_ci_namespace_overflow_read.py holds its exact tail.
             if key == "post":
-                self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
-                              "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                runs_on = str(each.get("runs-on"))
+                self.assertIn("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}", runs_on)
+                self.assertNotIn("vars.CI_OVERFLOW_LINUX", runs_on)
                 continue
             # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
             # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py

@@ -114,6 +114,7 @@ GATEWAY_CONTROL_JOBS = frozenset({
 })
 
 MOVED = {
+    "cmux-next-tab-switch.yml#frames": "CMUX_CI_CLIENT",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",

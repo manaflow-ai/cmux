@@ -1917,7 +1917,9 @@ jobs:
           needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
           needs.tree-preflight.outputs.red_known != 'true' }}
     needs: [tree-preflight, tree-owner-wait]
-    runs-on: cmux-linux
+    # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
+    # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
@@ -2510,8 +2512,9 @@ jobs:
     name: clear a stale linux-cross red
     if: ${{ !cancelled() && needs.build.result == 'success' && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success') && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
     needs: [tree-preflight, build, build-intel]
-    # One API read and at most one post: the shared pool, never the nightly's reserved label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # One API read and at most one post. Pull requests take the shared pool; trunk runs take their own one-job
+    # label, never plain cmux-linux behind the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       statuses: write # read and post the non-required cmux-tui/linux-cross status
@@ -4608,6 +4611,7 @@ jobs:
             scripts/ci/ensure-gh-attestation.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
+            .node-version
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -4621,6 +4625,7 @@ jobs:
             scripts/ci/ensure-gh-attestation.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
+            .node-version
           sparse-checkout-cone-mode: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
@@ -4727,30 +4732,26 @@ jobs:
             --forbid-artifact cmux-tui-acpmux-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-tui
 
-      - name: Attest raw binary subjects
-        id: attest_adopted
+      # Signed offline (scripts/ci/attest-offline/sign.mjs: OIDC, Fulcio and
+      # Rekor, no GitHub REST call), so no API budget gates the manifest. Run
+      # 48895965614 lost both actions/attest-build-provenance tries to the
+      # installation rate limit on the attestations API write, wrote no
+      # manifest, and verify-cdn-publication read a 404 until the next push
+      # re-ran this job. A signing failure fails here, red, before any upload.
+      - name: Put the pinned Node on PATH
         if: steps.adopt.outputs.state == 'adopted'
-        continue-on-error: true
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with: &attest-adopted
-          subject-path: |
-            assets/cmux-tui/cmux-tui-*
-            assets/cmux-tui/manifest.json
-          push-to-registry: false
+        run: bash scripts/ci/ensure-setup-node.sh "$(tr -d '[:space:]' < .node-version)"
 
-      - name: Back off before the last attestation try
-        if: steps.attest_adopted.outcome == 'failure'
+      - name: Sign raw binary subjects offline
+        id: sign_adopted
+        if: steps.adopt.outputs.state == 'adopted'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_BUDGET_WAIT_MAX_SECONDS: "900"
-          ATTEST_PROBE: repos/${{ github.repository }}/attestations/sha256:0000000000000000000000000000000000000000000000000000000000000000
-        run: bash scripts/ci/gh_budget_wait.sh --backoff-probe 1 "$ATTEST_PROBE" "the attestation"
-
-      - name: Attest raw binary subjects (last try)
-        id: attest_adopted_2
-        if: steps.attest_adopted.outcome == 'failure'
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with: *attest-adopted
+          SIGSTORE: ${{ github.event.repository.visibility == 'public' && 'public-good' || 'github' }}
+        run: |
+          set -euo pipefail
+          npm ci --prefix scripts/ci/attest-offline --ignore-scripts --no-audit --no-fund
+          node scripts/ci/attest-offline/sign.mjs "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json" \
+            assets/cmux-tui/cmux-tui-* assets/cmux-tui/manifest.json
 
       # The bundle, the binaries, then manifest.json last: a manifest exists
       # only for a complete prefix. All write-once; an identical object is kept.
@@ -4761,17 +4762,12 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          # A failed try still sets bundle-path to a file it never wrote: take
-          # the first written one ("Publish the manifest's Sigstore bundle").
-          BUNDLE_1: ${{ steps.attest_adopted.outputs.bundle-path }}
-          BUNDLE_2: ${{ steps.attest_adopted_2.outputs.bundle-path }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: |
           set -euo pipefail
-          BUNDLE=""
-          for b in "$BUNDLE_1" "$BUNDLE_2"; do
-            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
-          done
+          # Installers verify the manifest offline from this bundle: no bundle, no manifest.
+          BUNDLE="$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
+          [[ -s "$BUNDLE" ]] || { echo "::error::no signed bundle at $BUNDLE"; exit 1; }
           upload() { # <file> <key> <content type>
             python3 scripts/ci/upload-r2-object.py --write-once --file "$1" --endpoint-url "$R2_ENDPOINT" \
               --bucket cmux-binaries --key "$2" --content-type "$3" \
@@ -4813,6 +4809,14 @@ jobs:
             exit "$status"
           fi
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
+      # The attestations API copy is a convenience (`gh attestation verify`
+      # without --bundle): one try after the manifest, no budget wait, never red.
+      - name: Store the attestation (one try, no budget wait)
+        if: steps.sign_adopted.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
       - *drop-mirror-store-step
 
   # A published tree re-runs every run that deferred to it: each built nothing,

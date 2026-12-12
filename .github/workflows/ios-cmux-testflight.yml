@@ -112,7 +112,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
-            .github/actions/mirror-checkout
+            # The next step runs this local action again; this checkout replaces the copy brought above.
+            .github/actions/mirror-checkout/action.yml
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -332,7 +333,7 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3  # retention-class: report
+          retention-days: 2  # retention-class: rerun
           if-no-files-found: error
           compression-level: 0
 
