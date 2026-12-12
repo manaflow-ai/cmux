@@ -7,10 +7,12 @@
 # be skipped by cargo's fingerprints), times the bin rebuild and the area crate's lib-test rebuild, records the
 # crates cargo compiled, takes the edit back and settles both builds (untimed) before the next area.
 #
-#   scripts/measure/acpmux-incremental-rebuild.sh [rounds=2] [bin_pkg=acpmux] [bin=acpmux] [area=PATH[:TEST_PKG] ...]
+#   scripts/measure/acpmux-incremental-rebuild.sh [rounds=2] [bin_pkg=acpmux] [bin=acpmux] [only=1] [area=PATH[:TEST_PKG] ...]
 #
 # Areas default to the module roots below. PATH is repo-relative; TEST_PKG defaults to the package that owns PATH
 # (the nearest Cargo.toml), so after a module moves to its own crate, pass its new path and the row names the crate.
+# only=1 times the named areas alone, not the acpmux defaults: the same harness for another crate's cut
+# (cmux-tui-core's, with bin_pkg=cmux-tui bin=cmux-tui).
 # On the fleet, one pinned host for before and after:
 #   cmux-ci run --class light --measurement --os linux --target-worker HOST --pin-strict --timeout 5400 \
 #     --script scripts/measure/acpmux-incremental-rebuild.sh --ref SHA [--arg rounds=3] [--arg hub=PATH ...]
@@ -29,16 +31,27 @@ setv() { printf -v "$1__$2" '%s' "$3"; }
 getv() { local name="$1__$2"; printf '%s' "${!name:-}"; }
 setv path base "$src/config.rs"; setv path hub "$src/hub/mod.rs"; setv path server "$src/server/mod.rs"
 setv path daemon "$src/daemon.rs"; setv path cli "$src/cli/mod.rs"
+# Select explicit areas before parsing the area arguments, independent of argument order.
+for arg in "$@"; do
+  case "$arg" in
+    only=1) areas=() ;;
+    only=0) ;;
+    only=*) echo "acpmux-incremental-rebuild: only must be 0 or 1" >&2; exit 2 ;;
+  esac
+done
 for arg in "$@"; do
   key="${arg%%=*}"; val="${arg#*=}"
   case "$key" in
     rounds) rounds="$val" ;; bin_pkg) bin_pkg="$val" ;; bin) bin="$val" ;;
+    only) ;;
+
     *)
       [[ "$arg" == *=* ]] || { echo "acpmux-incremental-rebuild: bad argument $arg" >&2; exit 2; }
-      [[ " ${areas[*]} " == *" $key "* ]] || areas+=("$key")
+      [[ " ${areas[*]:-} " == *" $key "* ]] || areas+=("$key")
       setv path "$key" "${val%%:*}"; [[ "$val" == *:* ]] && setv test_pkg "$key" "${val#*:}" ;;
   esac
 done
+[ -n "${areas[*]:-}" ] || { echo "acpmux-incremental-rebuild: only=1 requires at least one named area" >&2; exit 2; }
 
 owner_pkg() { # the package whose Cargo.toml is nearest above $1
   local d; d="$(dirname "$1")"
@@ -61,7 +74,7 @@ moved() { # the one cmux-tui/crates/acpmux*/src/REL for a default $src/REL that 
   done
   printf '%s\n' "${match:-$1}"
 }
-for a in "${areas[@]}"; do
+for a in ${areas[@]+"${areas[@]}"}; do
   f="$(moved "$(getv path "$a")")"; setv path "$a" "$f"
   [ -f "$f" ] || { echo "acpmux-incremental-rebuild: $a: no file $f" >&2; exit 2; }
   [ -n "$(getv test_pkg "$a")" ] || setv test_pkg "$a" "$(owner_pkg "$f")"
@@ -72,7 +85,7 @@ for a in "${areas[@]}"; do
     echo "acpmux-incremental-rebuild: $f has local changes" >&2; exit 2;
   }
 done
-all_test_pkgs() { local a; for a in "${areas[@]}"; do getv test_pkg "$a"; echo; done | sort -u; }
+all_test_pkgs() { local a; for a in ${areas[@]+"${areas[@]}"}; do getv test_pkg "$a"; echo; done | sort -u; }
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/acpmux-rebuild.XXXXXX")"
 edited=""
@@ -109,7 +122,7 @@ for p in $(all_test_pkgs); do
 done
 echo "warm: $(python3 -c "print(round($(now) - $t0, 1))") s"
 
-for a in "${areas[@]}"; do
+for a in ${areas[@]+"${areas[@]}"}; do
   f="$(getv path "$a")"
   for r in $(seq 1 "$rounds"); do
     edited="$f"

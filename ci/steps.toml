@@ -3837,6 +3837,63 @@ python3 -I tests/test_ci_daemon_pr_member_steps.py
 scripts/ci/cmux-next-member-tests.sh crates/acpmux
 '''
 
+# These leaf crates carry unit tests relocated from cmux-tui-core. The core's
+# cmux_next_ filter cannot run dependency-crate unit tests.
+[step.cmux-next-tui-extracted-crates]
+job = "linux"
+tier = "push"
+land_gate = true
+timeout = 600
+title = "Extracted TUI filesystem and git seed unit tests"
+about = "run the extracted crates' own unit tests before landing, without building cmux-tui-core"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "tests/test_ci_daemon_pr_member_steps.py",
+  "cmux-tui/crates/cmux-tui-fs-ops/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/fs_ops/*",
+  "cmux-tui/crates/cmux-tui-git-seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/tests/*",
+]
+run = '''
+set -euo pipefail
+# A reviewed base can precede the crate cut. Only the intact legacy layout
+# may skip; partial or missing relocations must fail.
+fs_manifest=cmux-tui/crates/cmux-tui-fs-ops/Cargo.toml
+git_manifest=cmux-tui/crates/cmux-tui-git-seed/Cargo.toml
+if [ ! -f "$fs_manifest" ] && [ ! -f "$git_manifest" ]; then
+  if [ -f cmux-tui/crates/cmux-tui-core/src/fs_ops.rs ] && [ -f cmux-tui/crates/cmux-tui-core/src/git_seed.rs ]; then
+    echo "Legacy filesystem and git seed layout; extracted tests not applicable"
+    exit 0
+  fi
+  echo "::error::both extracted crate manifests missing without intact legacy modules"
+  exit 1
+fi
+if [ ! -f "$fs_manifest" ] || [ ! -f "$git_manifest" ]; then
+  echo "::error::partial filesystem/git seed crate extraction"
+  exit 1
+fi
+python3 -I tests/test_ci_daemon_pr_member_steps.py ExtractedCrateTests
+cd cmux-tui
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-tui-fs-ops -p cmux-tui-git-seed --lib 2>&1 | tee "$log"
+# Each library must actually execute tests; an empty suite is a coverage regression.
+passed="$(grep -cE 'test result: ok\. [1-9][0-9]* passed' "$log" || true)"
+if [ "$passed" -ne 2 ]; then
+  echo "::error::expected two nonempty extracted crate unit test suites, got $passed"
+  exit 1
+fi
+'''
+
 [step.cmux-next-tui-core]
 job = "linux"
 tier = "push"
@@ -3871,7 +3928,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/diagnostics/*",
   "cmux-tui/crates/cmux-tui-core/src/diagnostics/request_log/*",
   "cmux-tui/crates/cmux-tui-core/src/feed_client/*",
-  "cmux-tui/crates/cmux-tui-core/src/fs_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/fs_ops/fixtures/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/checkpoint/*",
@@ -3880,8 +3936,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/git_ops/pr_review/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/worktree/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/worktree_setup/*",
-  "cmux-tui/crates/cmux-tui-core/src/git_seed/*",
-  "cmux-tui/crates/cmux-tui-core/src/git_seed/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
@@ -3999,6 +4053,13 @@ inputs = [
   "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
+  "cmux-tui/crates/cmux-tui-fs-ops/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/fs_ops/*",
+  "cmux-tui/crates/cmux-tui-git-seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/tests/*",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py

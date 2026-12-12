@@ -153,6 +153,28 @@ class DaemonPrMemberSteps(unittest.TestCase):
                 self.assertLessEqual(mine, self.gate)
 
 
+class ExtractedCrateTests(unittest.TestCase):
+    def test_extracted_crates_keep_their_own_unit_test_gate(self) -> None:
+        name = "cmux-next-tui-extracted-crates"
+        table = ci_steps.load()
+        step = table.steps[name]
+        self.assertTrue(step.land_gate and step.blocks)
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p cmux-tui-fs-ops -p cmux-tui-git-seed --lib", step.run)
+        named = [ci_steps.glob_pattern(g) for g in step.inputs if ci_steps.named_input(g)]
+        for crate in ("cmux-tui-fs-ops", "cmux-tui-git-seed"):
+            files = tracked(f"cmux-tui/crates/{crate}")
+            self.assertTrue(files, crate)
+            self.assertEqual([f for f in files if not any(p.match(f) for p in named)], [])
+            for path in files:
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in WORKSPACE_INPUTS:
+            self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn(name, ci_steps.nightly_gate_steps(
+            table, ["cmux-tui/crates/cmux-tui-core/src/lib.rs"], ["linux"]))
+
+
 IDLE_STEP = "cmux-next-idle-wakeups"
 IDLE_FILE = "cmux-tui/crates/cmux-tui/tests/idle_wakeups.rs"
 # cmux#47027's files: a cmux-tui-core-only change that broke the idle tests and merged with none of them run.

@@ -18,7 +18,7 @@ pub enum EntryKind {
 
 /// What one `stat` says, in the units the wire uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Meta {
+pub struct Meta {
     pub kind: EntryKind,
     pub size: u64,
     /// Milliseconds since the epoch; `None` before 1970.
@@ -32,7 +32,7 @@ impl Meta {
     // Linux and macOS, so a conversion that is the identity on one is not
     // on the other.
     #[allow(clippy::useless_conversion)]
-    pub(crate) fn of(stat: &libc::stat) -> Self {
+    pub fn of(stat: &libc::stat) -> Self {
         let mode = u32::from(stat.st_mode);
         let format = mode & u32::from(libc::S_IFMT);
         let kind = if format == u32::from(libc::S_IFREG) {
@@ -53,7 +53,7 @@ impl Meta {
 
     /// `s<size>-m<mtime ms>`.
     #[must_use]
-    pub(crate) fn revision(&self) -> String {
+    pub fn revision(&self) -> String {
         revision(self.size, self.mtime)
     }
 }
@@ -85,7 +85,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub(crate) fn new(name: &str, meta: &Meta) -> Self {
+    pub fn new(name: &str, meta: &Meta) -> Self {
         Self {
             name: name.to_owned(),
             kind: meta.kind,
@@ -98,7 +98,7 @@ impl Entry {
     }
 
     /// The entry of `name` in `dir`, with its revision.
-    pub(crate) fn at(dir: BorrowedFd<'_>, name: &str) -> Result<Self, FsError> {
+    pub fn at(dir: BorrowedFd<'_>, name: &str) -> Result<Self, FsError> {
         let meta = Meta::of(&sys::lstat_at(dir, name)?);
         let mut entry = Self::new(name, &meta);
         entry.revision = Some(meta.revision());
@@ -153,7 +153,7 @@ pub fn check_name(name: &str) -> Result<(), FsError> {
 /// A hidden temporary name next to `name`: `.<name>.cmux-<random>.tmp`,
 /// with `name` shortened on a character boundary to stay within 255 bytes.
 #[must_use]
-pub(crate) fn temporary_name(name: &str) -> String {
+pub fn temporary_name(name: &str) -> String {
     let random = sys::random_hex(8);
     let fixed = ".".len() + ".cmux-".len() + random.len() + ".tmp".len();
     let mut keep = name.len().min(MAX_NAME_BYTES - fixed);

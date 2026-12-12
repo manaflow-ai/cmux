@@ -1,0 +1,21 @@
+[package]
+name = "cmux-tui-git-seed"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The cmux-tui daemon's git seed service (git-seed-v1 and its export, hold, carry and borrow verbs). Unix only; cmux-tui-core re-exports it as git_seed."
+
+[lints]
+workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cmux-file-lock.workspace = true
+cmux-git.workspace = true
+cmux-tui-fs-ops.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
+sha2.workspace = true

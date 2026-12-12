@@ -71,6 +71,8 @@ members = [
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
+    "crates/cmux-tui-fs-ops",
+    "crates/cmux-tui-git-seed",
     "crates/cmux-tui-hooks",
     "crates/cmux-agent-customize",
     "crates/cmux-tui-util",
@@ -293,6 +295,8 @@ default-members = [
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
+    "crates/cmux-tui-fs-ops",
+    "crates/cmux-tui-git-seed",
     "crates/cmux-tui-hooks",
     "crates/cmux-agent-customize",
     "crates/cmux-tui-util",
@@ -598,6 +602,8 @@ cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }
+cmux-tui-fs-ops = { path = "crates/cmux-tui-fs-ops" }
+cmux-tui-git-seed = { path = "crates/cmux-tui-git-seed" }
 cmux-tui-hooks = { path = "crates/cmux-tui-hooks" }
 cmux-agent-customize = { path = "crates/cmux-agent-customize" }
 cmux-tui-util = { path = "crates/cmux-tui-util" }

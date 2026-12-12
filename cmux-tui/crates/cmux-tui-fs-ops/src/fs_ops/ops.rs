@@ -285,7 +285,7 @@ impl FsService {
     /// Opens the regular file at `path` for reading (never a FIFO or a
     /// device: `O_NONBLOCK` keeps the open from blocking, and the kind is
     /// checked on the open descriptor).
-    pub(crate) fn open_file(&self, path: &str) -> Result<(File, Meta), FsError> {
+    pub fn open_file(&self, path: &str) -> Result<(File, Meta), FsError> {
         self.open_file_with(path, false)
     }
 
@@ -294,7 +294,7 @@ impl FsService {
     /// is entered with `O_NOFOLLOW` and the file opened with it, so a link
     /// swapped in after any look fails the open instead of being read
     /// through.
-    pub(crate) fn open_file_with(
+    pub fn open_file_with(
         &self,
         path: &str,
         no_follow: bool,
