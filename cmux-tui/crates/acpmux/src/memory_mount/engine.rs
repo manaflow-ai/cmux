@@ -175,8 +175,19 @@ const PULL_WINDOW: usize = 256;
 /// File gets in flight at once while a window is fetched.
 const PULL_FETCHES: usize = 8;
 
+/// How far a pull of more than one window has got: entries applied of the tree's `total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub scope: Scope,
+    pub done: usize,
+    pub total: usize,
+}
+
 pub struct Engine {
     client: Client,
+    /// Called before a pull of more than one window and after each window: a new host's first
+    /// pull of thousands of files ran for minutes with no word until it ended.
+    pub progress: Option<Box<dyn FnMut(Progress) + Send + Sync>>,
     /// Bytes [`Engine::prefetch`] got for the window being applied (`None`: deleted since).
     prefetched: HashMap<String, Option<Vec<u8>>>,
     /// The store answered batch with 404 or 405 (one from before the route): one get per file.
@@ -281,6 +292,7 @@ impl Engine {
         let saved = Some(state.clone());
         Ok(Engine {
             client,
+            progress: None,
             prefetched: HashMap::new(),
             no_batch: false,
             scope,
@@ -354,6 +366,11 @@ impl Engine {
         // starts just before the first one that failed (what follows it is skipped as held).
         let windowed = tree.entries.len() > PULL_WINDOW;
         let mut failed: Option<(u64, anyhow::Error)> = None;
+        let total = tree.entries.len();
+        let mut applied = 0;
+        if windowed {
+            self.report_progress(applied, total);
+        }
         for window in tree.entries.chunks(PULL_WINDOW) {
             self.prefetch(window).await;
             for entry in window {
@@ -362,7 +379,9 @@ impl Engine {
                 }
             }
             self.prefetched.clear();
+            applied += window.len();
             if windowed {
+                self.report_progress(applied, total);
                 let mut done = window.last().map_or(0, |e| e.seq);
                 if let Some((seq, _)) = &failed {
                     done = done.min(seq.saturating_sub(1));
@@ -379,6 +398,13 @@ impl Engine {
         }
         self.state.last_seq = self.state.last_seq.max(tree.seq);
         Ok(())
+    }
+
+    fn report_progress(&mut self, done: usize, total: usize) {
+        let scope = self.scope;
+        if let Some(progress) = self.progress.as_mut() {
+            progress(Progress { scope, done, total });
+        }
     }
 
     /// Get the bytes a window's entries need: in batch calls, or [`PULL_FETCHES`] gets at a time
