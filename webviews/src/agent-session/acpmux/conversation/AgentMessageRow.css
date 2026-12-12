@@ -53,6 +53,9 @@
 .cv-agentmsg__words {
   flex: none;
   cursor: default;
+  /* The row keeps its controls out of selection, while its transcript words remain selectable. */
+  user-select: text;
+  -webkit-user-select: text;
 }
 /* The recipient: one look on every message row (design/chat-transcript.md "One row grammar"),
    the chip. The gallery compares a link and plain text (`data-recipient-style`). */
@@ -125,6 +128,8 @@ button.cv-agentmsg__name:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--cv-text-dim);
+  user-select: text;
+  -webkit-user-select: text;
 }
 /* Squeezed under room for an ellipsis and a letter (AgentMessageRow.tsx), the first line goes and
    the toggle reads as an empty one below, so the chevron stays right after its words. */
@@ -281,7 +286,8 @@ button.cv-agentmsg__name:focus-visible {
   line-height: var(--cv-message-preview-line);
   letter-spacing: var(--text-detail--letter-spacing);
   cursor: default;
-  user-select: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
 /* In a column that spaces its parts by the tool group's inner gap (`.cv-agentmsg`, `.cv-disclosure`),
    the first line still sits right under its row, as a send's does: the row and its first line are

@@ -52,6 +52,18 @@ const rules = (sheet: string) =>
 const declared = (body: string, prop: string) =>
   [...body.matchAll(new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+);`, "g"))].map(([, value]) => value!.trim());
 
+test("transcript message text stays selectable while its row controls stay protected", () => {
+  for (const selector of [".cv-agentmsg__words", ".cv-agentmsg__preview", ".cv-msgline__preview"]) {
+    const matching = rules(agentRowCss).filter(({ selector: actual }) => actual === selector);
+    expect(matching, selector).toHaveLength(1);
+    expect(declared(matching[0]!.body, "user-select"), selector).toEqual(["text"]);
+    expect(declared(matching[0]!.body, "-webkit-user-select"), selector).toEqual(["text"]);
+  }
+  const line = rules(agentRowCss).find(({ selector }) => selector === ".cv-agentmsg__line");
+  expect(line).toBeDefined();
+  expect(declared(line!.body, "user-select")).toEqual(["none"]);
+});
+
 test("the user bubble's rim is off in Plain, Lens and Spectrum glass", () => {
   const glass = rules(readFileSync(join(import.meta.dir, "../../../ui/glass/glass.css"), "utf8"));
   // Every mode's rim shadow is built only from these terms, and each but the edge scales with
