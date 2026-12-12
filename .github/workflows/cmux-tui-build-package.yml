@@ -126,7 +126,6 @@ jobs:
                   "runner": os.environ["MACOS_RUNNER"],
                   "cross": False,
                   "ext": "",
-                  "compatibility_target": "",
               },
               {
                   "target": "x86_64-apple-darwin",
@@ -138,7 +137,6 @@ jobs:
                   "darwin_on_linux": os.environ.get("MACOS_X64_ON_LINUX") == "true",
                   "cross": True,
                   "ext": "",
-                  "compatibility_target": "",
               },
               {
                   "target": "x86_64-unknown-linux-musl",
@@ -146,7 +144,6 @@ jobs:
                   "runner": os.environ["LINUX_RUNNER"],
                   "cross": True,
                   "ext": "",
-                  "compatibility_target": "x86_64-unknown-linux-gnu",
               },
               {
                   "target": "aarch64-unknown-linux-musl",
@@ -154,7 +151,6 @@ jobs:
                   "runner": os.environ["LINUX_RUNNER"],
                   "cross": True,
                   "ext": "",
-                  "compatibility_target": "aarch64-unknown-linux-gnu",
               },
           ]
           target_set = os.environ["TARGET_SET"]
@@ -415,11 +411,10 @@ jobs:
             cp "cmux-tui/target/${{ matrix.target }}/release/cmux-agent-screen-detection${{ matrix.ext }}" \
               "dist/cmux-agent-screen-detection-${{ matrix.target }}${{ matrix.ext }}"
           fi
-          if [[ -n "${{ matrix.compatibility_target }}" ]]; then
-            cp "$binary" "dist/cmux-tui-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$hook_binary" "dist/cmux-tui-hook-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$relay_binary" "dist/cmux-relay-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-          fi
+          # Linux musl binaries are uploaded once. The published
+          # Linux GNU target names are byte-identical copies, recreated by
+          # the publisher (cmux-tui-artifacts.yml, "Restore Linux GNU-named
+          # copies") instead of being uploaded a second time here.
           ls -la dist
 
       - name: Verify non-npm binaries disable SSH auto-install

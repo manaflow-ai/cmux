@@ -144,6 +144,23 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
+      # The build uploads each Linux musl binary once. The GNU target names
+      # have always been byte-identical copies of the musl-linked binaries
+      # (see runtime_for below), so recreate them here, before checksums,
+      # manifests, attestation and upload, and every published name and
+      # digest stays exactly as it was.
+      - name: Restore Linux GNU-named copies
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            for name in cmux-tui cmux-tui-hook; do
+              cp "assets/cmux-tui/${name}-${arch}-unknown-linux-musl" \
+                "assets/cmux-tui/${name}-${arch}-unknown-linux-gnu"
+            done
+            cp "assets/cmux-relay/cmux-relay-${arch}-unknown-linux-musl" \
+              "assets/cmux-relay/cmux-relay-${arch}-unknown-linux-gnu"
+          done
+
       - name: Build manifest and checksums
         run: |
           set -euo pipefail
@@ -367,6 +384,8 @@ jobs:
             --require-artifact cmux-tui-x86_64-apple-darwin \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            --require-artifact cmux-tui-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-tui-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-tui
@@ -378,6 +397,8 @@ jobs:
             --require-artifact cmux-relay-x86_64-apple-darwin \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
             --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            --require-artifact cmux-relay-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-relay-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-relay
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -581,6 +602,8 @@ jobs:
             --require-artifact cmux-tui-x86_64-apple-darwin \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            --require-artifact cmux-tui-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-tui-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-tui/$GITHUB_SHA"
@@ -592,6 +615,8 @@ jobs:
             --require-artifact cmux-relay-x86_64-apple-darwin \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
             --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            --require-artifact cmux-relay-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-relay-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA"
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -662,6 +687,8 @@ jobs:
             --require-artifact cmux-tui-x86_64-apple-darwin \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            --require-artifact cmux-tui-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-tui-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-tui/$GITHUB_SHA"
@@ -673,6 +700,8 @@ jobs:
             --require-artifact cmux-relay-x86_64-apple-darwin \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
             --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            --require-artifact cmux-relay-x86_64-unknown-linux-gnu \
+            --require-artifact cmux-relay-aarch64-unknown-linux-gnu \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA"
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -689,6 +718,8 @@ jobs:
               --require-artifact cmux-tui-x86_64-apple-darwin \
               --require-artifact cmux-tui-x86_64-unknown-linux-musl \
               --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+              --require-artifact cmux-tui-x86_64-unknown-linux-gnu \
+              --require-artifact cmux-tui-aarch64-unknown-linux-gnu \
               --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
               --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
               --artifact-base-url "https://files.cmux.com/cmux-tui/latest"
@@ -700,6 +731,8 @@ jobs:
               --require-artifact cmux-relay-x86_64-apple-darwin \
               --require-artifact cmux-relay-x86_64-unknown-linux-musl \
               --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+              --require-artifact cmux-relay-x86_64-unknown-linux-gnu \
+              --require-artifact cmux-relay-aarch64-unknown-linux-gnu \
               --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
               --artifact-base-url "https://files.cmux.com/cmux-relay/latest"
             python3 cmux-tui/scripts/verify_published_manifest.py \

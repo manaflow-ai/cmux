@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from unittest import TestCase, main
 from unittest.mock import patch
@@ -15,6 +16,7 @@ import yaml
 SCRIPT = Path(__file__).with_name("verify_published_manifest.py")
 ROOT = SCRIPT.parents[2]
 ARTIFACT_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+BUILD_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 WINDOWS_INSTALLER = ROOT / "web" / "public" / "tui" / "install-static.ps1"
 SPEC = importlib.util.spec_from_file_location("verify_published_manifest", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -404,6 +406,59 @@ class VerifyPublishedManifestTests(TestCase):
                     expected_commit=self.COMMIT,
                     required_artifacts=(self.WINDOWS,),
                 )
+
+    def test_linux_gnu_names_are_restored_from_the_single_musl_upload(self) -> None:
+        # The build uploads each Linux musl binary once; the publisher
+        # recreates the byte-identical GNU target names before checksums,
+        # manifests, attestation and upload.
+        build = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("compatibility_target", build)
+        self.assertNotIn("unknown-linux-gnu", build)
+
+        document = yaml.safe_load(ARTIFACT_WORKFLOW.read_text(encoding="utf-8"))
+        steps = document["jobs"]["publish"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore = names.index("Restore Linux GNU-named copies")
+        for download in (
+            "Download cmux-tui binaries",
+            "Download cmux-relay binaries",
+            "Download chatmux-relay binaries",
+        ):
+            self.assertLess(names.index(download), restore)
+        self.assertLess(restore, names.index("Build manifest and checksums"))
+        self.assertLess(restore, names.index("Attest raw binary subjects"))
+
+        expected: dict[str, bytes] = {}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for component, names_ in (
+                ("cmux-tui", ("cmux-tui", "cmux-tui-hook")),
+                ("cmux-relay", ("cmux-relay",)),
+            ):
+                (root / "assets" / component).mkdir(parents=True)
+                for name in names_:
+                    for arch in ("x86_64", "aarch64"):
+                        payload = f"{name}-{arch}-musl".encode("utf-8")
+                        musl = Path("assets", component, f"{name}-{arch}-unknown-linux-musl")
+                        (root / musl).write_bytes(payload)
+                        expected[str(musl)] = payload
+                        expected[str(musl).replace("-linux-musl", "-linux-gnu")] = payload
+            subprocess.run(["bash", "-c", steps[restore]["run"]], cwd=root, check=True)
+            actual = {
+                str(path.relative_to(root)): path.read_bytes()
+                for path in sorted((root / "assets").rglob("*"))
+                if path.is_file()
+            }
+        self.assertEqual(actual, expected)
+
+        verify_run = steps[names.index("Verify Unix manifests before upload")]["run"]
+        for name in (
+            "cmux-tui-x86_64-unknown-linux-gnu",
+            "cmux-tui-aarch64-unknown-linux-gnu",
+            "cmux-relay-x86_64-unknown-linux-gnu",
+            "cmux-relay-aarch64-unknown-linux-gnu",
+        ):
+            self.assertIn(f"--require-artifact {name}", verify_run)
 
 
 if __name__ == "__main__":
