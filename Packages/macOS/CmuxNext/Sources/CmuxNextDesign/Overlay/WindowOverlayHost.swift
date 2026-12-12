@@ -192,9 +192,12 @@ public final class WindowOverlayHost {
 
     /// `window`'s children changed (a page window was added or re-added):
     /// the panel goes back above every page window before the window
-    /// server composites a frame.
+    /// server composites a frame. A full screen window's top row looks for
+    /// AppKit's titlebar strip again, which is one of the children
+    /// (``FullScreenTitlebarReveal``).
     public static func childWindowsDidChange(of window: NSWindow) {
         existingHost(for: window)?.reassertOrder()
+        FullScreenTitlebarReveal.childWindowsDidChange(of: window)
     }
 
     /// Occluder rects (window coordinates), sorted by id.
