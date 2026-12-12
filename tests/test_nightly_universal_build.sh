@@ -199,7 +199,8 @@ done
 if ! awk '
   /^  prepare-nightly-variant-primary:/ { in_prepare=1; next }
   in_prepare && /^  [a-zA-Z0-9_-]+:/ { in_prepare=0 }
-  in_prepare && /runs-on: \$\{\{ github\.repository_owner/ { saw_matrix_runner=1 }
+  # #80506 names the expression with a YAML anchor (runs-on: &first-attempt-runner ${{ ... }}).
+  in_prepare && /runs-on: (&[A-Za-z0-9_-]+ )?\$\{\{ github\.repository_owner/ { saw_matrix_runner=1 }
   in_prepare && /strategy:/ { saw_serial_fallback=1 }
   in_prepare && /PREPARE_FALLBACK/ { saw_runner_matrix=1; saw_primary_tolerated=1 }
   # #33340, #49544, then #76094: the preparation is Linux work on the owned nightly-only labels
