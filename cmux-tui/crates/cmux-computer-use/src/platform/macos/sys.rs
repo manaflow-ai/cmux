@@ -518,6 +518,25 @@ pub fn sysctl_string(name: &CStr) -> Option<String> {
     }
 }
 
+/// Whether the kernel has suspended `pid` for resource starvation (swap
+/// exhaustion). One `proc_pidinfo`, no privileges for a process of ours.
+pub fn paused_by_kernel(pid: i32) -> bool {
+    // SAFETY: a zeroed plain C struct and its exact size.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is `info`, `size` bytes, alive for the call.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    n == size && super::roles::paused_by_kernel(info.pbi_flags)
+}
+
 /// A symbol looked up at run time (private or obsoleted API).
 pub fn symbol(name: &CStr) -> Option<*mut c_void> {
     // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name.
