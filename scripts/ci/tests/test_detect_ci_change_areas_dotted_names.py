@@ -45,6 +45,11 @@ class DottedNames(unittest.TestCase):
         areas, why = self.walk({SWIFT: text})
         self.assertEqual(areas, module.NO_AREAS, why)
 
+    def test_a_swift_quoted_key_prefix_does_not_name_the_script(self):
+        # CmuxNextPhone/Live/SimulatorKitRuntime.swift builds a device id as "sim:\(udid)" (cmux#81709).
+        areas, why = self.walk({SWIFT: 'return "sim:\\(udid)"\nlet key = \'sim:booted\'\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
     def test_a_swift_source_that_names_the_script_file_still_fails_open(self):
         for text in (
             'let script = "scripts/nightly-sim/sim.py"\n',
@@ -65,6 +70,7 @@ class DottedNames(unittest.TestCase):
         self.assertEqual(strip("oversim.stream", "sim"), "oversim.stream")
         self.assertEqual(strip('"http://sim/media" "https://sim:1/"', "sim"), '"http:///media" "https://:1/"')
         self.assertEqual(strip("https://host/scripts/nightly-sim/sim.py", "sim"), "https://host/scripts/nightly-sim/sim.py")
+        self.assertEqual(strip('"sim:\\(udid)" "sim: x" "sim"', "sim"), '"\\(udid)" "sim: x" "sim"')
 
 
 if __name__ == "__main__":
