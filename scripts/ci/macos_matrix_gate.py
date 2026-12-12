@@ -65,12 +65,14 @@ The GitHub reads use GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -84,8 +86,10 @@ from github_refusal import describe  # noqa: E402
 CLONE_GB = 8
 # A job not listed yet right after the run queued it is given this long to appear.
 MISSING_GRACE_S = 300
-# `due` reads at most this many of today's nightly.yml runs, newest first.
+# `due` reads at most this many of today's candidate nightly.yml runs.
 DUE_MAX_RUNS = 100
+DUE_BATCH_SIZE = 4
+DAILY_MATRIX_BRANCHES = {"macos-matrix-nightly": "nightly-next"}
 
 
 def matrix_ran(job: Mapping[str, Any] | None) -> bool:
@@ -96,26 +100,83 @@ def matrix_ran(job: Mapping[str, Any] | None) -> bool:
                                                   and job.get("conclusion") in ("success", "failure"))
 
 
+def _due_run_eligible(run: Mapping[str, Any], job_name: str, this_run: str) -> bool:
+    run_id = run.get("id")
+    if run_id is None or str(run_id) == str(this_run):
+        return False
+    expected_branch = DAILY_MATRIX_BRANCHES.get(job_name)
+    if expected_branch:
+        branch = run.get("head_branch")
+        if branch is not None and branch != "" and branch != expected_branch:
+            return False
+    return True
+
+
+def _run_holds_day(run_id: Any, jobs: Iterable[Mapping[str, Any]], job_name: str) -> str | None:
+    for job in jobs:
+        name = str(job.get("name") or "")
+        if (name == job_name or name.startswith(f"{job_name} leg ")) and matrix_ran(job):
+            return f"{name} already ran today in run {run_id}"
+        if name.startswith(f"{job_name} ") and job.get("status") == "in_progress":
+            return f"{name} is running in run {run_id}"
+    return None
+
+
 def due(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_name: str,
         this_run: str) -> tuple[bool, str]:
-    """(due, why): due unless another of today's runs (RUNS, newest first) has a JOB_NAME that ran."""
-    for index, run in enumerate(runs):
-        if index >= DUE_MAX_RUNS:
-            break
-        if str(run.get("id")) == str(this_run):
+    """(due, why): due unless another of today's runs (RUNS, newest first) has a JOB_NAME that ran.
+
+    The daily matrix runs on the first eligible run of the UTC day, so probing oldest-first in
+    bounded batches finds an earlier hit on the first batch instead of scanning every later run.
+    """
+    candidates: list[Any] = []
+    seen: set[str] = set()
+    for run in runs:
+        if not isinstance(run, Mapping) or not _due_run_eligible(run, job_name, this_run):
             continue
-        for job in jobs_of(run.get("id")):
-            name = str(job.get("name") or "")
-            if (name == job_name or name.startswith(f"{job_name} leg ")) and matrix_ran(job):
-                return False, f"{name} already ran today in run {run.get('id')}"
-            if name.startswith(f"{job_name} ") and job.get("status") == "in_progress":
-                return False, f"{name} is running in run {run.get('id')}"
+        rid = run.get("id")
+        key = str(rid)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(rid)
+        if len(candidates) >= DUE_MAX_RUNS:
+            break
+    # RUNS arrives newest-first from GitHub; check oldest-first because the earliest run of the day ran the matrix.
+    candidates.reverse()
+    batch_size = max(1, DUE_BATCH_SIZE)
+    for start in range(0, len(candidates), batch_size):
+        batch = candidates[start:start + batch_size]
+        loaded: dict[int, list] = {}
+        errors: dict[int, BaseException] = {}
+        if len(batch) == 1:
+            try:
+                loaded[0] = jobs_of(batch[0])
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 - consistent with multi-run batch path
+                errors[0] = exc
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                futures = {idx: pool.submit(jobs_of, rid) for idx, rid in enumerate(batch)}
+                for idx, fut in futures.items():
+                    try:
+                        loaded[idx] = fut.result()
+                    except (Exception, SystemExit) as exc:  # noqa: BLE001 - raise in batch order if no earlier hit
+                        errors[idx] = exc
+        for idx, rid in enumerate(batch):
+            if idx in errors:
+                raise errors[idx]
+            why = _run_holds_day(rid, loaded[idx], job_name)
+            if why is not None:
+                return False, why
     return True, f"no {job_name} ran today yet"
 
 
-def todays_runs(repo: str, token: str, now: float | None = None) -> list:
+def todays_runs(repo: str, token: str, now: float | None = None, *, branch: str | None = None) -> list:
     day = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() if now is None else now))
-    data = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?created=%3E%3D{day}&per_page=100", token)
+    query = f"created=%3E%3D{day}&per_page=100"
+    if branch:
+        query = f"branch={urllib.parse.quote(branch, safe='')}&{query}"
+    data = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?{query}", token)
     runs = data.get("workflow_runs") if isinstance(data, dict) else None
     if not isinstance(runs, list):
         raise RuntimeError("the runs response has no `workflow_runs` list")
@@ -615,7 +676,7 @@ def main(argv: list[str]) -> int:
             is_due, why = True, "vars.MACOS_MATRIX_EVERY_RUN is set"
         else:
             try:
-                is_due, why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
+                is_due, why = due(todays_runs(args.repo, token, branch=DAILY_MATRIX_BRANCHES.get(args.job)), latest_jobs(args.repo, token), args.job,
                                   args.run_id)
             except Exception as err:  # noqa: BLE001 - unknown: not due, unless the publish waits on the matrix
                 blocks = bool(os.environ.get("MACOS_MATRIX_BLOCKS"))
@@ -631,7 +692,7 @@ def main(argv: list[str]) -> int:
                                 args.hold_minutes * 60)
         if not passed and args.daily and why.endswith("finished: skipped"):
             try:
-                is_due, due_why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
+                is_due, due_why = due(todays_runs(args.repo, token, branch=DAILY_MATRIX_BRANCHES.get(args.job)), latest_jobs(args.repo, token), args.job,
                                       args.run_id)
             except Exception as err:  # noqa: BLE001 - unknown: the skip holds the build, as before
                 is_due, due_why = True, f"today's runs could not be read ({read_failure(err)[0]})"

@@ -32,6 +32,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -121,13 +122,21 @@ def explain(error: urllib.error.HTTPError, what: str) -> None:
 # gh_budget_wait.sh reads them). A call refused for a spent hour moves to the next spare at once, with no wait:
 # run 45823496118's generate-nightly-deltas and run 45825165164's keep-published-dsyms gave up on github.token's
 # spent hour ("the next try (1098s away) is past this download's 240s retry budget", 2026-11-26).
+_STATE_LOCK = threading.Lock()
+_token_generation = 0
 spares: list[str] = []
 # The token the calls use now: the job's own until a spare takes over.
 active: str | None = None
 
 
 def token_for(token: str) -> str:
-    return active or token
+    with _STATE_LOCK:
+        return active or token
+
+
+def _snapshot_token() -> tuple[str | None, int]:
+    with _STATE_LOCK:
+        return active, _token_generation
 
 
 def rate_limited(error: urllib.error.HTTPError) -> bool:
@@ -136,17 +145,25 @@ def rate_limited(error: urllib.error.HTTPError) -> bool:
     return error.code == 429 or (error.code == 403 and headers.get("X-RateLimit-Remaining") == "0")
 
 
-def next_spare(error: urllib.error.HTTPError, what: str) -> bool:
+def next_spare(error: urllib.error.HTTPError, what: str, *, seen_generation: int | None = None,
+               seen_active: str | None = None) -> bool:
     """Move to the next spare after a spent hour, or past a spare that cannot read (401, a 403 that is no limit)."""
-    global active, job_refusal
-    on_spare = active is not None
-    if not on_spare and rate_limited(error):
-        job_refusal = error
-    if not (rate_limited(error) or on_spare and error.code in (401, 403, 404)):
-        return False
-    while spares:
-        active = spares.pop(0)
-        print(f"{what}: HTTP {error.code}; the next try goes out on a spare token now ({len(spares)} left)",
+    global active, job_refusal, _token_generation
+    switched_left: int | None = None
+    with _STATE_LOCK:
+        on_spare = (active is not None) if seen_generation is None else (seen_active is not None)
+        if not (rate_limited(error) or on_spare and error.code in (401, 403, 404)):
+            return False
+        if seen_generation is not None and _token_generation != seen_generation:
+            return active is not None
+        if not on_spare and rate_limited(error):
+            job_refusal = error
+        if spares:
+            active = spares.pop(0)
+            _token_generation += 1
+            switched_left = len(spares)
+    if switched_left is not None:
+        print(f"{what}: HTTP {error.code}; the next try goes out on a spare token now ({switched_left} left)",
               file=sys.stderr)
         return True
     return False
@@ -156,19 +173,31 @@ def next_spare(error: urllib.error.HTTPError, what: str) -> bool:
 job_refusal: urllib.error.HTTPError | None = None
 
 
-def back_to_job_token(error: urllib.error.HTTPError, what: str) -> urllib.error.HTTPError:
+def back_to_job_token(error: urllib.error.HTTPError, what: str, *, seen_generation: int | None = None,
+                      seen_active: str | None = None) -> urllib.error.HTTPError:
     """Every spare is spent or cannot read: go back to the job's own token and wait for its hour's reset.
     2026-11-28 09:46Z (keep-published-dsyms, run 46125411693): github.token's hour was spent (403), both
     CI_POOL_TOKEN spares answered 401, and the 401 ended the download in 1 s with the reset under an hour away."""
-    global active
-    if active is None:
-        return error
-    if job_refusal is None or error.code not in (401, 403, 404) or rate_limited(error):
-        return error
-    active = None
-    print(f"{what}: HTTP {error.code} on the last spare; back on the job's token until its hour resets",
-          file=sys.stderr)
-    return job_refusal
+    global active, _token_generation
+    announced = False
+    with _STATE_LOCK:
+        if seen_generation is not None and _token_generation != seen_generation:
+            if (active is None and seen_active is not None and job_refusal is not None and
+                    error.code in (401, 403, 404) and not rate_limited(error)):
+                return job_refusal
+            return error
+        if active is None:
+            return error
+        if job_refusal is None or error.code not in (401, 403, 404) or rate_limited(error):
+            return error
+        active = None
+        _token_generation += 1
+        announced = True
+        saved = job_refusal
+    if announced:
+        print(f"{what}: HTTP {error.code} on the last spare; back on the job's token until its hour resets",
+              file=sys.stderr)
+    return saved
 
 
 def with_retries(call, what: str):
@@ -177,12 +206,13 @@ def with_retries(call, what: str):
     attempt = 0
     while True:
         attempt += 1
+        seen_active, seen_generation = _snapshot_token()
         try:
             return call()
         except urllib.error.HTTPError as error:
-            if next_spare(error, what):
+            if next_spare(error, what, seen_generation=seen_generation, seen_active=seen_active):
                 continue
-            error = back_to_job_token(error, what)
+            error = back_to_job_token(error, what, seen_generation=seen_generation, seen_active=seen_active)
             if not retryable(error.code) or attempt >= MAX_ATTEMPTS:
                 explain(error, what)
                 raise
