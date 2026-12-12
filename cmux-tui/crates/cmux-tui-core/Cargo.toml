@@ -17,7 +17,7 @@ hotpatch = ["dep:subsecond"]
 # Compile the `identify` reply (cmux-tui's src/bin/cmux-tui/identify.rs) into this crate,
 # for processes whose entry point is not the cmux-tui binary, which installs it:
 # tests, the Windows cmux_tui.dll, the hot-patch binary (server/identify_reply.rs).
-bundled-identify = []
+bundled-identify = ["dep:cmux-device-kind"]
 
 [dependencies]
 cmux-transport-rewrite.workspace = true
@@ -87,7 +87,7 @@ cmux-api-compat.workspace = true
 cmux-terminal-iface.workspace = true
 cmux-terminal-sizing.workspace = true
 # This machine's device kind for `identify` (`machine_device`, `machine_symbol`).
-cmux-device-kind.workspace = true
+cmux-device-kind = { workspace = true, optional = true }
 serde.workspace = true
 subsecond = { workspace = true, optional = true }
 # float_roundtrip, unbounded_depth: the cached session snapshot keeps its public values as JSON text
