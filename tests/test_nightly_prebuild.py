@@ -95,6 +95,7 @@ class Take(unittest.TestCase):
                 def stall(command, *, check, timeout, env):
                     self.assertEqual(timeout, expected_timeout)
                     self.assertTrue(check)
+                    self.assertEqual(Path(command[1]).name, "download-run-artifact.py")
                     (Path(env["TMPDIR"]) / "partial.zip").write_bytes(b"incomplete")
                     raise subprocess.TimeoutExpired(command, timeout)
 
@@ -109,7 +110,12 @@ class Take(unittest.TestCase):
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
                     patch.object(pb.time, "monotonic", side_effect=monotonic),
-                    patch.object(pb.subprocess, "run", side_effect=stall) as run,
+                    patch.object(pb.OwnRun, "from_env", return_value=None),
+                    patch.object(pb.R2Handoff, "from_env", return_value=None),
+                    patch.object(pb, "archive_size", return_value=None),
+                    patch.object(pb, "stage_direct_archive", return_value=None),
+                    patch.object(pb, "service_download", return_value=False),
+                    patch.object(pb, "run_bounded", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
                     self.assertEqual(pb.main(["take", "--workdir", str(workdir)]), 0)
