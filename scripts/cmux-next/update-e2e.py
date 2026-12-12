@@ -741,7 +741,7 @@ def main():
     work = tempfile.mkdtemp(prefix="cmux-update-e2e-")
     config = os.path.join(work, "cmux.json")
     with open(config, "w") as f:
-        json.dump({"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True}}, f)
+        json.dump({"updates": {"installOnQuit": True}}, f)
     log = open(os.path.join(work, "app.log"), "a")
     acpmux_config = add_fake_harness(work)
     try:
@@ -810,7 +810,7 @@ def main():
             # The quit leg needs updates.installOnQuit on (off by default, the nightly restart
             # policy). The harness's settings file asks for it; print what the app read from it,
             # then write the file again and read the value back.
-            for key in ("updates.installOnQuit", "app.quitBehavior"):
+            for key in ("updates.installOnQuit",):
                 print(f"settings.get {key} at launch: {json.dumps(app.rpc('settings.get', {'path': key}))} (harness file {app.config})")
             # settings.set refuses these keys (setting_user_only: only a person may change them), so
             # the file is the harness's one route. Show what the file holds now and what the app
@@ -821,7 +821,7 @@ def main():
             print(f"settings root keys: {sorted(root) if isinstance(root, dict) else root!r}; "
                   f"updates={json.dumps((root or {}).get('updates') if isinstance(root, dict) else None)}")
             with open(app.config, "w") as f:
-                json.dump({"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True}}, f)
+                json.dump({"updates": {"installOnQuit": True}}, f)
             on = wait(lambda: (app.rpc("settings.get", {"path": "updates.installOnQuit"}) or {}).get("value") is True, 20)
             record("install on quit turned on before the quit", bool(on),
                    json.dumps(app.rpc("settings.get", {"path": "updates.installOnQuit"})))
@@ -893,12 +893,6 @@ def main():
         except RuntimeError as error:
             print(f"trust reset: {error}")
         try:
-            with open(config, "w") as f:
-                json.dump({"app": {"quitBehavior": "end-everything"}}, f)
-            # The app reloads cmux.json from its file watcher: wait until it reports the new quit behavior.
-            # Best effort (the quit below asks for End Everything outright too).
-            if not wait(lambda: (app.rpc("settings.get", {"path": "app.quitBehavior"}) or {}).get("value") not in (None, "keep"), 10, 0.1):
-                print("final quit: the app never reported the new app.quitBehavior in 10 s; quitting anyway")
             app.quit(end_everything=True)
         except Exception as error:  # noqa: BLE001 - cleanup continues
             print(f"final quit: {error}")

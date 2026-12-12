@@ -310,11 +310,6 @@
           "title": "Quitting",
           "rows": [
             {
-              "key": "app.quitBehavior",
-              "title": "When quitting",
-              "summary": "Keep background terminals and agents alive after cmux closes, or end them."
-            },
-            {
               "key": "app.warnBeforeQuitShortcut",
               "title": "Warn before quitting with ⌘Q",
               "summary": "Require pressing ⌘Q a second time to confirm quitting."

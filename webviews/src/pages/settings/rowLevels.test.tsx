@@ -23,7 +23,6 @@ test("a link to a key opens its home; an old Personalization link opens the page
   expect(routeSection("appearance", "appearance.backgroundOpacity")).toBe("appearance");
   // Text Size is drawn by Appearance's density card.
   expect(routeSection("general", "appearance.metrics.chromeFontSize")).toBe("appearance");
-  expect(routeSection("general", "app.quitBehavior")).toBe("general");
   expect(routeSection("personalization", "personalization.sounds")).toBe("notifications");
   expect(routeSection("personalization", "personalization.chief")).toBe("chief");
   expect(routeSection("personalization", null)).toBe("appearance");

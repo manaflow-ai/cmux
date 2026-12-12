@@ -69,9 +69,7 @@ fn closed_history_takes_whole_numbers_only() {
 }
 
 #[test]
-fn legacy_values_read_without_diagnostics() {
-    let quit = read("quit_behavior", json!({"app": {"quitBehavior": "end"}}));
-    assert_eq!(quit["values"]["behavior"], "end-keep-layout");
+fn font_smoothing_legacy_value_reads_without_diagnostics() {
     let smoothing = read("font_smoothing", json!({"appearance": {"fontSmoothing": "system"}}));
     assert_eq!(smoothing["values"]["mode"], "auto");
 }
@@ -424,25 +422,6 @@ fn chrome_placement_choices_say_the_swift_order() {
     let found = messages(&bad);
     assert!(found.iter().any(|m| m.0 == "tabs.barOrder" && m.1.starts_with("expected one of \"")));
     assert!(found.iter().any(|m| m.0 == "sidebar.spacesPosition"));
-}
-
-#[test]
-fn quit_behavior_legacy_values_and_message() {
-    assert_eq!(read("quit_behavior", json!({}))["values"]["behavior"], "keep");
-    let end = read("quit_behavior", json!({"app": {"quitBehavior": "end"}}));
-    assert_eq!(end["values"]["behavior"], "end-keep-layout");
-    assert!(messages(&end).is_empty());
-    let ask = read("quit_behavior", json!({"app": {"quitBehavior": "ask"}}));
-    assert_eq!(ask["values"]["behavior"], "keep");
-    assert!(messages(&ask).is_empty());
-    let bad = read("quit_behavior", json!({"app": {"quitBehavior": "nope"}}));
-    assert_eq!(
-        messages(&bad)[0],
-        (
-            "app.quitBehavior".to_owned(),
-            "expected one of \"keep\", \"end-keep-layout\", \"end-everything\"".to_owned()
-        )
-    );
 }
 
 #[test]

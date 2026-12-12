@@ -411,6 +411,16 @@
       "since": "2026-12-07",
       "until": "2027-02-05",
       "why": "The Chief pet's characters are removed with the pet (2026-12-07): a Chief shows its own picture or its monogram."
+    },
+    {
+      "key": "app.quitBehavior",
+      "reason": "Quit cmux quits the app and keeps every session running; Quit and End Sessions and Quit and End Everything are command palette rows and cmux app quit flags",
+      "why": "One Quit (CMUX-630, Leo 2026-11-15: \"we should just have the one quit and it's the same quit when i right click the icon in the dock and it quits while keeping the background services alive. just less to think about\"; \"the quit is just the quit of the app, not the background daemons and whatever\"). Cmd-Q, the menu and the Dock stopped reading it in #44030; cmux app quit with no flag keeps the sessions too."
+    },
+    {
+      "key": "app.confirmQuit",
+      "reason": "no quit asks first: Quit cmux never ends a session",
+      "why": "The \"Quit cmux?\" question guarded a Cmd-Q that could end the sessions (Lawrence 2026-11-10); since #44030 none can, and the question is gone (CMUX-630)."
     }
   ]
 }
