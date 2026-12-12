@@ -85,6 +85,18 @@ impl Hub {
         true
     }
 
+    /// The launch credential live chat `id` holds now, if any, never a withdrawn one: what every
+    /// reader of its launch env builds it with (`spawn_profile_for`), as its spawn does. Built
+    /// without it, a Cloud Claude chat on its owner's delivered credential (own mode, no team
+    /// route on the machine) refused `claude.cloud.no_route` in the usage pass, subagent
+    /// transcripts and the forum, background-task and workflow envs while the chat itself ran
+    /// (production, 2026-12-01: one chat refused every ten minutes between its turns).
+    pub(crate) fn held_launch_credential(&self, id: &str) -> Option<AgentCredential> {
+        let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()?;
+        let held = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        held.filter(|_| !session.read_meta(|meta| meta.credential_withdrawn))
+    }
+
     /// Refuses `credential` for a chat of `harness` when its variable serves another family.
     pub(crate) async fn credential_serves(
         &self,
