@@ -14,6 +14,7 @@ pub mod backoff;
 mod browser;
 mod browser_provider;
 pub mod diagnostics;
+pub mod event_pattern;
 mod event_bus;
 #[cfg(unix)]
 mod image_paste;
