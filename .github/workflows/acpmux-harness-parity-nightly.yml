@@ -50,9 +50,9 @@ jobs:
     permissions:
       contents: read
       id-token: write  # The fleet client uses this run's OIDC token to submit and wait over the public route.
-    # The packed slot kills its light step after 10 minutes (run 48960447843). The exclusive Mac
-    # measurement can take hours to queue and finish, so keep the waiting client on a native Linux runner.
-    runs-on: ubuntu-24.04 # owned-pool-unfit: a packed slot's light-step limit interrupts the parity readback
+    # Keep the client on the standard Linux runner so it can wait through the full measurement.
+    # The packed runner's step deadline interrupts the readback while the measurement is still queued.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: wait through the fleet measurement
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
