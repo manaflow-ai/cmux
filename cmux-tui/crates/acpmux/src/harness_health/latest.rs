@@ -139,6 +139,7 @@ pub fn parse(channel: Channel, body: &Value) -> Option<String> {
         _ => body
             .get("version")
             .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
             .or_else(|| body.get("tag_name").and_then(Value::as_str))
             .or_else(|| body.as_str()),
     }?;

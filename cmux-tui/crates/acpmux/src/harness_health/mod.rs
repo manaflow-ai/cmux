@@ -570,7 +570,6 @@ impl HealthService {
     /// Sets where to ask and keep the copy, and reads the saved copy.
     pub fn attach(&self, settings: Settings) {
         if let Some(rows) = &settings.fixture {
-            self.record_version_changes(&previous, &rows);
             self.replace_rows(rows.clone());
             *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
             return;
