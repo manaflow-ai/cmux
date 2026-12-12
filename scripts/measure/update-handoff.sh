@@ -5,8 +5,9 @@
 # the window list, so it runs alone on a display worker:
 #   cmux-ci run --class exclusive --measurement --label measure --display --script scripts/measure/update-handoff.sh \
 #     --ref <sha> --artifact artifacts/update-handoff/report.json [--arg=--rounds=5] [--arg=--shots]
-# --arg=--shots also records each arm's first relaunch through CuaDriver (the fleet's one Screen Recording grant;
-# screencapture run by a fleet step records only the desktop) into artifacts/update-handoff/shots.tar.gz.
+# --arg=--shots also records every relaunch through CuaDriver (the fleet's one Screen Recording grant; screencapture
+# run by a fleet step records only the desktop) into artifacts/update-handoff/shots.tar.gz, and measures how long each
+# shows an empty pane (blank_pane_ms).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null

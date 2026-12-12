@@ -16,10 +16,14 @@ Per round, from the relaunch request (t0):
   no_window_ms         total time no window of the app (either copy) is on screen, up to 2 s after the new one's first
   longest_gap_ms       the longest such interval
   old_exit_ms          the old copy's exit
-Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians). `--shots` also records each arm's first
-relaunch as a video into DIR/shots-<arm>-1/ through CuaDriver: a fleet step's own screencapture holds no Screen
-Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac where CuaDriver cannot record
-prints `SHOTS-CANNOT reason` and the round still measures.
+  blank_pane_ms        (`--shots`) how long the window's page area shows an empty pane: one even color over the page
+                       area right of the sidebar, below the tab strip (``blank_pane``), from the round's video
+Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians, and per arm the rounds with a blank pane).
+`--shots` records every round as a video into DIR/shots-<arm>-<n>/ through CuaDriver: a fleet step's own
+screencapture holds no Screen Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac
+where CuaDriver cannot record prints `SHOTS-CANNOT reason` and the round still measures; one without ffprobe leaves
+blank_pane_ms out (``update-handoff-bench.py --blank DIR`` reads the videos again where it is). Each round also keeps
+the relaunched copy's launch marks (`debug.timings`), so a blank pane names what drew late.
 """
 import argparse, json, os, signal, statistics, subprocess, sys, time
 
@@ -27,7 +31,44 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import BenchApp, bundle_executable  # noqa: E402  the one launch path
 
-KEYS = ["first_new_window_ms", "no_window_ms", "longest_gap_ms", "old_exit_ms"]
+KEYS = ["first_new_window_ms", "no_window_ms", "longest_gap_ms", "old_exit_ms", "blank_pane_ms"]
+# The page area of a 1024x768 bench display's one window, as fractions of the frame: right of the sidebar, below the tab
+# strip and the notification banners' row, above the window's bottom edge.
+PAGE_AREA = (0.235, 0.195, 0.975, 0.9)
+# An empty pane is one even color there: the darkest and lightest pixels within this much (a page, a desktop, a
+# composer each span over 100).
+BLANK_SPREAD = 40
+FFPROBE = next((p for p in ("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe") if os.path.exists(p)), None)
+
+
+def blank_pane(video):
+    """Milliseconds of `video` whose page area is one even color (``PAGE_AREA``, ``BLANK_SPREAD``), and the spans; None
+    without ffprobe or a readable video. The recording keeps a frame only when the screen changed, so each frame counts
+    until the next one."""
+    if not FFPROBE or not os.path.exists(video):
+        return None
+    x, y, x2, y2 = PAGE_AREA
+    crop = f"crop=iw*{x2 - x}:ih*{y2 - y}:iw*{x}:ih*{y}"
+    out = subprocess.run([FFPROBE, "-v", "error", "-f", "lavfi", f"movie={video},{crop},signalstats", "-show_entries",
+                          "frame=pts_time:frame_tags=lavfi.signalstats.YMIN,lavfi.signalstats.YMAX", "-of", "csv=p=0"],
+                         capture_output=True, text=True)
+    frames = []
+    for line in out.stdout.splitlines():
+        parts = line.split(",")
+        if len(parts) == 3:
+            frames.append((float(parts[0]), int(parts[2]) - int(parts[1]) < BLANK_SPREAD))
+    if out.returncode != 0 or not frames:
+        return None
+    spans, start = [], None
+    for (t, blank), (t_next, _) in zip(frames, frames[1:] + [(frames[-1][0], False)]):
+        if blank and start is None:
+            start = t
+        if start is not None and not blank:
+            spans.append((start, t))
+            start = None
+    if start is not None:
+        spans.append((start, frames[-1][0]))
+    return {"ms": round(sum(b - a for a, b in spans) * 1000), "spans_s": [[round(a, 3), round(b, 3)] for a, b in spans]}
 
 
 def build_sampler(out):
@@ -146,13 +187,30 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
         recorder.stop()
     samples = [json.loads(line) for line in proc.communicate()[0].splitlines() if line.strip()]
     result = measure(samples, t0, old_pid, old_exit)
-    result.update({"round": n, "arm": arm, "answer": answer, "samples": samples, "t0": t0, "old_pid": old_pid})
+    blank = blank_pane(os.path.join(out, f"shots-{arm}-{n}", "recording.mp4")) if recorder else None
+    result["blank_pane_ms"] = blank["ms"] if blank else None
+    # The relaunched copy owns the tag's socket now: its launch marks, from the relaunch request.
+    timings = bench.rpc("debug.timings", timeout=10)
+    if isinstance(timings, dict) and isinstance(timings.get("launch_ms_since_process_start"), dict):
+        zero = (timings.get("process_start_epoch_ms") or 0) / 1000 - t0
+        result["new_copy_marks_ms"] = {k: round(v + zero * 1000) for k, v in timings["launch_ms_since_process_start"].items()}
+    result.update({"round": n, "arm": arm, "answer": answer, "samples": samples, "t0": t0, "old_pid": old_pid, "blank": blank})
     print(f"round {n} {arm}: " + " ".join(f"{k}={result[k]}" for k in KEYS), flush=True)
     end_all(executable)
     return result
 
 
+def reread_blank(folder):
+    """`--blank DIR`: blank_pane for every round video under DIR (a Mac whose run had no ffprobe)."""
+    for name in sorted(os.listdir(folder)):
+        video = os.path.join(folder, name, "recording.mp4")
+        if name.startswith("shots-") and os.path.exists(video):
+            print(name, json.dumps(blank_pane(video)), flush=True)
+
+
 def main():
+    if sys.argv[1:2] == ["--blank"]:
+        return reread_blank(sys.argv[2])
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", required=True)
     parser.add_argument("--arm", choices=["plain", "handoff"], action="append")
@@ -167,13 +225,14 @@ def main():
     rounds = []
     for n in range(1, args.rounds + 1):
         for arm in arms:  # interleaved, so drift hits both arms alike
-            rounds.append(one_round(args.app, arm, n, args.out, sampler, args.shots and n == 1, args.seconds))
+            rounds.append(one_round(args.app, arm, n, args.out, sampler, args.shots, args.seconds))
     medians = {}
     for arm in arms:
         mine = [r for r in rounds if r["arm"] == arm]
         medians[arm] = {k: (statistics.median(v) if (v := [r[k] for r in mine if r[k] is not None]) else None) for k in KEYS}
         medians[arm]["rounds"] = len(mine)
         medians[arm]["rounds_with_gap"] = sum(1 for r in mine if (r["no_window_ms"] or 0) > 0)
+        medians[arm]["rounds_with_blank_pane"] = sum(1 for r in mine if (r["blank_pane_ms"] or 0) > 0)
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump({"medians": medians, "rounds": rounds}, f, indent=1)
     print("UPDATE-HANDOFF " + json.dumps(medians), flush=True)

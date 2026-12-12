@@ -24,6 +24,12 @@ extension UpdaterService {
         relaunchesBesideNow = plan.beside
         updaterWillRelaunchApplication()
         guard plan.beside else { return plain() }
+        // The installed build draws this copy's pages over its panes until they paint: it opens once they are saved.
+        let open: @MainActor () -> Void = { [weak self] in self?.openBeside(plain, environment: environment) }
+        if let saves = savesBeforeBeside { saves(open) } else { open() }
+    }
+
+    private func openBeside(_ plain: @escaping () -> Void, environment: [String: String]) {
         let started = UpdateBesideHandoff.start(
             bundle: Bundle.main.bundleURL, environment: environment, log: { [weak self] in self?.log.append($0) },
             fallBack: { [weak self] in
