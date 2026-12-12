@@ -122,14 +122,13 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
     public static func browserTabs(_ count: Int) -> String {
         String(localized: "classicImport.preview.browserTabs", defaultValue: "\(count) browser tabs", table: "ImportSuggestions", bundle: .localizedModule)
     }
-    public static func filePages(_ count: Int) -> String {
-        String(localized: "classicImport.preview.filePages", defaultValue: "\(count) file pages", table: "ImportSuggestions", bundle: .localizedModule)
-    }
     public static func sshWorkspaces(_ count: Int) -> String {
         String(localized: "classicImport.preview.sshWorkspaces", defaultValue: "\(count) SSH workspaces", table: "ImportSuggestions", bundle: .localizedModule)
     }
-    public static func agentChats(_ count: Int) -> String {
-        String(localized: "classicImport.preview.agentChats", defaultValue: "\(count) agent chats", table: "ImportSuggestions", bundle: .localizedModule)
+    /// "3 agent sessions, resumed in their terminals" (`claude --resume`, `codex resume`, as classic did).
+    public static func agentSessions(_ count: Int) -> String {
+        String(localized: "classicImport.preview.agentSessions", defaultValue: "\(count) agent sessions, resumed in their terminals",
+               table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static func cloudVMsSkipped(_ count: Int) -> String {
         String(localized: "classicImport.preview.cloudVMsSkipped", defaultValue: "\(count) Cloud VM workspaces stay in classic cmux.",
@@ -139,23 +138,6 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.interruptedClose",
                defaultValue: "\(count) workspaces left by an interrupted import close first, and their terminals end.",
                table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    public static var opensAsSaved: String {
-        String(localized: "classicImport.preview.opensAsSaved", defaultValue: "They open exactly as classic saved them.", table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    /// "They open exactly as classic saved them: pages load, SSH hosts connect and agent chats resume."
-    public static var opensAsSavedDoing: String {
-        String(localized: "classicImport.preview.opensAsSavedDoing", defaultValue: "They open exactly as classic saved them: %@.",
-               table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    public static var pagesLoad: String {
-        String(localized: "classicImport.preview.pagesLoad", defaultValue: "pages load", table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    public static var hostsConnect: String {
-        String(localized: "classicImport.preview.hostsConnect", defaultValue: "SSH hosts connect", table: "ImportSuggestions", bundle: .localizedModule)
-    }
-    public static var chatsResume: String {
-        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent chats resume", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var stillOpen: String {
         String(localized: "classicImport.preview.stillOpen",
