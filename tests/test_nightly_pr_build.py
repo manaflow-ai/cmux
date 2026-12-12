@@ -140,7 +140,7 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        self.assertIn("needs: [coalesce]", route)
+        self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
@@ -295,8 +295,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertIn('"$client" cancel "$step" --reason "nightly pr build: job cancelled"', text)
         self.assertIn("arm64", npb.ARCHS)
-        # The gateway runner refuses any job whose id does not end in -fleet.
-        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'mac-gateway'", text, re.M)
+        # The packed controller runner refuses any job whose id does not end in -fleet.
+        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'cmux-ctl-linux-x64'", text, re.M)
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
@@ -319,8 +319,8 @@ class Workflow(unittest.TestCase):
             "if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}",
             match.group(1),
         )
-        # The fleet controller is tailnet-only: the job stays on the gateway label, never a variable.
-        self.assertIn("|| 'mac-gateway' }}", match.group(1))
+        # The fleet controller uses the packed Linux controller slot, never a variable runner label.
+        self.assertIn("|| 'cmux-ctl-linux-x64' }}", match.group(1))
         self.assertNotIn("vars.", re.search(r"runs-on: (.*)", match.group(1)).group(1))
 
     def test_queue_wait_is_bounded_and_an_unstarted_step_is_cancelled(self) -> None:
