@@ -53,9 +53,17 @@ env:
   PRESET: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.preset || 'nightly' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-degenerate-lab
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
   self-edit:
+    needs: ci-infra-overlay
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 10 && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
     uses: ./.github/workflows/self-edit-sweep.yml
     with:
@@ -131,6 +139,13 @@ jobs:
           key: ${{ steps.day.outputs.key }}-started
           lookup-only: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
@@ -265,6 +280,13 @@ jobs:
           mode: restore
           name: degenerate-lab-release
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.part == 'webview'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
         shell: bash

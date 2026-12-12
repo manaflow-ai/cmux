@@ -35,8 +35,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::cli::send_relay::{self, SendRelay};
 use crate::client::Client;
+use crate::send_relay::{self, SendRelay};
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
@@ -151,7 +151,7 @@ impl RelayRead {
                 return None;
             }
             RemoteState::Stale { as_of_ms } => {
-                format!("listed as of {} ago", crate::cli::ls_table::ago(now, as_of_ms))
+                format!("listed as of {} ago", crate::ls_table::ago(now, as_of_ms))
             }
             RemoteState::Missing => "not listed".to_owned(),
         };
@@ -371,7 +371,7 @@ impl FarRead {
                 let socket = client.socket().to_owned();
                 let mut peers = peer_rows(client).await.unwrap_or_default();
                 peers.retain(|peer| named_peer(peer, only.as_ref()));
-                crate::cli::ls_ssh::rows(&socket, &peers, false, deadline).await
+                crate::ls_ssh::rows(&socket, &peers, false, deadline).await
             };
             tokio::time::timeout_at(until, read).await.unwrap_or_default()
         };

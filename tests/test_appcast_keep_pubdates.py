@@ -32,7 +32,7 @@ def dates(path: Path) -> dict[str, str | None]:
 
 
 def run(*args: str) -> None:
-    subprocess.run([sys.executable, str(TOOL), *args], check=True, capture_output=True, text=True)
+    subprocess.run([sys.executable, str(TOOL), *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
 def test_rewriting_the_feed_with_an_existing_item_keeps_its_date() -> None:

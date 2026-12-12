@@ -23,7 +23,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     var tabs: [TabsKitTab] { get }
     /// The tab on screen; nil only when there are no tabs.
     var activeTabID: TabsKitTab.ID? { get }
-    /// The (+) button's options. The first is the default kind.
+    /// The (+) button's options. The first is the default kind. Empty while no tab can be made
+    /// (no link to its backend, say): (+) stays where it is and a tap calls `newTabUnavailable()`.
     var newTabOptions: [TabsKitNewTabOption] { get }
 
     /// Makes `id` the active tab (a card tapped, a swipe, a suggestion).
@@ -122,6 +123,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// True when the page menu, opened while the tab's drawer is one tap away (the paged strip),
     /// opens that drawer instead: one menu with two ways in. Default false.
     func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool
+    /// The buttons of the tab drawer's bar, under its header, when the source names them: they
+    /// need not be rows of the page menu, and a row of it that is one of them is not shown twice.
+    /// Nil (the default): the drawer makes them of the page menu's own first short titles
+    /// (`TabsKitMenuItem.drawerBar(of:)`). Empty: no bar.
+    func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]?
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -171,6 +177,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     var notice: String? { get }
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
+    /// (+) was tapped (the strip's New Tab chip, the grid's (+)) while `newTabOptions` is empty:
+    /// say why no tab can be made, and what happens next. (+) is never hidden for it. Default: nothing.
+    func newTabUnavailable()
     /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
     /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
     /// stands between two panes). Default: all of `tabs`.
@@ -222,6 +231,7 @@ extension TabsDataSource {
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] { pageMenu(for: tab) }
     public func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool { false }
+    public func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]? { nil }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
@@ -237,6 +247,7 @@ extension TabsDataSource {
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
     public var notice: String? { nil }
     public func clearNotice() {}
+    public func newTabUnavailable() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
 }
