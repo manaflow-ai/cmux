@@ -157,6 +157,20 @@ class RoutingSimTest(unittest.TestCase):
         self.assertEqual(routing_sim._pr_weight({"on": {"pull_request": {"types": ["closed"]}}}), 0.0)
         self.assertEqual(routing_sim._pr_weight({"on": "push"}), 0.0)
 
+    def test_an_elastic_change_replays_listed_queues_unchanged(self):
+        # cmux#79390 (2026-12-12): its only routing change was an elastic nscloud job's weight (40.2 -> 34.4 a push),
+        # yet one shared random stream shifted every later draw and the unchanged cmux-mac jobs read p95 1439 s -> 3213 s.
+        runners = routing_sim.load_census(str(census(self.dir / "tight.json", broad=3, few=1)))
+        listed = [routing_sim.Job("w.yml", f"j{i}", ("cmux-linux",), 0.6) for i in range(20)]
+        vendor = ("nscloud-ubuntu-24.04-amd64-4x8",)
+        base = [routing_sim.Job("v.yml", "vendor", vendor, 0.9), *listed]
+        head = [routing_sim.Job("v.yml", "vendor", vendor, 0.3), *listed]
+        for seed in range(5):
+            b = routing_sim.replay(base, runners, {}, 40.0, 2.0, seed=seed)["cmux-linux"]
+            h = routing_sim.replay(head, runners, {}, 40.0, 2.0, seed=seed)["cmux-linux"]
+            self.assertGreater(b["max_depth"], 0, "the replay must queue for this to test anything")
+            self.assertEqual(b, h, f"seed {seed}")
+
     def test_replay_is_fast(self):
         import time
         base = tree(self.dir / "base", BROAD, callers=80)
