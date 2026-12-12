@@ -186,7 +186,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// swiped (the flung card passed under the live page of its neighbour),
     /// or it is being closed (its removal fades and shrinks the card).
     private var gridDrawsActive: Bool {
-        activeChangedOnGrid || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
+        // The iPad detail can extend beneath the sidebar. Once the zoom lands,
+        // use the grid's preview and selection badge for every card. A scaled
+        // live chat lays out at window width and clips its leading text.
+        UIDevice.current.userInterfaceIdiom == .pad || activeChangedOnGrid
+            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
     }
     /// The pinch that drives the zoom (page -> grid, card -> page, or grabbing a running zoom).
     @State private var pinchSession = ZoomPinchSession()
@@ -667,8 +671,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
         TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
-                    // On the settled grid the page layer draws the active
-                    // tab's card live (the same view as the page); on the
+                    // On phones the page layer normally draws the active
+                    // tab's card live on the settled grid. On the
                     // page and in the zoom it is the page itself, so its
                     // card is not built (a streaming chat's card re-rendered
                     // every token under the page).

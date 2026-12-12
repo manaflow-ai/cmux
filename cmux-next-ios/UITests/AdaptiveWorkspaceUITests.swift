@@ -42,6 +42,13 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 15),
                           "\(item) must take a tap\n\(app.debugDescription)", file: file, line: line)
         }
+        func tapCheckmark(_ button: XCUIElement) {
+            // A glass container can report its entire row as Done's frame.
+            // Tap the trailing checkmark, as TerminalNarrowGridUITests does.
+            let rect = button.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: rect.maxX - rect.height / 2, dy: rect.midY)).tap()
+        }
         let row = app.buttons["workspace.row.ws-cmux"]
         let toggle = app.buttons["workspace.sidebarToggle"]
         let tabs = app.buttons["workspace.tabs"]
@@ -107,9 +114,11 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             // and its neighbor even though the visible cards did not overlap.
             XCTAssertGreaterThanOrEqual(card.frame.minX, row.frame.maxX)
             XCTAssertLessThanOrEqual(card.frame.maxX, next.frame.minX)
-            card.press(forDuration: 0.7)
+            XCTAssertLessThanOrEqual(next.frame.maxX, app.windows.firstMatch.frame.maxX)
+            card.press(forDuration: 0.9)
             let select = app.buttons["Select Tabs"].firstMatch
             ready(select)
+            capture("menu")
             select.tap()
             let finish = app.buttons["Done"].firstMatch
             ready(finish)
@@ -119,10 +128,10 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             next.tap()
             XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 5))
             capture("selection")
-            finish.tap()
+            tapCheckmark(finish)
             ready(done)
         }
-        done.tap()
+        tapCheckmark(done)
         ready(tabs)
         XCTAssertTrue(workspace.exists)
         capture("restored")

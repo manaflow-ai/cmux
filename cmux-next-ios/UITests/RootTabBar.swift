@@ -37,6 +37,24 @@ extension XCUIApplication {
         if bar.exists {
             return RootTabBar(frame: bar.frame, buttons: bar.buttons.allElementsBoundByIndex.filter(\.exists))
         }
+        if UIDevice.current.userInterfaceIdiom == .pad, let tree = try? snapshot() {
+            // The floating bar has no UITabBar in the window. Its buttons
+            // share a container, each with a duplicate button as a child.
+            // Read only siblings, including any unexpected tabs in the row.
+            var nodes = [tree]
+            while let node = nodes.popLast() {
+                let row = node.children.filter { $0.elementType == .button }
+                if row.contains(where: { $0.label == "Workspaces" }),
+                   row.contains(where: { $0.label == "Settings" }) {
+                    let tabs = row.sorted { $0.frame.midX < $1.frame.midX }.map { item in
+                        buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                     item.identifier, item.label)).firstMatch
+                    }
+                    return RootTabBar(frame: node.frame, buttons: tabs)
+                }
+                nodes += node.children
+            }
+        }
         guard let frame = shellTabBarFrame(), let tree = try? snapshot() else { return nil }
         var inside: [(label: String, identifier: String, frame: CGRect)] = []
         var stack = [tree]
