@@ -247,6 +247,72 @@ pub fn apply(mut items: BTreeMap<String, Item>, writes: &[Write]) -> BTreeMap<St
     items
 }
 
+/// The Chief's item id (Swift's `SidebarLayoutDocument.chiefItemID`): the daemon refuses a second
+/// item with it, whatever section or group holds it.
+pub const CHIEF_ITEM_ID: &str = "itm_chief";
+
+/// One intent's add of the Chief, as wire records (Swift's `SidebarPendingChief`, which decodes
+/// them): the item, every section record the ops add or put under the item's section id (in op
+/// order; the caller keeps the last it can read) and the parent groups the same ops add, innermost
+/// first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ChiefAdd {
+    pub item: Value,
+    pub sections: Vec<Value>,
+    pub ancestors: Vec<Value>,
+}
+
+/// The Chief's add in `ops` (an intent's `sidebar.apply` op array): `None` when the ops are no
+/// array of objects or add no Chief. An item's record is its `item.add` or `item.put` (an undo's
+/// restore) wire object, the last one per id, with the op's `to.section` and `to.parent` written
+/// over its own; a record serves once, so a parent cycle ends.
+pub fn chief(ops: &Value) -> Option<ChiefAdd> {
+    let ops = ops.as_array()?;
+    if !ops.iter().all(Value::is_object) {
+        return None;
+    }
+    let mut items: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut sections: Vec<Value> = Vec::new();
+    for op in ops {
+        match op.get("op").and_then(Value::as_str) {
+            Some("section.add" | "section.put") => {
+                if let Some(section) = op.get("section").filter(|s| s.is_object()) {
+                    sections.push(section.clone());
+                }
+            }
+            Some("item.add" | "item.put") => {
+                let Some(mut wire) = op.get("item").and_then(Value::as_object).cloned() else {
+                    continue;
+                };
+                let Some(id) = wire.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                    continue;
+                };
+                let to = op.get("to").and_then(Value::as_object);
+                for key in ["section", "parent"] {
+                    if let Some(value) = to.and_then(|to| to.get(key)).filter(|v| v.is_string()) {
+                        wire.insert(key.to_owned(), value.clone());
+                    }
+                }
+                items.insert(id, wire);
+            }
+            _ => {}
+        }
+    }
+    let item = items.remove(CHIEF_ITEM_ID)?;
+    let section_id = item.get("section").and_then(Value::as_str);
+    let sections = sections
+        .into_iter()
+        .filter(|s| section_id.is_some() && s.get("id").and_then(Value::as_str) == section_id)
+        .collect();
+    let mut ancestors = Vec::new();
+    let mut parent = item.get("parent").and_then(Value::as_str).map(str::to_owned);
+    while let Some(group) = parent.and_then(|id| items.remove(&id)) {
+        parent = group.get("parent").and_then(Value::as_str).map(str::to_owned);
+        ancestors.push(Value::Object(group));
+    }
+    Some(ChiefAdd { item: Value::Object(item), sections, ancestors })
+}
+
 /// A request to the `sidebar_pending_records` FFI op.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -263,6 +329,8 @@ pub enum Request {
         #[serde(default)]
         items: BTreeMap<String, Item>,
     },
+    /// The Chief's add in an op array: `{chief}`, null when the ops add no Chief ([`chief`]).
+    Chief { ops: Value },
 }
 
 /// The answer to one request.
@@ -270,6 +338,7 @@ pub fn respond(request: Request) -> Value {
     match request {
         Request::Writes { ops, items } => json!({"writes": writes(&ops, &items)}),
         Request::Apply { writes, items } => json!({"items": apply(items, &writes)}),
+        Request::Chief { ops } => json!({"chief": chief(&ops)}),
     }
 }
 

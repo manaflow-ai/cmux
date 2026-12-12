@@ -147,3 +147,131 @@ fn the_writes_round_trip_through_json() {
     let back: Vec<Write> = serde_json::from_value(wire).unwrap();
     assert_eq!(back, list);
 }
+
+// The Chief's add (`chief`), moved from Swift's `SidebarPendingChief.init(ops:)`.
+
+fn chief_item(section: &str) -> Value {
+    json!({"id": CHIEF_ITEM_ID, "section": section, "body": {"kind": "builtin", "id": "chief"}})
+}
+
+#[test]
+fn chief_is_none_for_no_op_array_or_no_chief() {
+    assert_eq!(chief(&json!({"op": "item.add"})), None);
+    assert_eq!(chief(&json!([1, 2])), None);
+    assert_eq!(
+        chief(&json!([{"op": "item.add", "item": {"id": "itm_other", "section": "s"}}])),
+        None
+    );
+    assert_eq!(chief(&json!([])), None);
+}
+
+#[test]
+fn chief_add_and_put_both_count_and_the_last_wins() {
+    let mut first = chief_item("a");
+    first["label"] = json!("old");
+    let mut second = chief_item("a");
+    second["label"] = json!("new");
+    let add = chief(&json!([
+        {"op": "item.add", "item": first},
+        {"op": "item.put", "item": second.clone()},
+    ]))
+    .unwrap();
+    assert_eq!(add.item, second);
+    assert!(add.sections.is_empty());
+    assert!(add.ancestors.is_empty());
+}
+
+#[test]
+fn chief_takes_the_ops_to_section_and_parent_over_its_own() {
+    let add = chief(&json!([{
+        "op": "item.add", "item": chief_item("a"), "to": {"section": "b", "parent": "grp_1"}
+    }]))
+    .unwrap();
+    assert_eq!(add.item["section"], json!("b"));
+    assert_eq!(add.item["parent"], json!("grp_1"));
+    // A `to` that is not a string leaves the record's own field.
+    let add =
+        chief(&json!([{"op": "item.add", "item": chief_item("a"), "to": {"section": 3}}])).unwrap();
+    assert_eq!(add.item["section"], json!("a"));
+}
+
+#[test]
+fn chief_skips_malformed_and_unknown_ops() {
+    let add = chief(&json!([
+        {"op": "item.add"},
+        {"op": "item.add", "item": {"section": "a"}},
+        {"op": "item.add", "item": "nope"},
+        {"op": "section.add", "section": "nope"},
+        {"op": "item.move", "id": CHIEF_ITEM_ID},
+        {"no_op": true},
+        {"op": "item.add", "item": chief_item("a")},
+    ]))
+    .unwrap();
+    assert_eq!(add.item, chief_item("a"));
+    assert!(add.sections.is_empty());
+}
+
+#[test]
+fn chief_keeps_only_its_own_sections_in_order() {
+    let add = chief(&json!([
+        {"op": "section.add", "section": {"id": "a", "title": "one"}},
+        {"op": "section.add", "section": {"id": "other"}},
+        {"op": "section.put", "section": {"id": "a", "title": "two"}},
+        {"op": "item.add", "item": chief_item("a")},
+    ]))
+    .unwrap();
+    assert_eq!(
+        add.sections,
+        vec![json!({"id": "a", "title": "one"}), json!({"id": "a", "title": "two"})]
+    );
+}
+
+#[test]
+fn chief_without_a_section_keeps_no_section() {
+    let add = chief(&json!([
+        {"op": "section.add", "section": {"id": "a"}},
+        {"op": "item.add", "item": {"id": CHIEF_ITEM_ID}},
+    ]))
+    .unwrap();
+    assert!(add.sections.is_empty());
+}
+
+#[test]
+fn chief_ancestors_run_innermost_first_and_stop_at_a_missing_group() {
+    let mut item = chief_item("a");
+    item["parent"] = json!("grp_inner");
+    let add = chief(&json!([
+        {"op": "item.add", "item": {"id": "grp_outer", "section": "a", "parent": "grp_gone"}},
+        {"op": "item.add", "item": {"id": "grp_inner", "section": "a"}, "to": {"parent": "grp_outer"}},
+        {"op": "item.add", "item": item},
+    ]))
+    .unwrap();
+    let ids: Vec<_> = add.ancestors.iter().map(|g| g["id"].clone()).collect();
+    assert_eq!(ids, vec![json!("grp_inner"), json!("grp_outer")]);
+    assert_eq!(add.ancestors[0]["parent"], json!("grp_outer"));
+}
+
+#[test]
+fn chief_ancestor_cycle_ends() {
+    let mut item = chief_item("a");
+    item["parent"] = json!("grp_1");
+    let add = chief(&json!([
+        {"op": "item.add", "item": {"id": "grp_1", "section": "a", "parent": "grp_2"}},
+        {"op": "item.add", "item": {"id": "grp_2", "section": "a", "parent": "grp_1"}},
+        {"op": "item.add", "item": item},
+    ]))
+    .unwrap();
+    assert_eq!(add.ancestors.len(), 2);
+}
+
+#[test]
+fn chief_request_answers_through_respond() {
+    let request: Request = serde_json::from_value(
+        json!({"op": "chief", "ops": [{"op": "item.add", "item": chief_item("a")}]}),
+    )
+    .unwrap();
+    let reply = respond(request);
+    assert_eq!(reply["chief"]["item"], chief_item("a"));
+    let request: Request = serde_json::from_value(json!({"op": "chief", "ops": []})).unwrap();
+    assert_eq!(respond(request), json!({"chief": null}));
+}
