@@ -230,9 +230,13 @@ def main():
     _check(bool(expression(jobs["publish"]["if"].replace("!cancelled() && ", ""), handed)),
            "a hand-off dispatch publishes the pull request run's tour")
     _check(not expression(jobs["route"]["if"], handed), "a hand-off dispatch tours nothing")
+    # The hand-off names ci-routing-agent off pull requests (test_supplychain_security), and it runs only on
+    # pull requests, so it never enters an environment that holds the pr-media token or the private terms.
+    hand_off_envs, hand_off_unresolved = workflow_jobs.environment_values(jobs["hand-off"])
     _check(workflow_jobs.resolve(jobs["publish"]).environment == {"name": "pr-media"}
-           and workflow_jobs.resolve(jobs["hand-off"]).environment is None,
-           "only the publisher runs in the pr-media environment")
+           and not hand_off_unresolved and hand_off_envs <= {"", "ci-routing-agent"},
+           f"only the publisher runs in the pr-media environment (hand-off: {sorted(hand_off_envs)}, "
+           f"unresolved {sorted(hand_off_unresolved)})")
     decide = next((s for s in jobs["route"]["steps"] if s.get("id") == "decide"), None)
     _check(decide is not None and "media_auto_tour.py" in decide.get("run", ""),
            "the route asks media_auto_tour.py whether a pull request gets a tour")
@@ -337,9 +341,13 @@ def main():
                 ok = ok and unwanted not in (note or "")
             _check(ok, f"{why}: the comment note is {note!r} ({result.returncode}, {result.stderr.strip()[-200:]})")
 
-    checkout = publish["steps"][0]
+    # Every step that checks code out (the host-mirror checkout and actions/checkout after it) takes the
+    # protected branch's own revision.
+    checkouts = [step for step in publish["steps"]
+                 if str(step.get("uses", "")).startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))]
     publisher = dict(handed, github=dict(handed["github"], ref="refs/heads/feat-cmux-next", sha="a" * 40))
-    _check(expression(checkout["with"]["ref"], publisher) == "a" * 40,
+    _check(any(str(step.get("uses", "")).startswith("actions/checkout@") for step in checkouts)
+           and all(expression(step.get("with", {}).get("ref", ""), publisher) == "a" * 40 for step in checkouts),
            "the publisher comes from the protected branch's own revision, never the pull request's")
 
     if FAILURES:

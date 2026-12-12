@@ -185,7 +185,7 @@ jobs:
       deployment: false
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds a secret that must not reach a vendor runner (cmux#79871)
     permissions:
       issues: write
       pull-requests: write
@@ -209,6 +209,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci_scripts

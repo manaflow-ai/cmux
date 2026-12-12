@@ -136,6 +136,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
+            scripts/ci/deadline_http.py
+            scripts/ci/ios_cmux_testflight.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -333,7 +335,7 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3  # retention-class: report
+          retention-days: 2  # retention-class: rerun
           if-no-files-found: error
           compression-level: 0
 
