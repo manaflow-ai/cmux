@@ -122,9 +122,20 @@ final class RemoteLayerInput {
         cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
         cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
         guard let event = NSEvent(cgEvent: cg) else { return nil }
-        if class_getInstanceVariable(NSEvent.self, "_window") != nil { event.setValue(window, forKey: "_window") }
+        if eventWindowIsSettable {
+            // crash-allow: KVC on the ivar eventWindowIsSettable proved is there, holds an object and is open to KVC
+            event.setValue(window, forKey: "_window")
+        }
         return event
     }
+
+    /// Whether key-value coding can set NSEvent's `_window`: the ivar is there, holds an object, and the class lets
+    /// KVC set ivars directly. Each would otherwise raise (an unknown key, or a window unboxed as a number).
+    static let eventWindowIsSettable: Bool = {
+        guard NSEvent.accessInstanceVariablesDirectly, let ivar = class_getInstanceVariable(NSEvent.self, "_window"),
+              let type = ivar_getTypeEncoding(ivar) else { return false }
+        return String(cString: type).hasPrefix("@")
+    }()
 
     // MARK: Gestures
 

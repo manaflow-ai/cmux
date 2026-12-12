@@ -32,6 +32,8 @@ struct RemoteLayerScrollTests {
         let event = try #require(RemoteLayerInput.scrollEvent(Self.scroll(dy: -12, phase: .changed), at: point, in: window))
         #expect(event.cgEvent != nil)
         #expect(event.type == .scrollWheel)
+        // The window goes in by key-value coding only when that cannot raise; on this macOS it can go in.
+        #expect(RemoteLayerInput.eventWindowIsSettable)
         #expect(event.window === window)
         #expect(event.locationInWindow == point)
         #expect(event.phase == .changed)
