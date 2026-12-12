@@ -47,6 +47,19 @@ extension RemoteLayerPaneView {
                 }
             }
             if let up = mouse(.leftMouseUp, at: to) { view.mouseUp(with: up) }
+        case "down", "dragged", "up":
+            // A drag one event at a time, paced by the caller: a slider dragged at 60 or 120 events a second.
+            let kind: NSEvent.EventType = switch string("event") {
+            case "down": .leftMouseDown
+            case "up": .leftMouseUp
+            default: .leftMouseDragged
+            }
+            guard let event = mouse(kind, at: point()) else { return "no event" }
+            switch kind {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            default: view.mouseDragged(with: event)
+            }
         case "move":
             guard let event = mouse(.mouseMoved, at: point(), count: 0) else { return "no event" }
             view.mouseMoved(with: event)
@@ -109,6 +122,16 @@ extension RemoteLayerPaneView {
             return "unknown event \(string("event") ?? "")"
         }
         return nil
+    }
+}
+
+extension RemoteLayerPaneView {
+    /// The pane's rect on screen, `[x, y, width, height]` in AppKit screen points (bottom-left origin): where a check
+    /// crops a recording of the display to the pane.
+    var debugScreenRect: [Double] {
+        guard let window else { return [] }
+        let rect = window.convertToScreen(convert(bounds, to: nil))
+        return [rect.minX, rect.minY, rect.width, rect.height]
     }
 }
 

@@ -81,7 +81,8 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, pin_top, budget_ms}`.
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, pin_top, budget_ms}`. The reply is the tab's state with
+    /// the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -110,7 +111,7 @@ public final class RemoteLayerPanes {
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }
         default: break
         }
-        return session.report
+        return session.report.merging(["screen_rect": session.view.debugScreenRect]) { state, _ in state }
     }
     #endif
 }
