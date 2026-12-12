@@ -134,12 +134,13 @@ for (const scheme of ["light", "dark"] as const) {
   test(`BackgroundShelf uses the ${scheme} default and restores chosen wallpaper opacity`, async () => {
     const previousMatchMedia = window.matchMedia;
     window.matchMedia = (query) =>
-      ({
+      Object.assign(new window.EventTarget(), {
         matches: query === `(prefers-color-scheme: ${scheme})`,
         media: query,
-        addEventListener() {},
-        removeEventListener() {},
-      }) as MediaQueryList;
+        onchange: null,
+        addListener() {},
+        removeListener() {},
+      });
     window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
     try {
       page = await renderPage({
