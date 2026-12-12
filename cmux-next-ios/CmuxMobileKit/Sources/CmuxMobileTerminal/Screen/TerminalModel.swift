@@ -698,6 +698,9 @@ public final class TerminalModel {
         // no Mac daemon goes through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
+        #if DEBUG
+        ComposerKeyTrace.sent(text)
+        #endif
         composerSending = true
         let viaDaemon = submit.steps.first == .paste(text)
             && session.sendPasteAndSubmit(text, notSent: { [weak self] in self?.composerSendNotSent(text) })
