@@ -31,7 +31,7 @@ env:
 
 jobs:
   line:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: write token; one comment edit, so the smallest trusted runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: write token; one comment edit, so the smallest trusted runner
     timeout-minutes: 5
     permissions:
       contents: read

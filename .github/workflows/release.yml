@@ -110,7 +110,7 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: build-ghostty-cli-helper
-    # Build the app on macOS 26 so SDK-gated SwiftUI Liquid Glass code compiles
+    # Build the app on macOS 26 (SDK 26 or newer) so SDK-gated SwiftUI Liquid Glass code compiles
     # into stable releases. The real universal Ghostty CLI helper is built on
     # macOS 15 above because Zig 0.15.2 cannot link it on macOS 26.
     # Import the Apple Developer ID intermediate chain into the build keychain
@@ -128,6 +128,7 @@ jobs:
     # run serially after the universal one.
     timeout-minutes: 355
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # Apple held the helper submission past the script's 25m default three
       # times on 2026-10-14 (v0.65.2) while other team submissions sat In
       # Progress for over five hours; 0.65.1 took 3m. Stable has no
@@ -271,9 +272,17 @@ jobs:
       # guarantees node/npm regardless of which runner picks up the job.
       - name: Set up Node
         if: steps.guard_release_assets.outputs.skip_all != 'true'
+        # Why: setup-node fails when the GitHub manifest is rate limited and the nodejs.org
+        # fallback drops (nightly run 48681600703); the next step installs node then.
+        continue-on-error: true
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20"
+          node-version: "20.20.2"
+
+      - name: Check node is on PATH
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 12
+        run: bash scripts/ci/ensure-setup-node.sh 20.20.2
 
       - name: Setup Bun
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -291,8 +300,19 @@ jobs:
           ./scripts/install-rust-ci.sh
           CMUX_NODE_BIN="$(command -v node)"
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+          # Why: node-gyp compiles create-dmg's fs-xattr and, without nodedir, downloads node's
+          # headers from nodejs.org; that fetch failing turned nightly run 48704193059 red. The
+          # node install already ships include/node, so point node-gyp at it, and retry npm.
+          npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          export npm_config_nodedir
+          for attempt in 1 2 3; do
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
           cat > "$wrapper_dir/create-dmg" <<EOF
@@ -439,7 +459,13 @@ jobs:
           [[ "$TUNNEL_ARCHS" == *arm64* && "$TUNNEL_ARCHS" == *x86_64* ]]
           ./scripts/verify-tunnel-extension-engine.sh "$TUNNEL_BINARY"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
+          # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
+          # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
+          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
+          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
+          echo "Selected Xcode SDK major: $SELECTED_SDK_MAJOR"
+          (( SELECTED_SDK_MAJOR >= 26 ))
+          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
 
       - name: Run CLI version memory guard regression
         if: steps.guard_release_assets.outputs.skip_all != 'true'

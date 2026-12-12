@@ -100,5 +100,23 @@ class FastChecksReceiptTests(unittest.TestCase):
         self.assertTrue(line.endswith("${{ inputs.ci_job && format(' job {0}', inputs.ci_job) || '' }}"))
 
 
+    def test_every_command_launch_sizes_the_node_heap_from_measured_ram(self) -> None:
+        """tsc of webviews/ dies on V8's default ~4 GB heap; the child env carries a measured one."""
+        body = text()
+        launches = body.count("command = subprocess.Popen(")
+        self.assertEqual(launches, 2)
+        # each launch runs the test-exit witness over the measured env (docs: cmuxterm-hq green-that-judged-nothing.md)
+        self.assertEqual(body.count("env, witness = witness_env(child_env())"), launches)
+        self.assertEqual(body.count("env=env, start_new_session=True)"), launches)
+        self.assertEqual(body.count("code, hidden_test_exits = witness_verdict(code, witness)"), launches)
+        self.assertEqual(body.count("# >>> test-exit witness"), launches)
+        self.assertEqual(body.count("def child_env():"), launches)
+        self.assertEqual(body.count("/proc/meminfo"), launches)
+        self.assertEqual(body.count("'hw.memsize'"), launches)
+        self.assertEqual(body.count("max(4096, mem * 3 // 4)"), launches)
+        # the step's env header must stay exactly the five receipt keys: no new env: key
+        self.assertNotIn("NODE_OPTIONS:", body)
+
+
 if __name__ == "__main__":
     unittest.main()

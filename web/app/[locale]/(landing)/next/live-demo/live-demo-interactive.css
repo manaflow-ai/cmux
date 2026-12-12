@@ -1,0 +1,622 @@
+/* The hero window's working controls: the Download card a visitor's own
+   prompt gets, pane header popovers, the live omnibar, and sidebar reorder. */
+
+/* "Try this for real in cmux" (try-in-cmux.tsx) */
+.cmux-demo .cm-try-card {
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(330px, calc(100% - 28px));
+  padding: 14px 14px 12px;
+  border-radius: 14px;
+  background: rgba(30, 32, 36, 0.94);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 18px 40px -12px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  color: #f2f4f7;
+  text-align: left;
+  animation: cm-try-in 220ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+/* Sits just above a chat composer (48px pill + 14px + 28px footer + 18px
+   padding = 108px), as wide as its pill, text left and actions right. */
+.cmux-demo .cm-try-card.is-above-composer {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 118px;
+  width: auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 12px 12px 16px;
+}
+
+.cmux-demo .cm-try-card.is-pane-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  width: min(460px, calc(100% - 32px));
+  transform: translateX(-50%);
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 12px 12px 16px;
+}
+
+.cmux-demo .cm-try-card.is-pane-bottom .cm-try-text,
+.cmux-demo .cm-try-card.is-above-composer .cm-try-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.cmux-demo .cm-try-card.is-center {
+  position: relative;
+}
+
+@keyframes cm-try-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.cmux-demo .cm-try-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cmux-demo .cm-try-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cmux-demo .cm-try-detail {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(242, 244, 247, 0.66);
+  overflow-wrap: anywhere;
+}
+
+.cmux-demo .cm-try-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cmux-demo .cm-try-download,
+.cmux-demo .cm-try-dismiss {
+  flex: none;
+  white-space: nowrap;
+}
+
+.cmux-demo .cm-try-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f2f4f7;
+  color: #111;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 140ms ease-out;
+}
+
+.cmux-demo .cm-try-download:hover {
+  background: #fff;
+}
+
+.cmux-demo .cm-try-dismiss {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(242, 244, 247, 0.7);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-try-dismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f4f7;
+}
+
+/* Browser: a page the preview has no copy of, and trail-button notes */
+.cmux-demo .cm-browser-viewport {
+  position: relative;
+}
+
+.cmux-demo .cm-browser-page {
+  height: 100%;
+}
+
+.cmux-demo .cm-browser-page.is-reloaded {
+  animation: cm-page-reload 420ms ease-out both;
+}
+
+@keyframes cm-page-reload {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cmux-demo .cm-browser-unknown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #0d1117;
+}
+
+.cmux-demo .cm-browser-unknown.is-overlay {
+  z-index: 5;
+  background: rgba(8, 10, 14, 0.55);
+}
+
+/* The omnibar: click to type an address */
+.cmux-demo .cm-omni-url.is-editable {
+  cursor: text;
+}
+
+/* The address is a button until clicked: look like the plain address text. */
+.cmux-demo button.cm-omni-url {
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.cmux-demo button.cm-omni-url:focus-visible {
+  outline: 2px solid rgba(64, 140, 255, 0.8);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.cmux-demo input.cm-omni-url.cm-omni-input {
+  height: 30px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.cmux-demo input.cm-omni-url.cm-omni-input::selection {
+  background: rgba(64, 140, 255, 0.55);
+}
+
+/* Disabled toolbar and sidebar arrows */
+.cmux-demo .cm-bar-btn:disabled,
+.cmux-demo .cm-sb-ctrl-btn:disabled {
+  cursor: default;
+}
+
+/* Chat pane header popovers (pane-menus.tsx) */
+.cmux-demo .cm-tabbar:has(.cm-hdr-pop-positioner) {
+  z-index: 30;
+  overflow: visible;
+}
+
+.cmux-demo .cm-hdr-pop-anchor {
+  position: relative;
+  display: flex;
+}
+
+/* Base UI places the positioner; the popup is just the panel. */
+.cmux-demo .cm-hdr-pop-positioner {
+  z-index: 30;
+  outline: none;
+}
+
+/* An open header popup lights its button like .cm-subbar-btn.lit. */
+.cmux-demo .cm-subbar-btn.cm-hdr-trigger[data-popup-open] {
+  color: #d6d9e0;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cmux-demo .cm-hdr-task-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmux-demo .cm-hdr-pop {
+  outline: none;
+  min-width: 210px;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(36, 38, 42, 0.97);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 14px 34px -10px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  animation: cm-try-in 160ms ease-out both;
+}
+
+.cmux-demo .cm-hdr-pop-head {
+  padding: 5px 8px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(242, 244, 247, 0.55);
+}
+
+.cmux-demo .cm-hdr-pop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #eef0f3;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-hdr-pop-item[data-highlighted],
+.cmux-demo .cm-hdr-pop-item:hover:not([data-disabled]) {
+  background: #2f6fe0;
+  color: #fff;
+}
+
+.cmux-demo .cm-hdr-pop-item[data-disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cmux-demo .cm-hdr-pop-kbd {
+  font-size: 12px;
+  color: rgba(238, 240, 243, 0.5);
+}
+
+.cmux-demo .cm-hdr-pop-item[data-highlighted] .cm-hdr-pop-kbd,
+.cmux-demo .cm-hdr-pop-item:hover:not([data-disabled]) .cm-hdr-pop-kbd {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.cmux-demo .cm-hdr-task {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: #eef0f3;
+}
+
+.cmux-demo .cm-hdr-task.is-todo {
+  color: rgba(238, 240, 243, 0.55);
+}
+
+.cmux-demo .cm-hdr-task-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.4px rgba(238, 240, 243, 0.45);
+}
+
+.cmux-demo .cm-hdr-task.is-done .cm-hdr-task-mark {
+  background: #3fb950;
+  box-shadow: none;
+}
+
+.cmux-demo .cm-hdr-task.is-active .cm-hdr-task-mark {
+  box-shadow: inset 0 0 0 1.4px #58a6ff;
+  background: radial-gradient(circle, #58a6ff 0 3px, transparent 3.5px);
+}
+
+/* Sidebar: drag a workspace row to reorder */
+.cmux-demo .cm-sb-list.is-reordering .cm-sb-row {
+  cursor: grabbing;
+}
+
+/* The lifted card, like the app's (DragLiftView): the row as it is, on a
+   solid fill, with the popover shadow. No scale; the shadow fades as it lands. */
+.cmux-demo .cm-sb-list .cm-sb-row[data-ws-row] {
+  /* A vertical swipe still scrolls the list; touch never starts a reorder. */
+  touch-action: pan-y;
+  transition: box-shadow 200ms ease-out, background-color 200ms ease-out;
+}
+
+.cmux-demo .cm-sb-list .cm-sb-row.is-dragging {
+  z-index: 5;
+  background: #2c2f35;
+  box-shadow:
+    0 6px 18px -4px rgba(0, 0, 0, 0.55),
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo .cm-try-card,
+  .cmux-demo .cm-hdr-pop,
+  .cmux-demo .cm-browser-page.is-reloaded {
+    animation: none;
+  }
+}
+
+/* New Tab project and machine pickers (new-tab-pickers.tsx) */
+.cmux-demo .cm-nt-pick-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Base UI places the positioner; inside it the panel is in normal flow. */
+.cmux-demo .cm-nt-pop-positioner {
+  z-index: 40;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-pop-positioner > .cm-nt-pop {
+  position: static;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-pick[data-popup-open],
+.cmux-demo .cm-nt-pick.is-open {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.cmux-demo .cm-nt-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 230px;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(36, 38, 42, 0.97);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 14px 34px -10px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  animation: cm-try-in 160ms ease-out both;
+}
+
+.cmux-demo .cm-nt-pop-filter {
+  height: 28px;
+  margin-bottom: 4px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f2f4f7;
+  font: inherit;
+  font-size: 12px;
+}
+
+.cmux-demo .cm-nt-pop-filter::placeholder {
+  color: rgba(242, 244, 247, 0.42);
+}
+
+.cmux-demo .cm-nt-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #e6e8ec;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-nt-pop-item:hover,
+.cmux-demo .cm-nt-pop-item:focus-visible {
+  outline: none;
+  background: #2f6fe4;
+  color: #fff;
+}
+
+.cmux-demo .cm-nt-pop-check {
+  width: 16px;
+  text-align: center;
+  font-size: 11px;
+}
+
+.cmux-demo .cm-nt-pop-label {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.cmux-demo .cm-nt-pop-hint {
+  font-size: 11px;
+  color: rgba(242, 244, 247, 0.45);
+}
+
+.cmux-demo .cm-nt-pop-item:hover .cm-nt-pop-hint {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.cmux-demo .cm-nt-pop-empty {
+  padding: 6px 9px;
+  font-size: 12px;
+  color: rgba(242, 244, 247, 0.45);
+}
+
+.cmux-demo .cm-nt-pop-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cmux-demo .cm-nt-pop.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* Attention ring (PaneOverlayView `attention`): an unread notification strokes
+   the pane's content area below its tab strip, 2 pt in the theme accent (the
+   neutral theme's primary text, so white) with a soft glow, until the pane is
+   focused. Terminals draw it; agent chats do not. */
+.cmux-demo .cm-pane.has-attention .cm-pane-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 255, 255, 0.94),
+    inset 0 0 14px rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+  animation: cm-attention-in 260ms ease-out both;
+}
+
+@keyframes cm-attention-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo .cm-pane.has-attention .cm-pane-body::after {
+    animation: none;
+  }
+}
+
+/* The app's New Tab menus (ProjectMenu, MachineMenu): a macOS dark menu with
+   30 px rows, a grey hover, icons on the left and counts, chevrons and the
+   check on the right. */
+.cmux-demo .cm-nt-pop.cm-nt-menu {
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(50, 50, 53, 0.97);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 18px 40px -12px rgba(0, 0, 0, 0.7);
+}
+
+.cmux-demo .cm-nt-menu.is-project {
+  width: 340px;
+}
+
+.cmux-demo .cm-nt-menu.is-machine {
+  min-width: 200px;
+}
+
+.cmux-demo .cm-nt-menu-search {
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #f2f4f7;
+  font: inherit;
+  font-size: 13px;
+}
+
+.cmux-demo .cm-nt-menu-search::placeholder {
+  color: rgba(242, 244, 247, 0.45);
+}
+
+.cmux-demo .cm-nt-pop-sep.is-full {
+  margin: 3px 0;
+}
+
+.cmux-demo .cm-nt-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #ececef;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-nt-menu-row:hover,
+.cmux-demo .cm-nt-menu-row[data-highlighted],
+.cmux-demo .cm-nt-menu-row:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cmux-demo .cm-nt-menu-ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  color: rgba(236, 236, 239, 0.78);
+}
+
+.cmux-demo .cm-nt-menu-ic img {
+  border-radius: 4px;
+}
+
+.cmux-demo .cm-nt-menu-ic.is-cloud {
+  color: #5aa2ff;
+}
+
+.cmux-demo .cm-nt-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-nt-menu-where {
+  color: rgba(236, 236, 239, 0.5);
+}
+
+.cmux-demo .cm-nt-menu-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(236, 236, 239, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmux-demo .cm-nt-menu-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: rgba(236, 236, 239, 0.85);
+}

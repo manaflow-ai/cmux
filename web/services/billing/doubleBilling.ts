@@ -1,8 +1,10 @@
 // Double billing: one cmux account paying for a personal plan through both
 // Stripe and the App Store (docs/billing/ios-in-app-purchases.md, "Double
-// billing"). Checkout refuses a Stripe personal plan to an App Store
-// subscriber, the account-token route refuses an App Store purchase to a
-// Stripe subscriber, and this module catches whatever still gets through
+// billing"). Plans come in two families, classic (go, pro, max) and cmux NEXT
+// (next_plus, next_pro, next_max); a person may hold one of each, so only two
+// subscriptions of one family bill twice. Checkout refuses a Stripe plan to an
+// App Store subscriber of its family, the account-token route refuses an App
+// Store purchase to a Stripe subscriber, and this module catches whatever still gets through
 // (an open Checkout session completed after the App Store purchase, a stale
 // paywall): it records an incident, alerts, and reports it to analytics. It
 // never refunds or cancels; that is a support decision.
@@ -14,7 +16,8 @@ import { cloudDb } from "../../db/client";
 import { appleSubscriptions, billingDoubleSubscriptionIncidents, stripeSubscriptions } from "../../db/schema";
 import { captureServerEvent, type ServerEventInput } from "../analytics/serverEvents";
 import { captureBillingError } from "../errors";
-import { appleSubscriptionRowsForUser, type AppleEntitlementRow } from "./apple/entitlement";
+import { appleSubscriptionRowsForUser, type AppleEntitlementRow, type ApplePlanFamily } from "./apple/entitlement";
+import { NEXT_PLAN_IDS, nextPlanId } from "./nextPlans";
 import { ACTIVE_STRIPE_PRO_STATUSES, PERSONAL_PLAN_IDS, isPersonalPlanId } from "./pro";
 import { isStripeBillingConfigured, stripe } from "./stripe";
 
@@ -27,6 +30,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * counting; otherwise one lost notification would block Stripe forever.
  */
 export const APPLE_BILLING_RETRY_WINDOW_MS = 60 * DAY_MS;
+
+/** Every personal plan a Stripe or App Store subscription can hold: classic and cmux NEXT. */
+const SUBSCRIPTION_PLAN_IDS: readonly string[] = [...PERSONAL_PLAN_IDS, ...NEXT_PLAN_IDS];
+
+/** A personal plan's family (classic or cmux NEXT), or null for any other plan id (team, unknown). */
+export function personalPlanFamily(planId: string | null | undefined): ApplePlanFamily | null {
+  if (isPersonalPlanId(planId)) return "classic";
+  return nextPlanId(planId) ? "next" : null;
+}
 
 /** Apple statuses that are paid, or that Apple can still renew or recover. */
 const APPLE_BILLABLE_STATUSES = ["active", "grace_period", "billing_retry"] as const;
@@ -47,11 +59,12 @@ export type DoubleBillingDetector =
  * nothing, but Apple charges again the moment a retry succeeds.
  *
  * Sandbox rows never count. Sandbox purchases are free, so a Sandbox row
- * next to a Stripe subscription costs the user nothing.
+ * next to a Stripe subscription costs the user nothing. Classic and cmux NEXT
+ * rows both count.
  */
 export function appleSubscriptionMayBill(row: AppleEntitlementRow, now: Date = new Date()): boolean {
   if (row.environment !== "Production") return false;
-  if (!isPersonalPlanId(row.planId)) return false;
+  if (personalPlanFamily(row.planId) === null) return false;
   if (!(APPLE_BILLABLE_STATUSES as readonly string[]).includes(row.status)) return false;
   const paidThrough = Math.max(row.expiresAt?.getTime() ?? 0, row.gracePeriodExpiresAt?.getTime() ?? 0);
   if (paidThrough > now.getTime()) return true;
@@ -91,7 +104,7 @@ export type DoubleBillingIncident = DoubleBillingIncidentWrite & {
 
 export type DoubleBillingStore = {
   readonly appleSubscriptions: (userId: string) => Promise<AppleEntitlementRow[]>;
-  /** Active personal Stripe subscriptions; Founder's Edition (a one-time purchase) excluded. */
+  /** Active personal Stripe subscriptions, classic and cmux NEXT; Founder's Edition (a one-time purchase) excluded. */
   readonly stripeSubscriptions: (userId: string) => Promise<StripeRecurringSubscription[]>;
   /**
    * Upserts the incident for one (user, Stripe subscription, Apple
@@ -99,7 +112,7 @@ export type DoubleBillingStore = {
    * had been resolved and is open again.
    */
   readonly recordIncident: (incident: DoubleBillingIncidentWrite) => Promise<{ readonly id: string; readonly opened: boolean }>;
-  /** Users with a Production Apple row and an active personal Stripe row; the scan's candidates. */
+  /** Users with a Production Apple row and an active personal (classic or NEXT) Stripe row; the scan's candidates. */
   readonly usersWithBothSources: () => Promise<string[]>;
   /** Resolves open incidents except the given ids and users' incidents; returns how many. */
   readonly resolveIncidentsExcept: (input: {
@@ -175,6 +188,7 @@ export async function expireOpenPersonalCheckoutSessions(
   userId: string,
   client: OpenCheckoutSessionClient,
   now: Date = new Date(),
+  families: readonly ApplePlanFamily[] = ["classic"],
 ): Promise<ExpiredCheckoutSessions> {
   const created = { gte: Math.floor((now.getTime() - CHECKOUT_SESSION_LIFETIME_MS) / 1000) - 300 };
   const mine: string[] = [];
@@ -189,7 +203,7 @@ export async function expireOpenPersonalCheckoutSessions(
       ...(startingAfter ? { starting_after: startingAfter } : {}),
     });
     for (const session of page.data) {
-      if (isPersonalCheckoutSessionFor(session, userId)) mine.push(session.id);
+      if (isPersonalCheckoutSessionFor(session, userId, families)) mine.push(session.id);
     }
     read += page.data.length;
     const last = page.data.at(-1);
@@ -218,13 +232,15 @@ export async function expireOpenPersonalCheckoutSessions(
 function isPersonalCheckoutSessionFor(
   session: { readonly client_reference_id?: string | null; readonly metadata?: Record<string, string> | null },
   userId: string,
+  families: readonly ApplePlanFamily[],
 ): boolean {
   const metadata = session.metadata ?? {};
+  const family = personalPlanFamily(metadata.plan);
   return session.client_reference_id === userId &&
     metadata.stackUserId === userId &&
     metadata.app === "cmux" &&
     !metadata.stackTeamId &&
-    isPersonalPlanId(metadata.plan);
+    family !== null && families.includes(family);
 }
 
 export type ApplePurchaseGuardDependencies = {
@@ -265,10 +281,14 @@ export async function guardApplePurchase(
     const detection = deps.detection ?? defaultDoubleBillingDependencies();
     const now = deps.now?.() ?? new Date();
     const appleRows = await detection.store.appleSubscriptions(userId);
-    if (appleRows.some((row) => appleSubscriptionMayBill(row, now) && startedBillingPeriodRecently(row, now))) {
+    // Only the purchased plan's family: a NEXT purchase leaves an open classic session alone, and back.
+    const families = [...new Set(appleRows
+      .filter((row) => appleSubscriptionMayBill(row, now) && startedBillingPeriodRecently(row, now))
+      .flatMap((row) => personalPlanFamily(row.planId) ?? []))];
+    if (families.length > 0) {
       const client = deps.stripe();
       if (client) {
-        const result = await expireOpenPersonalCheckoutSessions(userId, client, now);
+        const result = await expireOpenPersonalCheckoutSessions(userId, client, now, families);
         if (result.failed.length > 0) {
           captureBillingError(new Error("Open Stripe Checkout sessions could not be expired after an App Store purchase"), {
             operation: "expire_open_checkout_sessions",
@@ -348,6 +368,8 @@ export async function detectDoubleBillingForUser(
   const results: DoubleBillingIncidentResult[] = [];
   for (const stripeRow of stripeRows) {
     for (const appleRow of billingApple) {
+      // A classic plan next to a NEXT plan is two plans, not one paid twice.
+      if (personalPlanFamily(stripeRow.plan) !== personalPlanFamily(appleRow.planId)) continue;
       const incident: DoubleBillingIncidentWrite = {
         userId,
         stripeSubscriptionId: stripeRow.id,
@@ -496,18 +518,24 @@ export async function scanDoubleBilling(
 }
 
 /**
- * The App Store subscription that must stop a Stripe personal checkout, or
- * null. See `appleSubscriptionMayBill`. A deployment without a database has
- * no App Store rows; any other read failure throws, so checkout fails closed.
+ * The App Store subscription that must stop a Stripe checkout of one plan
+ * family (classic by default; `next` for a cmux NEXT plan), or null. See
+ * `appleSubscriptionMayBill`. A deployment without a database has no App
+ * Store rows; any other read failure throws, so checkout fails closed.
  */
 export async function appleSubscriptionBlockingStripeCheckout(
   userId: string,
-  options: { readonly now?: Date; readonly rows?: (userId: string) => Promise<AppleEntitlementRow[]> } = {},
+  options: {
+    readonly now?: Date;
+    readonly rows?: (userId: string) => Promise<AppleEntitlementRow[]>;
+    readonly family?: ApplePlanFamily;
+  } = {},
 ): Promise<AppleEntitlementRow | null> {
   const rows = await (options.rows ?? appleRowsOrEmpty)(userId);
   if (!Array.isArray(rows)) throw new Error("App Store subscription read returned no rows array");
   const now = options.now ?? new Date();
-  return rows.find((row) => appleSubscriptionMayBill(row, now)) ?? null;
+  const family = options.family ?? "classic";
+  return rows.find((row) => personalPlanFamily(row.planId) === family && appleSubscriptionMayBill(row, now)) ?? null;
 }
 
 /**
@@ -570,7 +598,7 @@ export function databaseDoubleBillingStore(db: () => ReturnType<typeof cloudDb> 
           eq(stripeSubscriptions.stackUserId, userId),
           isNull(stripeSubscriptions.stackTeamId),
           eq(stripeSubscriptions.scope, "user"),
-          inArray(stripeSubscriptions.plan, PERSONAL_PLAN_IDS),
+          inArray(stripeSubscriptions.plan, SUBSCRIPTION_PLAN_IDS),
           inArray(stripeSubscriptions.status, ACTIVE_STRIPE_PRO_STATUSES),
         ));
       return rows.filter((row) => !isFounderRow(row)).map(({ id, plan, status }) => ({ id, plan, status }));
@@ -623,7 +651,7 @@ export function databaseDoubleBillingStore(db: () => ReturnType<typeof cloudDb> 
           eq(stripeSubscriptions.stackUserId, appleSubscriptions.userId),
           isNull(stripeSubscriptions.stackTeamId),
           eq(stripeSubscriptions.scope, "user"),
-          inArray(stripeSubscriptions.plan, PERSONAL_PLAN_IDS),
+          inArray(stripeSubscriptions.plan, SUBSCRIPTION_PLAN_IDS),
           inArray(stripeSubscriptions.status, ACTIVE_STRIPE_PRO_STATUSES),
         ))
         .where(and(

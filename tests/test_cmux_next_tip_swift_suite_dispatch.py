@@ -13,12 +13,15 @@ tip_priority_suites): on 2026-12-02 three suites merged that morning had run now
 Runs scripts/ci/tip_swift_suite_plan.js under node with a stubbed GitHub API.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-tip-swift-suite-dispatch.yml"
@@ -192,6 +195,127 @@ def dispatched(calls):
 
 if not shutil.which("node"):
     sys.exit("FAIL: node is required")
+
+# Execute the workflow's actual github-script steps and gh_budget_wait hook. The workflow credential's
+# refusal reproduces run 47882560350: its reset is beyond the 900-second wait budget. No HTTP calls are made.
+QUOTA_HARNESS = r"""
+const fixture = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
+const job = fixture.job;
+const steps = {
+  'cmux-bot-token': {outputs: {token: fixture.appToken}},
+  'app-spend': {outputs: {low: fixture.appLow}},
+  'job-floor': {outputs: {held: fixture.jobDry ? 'true' : 'false'}},
+  plan: {outputs: {}}, route: {outputs: {}},
+};
+const calls = [];
+const context = {repo: {owner: 'manaflow-ai', repo: 'cmux'}, token: 'job'};
+const matrix = {suite: fixture.suite};
+const evaluate = (raw) => {
+  if (typeof raw !== 'string') return raw;
+  const expr = raw.startsWith('${{') ? raw.slice(3, -2) : raw;
+  const code = expr.replace(/steps\.([\w-]+)/g, (_, name) => `steps[${JSON.stringify(name)}]`);
+  return new Function('steps', 'github', 'matrix', `return (${code});`)(steps, context, matrix);
+};
+function client(token) {
+  let wrap;
+  const api = {
+    hook: {wrap: (_name, fn) => { wrap = fn; }},
+    request: async (options) => {
+      const respond = async (opts) => {
+        calls.push([token, opts.method, opts.url]);
+        if ((token === 'job' && fixture.jobDry) || (token === 'app' && fixture.appDry)) {
+          const error = new Error('API rate limit exceeded for installation');
+          error.status = 403;
+          error.response = {headers: {'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1007)}};
+          throw error;
+        }
+        const data = opts.url === 'ref' ? {object: {sha: 'f'.repeat(40)}} : {workflow_runs: []};
+        return {status: opts.method === 'POST' ? 204 : 200, data};
+      };
+      return wrap ? wrap(respond, options) : respond(options);
+    },
+  };
+  api.rest = {
+    git: {getRef: async () => api.request({method: 'GET', url: 'ref'})},
+    actions: {
+      listWorkflowRuns: async () => api.request({method: 'GET', url: 'runs'}),
+      createWorkflowDispatch: async () => api.request({method: 'POST', url: 'dispatch'}),
+    },
+  };
+  return api;
+}
+process.env.GITHUB_WORKSPACE = fixture.workspace;
+process.env.RUNNER_TEMP = fixture.workspace;
+process.env.GH_BUDGET_WAIT_JS = fixture.budget;
+process.env.GH_BUDGET_WAIT_MAX_SECONDS = job.env.GH_BUDGET_WAIT_MAX_SECONDS;
+process.env.GH_BUDGET_WAIT_SPREAD_SECONDS = '0';
+process.env.API_CALL_LOG = 'off';
+(async () => {
+  let completed = false;
+  let error = '';
+  try {
+    for (const name of ['Plan this tick', "Dispatch the tip's suite"]) {
+      const step = job.steps.find((candidate) => candidate.name === name);
+      if (step.if && !evaluate(step.if)) continue;
+      for (const [key, value] of Object.entries(step.env || {})) {
+        process.env[key] = value.startsWith('${{') ? String(evaluate(value) || '') : value;
+      }
+      const core = {notice() {}, warning() {}, error() {},
+        setOutput: (key, value) => { steps[step.id || 'dispatch'].outputs[key] = value; }};
+      const token = step.with['github-token'] ? evaluate(step.with['github-token']) : 'job';
+      const execute = new (Object.getPrototypeOf(async function () {}).constructor)(
+        'github', 'context', 'core', 'getOctokit', 'require', step.with.script);
+      await execute(client(token), context, core, client, require);
+    }
+    completed = true;
+  } catch (failure) { error = failure.message; }
+  console.log(JSON.stringify({completed, error, calls,
+    dispatched: completed && calls.some(([, method, url]) => method === 'POST' && url === 'dispatch')}));
+})();
+"""
+
+
+def quota_tick(workflow, suite, app_token="app", app_low="false", job_dry=True, app_dry=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        # Both layouts use real repository modules, including the wait hook. Only the API is stubbed.
+        (workspace / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+        (workspace / ".gh-budget-tooling").symlink_to(ROOT, target_is_directory=True)
+        fixture = {"job": yaml.safe_load(workflow)["jobs"]["dispatch"], "suite": suite,
+                   "appToken": app_token, "appLow": app_low, "jobDry": job_dry, "appDry": app_dry,
+                   "workspace": tmp, "budget": str(ROOT / "scripts/ci/gh_budget_wait.cjs")}
+        (workspace / "fixture.json").write_text(json.dumps(fixture))
+        (workspace / "tick.cjs").write_text(QUOTA_HARNESS)
+        done = subprocess.run(["node", str(workspace / "tick.cjs"), str(workspace / "fixture.json")],
+                              capture_output=True, text=True, timeout=15, check=True)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+quota_ref = os.environ.get("TIP_SUITE_QUOTA_REF")
+quota_workflow = subprocess.check_output(["git", "show", f"{quota_ref}:{WORKFLOW.relative_to(ROOT)}"], text=True,
+                                         cwd=ROOT) if quota_ref else text
+quota_results = [quota_tick(quota_workflow, suite) for suite in ("swift", "daemon")]
+quota_failures = sum(not result["dispatched"] for result in quota_results)
+print(f"quota replay: {quota_failures}/{len(quota_results)} failed ticks with the workflow credential exhausted")
+for suite, result in zip(("swift", "daemon"), quota_results):
+    check(result["dispatched"], f"{suite} must dispatch using the App while the workflow credential is exhausted: {result}")
+
+if "--quota-replay" in sys.argv:
+    sys.exit(bool(quota_failures))
+
+for suite in ("swift", "daemon"):
+    for app_token, app_low in (("", "false"), ("app", "true")):
+        result = quota_tick(text, suite, app_token=app_token, app_low=app_low, job_dry=False)
+        check(result["dispatched"] and all(call[0] == "job" for call in result["calls"]),
+              f"{suite} uses the workflow credential when the App is unavailable or below its floor: {result}")
+    result = quota_tick(text, suite, app_token="", job_dry=True)
+    check(not result["completed"] and "rate limit" in result["error"],
+          f"{suite} must fail when its only credential is exhausted: {result}")
+    result = quota_tick(text, suite, job_dry=False, app_dry=True)
+    check(not result["completed"] and any(call[0] == "job" for call in result["calls"])
+          and result["calls"][-1] == ["app", "POST", "dispatch"],
+          f"{suite} can read on the spare credential, while a refused dispatch write remains a failure: {result}")
 
 GREEN = "a" * 40
 

@@ -38,7 +38,7 @@ def job(job_id, conclusion):
 
 def started(job_id, conclusion):
     """A job a runner took: it has a runner name and steps."""
-    return {**job(job_id, conclusion), "runner_name": "cmux-gcp-lane-build-x64-3", "runner_id": 41,
+    return {**job(job_id, conclusion), "runner_name": "cmux-need-l-3", "runner_id": 41,
             "steps": [{"name": "Set up job", "conclusion": "success"}]}
 
 
@@ -201,7 +201,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(cancelled.action, "skip")
 
     def test_a_run_cancelled_before_a_runner_took_it_is_retried(self):
-        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-gcp-lane-build-x64 from
+        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-need-l from
         # 02:34Z, the queue janitor cancelled it at 04:33Z with no runner, and nothing reran it, so the commit
         # never got a manifest or the mac-live.json `cmux app try` reads. The rerun is attempt 2 (Blacksmith).
         preflight = {**job(99, "cancelled"), "name": "cmux-tui tree preflight", "runner_name": "", "steps": []}

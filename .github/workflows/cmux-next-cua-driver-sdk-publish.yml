@@ -93,7 +93,8 @@ jobs:
     # rescue (owned_pool_rescue.py SIDE_WORKFLOW_PATHS) moves a stuck or refused job to
     # Blacksmith macOS, the last resort a re-run takes directly. RUNNER_POOLS.macos_26 is a
     # Blacksmith label, so reading it first queued run 43645667029 on Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    # No vars.CI_OVERFLOW_MAC: its Blacksmith macOS image is below scripts/ci/xcode-pins.txt (tests/test_ci_overflow_mac_xcode_pin.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -166,7 +167,7 @@ jobs:
     needs: [resolve, build]
     # Holds no concurrency group: an environment wait never times out.
     environment: cef-publish
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     permissions:
       contents: read

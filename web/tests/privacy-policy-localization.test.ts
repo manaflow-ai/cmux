@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 
 import middleware from "../proxy";
+import PrivacyPolicyPage from "../app/[locale]/(legal)/privacy-policy/page";
 import {
   privacyPolicyContent,
   type PrivacyPolicyContent,
@@ -41,6 +42,16 @@ describe("privacy policy localization", () => {
     const traditionalPolicy = allStrings(privacyPolicyContent["zh-TW"]).join("\n");
     for (const fragment of ["应用程序", "发送到我们的服务器", "诊断可靠性", "如果您通过", "我们会收集", "当您登录时", "电子邮件代码"]) {
       expect(traditionalPolicy).not.toContain(fragment);
+    }
+  });
+
+  test("shows each locale's own lastUpdated line on the page", async () => {
+    // The page once kept a second copy of this date, so editing the content
+    // file left the live page showing a stale "Last updated" line.
+    for (const locale of locales) {
+      const tree = await PrivacyPolicyPage({ params: Promise.resolve({ locale }) });
+      const [, dateLine] = tree.props.children as [unknown, { props: { children: unknown } }];
+      expect(dateLine.props.children).toBe(privacyPolicyContent[locale].lastUpdated);
     }
   });
 

@@ -104,6 +104,22 @@ class LintTests(unittest.TestCase):
     def test_a_script_absent_from_this_checkout_is_skipped(self):
         self.assertEqual(self.check("scripts/ci/elsewhere.py", self.SCRIPTS), (0, ""))
 
+    def test_nightly_smoke_tooling_checkout_carries_the_app_copy_helper(self):
+        # Main checks out the smoke script from feat-cmux-next, so the generic
+        # lint cannot infer this import from main's own source tree.
+        workflow = ROOT / ".github/workflows/nightly-next-launch-smoke.yml"
+        text = workflow.read_text(encoding="utf-8").replace("sparse: |", "sparse-checkout: |")
+        smoke = "scripts/ci/fresh_home_launch_smoke.py"
+        checkouts = [
+            (line, patterns) for line, patterns in lint.sparse_lists(text)
+            if smoke in patterns
+        ]
+        self.assertEqual(len(checkouts), 2, "expected the mirror and GitHub smoke checkouts")
+        for line, patterns in checkouts:
+            with self.subTest(line=line):
+                self.assertTrue(lint.covered("scripts/ci/apfs_clone.py", patterns),
+                                "the smoke app copy imports apfs_clone without the overlay")
+
     def test_the_repository_workflows_pass(self):
         out = io.StringIO()
         with redirect_stdout(out):

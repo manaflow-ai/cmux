@@ -28,7 +28,7 @@
 #
 # A tip whose newest run ended failure is re-run the same way in one case: a job failed at its
 # "Bundle the cmux-tui client" step (the build waited for the commit's cmux-tui client and the
-# wait ran out), and the commit's client manifest is published now. Run 46654549333 (f0fd1fc7,
+# wait ran out): it builds that client when published now, else the tree-miss fallback (RFD 0021). Run 46654549333 (f0fd1fc7,
 # 2026-12-01) failed after a 30 minute wait while the artifacts run lost a runner; the artifacts
 # re-run published the client 50 minutes later, and every tick then logged "newest run ended
 # failure" and built nothing. Any other failure, or a client still unpublished, is left alone.
@@ -48,18 +48,24 @@ line="$(git ls-remote origin refs/heads/nightly-next)"
 tip="${line%%[[:space:]]*}"
 [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "nightly-next tip: unreadable; nothing to check"; exit 0; }
 
-# The tip's push runs of nightly.yml, newest first: id, status, conclusion, attempt.
-runs="$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?branch=nightly-next&event=push&head_sha=$tip&per_page=10" \
-  --jq '.workflow_runs | sort_by(.id) | reverse | .[] | "\(.id) \(.status) \(.conclusion // "-") \(.run_attempt)"')"
+# The tip's runs of nightly.yml, newest first: id, status, conclusion, attempt, event. A run of any event that is
+# not finished is a build of the tip (a loop retry is a workflow_dispatch run). Only push runs are re-run, and only
+# they decide: a loop retry that yielded to a same-commit sibling (resolve-leave-build-slot.sh,
+# nightly_next_same_sha_run.py --building) ends success with nothing built. Run 48414249604 (2026-12-09) yielded
+# so at 22:15Z; its sibling push run 48409134344 then failed waiting for the arm64 cmux-tui tree, its retry job died
+# before it could dispatch, and with the push-only list this step saw nothing to do: no NIGHTLY published.
+runs="$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?branch=nightly-next&head_sha=$tip&per_page=20" \
+  --jq '.workflow_runs | sort_by(.id) | reverse | .[] | "\(.id) \(.status) \(.conclusion // "-") \(.run_attempt) \(.event)"')"
+if [[ -n "$runs" ]] && grep -qv ' completed ' <<<"$runs"; then
+  echo "nightly-next tip ${tip:0:12}: a nightly run is building"
+  exit 0
+fi
+runs="$(awk '$5 == "" || $5 == "push"' <<<"$runs")"
 if [[ -z "$runs" ]]; then
   echo "nightly-next tip ${tip:0:12}: no nightly run yet"
   exit 0
 fi
-if grep -qv ' completed ' <<<"$runs"; then
-  echo "nightly-next tip ${tip:0:12}: a nightly run is building"
-  exit 0
-fi
-read -r id _ conclusion attempt <<<"$(head -n1 <<<"$runs")"
+read -r id _ conclusion attempt _ <<<"$(head -n1 <<<"$runs")"
 if [[ "$conclusion" != cancelled && "$conclusion" != failure ]]; then
   echo "nightly-next tip ${tip:0:12}: newest run $id ended $conclusion"
   exit 0
@@ -94,11 +100,14 @@ if [[ "$conclusion" == failure ]]; then
     exit 0
   fi
   manifest="$(curl -fsS --max-time 20 --retry 2 "${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/$tip/manifest.json" 2>/dev/null)" || manifest=""
-  if ! jq -e --arg commit "$tip" '.commit == $commit and ((.binaries["cmux-tui-aarch64-apple-darwin"] // "") | test("^[0-9a-f]{64}$"))' <<<"$manifest" >/dev/null 2>&1; then
-    echo "nightly-next tip ${tip:0:12}: newest run $id ended failure waiting for the cmux-tui client ($waited), and the client is not published yet; not re-run"
-    exit 0
+  # The commit's own client still unpublished is no reason to leave the tip unbuilt: per RFD 0021 (option 4) the
+  # re-run's bundle step takes the tree-miss fallback (an older client that serves the contract) instead of
+  # waiting out the same tree, so the tip publishes. MAX_ATTEMPTS above still bounds the re-runs.
+  if jq -e --arg commit "$tip" '.commit == $commit and ((.binaries["cmux-tui-aarch64-apple-darwin"] // "") | test("^[0-9a-f]{64}$"))' <<<"$manifest" >/dev/null 2>&1; then
+    echo "nightly-next tip ${tip:0:12}: run $id failed waiting for the cmux-tui client ($waited), and the client is published now"
+  else
+    echo "nightly-next tip ${tip:0:12}: run $id failed waiting for the cmux-tui client ($waited), still unpublished; the re-run takes the tree-miss fallback (RFD 0021)"
   fi
-  echo "nightly-next tip ${tip:0:12}: run $id failed waiting for the cmux-tui client ($waited), and the client is published now"
 fi
 
 # A run whose build failed to compile (a swiftc error, xcodebuild exit 65) is never re-run: the same commit

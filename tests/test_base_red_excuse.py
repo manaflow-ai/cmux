@@ -228,6 +228,34 @@ class Excusing(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "refused at setup"):
             self.judge()
 
+    def lose_the_runner(self, job_id=3, run_id=22):
+        """A newer base run whose job failed with no failed step and no stored log (the runner was lost)."""
+        lost = failed_job(job_id, run_id, "c" * 40)
+        lost["steps"] = [{"name": "Set up runner", "status": "completed", "conclusion": "success"},
+                         {"name": TEST_STEP, "status": "completed", "conclusion": "success"}]
+        self.gh.jobs[job_id] = lost
+        self.gh.base_runs.insert(0, {"id": run_id, "event": "push", "head_branch": "feat-cmux-next",
+                                     "status": "completed", "conclusion": "failure", "head_sha": "c" * 40})
+        stored = self.gh.log
+
+        def log_or_404(repo, job):
+            if job["id"] == job_id:
+                raise excuse.Refused("HTTP 404: Not Found")
+            return stored(repo, job)
+        self.gh.log = log_or_404
+
+    def test_a_base_job_whose_runner_was_lost_is_skipped_for_the_next_base_run(self):
+        self.lose_the_runner()
+        text = "\n".join(self.judge())
+        self.assertIn("feat-cmux-next run 20", text)
+        self.assertNotIn("run 22", text)
+
+    def test_only_a_lost_runner_on_the_base_is_no_base_verdict(self):
+        self.lose_the_runner()
+        self.gh.base_runs = [run for run in self.gh.base_runs if run["id"] == 22]
+        with self.assertRaisesRegex(excuse.Refused, "no (completed|.*verdict)"):
+            self.judge()
+
     def test_a_job_with_no_steps_is_never_excused(self):
         self.gh.jobs[1]["steps"] = []
         with self.assertRaisesRegex(excuse.Refused, "refused at setup"):

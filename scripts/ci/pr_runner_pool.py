@@ -357,6 +357,12 @@ LANE_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:session-|fast-|dev-|nightly-)(?:xl
 # (owned_pool_rescue.job_pool()) and the janitor's snapshot counts (queue_janitor.lane_label()), and a repository
 # variable may name it (runner_label_policy.py).
 VERSION_FREE_CLASS = {"mac-std": "std", "mac-light": "light", "mac-gui": "gui-std", "mac-gateway": "gateway"}
+# The version-free GUI label (RFD 0185: glaeda-gui-{std,light} and glaeda-session-{std,light} fold into it). An office
+# pool's gui-token jobs take it before the versioned gui label while an online office runner carries it
+# (gui_runner(), late_placement.py): 2026-12-09 21:2xZ the 5 runners of glaeda-gui-std-xcode-27.2 were all held
+# (4 hosts under one person's leases, 1 by its disk gate), 0 listening, and 7 GUI jobs queued 36 min while 9 online
+# runners carried mac-gui. A job on mac-gui runs the Xcode its lane pins, the one standard Xcode.
+MAC_GUI = "mac-gui"
 VERSION_FREE_LABEL = re.compile(
     r"mac-(?:std|light|gui|gateway|sim|trusted-(?:xl|std|light|gui)|(?:nightly|dev|fast)(?:-(?:xl|light))?)")
 # Capability labels glaeda puts on some runners of an owned pool, requested
@@ -655,6 +661,10 @@ def gui_runner(choice: "Choice", owned_slots: Mapping[str, int]) -> str:
     if not choice.root_runner or not persistent(choice.runner):
         return ""
     label = gui_label(choice.runner)
+    if label and not choice.runner.startswith("glaeda-aws-") and owned_slots.get(MAC_GUI, 0) > 0:
+        # RFD 0185: the version-free GUI label, which every office gui and session runner carries, so one host's
+        # holds never leave the GUI jobs on a label nobody listens to.
+        return MAC_GUI
     return label if owned_slots.get(label, 0) > 0 else ""
 
 
@@ -1094,7 +1104,7 @@ def routing_slots(raw: str | None, pr_xcode_app: str | None,
         return slots(raw, pr_xcode_app)
     labels = [label for pool_name in owned_pools(pr_xcode_app, order)
               for label in (pool_name, root_label(pool_name), side_label(pool_name), gui_label(pool_name))]
-    online = live_online(runners, labels)
+    online = live_online(runners, [*labels, MAC_GUI])
     # Keep zero-valued side labels so side_runner() can distinguish a live
     # listing with no side capacity from the snapshot fallback.
     return {label: count for label, count in online.items()
@@ -1453,9 +1463,12 @@ def carries_office_pool_label(runner: Mapping[str, Any], label: str) -> bool:
     names = runner_labels(runner)
     if label not in names:
         return False
+    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
+    if version_free(label):
+        # A version-free label names office capacity only: an AWS runner carrying it adds none (as above).
+        return not aws_runner
     if not persistent(label):
         return True
-    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
     aws_pool = label.startswith("glaeda-aws-")
     return aws_runner == aws_pool
 

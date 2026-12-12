@@ -256,15 +256,16 @@ struct RemoteTmuxNotificationLifecycleTests {
             .appendingPathComponent("projected-link-\(UUID().uuidString).swift")
         try "local-only".write(to: localOnlyPath, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: localOnlyPath) }
-        let localOpenResult = linkCoordinator.open(TerminalLinkOpenRequest(
+        #expect(harness.workspace.remoteFilePreviewClickPanel(for: panePanel.id) === panePanel)
+        let remoteOpenHandled = linkCoordinator.open(TerminalLinkOpenRequest(
             rawValue: localOnlyPath.path,
             sourceWorkspaceId: harness.workspace.id,
             sourcePanelId: panePanel.id,
             workingDirectory: nil
         ))
         #expect(
-            !localOpenResult,
-            "A path in a projected SSH-tmux pane names a remote file, so it must be refused here"
+            remoteOpenHandled,
+            "A path in a projected SSH-tmux pane must be handled by its remote preview route"
         )
         #expect(
             fileOpener.opened.isEmpty,

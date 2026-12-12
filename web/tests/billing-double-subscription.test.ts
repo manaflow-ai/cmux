@@ -364,3 +364,49 @@ describe("guardApplePurchase", () => {
     expect(store.incidents).toHaveLength(1);
   });
 });
+
+// cmux NEXT plans (next_plus, next_pro, next_max) pay through Stripe or the
+// App Store too. A NEXT pair bills twice the same way a classic pair does;
+// a classic plan next to a NEXT plan is two separate plans, not a duplicate.
+describe("cmux NEXT subscriptions", () => {
+  const nextApple = (overrides: Partial<AppleEntitlementRow> = {}) => apple({ originalTransactionId: "otx-next", planId: "next_pro", ...overrides });
+  const nextStripe: StripeRecurringSubscription = { id: "sub_next", plan: "next_pro", status: "active" };
+
+  test("an App Store NEXT subscription may bill", () => {
+    for (const planId of ["next_plus", "next_pro", "next_max"]) {
+      expect(appleSubscriptionMayBill(nextApple({ planId }), NOW)).toBe(true);
+    }
+    expect(appleSubscriptionMayBill(nextApple({ environment: "Sandbox" }), NOW)).toBe(false);
+  });
+
+  test("checkout blocking is per plan family: NEXT rows block NEXT checkout only", async () => {
+    const rows = async () => [nextApple()];
+    expect(await appleSubscriptionBlockingStripeCheckout("u", { now: NOW, rows })).toBeNull();
+    expect(await appleSubscriptionBlockingStripeCheckout("u", { now: NOW, rows, family: "next" }))
+      .toMatchObject({ originalTransactionId: "otx-next" });
+    expect(await appleSubscriptionBlockingStripeCheckout("u", { now: NOW, rows: async () => [apple()], family: "next" })).toBeNull();
+  });
+
+  test("a Stripe NEXT and an App Store NEXT subscription open an incident; a cross-family pair does not", async () => {
+    const store = memoryStore({ apple: { u1: [nextApple(), apple()] }, stripe: { u1: [nextStripe, stripeSub] } });
+    const results = await detectDoubleBillingForUser("u1", "stripe_checkout", deps(store));
+    expect(results.map((result) => [result.incident.stripeSubscriptionId, result.incident.appleOriginalTransactionId])).toEqual([
+      ["sub_next", "otx-next"],
+      ["sub_1", "otx-1"],
+    ]);
+    const crossOnly = memoryStore({ apple: { u1: [nextApple()] }, stripe: { u1: [stripeSub] } });
+    expect(await detectDoubleBillingForUser("u1", "stripe_checkout", deps(crossOnly))).toEqual([]);
+  });
+
+  test("an App Store NEXT purchase expires the user's open NEXT checkout sessions, not classic ones", async () => {
+    const stripe = fakeStripe([personal("cs_next", "u1", "next_plus"), personal("cs_classic", "u1", "pro")]);
+    const store = memoryStore({ apple: { u1: [nextApple({ purchaseDate: new Date(NOW.getTime() - 60 * 60 * 1000) })] }, stripe: {} });
+    await guardApplePurchase("u1", { stripe: () => stripe.client, detection: deps(store), now: () => NOW });
+    expect(stripe.expired).toEqual(["cs_next"]);
+  });
+
+  test("a classic App Store purchase still expires only classic sessions", async () => {
+    const stripe = fakeStripe([personal("cs_next", "u1", "next_plus"), personal("cs_classic", "u1", "pro")]);
+    expect((await expireOpenPersonalCheckoutSessions("u1", stripe.client, NOW)).expired).toEqual(["cs_classic"]);
+  });
+});

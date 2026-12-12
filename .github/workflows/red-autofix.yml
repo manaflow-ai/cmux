@@ -80,7 +80,7 @@ jobs:
     name: Triage the red
     if: ${{ (vars.RED_AUTOFIX || 'on') != '0' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') }}
     # The spare read token's mint holds an app key, so triage takes a one-job secret JIT VM (test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -95,6 +95,8 @@ jobs:
       regen: ${{ steps.triage.outputs.regen }}
       run: ${{ steps.triage.outputs.run }}
       red: ${{ steps.triage.outputs.red }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -168,7 +170,7 @@ jobs:
     name: Open the revert
     needs: triage
     if: ${{ needs.triage.outputs.action == 'fix' && needs.triage.outputs.revert == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-open-${{ needs.triage.outputs.key }}-revert
@@ -235,7 +237,7 @@ jobs:
     name: Fix forward
     needs: triage
     if: ${{ needs.triage.outputs.action == 'fix' && needs.triage.outputs.regen != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: runs the red's uploaded files; the one-job repair VM, reads no variable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-repair' }} # ephemeral-required: runs the red's uploaded files; the one-job repair VM, reads no variable
     timeout-minutes: 25
     permissions:
       contents: read
@@ -309,7 +311,7 @@ jobs:
     name: Open the fix-forward
     needs: [triage, fix]
     if: ${{ needs.fix.outputs.ready == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-open-${{ needs.triage.outputs.key }}-fix
@@ -492,7 +494,7 @@ jobs:
     name: Land the fix-forward
     needs: [triage, open-fix, verify-fix]
     if: ${{ needs.verify-fix.outputs.green == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-land-${{ needs.triage.outputs.key }}
@@ -548,7 +550,7 @@ jobs:
     name: Land the revert
     needs: [triage, revert, verify-revert]
     if: ${{ needs.verify-revert.outputs.green == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-land-${{ needs.triage.outputs.key }}
@@ -604,7 +606,7 @@ jobs:
     name: Tell the culprit's pull request
     needs: [triage, open-fix, revert]
     if: ${{ always() && !cancelled() && needs.triage.outputs.action == 'fix' && needs.triage.outputs.revert == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
     permissions:
       contents: read
