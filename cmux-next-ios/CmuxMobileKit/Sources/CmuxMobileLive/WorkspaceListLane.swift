@@ -89,7 +89,7 @@ actor WorkspaceListLane {
         do {
             // Opened as the bound channel is: deflated unless `workspaces.deflate` is off.
             let args: [String: String] = WorkspaceSync.channelArgs()
-            let channel = try await link.openInputChannel(service: "daemon", args: args)
+            let channel = try await link.openListChannel(service: "daemon", args: args)
             // Opened by another call meanwhile (the actor was free while this one opened).
             if let client {
                 await channel.close(code: "eof", reason: "list channel open twice")
