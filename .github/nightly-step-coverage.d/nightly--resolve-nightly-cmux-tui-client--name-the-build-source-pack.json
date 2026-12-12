@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Name the build source pack",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-final-dmg-nightly",
+  "step": "Bundle size budget",
+  "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+}

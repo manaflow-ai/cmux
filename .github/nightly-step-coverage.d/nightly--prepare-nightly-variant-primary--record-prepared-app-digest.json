@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant-primary",
+  "step": "Record prepared app digest",
+  "plumbing": true
+}

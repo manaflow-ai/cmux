@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "promote-nightly-next-acked",
+  "step": "Clean this job's workdir on an owned Mac",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
+}

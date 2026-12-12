@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly-verdict",
+  "step": "Wait for the visual gate, at most 10 min past the signed build",
+  "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
+}

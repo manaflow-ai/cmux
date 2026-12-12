@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant",
+  "step": "Restore unsigned nightly products",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "attest-nightly-remote-daemon",
+  "step": "Store the daemon attestation (one try, no budget wait)",
+  "nightly_only": "stores the signed bundle through the attestations API with a write token (attest-store.sh); a pull request writes no attestation"
+}

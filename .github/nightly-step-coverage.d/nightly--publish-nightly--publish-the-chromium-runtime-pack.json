@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Publish the Chromium runtime pack",
+  "nightly_only": "publishes Chromium runtime to R2"
+}

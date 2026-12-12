@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-deltas",
+  "step": "Upload revised appcasts to R2",
+  "nightly_only": "uploads revised appcasts to R2"
+}

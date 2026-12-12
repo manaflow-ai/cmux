@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-deltas",
+  "step": "Mint the release App token that reads the Dev ring switch",
+  "nightly_only": "mints release GitHub App token"
+}

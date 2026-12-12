@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Keep the live feed's newest Nightly item beside the new build",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release-ring tags"
+}

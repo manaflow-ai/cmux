@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "Start the span at the newest published notes",
+  "pr": "ci-guards.yml:workflow-guard-tests:Test What's New highlights and release notes"
+}

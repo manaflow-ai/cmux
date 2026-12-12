@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-tag-permission-probe.yml",
+  "job": "probe",
+  "step": "Delete scratch tag",
+  "nightly_only": "deletes the scratch tag with the App token; needs that secret token"
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Read the build tree's Node pin (cmux-next web bundles)",
+  "plumbing": true,
+  "note": "Reads .node-version from the build tree, or the pre-pin Node web-bundle-key.py keys a tree without it"
+}

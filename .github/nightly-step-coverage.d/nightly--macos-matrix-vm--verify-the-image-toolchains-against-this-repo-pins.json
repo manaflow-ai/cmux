@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-vm",
+  "step": "Verify the image toolchains against this repo pins",
+  "nightly_only": "checks the macOS matrix host image's toolchains against this repo's pins on the pool hosts; pull requests do not run on matrix hosts"
+}

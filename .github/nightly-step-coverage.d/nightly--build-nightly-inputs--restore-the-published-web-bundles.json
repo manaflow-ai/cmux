@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Restore the published web bundles",
+  "plumbing": true,
+  "note": "Restores the same keyed bundle as cmux-next.yml; the installer verifies its source manifest before use"
+}

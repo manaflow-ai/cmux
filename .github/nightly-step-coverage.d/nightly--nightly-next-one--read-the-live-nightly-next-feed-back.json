@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Read the live nightly-next feed back",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
+}

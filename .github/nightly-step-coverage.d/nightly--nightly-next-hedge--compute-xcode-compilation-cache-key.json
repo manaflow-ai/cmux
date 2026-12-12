@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Compute Xcode compilation cache key",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Fetch the published Chromium framework",
+  "nightly_only": "downloads the Developer ID signed Chromium framework from the DMG the nightly feed serves now, for sign-cef.sh to reuse at codesign; a pull request has no signed release app to compare it with (best effort, always exits 0)"
+}

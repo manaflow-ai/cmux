@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Point the signing steps at the build products",
+  "plumbing": true
+}

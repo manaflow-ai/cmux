@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Source key of the web bundles",
+  "plumbing": true
+}

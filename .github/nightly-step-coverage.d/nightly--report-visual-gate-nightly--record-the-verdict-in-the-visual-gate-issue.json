@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "report-visual-gate-nightly",
+  "step": "Record the verdict in the visual gate issue",
+  "nightly_only": "writes the verdict comment to the nightly-next visual gate issue with the run's token"
+}

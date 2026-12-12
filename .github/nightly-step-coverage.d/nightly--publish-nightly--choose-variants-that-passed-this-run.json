@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Choose variants that passed this run",
+  "nightly_only": "chooses which of this run's variants passed their jobs and may publish (publish-choose-variants.sh); a pull request publishes no variant"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Expect the build job's digest",
+  "nightly_only": "reads the app digest the nightly-next-build job output; a pull request runs no nightly build job"
+}

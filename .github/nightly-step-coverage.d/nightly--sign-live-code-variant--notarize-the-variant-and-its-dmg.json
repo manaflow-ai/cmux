@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Notarize the variant and its DMG",
+  "nightly_only": "notarizes as the nightly does (scripts/ci/notarize-nightly-dmg.sh)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-pkg",
+  "step": "Import signing cert for the .pkg",
+  "nightly_only": "imports the Developer ID Installer signing certificate; a pull request holds no signing secret"
+}

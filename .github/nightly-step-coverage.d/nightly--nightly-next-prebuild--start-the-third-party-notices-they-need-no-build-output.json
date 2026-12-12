@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Start the third-party notices (they need no build output)",
+  "plumbing": true,
+  "note": "starts the same generation the notices step runs, in the background, into its hand-off; tests/test_nightly_background_steps.py"
+}

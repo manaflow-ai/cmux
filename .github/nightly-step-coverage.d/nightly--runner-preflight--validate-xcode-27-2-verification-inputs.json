@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "runner-preflight",
+  "step": "Validate Xcode 27.2 verification inputs",
+  "nightly_only": "runs only on a workflow_dispatch with verify_xcode_27_2 (#69631), and fails it unless it is attempt 1 of a NIGHTLY NEXT build-only dispatch with no other mode set; a pull request has no dispatch inputs. tests/test_nightly_build_runner.py runs the step on each input set"
+}

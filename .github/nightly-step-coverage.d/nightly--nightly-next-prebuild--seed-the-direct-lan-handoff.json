@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Seed the direct LAN handoff",
+  "plumbing": true,
+  "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+}

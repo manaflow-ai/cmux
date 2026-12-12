@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-next-signer",
+  "step": "Pick an idle signer Mac, else the one whose build ends soonest",
+  "nightly_only": "chooses the live nightly-next run's signer from the runner census and active jobs; tests/test_nightly_next_signer_pick.py exercises the same decision with fixtures"
+}

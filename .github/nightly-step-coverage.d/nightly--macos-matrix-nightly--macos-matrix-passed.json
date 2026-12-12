@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-nightly",
+  "step": "macOS matrix passed",
+  "plumbing": true
+}

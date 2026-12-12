@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant-primary",
+  "step": "Check out the build source from this run's pack",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "release-manual-nightly-next-source",
+  "step": "Release the manual build source after split publication",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+}

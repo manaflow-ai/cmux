@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Compute Xcode compilation cache key",
+  "plumbing": true
+}

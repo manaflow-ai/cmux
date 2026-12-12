@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Claim the whole Mac for signing (before the publication tooling)",
+  "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
+}

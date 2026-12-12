@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-compilation-cache.yml",
+  "job": "refresh-compilation-cache",
+  "step": "Select the SDK of the selected Xcode",
+  "plumbing": true
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Check node is on PATH (cmux-next web bundles)",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow",
+  "note": "tests/test_ensure_setup_node.py runs scripts/ci/ensure-setup-node.sh against a fake tool cache and dist"
+}

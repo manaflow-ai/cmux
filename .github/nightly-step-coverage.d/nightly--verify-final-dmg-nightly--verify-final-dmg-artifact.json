@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-final-dmg-nightly",
+  "step": "Verify final DMG artifact",
+  "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
+}

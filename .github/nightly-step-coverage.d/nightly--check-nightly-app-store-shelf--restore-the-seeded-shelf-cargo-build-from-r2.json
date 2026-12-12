@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Restore the seeded shelf cargo build from R2",
+  "plumbing": true,
+  "note": "a cargo build cache seed (local action); continue-on-error"
+}

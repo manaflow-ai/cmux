@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Mint the golden shadow's read token",
+  "nightly_only": "mints the golden shadow's read-only App token with the bot App key; continue-on-error, feeds a shadow compare that gates nothing, and pull requests hold no App key"
+}

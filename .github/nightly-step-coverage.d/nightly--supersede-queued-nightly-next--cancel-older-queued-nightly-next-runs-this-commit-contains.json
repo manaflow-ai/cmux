@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "supersede-queued-nightly-next",
+  "step": "Cancel older queued nightly-next runs this commit contains",
+  "plumbing": true,
+  "note": "cancels older queued nightly-next runs this commit supersedes; pull requests queue no nightly runs"
+}

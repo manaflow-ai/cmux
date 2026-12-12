@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "restore-historical-notes",
+  "step": "Restore and verify the public signed pair",
+  "nightly_only": "a workflow_dispatch on nightly-next with a restore provenance input writes archived signed notes back to the nightly-next R2 bucket with its release-next secrets (scripts/ci/nightly-notes-restore.py, #62726); a pull request holds no R2 write credentials"
+}

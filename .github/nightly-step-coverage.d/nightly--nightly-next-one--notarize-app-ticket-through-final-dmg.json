@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Notarize app ticket through final DMG",
+  "nightly_only": "notarizes app and DMG (Apple)"
+}

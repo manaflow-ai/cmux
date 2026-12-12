@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-vm",
+  "step": "Check this macOS on this host",
+  "nightly_only": "runs this run's signed nightly DMG on one supported macOS major on a pool host; a pull request has no signed DMG"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Mint the glaeda read token",
+  "nightly_only": "mints a glaeda-route GitHub App token with actions read only, for the pool snapshot reads, on nightly-next push and dispatch runs with owned pools on; its scope and the GITHUB_TOKEN fallback are checked by tests/test_nightly_sign_runner.py"
+}

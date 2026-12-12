@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Build Ghostty CLI helper",
+  "nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"
+}

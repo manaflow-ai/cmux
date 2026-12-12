@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Publish verified nightly release metadata",
+  "nightly_only": "edits published GitHub release metadata (publish-release-assets.py tested by tests/test_github_release_publication.py)"
+}

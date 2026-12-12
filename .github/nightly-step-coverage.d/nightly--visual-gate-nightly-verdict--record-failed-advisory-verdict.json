@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly-verdict",
+  "step": "Record failed advisory verdict",
+  "plumbing": true
+}

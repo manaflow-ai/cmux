@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-tag-permission-probe.yml",
+  "job": "probe",
+  "step": "Verify app token moves the workflow-changing ref",
+  "nightly_only": "pushes a scratch tag with the App token; needs that secret token"
+}

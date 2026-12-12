@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Start the bundle size budget",
+  "nightly_only": "starts the size budget over the nightly's built app bundle in the background; continue-on-error, and a pull request builds no Release bundle"
+}

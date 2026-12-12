@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Refuse stray processes before the source adoption",
+  "nightly_only": "refuses stray processes on the signer Mac before it adopts the source reservation; pull requests do not run on the signer"
+}

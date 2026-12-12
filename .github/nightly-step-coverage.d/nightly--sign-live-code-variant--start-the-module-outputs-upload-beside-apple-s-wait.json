@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Start the module outputs upload beside Apple's wait",
+  "nightly_only": "starts the module outputs' write-once upload in the background, continue-on-error; publish takes its result or uploads them itself (scripts/ci/nightly-steps/live-code-variant.sh upload-start)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Sign the variant as the nightly is signed",
+  "nightly_only": "re-seals the variant with the nightly's identity, hardened runtime and entitlements, continue-on-error"
+}

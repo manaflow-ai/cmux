@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-compilation-cache.yml",
+  "job": "refresh-compilation-cache",
+  "step": "Sanitize Swift package cache",
+  "plumbing": true
+}

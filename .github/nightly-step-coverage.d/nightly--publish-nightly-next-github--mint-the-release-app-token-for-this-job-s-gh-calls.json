@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Mint the release App token for this job's gh calls",
+  "nightly_only": "mints release GitHub App token"
+}

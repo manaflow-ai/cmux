@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-compilation-cache.yml",
+  "job": "refresh-compilation-cache",
+  "step": "Select Xcode",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Checkout the scripts and the media action at the workflow commit (host git mirror)",
+  "plumbing": true
+}

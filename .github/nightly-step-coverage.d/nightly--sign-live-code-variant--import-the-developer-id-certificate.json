@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Import the Developer ID certificate",
+  "nightly_only": "imports the nightly's Developer ID identity into a temporary keychain"
+}

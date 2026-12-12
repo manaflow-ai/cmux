@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Download the immutable DMG from R2",
+  "plumbing": true,
+  "note": "downloads the DMG the signer published; the digest step after it checks it against the tested DMG"
+}

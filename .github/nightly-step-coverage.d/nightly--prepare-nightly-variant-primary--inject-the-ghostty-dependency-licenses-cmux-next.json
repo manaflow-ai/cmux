@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant-primary",
+  "step": "Inject the Ghostty dependency licenses (cmux-next)",
+  "pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures",
+  "note": "verify-ghostty-license-bundle.py on fixture trees (test_ghostty_licenses.py, test_check_bundle_notices.py); the real trees come from the source archive"
+}

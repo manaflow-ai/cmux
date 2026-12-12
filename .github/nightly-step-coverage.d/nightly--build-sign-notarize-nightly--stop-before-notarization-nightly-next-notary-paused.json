@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Stop before notarization (NIGHTLY_NEXT_NOTARY_PAUSED)",
+  "plumbing": true
+}

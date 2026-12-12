@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-tag-permission-probe.yml",
+  "job": "probe",
+  "step": "Mint probe tag app token",
+  "nightly_only": "mints a GitHub App token from the ci-routing-agent environment's secrets"
+}

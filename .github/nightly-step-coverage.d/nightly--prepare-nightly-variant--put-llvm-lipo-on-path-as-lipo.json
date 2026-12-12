@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant",
+  "step": "Put llvm-lipo on PATH as lipo",
+  "plumbing": true
+}

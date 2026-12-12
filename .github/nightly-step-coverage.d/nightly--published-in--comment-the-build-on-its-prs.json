@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-in",
+  "step": "Comment the build on its PRs",
+  "nightly_only": "posts comments on merged PRs (published_in_comments.py tested by tests/test_published_in_comments.py)"
+}

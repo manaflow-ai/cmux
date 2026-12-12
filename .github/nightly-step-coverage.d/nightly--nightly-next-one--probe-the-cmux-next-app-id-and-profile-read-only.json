@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Probe the cmux NEXT App ID and profile (read-only)",
+  "nightly_only": "reads App Store Connect API"
+}

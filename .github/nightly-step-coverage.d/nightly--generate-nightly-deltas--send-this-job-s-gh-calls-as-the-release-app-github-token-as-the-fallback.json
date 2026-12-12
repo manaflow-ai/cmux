@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "generate-nightly-deltas",
+  "step": "Send this job's gh calls as the release App, github.token as the fallback",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Pick an idle xl builder for an Intel RC",
+  "nightly_only": "selects an idle xl builder only for an Intel RC run; pull requests do not reserve nightly builders and the route is covered by tests/test_nightly_build_runner.py"
+}

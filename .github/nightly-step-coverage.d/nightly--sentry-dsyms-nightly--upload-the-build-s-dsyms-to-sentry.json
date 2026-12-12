@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sentry-dsyms-nightly",
+  "step": "Upload the build's dSYMs to Sentry",
+  "nightly_only": "uploads the published build's dSYMs to Sentry with the Sentry token, in the tail run outside the push group"
+}

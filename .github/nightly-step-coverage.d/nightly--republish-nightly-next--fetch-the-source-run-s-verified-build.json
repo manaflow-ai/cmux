@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-next",
+  "step": "Fetch the source run's verified build",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation",
+  "note": "tests/test_nightly_next_recovery.py runs scripts/ci/republish-verified-nightly.py's source, artifact and tested-digest checks on fixtures"
+}

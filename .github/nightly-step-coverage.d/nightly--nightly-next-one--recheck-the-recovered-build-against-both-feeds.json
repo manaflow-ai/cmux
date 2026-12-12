@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Recheck the recovered build against both feeds",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly version numbers per track"
+}

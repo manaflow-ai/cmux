@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Bound the kept Rust target directories (warm nightly-next builder)",
+  "plumbing": true
+}

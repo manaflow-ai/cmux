@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Restore the Ghostty CLI helper",
+  "plumbing": true,
+  "note": "restore-only actions/cache of the helper nightly-next-one saves, keyed by the helper manifest; no product check"
+}

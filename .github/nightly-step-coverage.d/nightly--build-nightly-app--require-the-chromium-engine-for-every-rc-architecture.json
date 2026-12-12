@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Require the Chromium engine for every RC architecture",
+  "nightly_only": "checks the RC track's universal Release app carries the Chromium engine for every compiled architecture (require-cef-archs.sh); a pull request builds no RC universal app"
+}

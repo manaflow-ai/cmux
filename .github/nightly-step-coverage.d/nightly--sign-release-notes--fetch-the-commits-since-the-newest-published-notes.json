@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "Fetch the commits since the newest published notes",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"
+}

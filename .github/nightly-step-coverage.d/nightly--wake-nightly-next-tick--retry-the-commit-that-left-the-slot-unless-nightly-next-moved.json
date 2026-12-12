@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "wake-nightly-next-tick",
+  "step": "Retry the commit that left the slot unless nightly-next moved",
+  "nightly_only": "dispatches nightly.yml with nightly_next_loop_retry after nightly-next-one left the slot before nightly-next moved (scripts/ci/nightly-steps/slot-left-retry.sh; tests/test_nightly_next_push_slot_at_build.py)"
+}

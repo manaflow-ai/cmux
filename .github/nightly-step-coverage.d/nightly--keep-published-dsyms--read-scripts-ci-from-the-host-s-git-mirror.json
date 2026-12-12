@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "keep-published-dsyms",
+  "step": "Read scripts/ci from the host's git mirror",
+  "plumbing": true
+}

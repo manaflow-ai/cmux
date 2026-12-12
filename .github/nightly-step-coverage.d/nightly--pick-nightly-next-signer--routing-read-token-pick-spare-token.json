@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-next-signer",
+  "step": "Routing read token (pick-spare-token)",
+  "plumbing": true
+}

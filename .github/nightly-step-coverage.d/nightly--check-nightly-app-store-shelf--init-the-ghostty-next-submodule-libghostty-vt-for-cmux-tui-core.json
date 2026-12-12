@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)",
+  "plumbing": true
+}

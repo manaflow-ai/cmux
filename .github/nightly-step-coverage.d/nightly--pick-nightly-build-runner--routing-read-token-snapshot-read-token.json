@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Routing read token (snapshot-read-token)",
+  "plumbing": true
+}

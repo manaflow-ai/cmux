@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "report-nightly-shelf-red",
+  "step": "Open or update the App Store shelf issue",
+  "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
+}

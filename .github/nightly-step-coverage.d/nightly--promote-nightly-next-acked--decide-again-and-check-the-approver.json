@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "promote-nightly-next-acked",
+  "step": "Decide again and check the approver",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly push throttle"
+}

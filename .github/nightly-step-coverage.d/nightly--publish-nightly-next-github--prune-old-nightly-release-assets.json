@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Prune old nightly release assets",
+  "nightly_only": "deletes assets from published release"
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Bundle the OptChat Chief and the iPhone host",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
+  "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"
+}

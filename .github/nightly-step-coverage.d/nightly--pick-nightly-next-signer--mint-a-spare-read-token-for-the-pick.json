@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-next-signer",
+  "step": "Mint a spare read token for the pick",
+  "nightly_only": "mints an optional glaeda-route GitHub App token for the signer pick's rate-limit fallback (#56394); pull requests do not pick a nightly-next signer"
+}

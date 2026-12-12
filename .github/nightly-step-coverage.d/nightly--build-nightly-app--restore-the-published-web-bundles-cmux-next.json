@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Restore the published web bundles (cmux-next)",
+  "plumbing": true,
+  "note": "Restores the same keyed bundle as cmux-next.yml; build-web-bundles.sh --from checks it before use"
+}

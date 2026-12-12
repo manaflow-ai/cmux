@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Require the DMG to match a tested digest",
+  "nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the published DMG"
+}

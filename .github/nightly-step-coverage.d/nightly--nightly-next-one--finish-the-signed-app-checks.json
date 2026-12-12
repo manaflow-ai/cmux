@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Finish the signed-app checks",
+  "nightly_only": "collects the signed-app checks started on the Release app; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac)"
+}

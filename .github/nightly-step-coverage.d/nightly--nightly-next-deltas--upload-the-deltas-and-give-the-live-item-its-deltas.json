@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Upload the deltas and give the live item its deltas",
+  "nightly_only": "uploads the deltas to the nightly-next R2 bucket and revises the live feed item only while it is still the newest (docs/ci/nightly-workflow-notes.md#note-31; republish-deltas-upload-next-appcasts.sh)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "attest-nightly-remote-daemon",
+  "step": "Sign the SSH daemon provenance offline",
+  "nightly_only": "signs the daemon assets' build provenance with the run's OIDC identity (attest-offline/sign.mjs); a pull request has no id-token to sign with"
+}

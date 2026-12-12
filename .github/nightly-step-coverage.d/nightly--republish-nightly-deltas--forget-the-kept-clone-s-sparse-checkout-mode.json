@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-deltas",
+  "step": "Forget the kept clone's sparse-checkout mode",
+  "plumbing": true
+}

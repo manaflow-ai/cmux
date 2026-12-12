@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-dmg",
+  "step": "Wait for this run's signed DMG",
+  "plumbing": true,
+  "note": "waits for the signed DMG artifact the matrix legs test; continue-on-error"
+}

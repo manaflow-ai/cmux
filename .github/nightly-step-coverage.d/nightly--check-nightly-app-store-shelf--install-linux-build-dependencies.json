@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Install Linux build dependencies",
+  "plumbing": true
+}

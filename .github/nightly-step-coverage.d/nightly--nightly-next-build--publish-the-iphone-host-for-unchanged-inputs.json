@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Publish the iPhone host for unchanged inputs",
+  "plumbing": true
+}

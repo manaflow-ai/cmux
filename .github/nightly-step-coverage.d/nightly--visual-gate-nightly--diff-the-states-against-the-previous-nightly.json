@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Diff the states against the previous nightly",
+  "nightly_only": "diffs this nightly's captured stills against the previous nightly's published ones (advisory, continue-on-error); scripts/ci/desktop_visual_diff.py is tested on fixtures in tests/test_desktop_visual_diff.py"
+}

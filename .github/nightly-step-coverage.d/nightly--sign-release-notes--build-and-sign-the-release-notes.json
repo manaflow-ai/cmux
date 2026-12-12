@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "Build and sign the release notes",
+  "nightly_only": "signs notes with content key"
+}

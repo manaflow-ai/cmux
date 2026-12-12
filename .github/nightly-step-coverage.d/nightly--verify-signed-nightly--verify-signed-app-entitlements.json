@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Verify signed app entitlements",
+  "nightly_only": "reads the Developer ID signature and entitlements of the signed Release app that only the nightly signs"
+}

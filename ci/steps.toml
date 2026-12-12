@@ -472,6 +472,8 @@ inputs = [
   ".github/workflows/nightly*.yml",
   ".github/workflows/cmux-tui*.yml",
   ".github/nightly-step-coverage.json",
+  ".github/nightly-step-coverage.d/*.json",
+  "tests/nightly_step_coverage.py",
   "tests/test_nightly_*",
   "tests/test_cmux_tui_*",
   "tests/test_ci_recovery_runs_after_a_timeout.py",

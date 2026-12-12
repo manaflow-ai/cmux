@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "dispatch-published-in",
+  "step": "Read the feed back before saying published",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate a nightly-next run reads its feed back before it says published",
+  "note": "tests/test_nightly_published_feed_check.py"
+}

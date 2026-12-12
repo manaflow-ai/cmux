@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "retry-nightly-next",
+  "step": "Read scripts/ci from the host's git mirror",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Gate distribution with syspolicy_check",
+  "nightly_only": "needs signed notarized app bundle"
+}

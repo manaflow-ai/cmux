@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Resolve the iPhone host build identity",
+  "plumbing": true
+}

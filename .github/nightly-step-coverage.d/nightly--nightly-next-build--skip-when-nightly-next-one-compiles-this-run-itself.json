@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Skip when nightly-next-one compiles this run itself",
+  "plumbing": true
+}

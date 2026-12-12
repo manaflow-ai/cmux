@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Confirm the exact shared input source",
+  "plumbing": true,
+  "note": "Only suppresses source transport after matching the mirror receipt and checked-out HEAD to the exact resolved build commit"
+}

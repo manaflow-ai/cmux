@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Give git this job's token (self-hosted Macs get 403 on anonymous reads)",
+  "plumbing": true,
+  "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
+}

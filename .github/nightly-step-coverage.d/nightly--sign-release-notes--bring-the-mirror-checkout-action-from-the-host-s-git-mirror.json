@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "Bring the mirror-checkout action from the host's git mirror",
+  "plumbing": true
+}

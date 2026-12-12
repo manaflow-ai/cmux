@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Clear stale git locks (self-hosted reused workspace)",
+  "plumbing": true
+}

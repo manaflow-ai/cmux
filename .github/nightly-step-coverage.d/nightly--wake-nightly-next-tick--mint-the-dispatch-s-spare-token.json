@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "wake-nightly-next-tick",
+  "step": "Mint the dispatch's spare token",
+  "nightly_only": "mints a spare App token for the nightly-next dispatch"
+}

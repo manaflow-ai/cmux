@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "shadow-release-publisher",
+  "step": "Pick the release from git and the manifest store, write the shadow feed and the comparison row",
+  "nightly_only": "shadow-runs the release publisher on git and the manifest store, writing a shadow feed; pull requests publish no release"
+}

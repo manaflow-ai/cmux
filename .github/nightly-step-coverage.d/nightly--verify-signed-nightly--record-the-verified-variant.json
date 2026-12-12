@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Record the verified variant",
+  "plumbing": true,
+  "note": "writes a marker file for the variant the steps before it verified"
+}

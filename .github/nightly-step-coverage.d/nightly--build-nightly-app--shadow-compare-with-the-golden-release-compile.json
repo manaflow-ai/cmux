@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Shadow: compare with the golden Release compile",
+  "nightly_only": "shadow-compares the nightly's Release compile with the golden one; continue-on-error, gates nothing, and pull requests publish no nightly"
+}

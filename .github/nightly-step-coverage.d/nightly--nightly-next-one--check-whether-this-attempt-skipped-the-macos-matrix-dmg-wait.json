@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Check whether this attempt skipped the macOS matrix DMG wait",
+  "nightly_only": "reads the nightly's own Actions run attempt to decide whether to hand over its signed DMG; tests/test_ci_macos_matrix_gate.py exercises the API outcomes on fixtures"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-pkg",
+  "step": "Forget the kept clone's sparse-checkout mode",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-tag-permission-probe.yml",
+  "job": "probe",
+  "step": "Validate workflow-changing target and choose scratch tag",
+  "nightly_only": "validates the probe's target commit before it pushes a scratch tag; part of a probe that needs contents: write and the ci-routing-agent environment"
+}

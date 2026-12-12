@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Publish the language packs",
+  "nightly_only": "publishes the language packs to R2 (publish-language-packs.sh; language-packs.py split and verify are tested by tests/test_cmux_next_language_packs.py)"
+}

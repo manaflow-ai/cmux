@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Restore Zig packages",
+  "plumbing": true,
+  "note": "restore-only actions/cache of the Zig packages nightly-next-one saves; the hedge saves no cache (tests/ci_per_ref_cache_saves_baseline.txt)"
+}

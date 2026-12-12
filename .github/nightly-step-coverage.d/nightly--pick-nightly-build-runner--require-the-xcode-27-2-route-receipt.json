@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Require the Xcode 27.2 route receipt",
+  "nightly_only": "fails a verify_xcode_27_2 NIGHTLY NEXT dispatch (#69631) whose watch marker did not upload or whose picked Mac is not an Xcode 27.2 one; only that dispatch runs it. tests/test_nightly_build_runner.py checks the route it guards"
+}

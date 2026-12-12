@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-live-code-variant",
+  "step": "Mark the live code overlay built",
+  "nightly_only": "sets built=true only when both xcodebuild logs say BUILD SUCCEEDED and the archives exist; sign-live-code-variant gates on it (scripts/ci/nightly-steps/live-code-variant.sh built)"
+}

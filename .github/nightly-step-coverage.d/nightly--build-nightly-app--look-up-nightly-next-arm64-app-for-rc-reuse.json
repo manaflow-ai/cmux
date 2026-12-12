@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Look up nightly-next arm64 app for RC reuse",
+  "nightly_only": "reuses a published nightly-next arm64 app for an RC build; pull requests publish no nightly product and the lookup is covered by tests/test_nightly_release_product_reuse.py"
+}

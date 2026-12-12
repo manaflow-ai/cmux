@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "admit-manual-nightly-next-source",
+  "step": "Reserve this Nightly build source and check its appcasts",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+}

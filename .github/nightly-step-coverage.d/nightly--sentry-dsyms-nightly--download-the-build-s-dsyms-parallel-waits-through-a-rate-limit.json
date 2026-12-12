@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sentry-dsyms-nightly",
+  "step": "Download the build's dSYMs (parallel, waits through a rate limit)",
+  "plumbing": true,
+  "note": "a ranged, digest-checked download (download-run-artifact.py, tests/test_download_run_artifact_modes.py); download-artifact stays the fallback"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Take a CI pool token over the routing App (choose-read-token)",
+  "nightly_only": "picks a CI pool token from repository secrets by its remaining rate limit; pull requests read no secrets"
+}

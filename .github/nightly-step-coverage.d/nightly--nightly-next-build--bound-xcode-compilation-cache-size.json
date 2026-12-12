@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Bound Xcode compilation cache size",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Adopt the Nightly build source reservation",
+  "nightly_only": "adopts the build source reservation the admission job holds; pull requests reserve no nightly source"
+}

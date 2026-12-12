@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Find the PRs with clips",
+  "nightly_only": "counts the clips of the PRs in this nightly's signed release notes; continue-on-error, and a pull request has no signed notes"
+}

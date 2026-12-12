@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "await-release-surface-ack",
+  "step": "Record the decision",
+  "plumbing": true
+}

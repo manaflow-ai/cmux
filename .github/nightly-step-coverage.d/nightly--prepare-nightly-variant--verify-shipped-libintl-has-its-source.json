@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant",
+  "step": "Verify shipped libintl has its source",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate shipped libintl check"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "retry-nightly-next",
+  "step": "Unpack this run's scripts/ci",
+  "plumbing": true
+}

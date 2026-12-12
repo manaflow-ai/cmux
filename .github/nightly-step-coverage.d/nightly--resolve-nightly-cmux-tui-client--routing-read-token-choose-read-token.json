@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Routing read token (choose-read-token)",
+  "plumbing": true,
+  "note": "passes the pool or minted token on as one output"
+}
