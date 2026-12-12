@@ -20,6 +20,9 @@ import { currentLanguage } from "./i18n";
 import { buildReplyChat, REPLY_PARAGRAPHS, REPLY_SESSION, type ReplyCut } from "./replyReplay.fixture";
 
 let clock: VirtualClock | undefined;
+// The open client: closed after each test even when its expect throws first, so its attention and
+// window listeners (attention.ts, direct.ts) never outlive the file.
+let openClient: { close(): void } | undefined;
 // The test's client: closed after each test, failed or not, so its listeners (attention, pagehide, online) go.
 let client: { close(): void } | undefined;
 // connectClient sets `window` to globalThis when there is none (the client's reconnect timers), and the pane's
@@ -30,6 +33,8 @@ afterAll(() => {
   currentLanguage();
 });
 afterEach(() => {
+  openClient?.close();
+  openClient = undefined;
   client?.close();
   client = undefined;
   clock?.uninstall();
@@ -61,12 +66,14 @@ async function open(history: EventRecord[]) {
   const daemon = new FakeDaemon();
   daemon.add({ sessionId: REPLY_SESSION, status: "running", updatedAt: 1 }, history);
   const run = await connectClient(daemon, REPLY_SESSION, clock);
+  openClient = run.client;
   client = run.client;
   return { daemon, ...run };
 }
 
 async function close(run: { client: { close(): void } }) {
   run.client.close();
+  openClient = undefined;
   client = undefined;
   await clock!.advance(10);
   clock!.uninstall();
