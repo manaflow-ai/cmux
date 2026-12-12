@@ -8049,6 +8049,7 @@ jobs:
       compile: ${{ (steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure') && 'fail' || steps.app-release-build.outcome == 'success' && 'pass' || 'not built' }}
     env: *one-env
     steps:
+      - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *checkout-publication-tooling-a
