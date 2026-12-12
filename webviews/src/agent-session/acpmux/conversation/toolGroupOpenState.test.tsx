@@ -19,6 +19,7 @@ import {
   DisclosureSession,
   forgetInsideTurn,
   KeepThoughtsContext,
+  ViewContext,
   useTranscriptDisclosure,
 } from "./transcriptDisclosureModel";
 import { turnFoldStyle } from "./turnFoldStyle";
@@ -675,4 +676,16 @@ test("KeepThoughtsContext opens folded tool groups and mixed runs holding though
     </KeepThoughtsContext.Provider>,
   );
   expect(container.textContent).toContain("Checking the test output");
+
+  // Switching between normal and thinking views keeps hook order stable across ToolRun/ToolGroupRow.
+  await update(
+    <ViewContext.Provider value="thinking">
+      <KeepThoughtsContext.Provider value={true}>
+        <ToolRows row={mixed} sessionId="keep-thoughts-switch" />
+      </KeepThoughtsContext.Provider>
+    </ViewContext.Provider>,
+  );
+  expect(container.querySelector<HTMLButtonElement>("button[data-tool-run]")!.getAttribute("aria-expanded")).toBe(
+    "true",
+  );
 });

@@ -74,7 +74,9 @@ export function ToolRun({
   const look = useToolRunLook();
   // The Verbose transcript view opens the run to its calls; Thinking (and Normal chats that keep
   // thoughts, such as Gemini / Antigravity) opens a run that holds a thought so it stays on screen.
-  const thinking = useTranscriptViewContext() === "thinking" || useKeepThoughtsContext();
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the run the reader opened keeps the run open when it folds (`members`); a choice inside
   // the run pins it (`pin`).
