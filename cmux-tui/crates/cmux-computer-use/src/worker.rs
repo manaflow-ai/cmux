@@ -21,6 +21,8 @@
 //! <- {"type":"session","id":N,"result":{"raised":true,"pid":P}}   (or "error":{"code":"no_window",...})
 //! <- {"type":"activity","session":S,"label":L,"app":{id,name,pid},"at_ms":T,"stopped"?:true}
 //! <- {"type":"activity","session":S,"ended":true}
+//! -> {"type":"iphone-mirroring","id":N,"request":{"op":...}}   (crate::iphone_mirroring)
+//! <- {"type":"iphone-mirroring","id":N,"result":{...}}          (or "error":{code,message})
 //! <- {"type":"replaced"}
 //! ```
 //!
@@ -138,6 +140,8 @@ pub struct Platform {
     pub desktop: Arc<dyn Desktop>,
     pub cursor: Arc<dyn CursorSink>,
     pub takeover: Arc<dyn PersonActivity>,
+    /// iPhone Use's iPhone Mirroring (a Mac's); None where there is none.
+    pub iphone_mirroring: Option<Arc<dyn crate::iphone_mirroring::Backend>>,
 }
 
 /// This machine's desktop, or why there is none. Debug and test builds
@@ -150,12 +154,15 @@ pub fn platform() -> Result<Platform, String> {
             desktop: Arc::new(crate::desktop::fake::FakeDesktop::standard()),
             cursor: Arc::new(NoCursor),
             takeover: Arc::new(NoTakeover),
+            iphone_mirroring: None,
         });
     }
     #[cfg(feature = "desktop")]
     {
+        let desktop = crate::platform::open()?;
         Ok(Platform {
-            desktop: crate::platform::open()?,
+            iphone_mirroring: crate::platform::iphone_mirroring(&desktop),
+            desktop,
             cursor: crate::platform::cursor_overlay(),
             takeover: crate::platform::person_activity(),
         })
@@ -342,7 +349,8 @@ pub fn run_watching(
         let frames: Arc<dyn crate::preview_poll::FrameSource> = engine.clone();
         previews.attach(engine.preview(), Arc::downgrade(&frames));
     }
-    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor) };
+    let mirroring = Mirroring::start(platform.iphone_mirroring, Arc::clone(&out));
+    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor), mirroring };
     let served = match &swap {
         Some(swap) => crate::server::serve_replaceable(
             Arc::clone(&engine),
@@ -419,6 +427,65 @@ fn read_control(
 struct Controls {
     activity: Arc<crate::activity::ActivityReporter>,
     show_cursor: Arc<crate::cursor_draw::ShowCursor>,
+    mirroring: Mirroring,
+}
+
+/// iPhone Use's iPhone Mirroring requests, one at a time on their own thread, so a long press
+/// or a capture never holds the control loop (a person's Stop must get through).
+struct Mirroring {
+    queue: Option<Sender<(Option<u64>, Value)>>,
+    out: Out,
+}
+
+impl Mirroring {
+    fn start(backend: Option<Arc<dyn crate::iphone_mirroring::Backend>>, out: Out) -> Mirroring {
+        let queue = backend.and_then(|backend| {
+            let (queue, requests) = channel::<(Option<u64>, Value)>();
+            let answers = Arc::clone(&out);
+            std::thread::Builder::new()
+                .name("cmux-cu-iphone-mirroring".into())
+                .spawn(move || {
+                    for (id, request) in requests {
+                        let answer = crate::iphone_mirroring::handle(backend.as_ref(), &request);
+                        mirroring_reply(&answers, id, answer);
+                    }
+                })
+                .ok()
+                .map(|_| queue)
+        });
+        Mirroring { queue, out }
+    }
+
+    fn submit(&self, id: Option<u64>, request: Value) {
+        let refused = match &self.queue {
+            Some(queue) => {
+                queue.send((id, request)).err().map(|_| "the iPhone Mirroring queue stopped")
+            }
+            None => Some("iPhone Mirroring is not on this machine"),
+        };
+        if let Some(why) = refused {
+            mirroring_reply(
+                &self.out,
+                id,
+                Err(crate::iphone_mirroring::Failure::Failed(why.into())),
+            );
+        }
+    }
+}
+
+/// The answer to an `iphone-mirroring` control line that carries an `id`.
+fn mirroring_reply(
+    out: &Out,
+    id: Option<u64>,
+    answer: Result<Value, crate::iphone_mirroring::Failure>,
+) {
+    let Some(id) = id else { return };
+    let kind = crate::iphone_mirroring::CONTROL_TYPE;
+    let line = match answer {
+        Ok(result) => json!({"type": kind, "id": id, "result": result}),
+        Err(failure) => json!({"type": kind, "id": id, "error": failure.to_json()}),
+    };
+    emit(out, &line);
 }
 
 /// How long Show Cursor keeps the cursor up where the agent's was.
@@ -550,6 +617,11 @@ fn control(
                     Err(("no_window", format!("the agent's window could not be raised: {error}"))),
                 ),
             }
+        }
+        // iPhone Use's mirroring driver (crate::iphone_mirroring), off this loop.
+        "iphone-mirroring" => {
+            let request = message.get("request").cloned().unwrap_or(Value::Null);
+            controls.mirroring.submit(id, request);
         }
         "answer" => {
             if let Some(id) = message.get("id").and_then(Value::as_u64) {

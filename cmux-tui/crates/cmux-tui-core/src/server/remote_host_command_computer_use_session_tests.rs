@@ -71,3 +71,44 @@ fn iphone_bluetooth_is_the_verified_apps_only_and_names_a_known_op() {
         );
     }
 }
+
+/// A launcher whose worker cannot start here.
+struct NoWorker;
+
+impl crate::computer_use_host::Launcher for NoWorker {
+    fn launch(
+        &self,
+        _log: &std::path::Path,
+    ) -> Result<crate::computer_use_host::WorkerProcess, String> {
+        Err("no desktop in this test".into())
+    }
+}
+
+/// Where cmux Remote runs the worker (a DEV build), the daemon runs none and forwards
+/// `computer_use.iphone_mirroring` to cmux Remote; where it runs its own (Release, NIGHTLY), the
+/// request goes there, and a refusal reads as cmux Remote's ("<code>: <message>").
+#[test]
+fn iphone_mirroring_goes_to_the_daemons_own_worker_when_it_runs_one() {
+    let own = crate::computer_use_host::ComputerUseHost::default();
+    assert!(own_iphone_mirroring(&own, json!({"op": "window"})).is_none());
+
+    let dir = std::env::temp_dir().join(format!("rhc-mirror-{}", std::process::id()));
+    let paths = crate::computer_use_host::Paths {
+        endpoint: dir.join("cu.sock").display().to_string(),
+        state: dir.join("state"),
+        log: dir.join("worker.log"),
+    };
+    own.configure(
+        paths,
+        std::sync::Arc::new(NoWorker),
+        "box".into(),
+        cmux_computer_use::policy::PolicyConfig::default(),
+        crate::computer_use_host::config::Source::Settings,
+    );
+    let refused = own_iphone_mirroring(&own, json!({"op": "window"}))
+        .expect("the daemon's own worker serves it")
+        .unwrap_err();
+    assert_eq!(error_code(&refused).as_deref(), Some(UNAVAILABLE));
+    assert_eq!(refused.to_string(), "unavailable: no desktop in this test");
+    let _ = std::fs::remove_dir_all(&dir);
+}
