@@ -204,6 +204,7 @@ function RowShell({
           its name: "this is weird"); the trailing control says what to do. */}
       <span className="onb-agent-names">
         <span className="onb-agent-name">{name}</span>
+        {look !== "compact" && <span className="onb-agent-detail">{detail}</span>}
       </span>
       {look === "compact" && (
         <span

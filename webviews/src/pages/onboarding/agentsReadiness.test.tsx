@@ -17,6 +17,7 @@ import { MockOnboardingProvider } from "./mockProvider";
 import { OnboardingPage } from "./Onboarding";
 import { OPS, type OnboardingState } from "./ops";
 import { OnboardingStore } from "./store";
+import type { AgentsLook } from "./AgentsStep";
 
 const restore = installDom();
 afterAll(() => restore());
@@ -29,6 +30,11 @@ const stateFor = (readiness?: ReadinessFixture, agents: AgentsFixture = "mixed")
 function render(readiness?: ReadinessFixture): string {
   const store = new OnboardingStore(null, stateFor(readiness));
   return renderToStaticMarkup(<OnboardingPage store={store} strings={strings} />);
+}
+
+function renderLook(readiness: ReadinessFixture, agentsLook: AgentsLook): string {
+  const store = new OnboardingStore(null, stateFor(readiness));
+  return renderToStaticMarkup(<OnboardingPage store={store} strings={strings} agentsLook={agentsLook} />);
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -125,6 +131,21 @@ test("each row shows the daemon's state; installing comes from the agents rows",
   expect(row(html, "claude")).toContain('data-ready-action="signIn"');
   // Agents with no provider keep their own rows.
   expect(row(html, "gemini")).toContain('data-trailing="signIn"');
+});
+
+test("list rows show readiness details while compact keeps the status pill", () => {
+  const list = render("fresh");
+  expect(row(list, "claude")).toContain(`class="onb-agent-detail">${strings.t("signIn.ready.signInRequired")}</span>`);
+  expect(row(list, "claude")).not.toContain('class="onb-agent-pill"');
+
+  const compact = renderLook("fresh", "compact");
+  expect(row(compact, "claude")).toContain('class="onb-agent-pill"');
+  expect(row(compact, "claude")).not.toContain('class="onb-agent-detail"');
+});
+
+test("list rows show installing and ready readiness details", () => {
+  expect(row(render("mixed"), "codex")).toContain(`>${strings.t("signIn.ready.installing")}</span>`);
+  expect(row(render("ready"), "codex")).toContain(`>${strings.format("signIn.signedIn", "you@example.com")}</span>`);
 });
 
 test("without the keys the list is as before", () => {
