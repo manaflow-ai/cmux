@@ -316,6 +316,32 @@ class ShardTests(unittest.TestCase):
     def test_worker_fanout_is_bounded_for_each_shard(self) -> None:
         self.assertEqual(self.step.worker_jobs(64), 8)
 
+    def test_each_of_the_four_shards_takes_its_share_of_the_jobs_cpus(self) -> None:
+        # The four shards run at once in one linux job: 8 workers each on an 8-vCPU pool slot killed 61 test files at
+        # the budget (cmux#81673, job 150752143446).
+        for cpus, shards, expected in ((8, 4, 2), (4, 4, 1), (2, 4, 1), (32, 4, 8), (64, 4, 8), (8, 1, 8), (None, 4, 1)):
+            with self.subTest(cpus=cpus, shards=shards):
+                self.assertEqual(self.step.worker_jobs(cpus, shards), expected)
+        with (mock.patch.object(self.step, "usable_cpus", return_value=8),
+              contextlib.redirect_stdout(io.StringIO()),
+              mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run):
+            self.assertEqual(self.step.main(["--shard", "1/4"]), 0)
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--jobs") + 1], "2")
+
+    def test_usable_cpus_reads_the_slots_cgroup_quota_not_the_host(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "cg"
+            (root / "cmux-ci.slice" / "run.scope").mkdir(parents=True)
+            (root / "cpu.max").write_text("max 100000\n")
+            (root / "cmux-ci.slice" / "cpu.max").write_text("600000 100000\n")
+            (root / "cmux-ci.slice" / "run.scope" / "cpu.max").write_text("max 100000\n")
+            proc = Path(directory) / "cgroup"
+            proc.write_text("0::/cmux-ci.slice/run.scope\n")
+            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+
     def test_listed_shards_partition_the_selection_by_recorded_duration(self) -> None:
         self.assertEqual(self.listed(), self.paths)
         self.assertEqual(self.listed("--shard", "1/2"), [self.paths[0]])

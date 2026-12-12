@@ -17,6 +17,9 @@ its own test: it can only match bytes cmux-infra already merged.
       each staged/tests/X whose sha256 equals that commit's (read in REPO, default DIR) or that tree's tests/X, and
       name it. cmux's ci-infra-overlay.yml runs it before it uploads the tests artifact; a rerun's re-resolve runs it
       against the job's own checkout (--git-sha HEAD --git-dir WORKSPACE).
+  staged_tests.py overlay --root DIR --tree DIR
+      Lay a trusted ci-stable checkout's scripts and tests over a land-gate worktree. Keep exact staged matches
+      in that worktree and skip private-only paths when the source is a private cmux-infra checkout.
   staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
       (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
@@ -60,9 +63,13 @@ def staged_files(staged_root: Path) -> dict[str, str]:
 
 
 def tree_reader(tree: Path):
+    tree = tree.resolve()
+
     def read(rel: str) -> bytes | None:
         p = tree / rel
-        return p.read_bytes() if p.is_file() and not p.is_symlink() else None
+        if p.parent.resolve() != p.parent or p.is_symlink() or not p.is_file():
+            return None
+        return p.read_bytes()
     return read
 
 
@@ -94,6 +101,36 @@ def keep(root: Path, read) -> list[str]:
         print(f"::notice::{rel}: this tree's copy runs, not ci-stable's (cmux-infra staged these bytes, "
               f"sha256 {staged_files(root / STAGED)[rel][:12]})")
     return rels
+
+
+def overlay(root: Path, tree: Path) -> None:
+    """Lay ci-stable into a fresh worktree without consuming the shared staged copies."""
+    if not root.is_absolute() or not all((root / rel).is_dir() for rel in ("scripts/ci", "tests")):
+        raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
+    tree = tree.resolve(strict=True)
+    private = root / "infra-only.txt"
+    excluded = {line for raw in private.read_text().splitlines()
+                if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
+    matches = set(kept(root / STAGED, tree_reader(tree)))
+    counts = {}
+    for section in ("scripts/ci", "tests"):
+        count = 0
+        for src in sorted((root / section).rglob("*")):
+            rel = src.relative_to(root).as_posix()
+            if rel in excluded or rel in matches or "__pycache__" in src.parts or src.suffix == ".pyc":
+                continue
+            if not src.is_file() or src.is_symlink():
+                continue
+            dest = tree / rel
+            if dest.parent.resolve() != dest.parent:
+                raise SystemExit(f"staged_tests: refusing to overlay through a symlink: {rel}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.unlink(missing_ok=True)
+            shutil.copy2(src, dest)
+            count += 1
+        counts[section] = count
+    print(f"staged_tests: laid ci-stable overlay ({counts['scripts/ci']} scripts, {counts['tests']} test files); "
+          f"kept {len(matches - excluded)} exact staged matches in the worktree")
 
 
 def gh_json(*args: str):
@@ -177,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--git-sha")
     src.add_argument("--tree", type=Path)
     k.add_argument("--git-dir", type=Path, help="the repository --git-sha is read in (default --root)")
+    o = sub.add_parser("overlay")
+    o.add_argument("--root", type=Path, required=True)
+    o.add_argument("--tree", type=Path, required=True)
     s = sub.add_parser("stage")
     s.add_argument("--pr", type=int, required=True)
     s.add_argument("--repo", default="manaflow-ai/cmux")
@@ -186,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cmux", type=Path, required=True)
     p.add_argument("--infra", type=Path, default=Path("."))
     a = ap.parse_args(argv)
+    if a.cmd == "overlay":
+        overlay(a.root, a.tree)
+        return 0
     if a.cmd == "keep":
         read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
         rels = keep(a.root, read)

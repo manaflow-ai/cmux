@@ -186,7 +186,12 @@ fi
 # the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
 # 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
 # tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
-if [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
+if [[ -n "${CMUX_CI_STABLE_ROOT:-}" && "${CMUX_LAND_GATE_WORKTREE:-}" == "$(pwd -P)" ]]; then
+  # The path ties the overlay to the routed worktree, including when a guard creates a nested fixture checkout.
+  # A staged test can match the candidate or the base independently. Resolve against the fresh base tree.
+  python3 -IB "$CMUX_CI_STABLE_ROOT/scripts/ci/staged_tests.py" overlay --root "$CMUX_CI_STABLE_ROOT" --tree "$tree" ||
+    base_unknown "could not lay the ci-stable scripts and tests"
+elif [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
   mkdir -p "$tree/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$tree/scripts/ci/" ||
     base_unknown "could not lay the fleet land-gate CI overlay"
   echo "$name: laid the fleet land-gate CI overlay on the base"

@@ -35,9 +35,14 @@ LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
 SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
-# Four duration-balanced shards share a Linux runner; keep each lane's worker fanout bounded so the shards do not
-# contend with one another for the same host.
+# Four duration-balanced shards (python-tests-reading-changes-1..4) run at once in one linux job, beside its other
+# steps, so each takes its share of the CPUs the job may use, at most MAX_JOBS. Each took min(8, os.cpu_count())
+# workers before: 32 test processes, plus unittest_shard fan-out, on a pool slot of 8 vCPUs. A pull request that edits a
+# workflow selects ~200 tests, and every shard hit its budget with tests killed mid-run (exit 124, not a red): cmux#81673
+# job 150752143446 (61 files), and the same on three other runners that day.
 MAX_JOBS = 8
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_CGROUP = Path("/proc/self/cgroup")
 _HEADER_RE = re.compile(r"^==> (\S+) (ok|FAILED \(exit -?\d+\)) in [0-9.]+s$")
 _SUMMARY_HEADER_RE = re.compile(r"^==> \d+ tests in [0-9.]+s ")
 _FAILED_SUMMARY_RE = re.compile(r"^FAILED: (\S+) \(exit -?\d+\)$")
@@ -127,8 +132,34 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
     return own
 
 
-def worker_jobs(cpu_count: int | None = None) -> int:
-    return max(1, min(MAX_JOBS, cpu_count or 1))
+def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
+    """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
+    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
+    except (OSError, StopIteration, IndexError):
+        return max(1, cpus)
+    node = cgroup_root / rel.strip().lstrip("/")
+    while True:
+        try:
+            quota, period = (node / "cpu.max").read_text().split()[:2]
+            if quota != "max":
+                cpus = min(cpus, max(1, int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass
+        if node == cgroup_root or node.parent == node:
+            break
+        node = node.parent
+    return max(1, cpus)
+
+
+def worker_jobs(cpu_count: int | None = None, shards: int = 1) -> int:
+    """Tests one shard runs at once: its 1/SHARDS of CPU_COUNT, at least one, at most MAX_JOBS."""
+    return max(1, min(MAX_JOBS, (cpu_count or 1) // max(1, shards)))
 
 
 def head_failed_paths(head_out: Path) -> set[str] | None:
@@ -242,7 +273,8 @@ def main(argv: list[str]) -> int:
         return 0
     # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(worker_jobs(os.cpu_count())), "--budget", str(budget())]
+           "--jobs", str(worker_jobs(usable_cpus(), args.shard[1] if args.shard else 1)),
+           "--budget", str(budget())]
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}

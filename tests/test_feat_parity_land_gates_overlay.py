@@ -1,5 +1,5 @@
-# test-category: guard why=Land gates run the ci-stable overlay's scripts/ci, not the merge tree's own
-"""The land-gates merge worktree carries the checkout's ci-stable overlay of scripts/ci (RFD 0284).
+# test-category: guard why=Land gates and their base replays use ci-stable scripts and guards
+"""Land gates lay the ci-stable overlay on their merge and base worktrees (RFD 0284).
 
 cmux#79347 at 3e79c292 (2026-12-10): the pool's land gates laid ci-stable over the checkout, then merged it into
 feat-cmux-next's tip in a fresh worktree and ran that tree's own scripts/ci, which lacked command_lines and
@@ -15,15 +15,19 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
-REPLAY_STEPS = """import subprocess
+REPLAY_STEPS_TEMPLATE = """import subprocess
 import sys
 TABLE = "t"
 def load(table): return table
 def controller_land_gates(table, changed): return ["overlaid"]
 if __name__ == "__main__":
-    check = "cat scripts/ci/finding; if test -f b.txt; then cat b.txt; fi; exit 1"
+    check = {check!r}
     sys.exit(subprocess.call(["bash", "scripts/ci/new_red_only.sh", "fixture", "--", "bash", "-c", check]))
 """
+REPLAY_STEPS = REPLAY_STEPS_TEMPLATE.format(check="cat scripts/ci/finding; if test -f b.txt; then cat b.txt; fi; exit 1")
+GUARD_REPLAY_STEPS = REPLAY_STEPS_TEMPLATE.format(
+    check="test ! -e tests/infra-only.py && test ! -e scripts/ci/infra-only.sh || exit 2; exec python3 tests/guard.py",
+)
 STEPS = """import sys
 TABLE = "t"
 def load(table): return table
@@ -60,8 +64,72 @@ class LandGatesCarryTheOverlay(unittest.TestCase):
 
     def gates(self):
         env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
+        env.pop("CMUX_CI_STABLE_ROOT", None)
         return subprocess.run(["bash", str(SCRIPT), "land-gates", self.base], cwd=self.work, env=env,
                               capture_output=True, text=True, timeout=120)
+
+    def guard_fixture(self, staged_on):
+        root = self.dir / "trusted ci-stable"
+        scripts = root / "scripts" / "ci"
+        tests = root / "tests"
+        staged = root / "staged" / "tests"
+        for path in (scripts, tests, staged):
+            path.mkdir(parents=True)
+        for script in (SCRIPT.name, "new_red_only.sh", "staged_tests.py", "ci_process_tree.py"):
+            shutil.copyfile(SCRIPT.with_name(script), scripts / script)
+        (scripts / "ci_steps.py").write_text(GUARD_REPLAY_STEPS)
+        (scripts / "infra-only.sh").write_text("exit 1\n")
+        (tests / "infra-only.py").write_text('raise SystemExit("private guard")\n')
+        (root / "infra-only.txt").write_text("# Private paths\nscripts/ci/infra-only.sh\ntests/infra-only.py\n")
+
+        def guard_source(version):
+            return f'''print("guard checkout: {version}")
+print("FAIL: test_{version} (fixture.Guards)")
+raise SystemExit(1)
+'''
+
+        (tests / "guard.py").write_text(guard_source("current"))
+        (staged / "guard.py").write_text(guard_source("staged"))
+        guard = self.work / "tests" / "guard.py"
+        git(self.work, "reset", "--hard", self.base)
+        guard.parent.mkdir()
+        guard.write_text(guard_source("staged" if staged_on == "base" else "stale"))
+        git(self.work, "add", "tests")
+        git(self.work, "commit", "-qm", "base guard")
+        base = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        guard.write_text(guard_source("staged" if staged_on == "candidate" else "unstaged"))
+        git(self.work, "add", "tests")
+        git(self.work, "commit", "-qm", "candidate guard")
+
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="true", CMUX_CI_STABLE_ROOT=str(root))
+        got = subprocess.run(["bash", str(scripts / SCRIPT.name), "land-gates", base], cwd=self.work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual((tests / "guard.py").read_text(), guard_source("current"))
+        self.assertEqual((staged / "guard.py").read_text(), guard_source("staged"))
+        self.assertEqual(git(self.work, "status", "--porcelain"), "")
+        return got
+
+    def test_trusted_guard_replaces_stale_candidate_and_base_without_private_tests(self):
+        got = self.guard_fixture(staged_on=None)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual(got.stdout.count("guard checkout: current"), 2)
+        self.assertIn("red on the base too", got.stdout)
+
+    def assert_guard_difference(self, got, candidate, base):
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertIn("the same check on the base", got.stdout)
+        before, after = got.stdout.split("the same check on the base", 1)
+        self.assertIn(f"guard checkout: {candidate}", before)
+        self.assertIn(f"guard checkout: {base}", after)
+        self.assertIn("adds failures the base lacks:", after)
+        self.assertIn(f"FAIL: test_{candidate}", after.split("adds failures the base lacks:", 1)[1])
+
+    def test_only_candidate_matches_staged_guard(self):
+        self.assert_guard_difference(self.guard_fixture(staged_on="candidate"), "staged", "current")
+
+    def test_only_base_matches_staged_guard(self):
+        self.assert_guard_difference(self.guard_fixture(staged_on="base"), "current", "staged")
 
     def test_the_overlay_reaches_the_merge_tree(self):
         (self.work / "scripts" / "ci" / "ci_steps.py").write_text('VERSION = "ci-stable"\n' + STEPS)
