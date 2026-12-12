@@ -102,7 +102,8 @@ import ObjectiveC
         if middleWasDown, !down { middleReleased(flags: NSEvent.modifierFlags) }
     }
 
-    private func middleReleased(flags: NSEvent.ModifierFlags) {
+    /// The middle button came up while the menu was open (internal: tests drive it, as no synthetic click reaches menu tracking).
+    func middleReleased(flags: NSEvent.ModifierFlags) {
         guard !ranRow, let menu, let item = highlighted ?? menu.highlightedItem, item.isEnabled,
               !item.isSeparatorItem, item.submenu == nil else { return }
         ranRow = true

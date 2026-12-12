@@ -89,6 +89,42 @@ import Testing
         #expect(intents.opened.isEmpty)
     }
 
+    /// Leo, 2026-12-12: "when right clicking the forward back; we nede to be able to middle click the rows to have that
+    /// open in new tabs". A middle release on a highlighted Back menu row opens that entry in a new tab once, and
+    /// AppKit running the row afterwards neither opens it again nor moves the tab.
+    @Test func aMiddleClickOnAHistoryMenuRowOpensItInANewTab() throws {
+        let (chrome, tab, intents, window) = Self.chrome()
+        defer { window.close(); BrowserPageRetirement(tab: tab, chrome: chrome).retire() }
+        let menu = try #require(chrome.backForwardMenu(forward: false))
+        let row = try #require(menu.items.first { $0.tag == -1 })
+        let watcher = try #require(menu.delegate as? MenuMiddleClickWatcher)
+        watcher.menu(menu, willHighlight: row)
+        watcher.middleReleased(flags: [])
+        #expect(intents.opened.map(\.0) == [Self.a])
+        #expect(intents.opened.map(\.1) == [.backgroundTab])
+        #expect(MenuMiddleClickWatcher.middleClickRan(in: menu))
+        chrome.goToBackForwardEntry(row)
+        #expect(intents.opened.count == 1, "the row opens once")
+        #expect(!tab.commands.contains(.goBack), "the tab itself stays where it is")
+    }
+
+    /// Cmd-click and Cmd-Shift-click on a history menu row keep the background and selected new tabs.
+    @Test func aCommandOrCommandShiftClickOnAHistoryMenuRowStillOpensANewTab() throws {
+        let (chrome, _, intents, window) = Self.chrome()
+        defer { window.close() }
+        let back = try #require(chrome.backForwardMenu(forward: false)?.items.first { $0.tag == -1 })
+        let forward = try #require(chrome.backForwardMenu(forward: true)?.items.first { $0.tag == 1 })
+        func up(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: flags, timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        }
+        #expect(chrome.openHistoryEntryInNewTab(offset: back.tag, event: try up(.command)))
+        #expect(chrome.openHistoryEntryInNewTab(offset: forward.tag, event: try up([.command, .shift])))
+        #expect(!chrome.openHistoryEntryInNewTab(offset: back.tag, event: try up([])), "a plain click goes there in the tab")
+        #expect(intents.opened.map(\.0) == [Self.a, Self.c])
+        #expect(intents.opened.map(\.1) == [.backgroundTab, .foregroundTab])
+    }
+
     @Test func theBackAndForwardButtonsWireTheirMiddleClick() throws {
         let (chrome, tab, intents, window) = Self.chrome()
         defer { window.close(); BrowserPageRetirement(tab: tab, chrome: chrome).retire() }
