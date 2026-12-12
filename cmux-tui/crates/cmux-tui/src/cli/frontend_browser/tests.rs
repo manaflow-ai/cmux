@@ -182,10 +182,10 @@ fn two_opens_at_once_start_one_agent_group() {
             std::thread::spawn(move || {
                 let held = with_agent_group_lock(&dir, std::time::Duration::from_secs(5));
                 assert!(held.is_some());
-                let none = !groups.lock().unwrap().iter().any(|g| g == "claude-sr2");
+                let none = !groups.lock().unwrap().iter().any(|g| g == "agent-a");
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 if none {
-                    groups.lock().unwrap().push("claude-sr2".to_owned());
+                    groups.lock().unwrap().push("agent-a".to_owned());
                 }
             })
         })
@@ -193,7 +193,7 @@ fn two_opens_at_once_start_one_agent_group() {
     for open in opens {
         open.join().unwrap();
     }
-    assert_eq!(*groups.lock().unwrap(), vec!["claude-sr2".to_owned()]);
+    assert_eq!(*groups.lock().unwrap(), vec!["agent-a".to_owned()]);
 }
 
 #[test]
