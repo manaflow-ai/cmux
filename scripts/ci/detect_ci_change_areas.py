@@ -747,7 +747,8 @@ def is_unowned_ci_helper(path: str) -> bool:
 
 # Script sources ci_helper_areas() can trace through the tree by name.
 # .ps1: a Windows job's PowerShell script (#42833 added .github/scripts/cmux-rd-motion.ps1 unplaced).
-_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".ps1")
+# .cjs: an actions/github-script module (#78452's .github/scripts/nightly/promote-*.cjs were unplaced).
+_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".ps1")
 
 
 def is_walkable_script(path: str) -> bool:
@@ -772,6 +773,8 @@ def is_plainly_linux_runner(runs_on: str) -> bool:
     # Anything else counts as macOS: a matrix or needs expression, a list or
     # group on the following lines, or a label this does not recognize.
     value = runs_on.strip()
+    # A CI_LINUX_SPLIT lookup is keyed by the job's name (#79936): ['ci/macos-admission-gate'] names no Mac label.
+    value = re.sub(r"\['ci/[\w-]+'\]", "", value)
     if not value or re.search(r"macos|matrix\.|needs\.|inputs\.", value, re.IGNORECASE):
         return False
     return bool(re.search(r"LINUX_RUNNER|LINUX_ARM64_RUNNER|ubuntu|'cmux-linux'", value))
@@ -1468,7 +1471,10 @@ def ci_helper_areas(
                             if namers is None:
                                 return every_area(f"could not search for {Path(runner).stem}")
                             if not [namer for namer in namers if namer != runner]:
-                                return every_area(f"{runner} runs {referrer} and nothing names it")
+                                # Nothing in the tree runs the script: a runner people start by hand, as a
+                                # manual-lane test nothing runs or imports is (#79936's
+                                # scripts/run_ci_linux_split_tests.sh made every helper its tests reach every area).
+                                continue
                             tokens.append(Path(runner).stem)
                         continue
                 return every_area(f"{referrer} names {token} and runs outside the Linux guards")

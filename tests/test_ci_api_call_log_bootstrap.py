@@ -49,6 +49,9 @@ LEO_GATED = {"language-boundaries.yml"}
 # that, the job's own commit (the GITHUB_SHA step() sets).
 FETCH_REFS = ("refs/heads/ci-infra/stable", "0123456789abcdef0123456789abcdef01234567")
 
+# The files a job with no copy fetches, before fetch_hook.cjs joined them.
+FILES = ["env.sh", "gh", "sitecustomize.py", "isolated.py"]
+
 
 def bootstrap_inventory(root: Path) -> tuple[dict[str, list[str]], list[str]]:
     """Read each workflow once; retain only the distinct values and missing-log findings."""
@@ -174,7 +177,14 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
+            # Each file the value lists, once: the four bash, Python and gh files, and fetch_hook.cjs (Node and Bun
+            # calls) once the workflows carry it.
+            listed = value.split("for x in ", 1)[1].split(";", 1)[0].split()
+            self.assertIn(listed, [FILES, FILES + ["fetch_hook.cjs"]])
+            self.assertEqual([url.rsplit("/", 1)[1] for url in self.fetches()], listed, self.fetches())
+            if "fetch_hook.cjs" in listed:
+                opts = self.step(value, 'printf "%s\\n" "$NODE_OPTIONS"')
+                self.assertIn("fetch_hook.cjs", opts.stdout, opts.stderr)
             self.assertTrue(all(any(f"/manaflow-ai/cmux/{ref}/scripts/ci/api_call_log/" in url for ref in FETCH_REFS)
                                 for url in self.fetches()), self.fetches())
         self.each_value(check)

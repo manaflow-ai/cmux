@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,13 @@ SCRIPT = ROOT / "scripts/ci/swift-test-debug-info.sh"
 
 
 class SwiftTestDebugInfoTests(unittest.TestCase):
-    def source_args(self, **env_overrides: str) -> subprocess.CompletedProcess[str]:
+    def source_args(self, os_name: str = "Darwin", **env_overrides: str) -> subprocess.CompletedProcess[str]:
+        """Source the script with `uname -s` answering os_name, so the result does not depend on the test host."""
+        shim = tempfile.TemporaryDirectory()
+        self.addCleanup(shim.cleanup)
+        uname = Path(shim.name) / "uname"
+        uname.write_text(f"#!/bin/sh\necho {os_name}\n")
+        uname.chmod(0o755)
         env = dict(os.environ)
         for key in (
             "CMUX_SWIFT_TEST_DEBUG_INFO",
@@ -23,6 +30,7 @@ class SwiftTestDebugInfoTests(unittest.TestCase):
         ):
             env.pop(key, None)
         env.update(env_overrides)
+        env["PATH"] = f"{shim.name}{os.pathsep}{env.get('PATH', '')}"
         return subprocess.run(
             [
                 "bash",
@@ -61,6 +69,21 @@ class SwiftTestDebugInfoTests(unittest.TestCase):
         res = self.source_args(CMUX_SWIFT_SANITIZE="thread")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.splitlines(), ["--disable-index-store"])
+
+    def test_linux_default_keeps_swiftpm_index_store(self) -> None:
+        # SwiftPM on Linux finds XCTest tests through the index store; with --disable-index-store every
+        # `swift build --build-tests` of a package with XCTest tests fails "index store path does not exist"
+        # (cmux Swift packages on Linux, run 48973522881, after cmux-infra#6194).
+        res = self.source_args(os_name="Linux")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), ["-debug-info-format", "none"])
+
+    def test_linux_explicit_index_store_values_still_apply(self) -> None:
+        res_off = self.source_args(os_name="Linux", CMUX_SWIFT_TEST_INDEX_STORE="off")
+        self.assertEqual(res_off.returncode, 0, res_off.stderr)
+        self.assertEqual(res_off.stdout.splitlines(), ["-debug-info-format", "none", "--disable-index-store"])
+        res_on = self.source_args(os_name="Linux", CMUX_SWIFT_TEST_INDEX_STORE="on")
+        self.assertEqual(res_on.stdout.splitlines(), ["-debug-info-format", "none", "--enable-index-store"])
 
     def test_cpu_budget_appends_jobs(self) -> None:
         res = self.source_args(CMUX_CI_CPU_BUDGET="6")

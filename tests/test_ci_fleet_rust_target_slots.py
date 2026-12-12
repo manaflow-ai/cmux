@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import json
 import os
 import subprocess
 import tempfile
@@ -107,6 +108,70 @@ class FleetRustTargetSlots(unittest.TestCase):
         with lock.open("r+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             self.assertEqual(pick(self.base), f"{self.base}-slot1")
+
+
+class RustCheckArtifactOwnership(unittest.TestCase):
+    """Run the actual prune_target function in a bounded fixture, without compiling Rust."""
+
+    def test_prune_inventory_only_owns_the_default_checkout_target(self) -> None:
+        script = (ROOT / "scripts/ci/cmux-tui-rust-check.sh").read_text(encoding="utf-8")
+        _, start, tail = script.partition("\nprune_target() {")
+        body, end, _ = tail.partition("\ncrate_table() {")
+        self.assertTrue(start and end, "the production prune function must be present")
+        for scenario in ("private", "caller-owned", "managed", "linked"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temp:
+                work = Path(temp).resolve()
+                root = work / "checkout"
+                default = root / ".build/cmux-tui-rust-target"
+                target = work / "external" if scenario in ("caller-owned", "managed") else default
+                deps = target / "debug/deps"
+                if scenario == "linked":
+                    physical = work / "external/deps"
+                    physical.mkdir(parents=True)
+                    deps.parent.mkdir(parents=True)
+                    deps.symlink_to(physical, target_is_directory=True)
+                else:
+                    deps.mkdir(parents=True)
+                sentinel = deps / "sibling.rcgu.o"
+                sentinel.write_text("another build's object", encoding="utf-8")
+                inventory = work / "artifacts.jsonl"
+                names = [f"libpkg-{i:08x}.rlib" for i in range(101)]
+                for name in names:
+                    (deps / name).touch()
+                inventory.write_text(
+                    "\n".join(json.dumps({"reason": "compiler-artifact", "filenames": [str(deps / name)]})
+                              for name in names) + "\n",
+                    encoding="utf-8",
+                )
+                calls = work / "calls"
+                env = {
+                    **os.environ,
+                    "root": str(root),
+                    "mode": "test",
+                    "fleet_target_helper": "resolver" if scenario == "managed" else "",
+                    "CMUX_RUST_CHECK_KEEP_TARGET_DIR": "1" if scenario == "caller-owned" else "0",
+                    "CARGO_TARGET_DIR": str(target),
+                    "TEST_INVENTORY": str(inventory),
+                    "TEST_CALLS": str(calls),
+                    "TMPDIR": str(work),
+                }
+                command = (
+                    'set -euo pipefail\n'
+                    'test_scope=(--workspace)\n'
+                    'cargo() { printf "%s\\n" "$*" >>"$TEST_CALLS"; cat "$TEST_INVENTORY"; }\n'
+                    + start + body + '\nprune_target\n'
+                )
+                result = subprocess.run(["bash", "-c", command], cwd=work, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if scenario == "private":
+                    self.assertIn("--no-run", calls.read_text(encoding="utf-8"))
+                    self.assertFalse(sentinel.exists(), result.stdout)
+                    self.assertTrue(all((deps / name).exists() for name in names))
+                else:
+                    self.assertFalse(calls.exists(), result.stdout)
+                    self.assertEqual(sentinel.read_text(encoding="utf-8"), "another build's object")
+                    self.assertIn("prune: skipped", result.stdout)
 
 
 if __name__ == "__main__":

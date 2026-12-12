@@ -17,10 +17,15 @@
 #
 # CMUX_SWIFT_TEST_INDEX_STORE:
 #   off    --disable-index-store: skip SwiftPM index-while-building in headless
-#          CI and fleet test runs (default). Avoids emitting thousands of IDE
-#          index unit/record files into .build/<triple>/debug/index/store.
+#          CI and fleet test runs (the default on macOS). Avoids emitting
+#          thousands of IDE index unit/record files into
+#          .build/<triple>/debug/index/store.
 #   on     --enable-index-store: force index store emission.
-#   auto   leave SwiftPM's default (--auto-index-store).
+#   auto   leave SwiftPM's default (--auto-index-store). The default on
+#          Linux: SwiftPM finds XCTest tests there through the index store, so
+#          --disable-index-store fails every test build of a package with
+#          XCTest tests ("index store path does not exist", cmux run
+#          48973522881).
 # Returns 2 on any other value.
 #
 # CMUX_CI_CPU_BUDGET (set by the hq build fleet on a ci-step: the cores the
@@ -39,7 +44,9 @@ case "${CMUX_SWIFT_TEST_DEBUG_INFO:-$swift_test_debug_info_default}" in
     return 2
     ;;
 esac
-case "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" in
+swift_test_index_store_default=off
+[ "$(uname -s)" = Darwin ] || swift_test_index_store_default=auto
+case "${CMUX_SWIFT_TEST_INDEX_STORE:-$swift_test_index_store_default}" in
   off) swift_test_debug_info_args+=(--disable-index-store) ;;
   on) swift_test_debug_info_args+=(--enable-index-store) ;;
   auto) ;;
