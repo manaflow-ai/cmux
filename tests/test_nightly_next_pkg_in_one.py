@@ -32,19 +32,25 @@ def load_record_module():
 
 
 class PkgInOne(unittest.TestCase):
-    def test_bundle_size_budget_runs_in_the_foreground_between_feed_and_pkg_fence(self) -> None:
+    def test_bundle_size_budget_runs_in_the_foreground_after_publication_and_package_signing(self) -> None:
         one = job_block("nightly-next-one")
         hand = one.index("Hand the Mac to a newer nightly-next push after the feed")
         budget = one.index("      - name: Bundle size budget\n")
-        fence = one.index("      - name: Refuse stray processes before the notary key\n")
+        pkg = one.index("id: one-pkg\n")
+        release = one.index("      - name: Release the Nightly build source reservation\n")
+        wipe = one.index("      - name: Wipe this job's credentials and temp files\n")
         self.assertLess(hand, budget)
-        self.assertLess(budget, fence)
+        self.assertLess(pkg, budget)
+        self.assertLess(release, budget)
+        self.assertLess(budget, wipe)
         self.assertNotIn("Start the bundle size budget", one)
         script = "verify-final-dmg-bundle-size-budget.sh"
         self.assertEqual(one.count(script), 1)
-        report = one[budget:fence]
+        report = one[budget:wipe]
         self.assertIn(f'run: bash "$PUBLISH_TOOLING/ci/nightly-steps/{script}"\n', report)
         self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", report)
+        self.assertIn("BUNDLE_SIZE_PUBLISHED_FEED: nightly-out/appcast-arm64.xml", report)
+        self.assertNotIn("GH_DOWNLOAD_TOKEN", report)
         self.assertIn("!env.NEWER_PUSH_WAITING", report)
         self.assertIn("continue-on-error: true", report)
         self.assertIn("timeout-minutes: 5", report)

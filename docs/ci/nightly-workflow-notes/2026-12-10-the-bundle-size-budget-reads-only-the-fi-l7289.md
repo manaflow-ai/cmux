@@ -2,7 +2,8 @@
 
 Moved from .github/workflows/nightly.yml to keep it under GitHub's workflow file size limit.
 
-The one-job Nightly runs the advisory bundle size report in the foreground after writing the feed
-and before the process check for the optional package. The previous DMG download can then finish
-outside the Sparkle signing path. The GitHub release mirror waits for the one-job Nightly, so the
-report still compares the current DMG with the previous GitHub release.
+The one-job Nightly runs the advisory bundle size report in the foreground after writing the feed,
+signing the optional package, and releasing the build source reservation. The appcast saved by the successful feed
+write identifies the previous public Nightly. The report uses that build's immutable DMG for the
+size and file comparisons. If the appcast lacks a predecessor receipt, the report shows the current
+bundle sizes without a comparison.
