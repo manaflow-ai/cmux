@@ -170,6 +170,8 @@ KEEP_STATE_FLAG = 'CMUX_NIGHTLY_KEEP_STATE'
 # runner would build cold twice and then be only as fresh as that runner's last run. One fixed name, never
 # <member>-glaeda[-K] (glaeda-disk removes trees of that pattern after 12 h idle).
 ONE_JOB_STATE = 'one-job'
+# One extra fixed path for an overlapping Release build. Never allocate per run or per runner.
+OVERLAP_STATE = 'one-job-overlap'
 HOST_ROOT_NAME = 'host'  # one_job_host_root's directory in the one-job tree; never an identity
 ONE_JOB_LEASE = 'build.lease'
 
@@ -197,7 +199,10 @@ def track_state_key(runner: str, track: str = 'nightly-next') -> str:
 
 
 def runner_state_roots(home: Path, runner: str) -> tuple[Path, ...]:
-    return tuple((home / STATE_ROOT / track_state_key(runner, t)).resolve() for t in NEXT_STATE_TRACKS)
+    keys = [track_state_key(runner, t) for t in NEXT_STATE_TRACKS]
+    if flagged() and os.environ.get('GITHUB_JOB') == 'nightly-next-build':
+        keys.append(OVERLAP_STATE)
+    return tuple((home / STATE_ROOT / key).resolve() for key in keys)
 
 
 def one_job_host_root(home: Path) -> Path:
@@ -262,7 +267,7 @@ def yield_tree(why: str) -> bool:
     return False
 
 
-def take_lease(state: Path) -> bool:
+def take_lease(state: Path, *, try_only: bool = False) -> bool:
     """Hold the one-job tree for this job, under an flock of the lease file, so the tree is never shared
     concurrently; release_lease ends it. While another live job (its Runner.Worker still runs) holds it, wait
     for it, up to the holder's own bound (the deadline its lease records: its start plus its job's
@@ -285,6 +290,8 @@ def take_lease(state: Path) -> bool:
             try:
                 fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if try_only:
+                    return False
                 busy = f'{state} is being taken by another job right now'
             else:
                 lease.seek(0)
@@ -303,6 +310,8 @@ def take_lease(state: Path) -> bool:
                     lease.write(json.dumps(me, sort_keys=True))
                     return True
                 busy = f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
+                if try_only:
+                    return False
                 if not isinstance(holder.get('deadline'), int):
                     return yield_tree(f'{busy}, whose lease records no bound')
         now = time.time()
@@ -319,9 +328,35 @@ def take_lease(state: Path) -> bool:
         time.sleep(min(LEASE_POLL_SECONDS, max(1, end - now)))
 
 
+def take_build_tree(primary: Path) -> Path | None:
+    # Run 48991694531 waited 600 s for a live builder, then compiled from scratch anyway.
+    # Prefer the shared warm path. Only the split build can overlap on these runners.
+    if primary.name == ONE_JOB_STATE and os.environ.get('GITHUB_JOB') == 'nightly-next-build':
+        if take_lease(primary, try_only=True):
+            return primary
+        other = primary.parent / OVERLAP_STATE
+        try:
+            # Reserve a second build's headroom before growing another cache on the data volume.
+            minimum = HOST_DISK_MIN_FREE_GIB * (1 if (other / HOST_ROOT_NAME / 'DerivedData').is_dir() else 2)
+            if disk_free_gib(primary) >= minimum and not other.is_symlink():
+                other.mkdir(mode=0o700, exist_ok=True)
+                other.chmod(0o700)
+                if take_lease(other, try_only=True):
+                    print(f'NEXT Release build: {primary} busy, acquired {other} without waiting', flush=True)
+                    return other
+        except OSError as error:
+            print(f'NEXT Release build: second tree unavailable ({error})', flush=True)
+    # Both busy, low on disk, or running the original single-job path.
+    return primary if take_lease(primary) else None
+
+
 def release_lease(home: Path) -> bool:
+    state = ONE_JOB_STATE
+    if (os.environ.get('GITHUB_JOB') == 'nightly-next-build'
+            and os.environ.get('CMUX_NIGHTLY_HOST_ROOT') == str(home / STATE_ROOT / OVERLAP_STATE / HOST_ROOT_NAME)):
+        state = OVERLAP_STATE
     import fcntl
-    path = home / STATE_ROOT / ONE_JOB_STATE / ONE_JOB_LEASE
+    path = home / STATE_ROOT / state / ONE_JOB_LEASE
     if not path.is_file():
         return False
     with open(path, 'r+', encoding='utf-8') as lease:
@@ -637,9 +672,9 @@ def tree_bytes(path: Path) -> int:
     return total
 
 
-def notices_cache(home: Path, runner: str) -> Path:
+def notices_cache(home: Path, runner: str, *, overlap: bool = False) -> Path:
     """The kept notices crate sources, emptied once they pass the size bound."""
-    cache = home / STATE_ROOT / state_key(runner) / NOTICES_CACHE
+    cache = home / STATE_ROOT / (OVERLAP_STATE if overlap else state_key(runner)) / NOTICES_CACHE
     if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
@@ -659,20 +694,21 @@ def notices_cache(home: Path, runner: str) -> Path:
     return cache
 
 
-def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str) -> bool:
+def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str) -> Path | None:
     if not (keeps_state(runner) or flagged()) or track not in NEXT_STATE_TRACKS:
-        return False
+        return None
     runner_state = home / STATE_ROOT / track_state_key(runner, track)
     if flagged():
         runner_state.mkdir(parents=True, exist_ok=True)
         for private in (home / STATE_ROOT, runner_state):
             private.chmod(0o700)
-        if not take_lease(runner_state):
+        runner_state = take_build_tree(runner_state)
+        if runner_state is None:
             # Refused or held past the wait: no kept state, no host build root. main writes no
             # CMUX_NIGHTLY_HOST_BUILD_ROOT, so the Release build uses the empty build-universal
             # app-start-release-derived-data-empty.sh made; mark-built, release and finish-host find nothing of
             # this job's to record.
-            return False
+            return None
     derived = workspace / 'build-universal'
     remove(derived)
     # One identity per source path: a newer toolchain builds on the same DerivedData (Xcode rebuilds in place).
@@ -708,7 +744,7 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
         print(f'NEXT Release build starts from empty DerivedData; package checkouts and compilation cache: {runner_state / identity}')
     link(workspace / '.spm-cache', runner_state / identity / 'SourcePackages')
     link(derived / 'CompilationCache.noindex', runner_state / identity / 'CompilationCache')
-    return True
+    return runner_state
 
 
 HOST_STATE = 'host-state.json'
@@ -972,8 +1008,9 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == 'prepare':
         runner = os.environ.get('RUNNER_NAME', '')
         if (keeps_state(runner) or flagged()) and argv[2] in NEXT_STATE_TRACKS:
-            if prepare(workspace, Path.home(), runner, argv[2], toolchain_identity()):
-                cache = notices_cache(Path.home(), runner)
+            if tree := prepare(workspace, Path.home(), runner, argv[2], toolchain_identity()):
+                overlap = tree.name == OVERLAP_STATE
+                cache = notices_cache(Path.home(), runner, overlap=overlap)
                 print(f'NEXT third-party notices read crate sources kept in {cache}')
                 github_env = os.environ.get('GITHUB_ENV')
                 if github_env:
@@ -984,7 +1021,8 @@ def main(argv: list[str]) -> int:
                             # runner (each with its own workspace) took the job: Xcode's DerivedData and
                             # compilation cache record absolute source paths (app-host-build-root.sh).
                             env.write('CMUX_NIGHTLY_HOST_BUILD_ROOT=1\n')
-                            env.write(f'CMUX_NIGHTLY_HOST_ROOT={one_job_host_root(Path.home())}\n')
+                            root = tree / HOST_ROOT_NAME if overlap else one_job_host_root(Path.home())
+                            env.write(f'CMUX_NIGHTLY_HOST_ROOT={root}\n')
                         elif dedicated(runner):
                             # The Release build step may take the host build root (app-host-build-root.sh).
                             env.write('CMUX_NIGHTLY_HOST_BUILD_ROOT=1\n')

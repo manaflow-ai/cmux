@@ -8129,7 +8129,7 @@ GUARD_WORKFLOWS = {
     },
     # The shared copy is tested in cmux-infra's reduced cmux mirror, which does not carry every product workflow.
     # Activate this entry when the workflow exists so the copied classifier stays in sync in the product checkout.
-    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE}}
+    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE, "ci-infra-overlay": _PLACE}}
        if (WORKFLOWS / "cmux-next-swift-typecheck.yml").is_file() else {}),
 }
 GUARD_JOBS_FILE = Path(__file__).with_name("base_red_guard_jobs.json")
