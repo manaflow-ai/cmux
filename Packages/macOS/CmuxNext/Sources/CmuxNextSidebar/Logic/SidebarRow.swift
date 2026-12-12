@@ -65,4 +65,10 @@ public nonisolated struct SidebarRow: Hashable, Sendable {
     public var detail: String? { content?.detail }
 
     public var maxY: CGFloat { y + height }
+
+    /// Whether `content` leaves this row where the session tree put it: the same depth and chevron. The layout's
+    /// splice rules read those two of a drawn row (a root, a row with no sub-session), and nothing else of its content.
+    func sharesTreePlace(with content: WorkspaceRowContent) -> Bool {
+        (self.content?.treeDepth ?? 0) == content.treeDepth && self.content?.treeFold == content.treeFold
+    }
 }

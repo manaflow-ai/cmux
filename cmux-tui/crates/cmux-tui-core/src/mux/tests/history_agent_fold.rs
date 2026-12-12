@@ -73,7 +73,7 @@ fn make_segments_undecodable(root: &Path, session: &str, segments: &[String]) {
         assert_eq!(changed, 1);
         connection
             .execute(
-                "DELETE FROM journal_segment_reducer_records WHERE segment_id = ?1",
+                "DELETE FROM journal_segment_reducer_packs WHERE segment_id = ?1",
                 rusqlite::params![segment_id],
             )
             .unwrap();

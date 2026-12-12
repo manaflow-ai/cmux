@@ -49,6 +49,9 @@ if args[0] == "run":
         sys.exit(1)
     print(f"{args[2]} 1.95.0")
     sys.exit(0)
+if args[:3] == ["target", "list", "--installed"]:
+    print("x86_64-unknown-linux-gnu")
+    sys.exit(0)
 if args[0] == "default":
     sys.exit(0)
 sys.exit(2)
@@ -67,7 +70,8 @@ def step_python() -> str:
 
 
 class ToolchainSelfHealTests(unittest.TestCase):
-    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False, install_fails: int = 0):
+    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False, install_fails: int = 0,
+                 targets: str = "", frozen: bool = False):
         state = root / "state"
         state.mkdir()
         bin_dir = root / "toolchain-bin"
@@ -83,6 +87,8 @@ class ToolchainSelfHealTests(unittest.TestCase):
         (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").mkdir(parents=True)
         (rustup_home / "update-hashes").mkdir()
         (rustup_home / "update-hashes" / "1.95.0-x86_64-unknown-linux-gnu").write_text("x")
+        if frozen:
+            (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").chmod(0o555)
         if broken:
             (state / "installed").touch()
             (state / "broken").touch()
@@ -108,10 +114,14 @@ class ToolchainSelfHealTests(unittest.TestCase):
                 "TOOLCHAIN_FILE": str(toolchain_file),
                 "GITHUB_PATH": str(github_path),
                 "GITHUB_ENV": str(github_env),
+                "CMUX_RUST_TARGETS": targets,
+                "RUNNER_TEMP": str(root / "runner-temp"),
             },
             capture_output=True,
             text=True,
         )
+        if frozen:
+            (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").chmod(0o755)
         log = (state / "log").read_text().splitlines()
         return result, log, github_env.read_text(), rustup_home
 
@@ -171,6 +181,34 @@ class ToolchainSelfHealTests(unittest.TestCase):
             self.assertIn("still broken after a reinstall", result.stderr)
             installs = [line for line in log if line.startswith("toolchain install")]
             self.assertEqual(len(installs), 8)
+
+    def test_targets_install_with_the_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(Path(directory), broken=False, targets="aarch64-apple-ios")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 1)
+            self.assertTrue(installs[0].endswith("--target aarch64-apple-ios"), installs[0])
+            self.assertNotIn("RUSTUP_HOME=", env)
+
+    def test_a_read_only_toolchain_without_a_target_uses_a_private_home(self) -> None:
+        # Run 47560008107: the shared read-only toolchain lacked x86_64-apple-ios and `rustup target add`
+        # failed "Read-only file system (os error 30)".
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(
+                Path(directory), broken=False, targets="x86_64-apple-ios", frozen=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"RUSTUP_HOME={Path(directory) / 'runner-temp' / 'rustup-home'}", env)
+            self.assertIn("is read-only and lacks x86_64-apple-ios", result.stdout)
+
+    def test_a_read_only_toolchain_with_every_target_is_used_as_is(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, _, env, _ = self.run_step(
+                Path(directory), broken=False, targets="x86_64-unknown-linux-gnu", frozen=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("RUSTUP_HOME=", env)
 
 
 if __name__ == "__main__":

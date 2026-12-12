@@ -223,7 +223,9 @@ final class ToolbarPlacementUITests: XCTestCase {
         let news = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
             .filter { $0.frame.width > 0 }
         print("CMUX_TOOLBAR_PLACEMENT \(label) done=\(dones.map(\.frame)) new=\(news.map(\.frame))")
-        XCTAssertNotNil(dones.first { $0.frame.minY > low && $0.frame.minX > screen.width * 0.7 }, "\(label): Done at the bottom-right\n\(app.debugDescription)")
+        // Done's accessibility frame can span the bar's glass, (+) to Done, while its checkmark is drawn
+        // at the right end (GridBottomBarUITests reads it the same way): its trailing edge is the check.
+        XCTAssertNotNil(dones.first { $0.frame.minY > low && $0.frame.maxX > screen.width * 0.7 }, "\(label): Done at the bottom-right\n\(app.debugDescription)")
         XCTAssertNotNil(news.first { $0.frame.minY > low && $0.frame.maxX < screen.width * 0.3 }, "\(label): (+) at the bottom-left\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "\(label): More in the top row")
         let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ Tabs?'")).allElementsBoundByIndex

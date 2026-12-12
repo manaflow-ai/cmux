@@ -47,7 +47,7 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     private let installerFront = SystemInstallerFront()
     /// Set in `CmuxNextApp.main` before `run()`; an update relaunch's startup turns it
     /// off again when it ends (`InputVerificationService.endRelaunchBehind`).
-    var refusesActivation = false
+    var refusesActivation = false; var relaunchToFront = false // foreground update relaunch (`UpdateRelaunchFront`)
     /// Set once by `AppServices`. Gets the key-down and the window it goes
     /// to; returns true when it consumed the key.
     var keyDownInterceptor: ((NSEvent, NSWindow?) -> Bool)?

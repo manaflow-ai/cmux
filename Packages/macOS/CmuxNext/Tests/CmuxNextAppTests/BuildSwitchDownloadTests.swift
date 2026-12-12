@@ -48,7 +48,9 @@ struct BuildSwitchDownloadTests {
 
     private static func run(build: String, imageBuild: String, imageID: String = bundleID, team: String = "TEAM",
                             keptAlready: [String] = [], signature: ArchiveSignature? = nil,
-                            publicEDKey: String? = publicKey) async throws -> (String?, [String]) {
+                            publicEDKey: String? = publicKey,
+                            pqPolicy: ArchiveSignaturePQPolicy = ArchiveSignaturePQPolicy(),
+                            pqRatchet: ArchiveSignaturePQRatchet? = nil) async throws -> (String?, [String]) {
         let root = FileManager.default.temporaryDirectory.appending(path: "build-switch-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
         let volume = root.appending(path: "volume", directoryHint: .isDirectory)
@@ -60,6 +62,7 @@ struct BuildSwitchDownloadTests {
             try store.keep(bundle: source.appending(path: "cmux NEXT.app"), build: kept, limit: keptAlready.count)
         }
         let download = BuildSwitchDownload(store: store, bundleIdentifier: bundleID, teamID: "TEAM", publicEDKey: publicEDKey,
+                                           pqPolicy: pqPolicy, pqRatchet: pqRatchet,
                                            downloader: Volume(folder: volume), mounter: Volume(folder: volume),
                                            inspector: Inspector(team: team), temporaryDirectory: root)
         let failure = await download.keep(build: build, from: URL(string: "https://files-next.cmux.com/nightly-next/next/x.dmg")!,
@@ -108,12 +111,32 @@ struct BuildSwitchDownloadTests {
 
     @Test func theSignatureFileBesideTheDiskImageIsReadByItsName() async throws {
         let dmg = URL(string: "https://files-next.cmux.com/nightly-next/next/cmux-nightly-next-macos-arm64-7.dmg")!
+        let dmgWithQuery = URL(string: "https://files-next.cmux.com/nightly-next/next/cmux-nightly-next-macos-arm64-7.dmg?v=1#top")!
         #expect(ArchiveSignature.sidecar(for: dmg)?.absoluteString == dmg.absoluteString + ".signature.json")
+        #expect(ArchiveSignature.sidecar(for: dmgWithQuery)?.absoluteString == dmg.absoluteString + ".signature.json")
         #expect(ArchiveSignature.sidecar(for: URL(string: "http://example.com/x.dmg")!) == nil)
         let body = Data(#"{"name":"cmux-nightly-next-macos-arm64-7.dmg","edSignature":"c2ln","length":12}"#.utf8)
         let read = await ArchiveSignature.published(for: dmg) { $0.lastPathComponent.hasSuffix(".dmg.signature.json") ? body : nil }
-        #expect(read == ArchiveSignature(edSignature: "c2ln", length: 12))
+        #expect(read == ArchiveSignature(edSignature: "c2ln", length: 12, name: "cmux-nightly-next-macos-arm64-7.dmg"))
         #expect(await ArchiveSignature.published(for: dmg) { _ in nil } == nil)
+
+        // Status-aware fetch + resolve fails closed on HTTP/network/JSON errors and feed disagreement.
+        let feedSig = ArchiveSignature(edSignature: "c2ln", length: 12)
+        let foundSidecar = await ArchiveSignature.fetchPublished(for: dmg) { _ in .data(body) }
+        #expect(ArchiveSignature.resolve(feed: feedSig, sidecar: foundSidecar) == .success(ArchiveSignature(edSignature: "c2ln", length: 12, name: "cmux-nightly-next-macos-arm64-7.dmg")))
+        let badJson = await ArchiveSignature.fetchPublished(for: dmg) { _ in .data(Data("not json".utf8)) }
+        if case .failure = ArchiveSignature.resolve(feed: feedSig, sidecar: badJson) {} else { Issue.record("corrupt sidecar JSON must fail closed") }
+        let serverErr = await ArchiveSignature.fetchPublished(for: dmg) { _ in .failed("HTTP 503") }
+        if case .failure = ArchiveSignature.resolve(feed: feedSig, sidecar: serverErr) {} else { Issue.record("sidecar 503 must fail closed") }
+        let mismatchFeed = ArchiveSignature(edSignature: "other", length: 12)
+        if case .failure = ArchiveSignature.resolve(feed: mismatchFeed, sidecar: foundSidecar) {} else { Issue.record("sidecar/feed disagreement must fail closed") }
+        #expect(ArchiveSignature.resolve(feed: feedSig, sidecar: .notFound) == .success(feedSig))
+
+        // PQ policy refusal in BuildSwitchDownload aborts before mounting.
+        let strict = ArchiveSignaturePQPolicy(publicKeys: [:], requirePQ: true)
+        let (pqFail, pqKept) = try await Self.run(build: "100", imageBuild: "100", pqPolicy: strict)
+        #expect(pqFail?.contains("required by policy") == true)
+        #expect(pqKept.isEmpty)
     }
 
     @Test func theFeedItemCarriesItsEnclosureSignature() throws {

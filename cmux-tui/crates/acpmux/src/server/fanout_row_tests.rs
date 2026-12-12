@@ -99,6 +99,53 @@ async fn watchers_of_one_record_build_its_row_once() {
     assert!(built <= RECORDS, "{built} rows built for {RECORDS} records to {WATCHERS} watchers");
 }
 
+/// Delivering a chat's records reads no agent host record, beside 2 live hosts or 200: the row
+/// sent with each record took its `residency` from the records on disk, read again by the first
+/// row of each second while every other delivery waited for it (`hub/host_view.rs`). One thread
+/// runs the connection and its deliveries here, so the thread's own count of record reads is the
+/// delivery path's.
+#[cfg(unix)]
+#[tokio::test]
+async fn delivering_records_reads_no_host_record_beside_2_hosts_or_200() {
+    const RECORDS: u64 = 200;
+    for hosts in [2usize, 200] {
+        let id = format!("delivered-chat-{hosts}");
+        let (hub, session) = hub_with_chat(&id);
+        let mut fake = crate::hub::FakeHosts::new();
+        fake.start(&id);
+        for n in 1..hosts {
+            fake.start(&format!("other-chat-{n}"));
+        }
+        hub.read_hosts_in(fake.dir());
+        hub.hosts_changed(None);
+        hub.host_view().settled().await;
+        // An attached-style watcher (full rows) and a list watcher: both row forms are sent.
+        let (_full_input, full) = watcher(&hub, true).await;
+        let (_list_input, list) = watcher(&hub, false).await;
+        let mut clients = [full, list];
+        // Warm-up: one record delivered to both.
+        hub.append(&session, "mux", "status", json!({"status": "running", "warm": true}));
+        heard(&mut clients, session.meta().last_seq).await;
+
+        let view_before = hub.host_view().loads();
+        let thread_before = crate::agent_host::record_loads::here();
+        let rows_before = hub.watcher_row_builds.load(Ordering::Relaxed);
+        for n in 0..RECORDS {
+            hub.append(&session, "mux", "status", json!({"status": "running", "n": n}));
+        }
+        heard(&mut clients, session.meta().last_seq).await;
+        let rows = hub.watcher_row_builds.load(Ordering::Relaxed) - rows_before;
+        let by_view = hub.host_view().loads() - view_before;
+        let on_this_thread = crate::agent_host::record_loads::here() - thread_before;
+        eprintln!(
+            "DELIVERY-HOST-READS hosts {hosts} records {RECORDS} rows built {rows} record loads by the view {by_view} on the delivery thread {on_this_thread}"
+        );
+        assert!(rows > 0, "no row was built: the records were not delivered as rows");
+        assert_eq!(by_view, 0, "{hosts} hosts: the view read the host records during delivery");
+        assert_eq!(on_this_thread, 0, "{hosts} hosts: a delivery read the host records");
+    }
+}
+
 // getrusage is not in libc for windows-gnu, so the CPU reader and the bench that reads it are unix-only.
 #[cfg(unix)]
 fn cpu_seconds() -> f64 {
@@ -136,7 +183,11 @@ async fn fanout_45_watchers_peer_rows() {
         let changed = json!({"sessionId": "peer-0-chat-0", "name": "chat-0", "harness": "claude",
             "cwd": "/work", "status": "running", "updatedAt": 1_000_000 + seq,
             "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
-        let notice = PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq };
+        let notice = PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(changed),
+            kind: "status".into(),
+            seq,
+        };
         hub.peer_notices.send(("peer-0".into(), generation, notice)).await.unwrap();
     }
     heard(&mut clients, EVENTS).await;

@@ -6,7 +6,7 @@ API by hand: where did CI time go, what was waiting rather than working, and
 what did we pay for twice.
 
 It only measures. Cancelling wasted demand is the queue janitor's job
-(`scripts/ci/queue_janitor.py`, #13721); this workflow's token has
+(cmux main's queue janitor, #13721); this workflow's token has
 `actions: read` and cannot cancel anything. The two share helpers — the report
 imports the janitor's `parse_time`, `is_macos_job` and
 `linux_only_workflow_paths` rather than restating them — so "is this a macOS

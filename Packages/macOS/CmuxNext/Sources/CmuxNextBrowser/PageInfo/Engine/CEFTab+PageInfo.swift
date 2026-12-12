@@ -13,6 +13,9 @@ extension CEFTab: PageInfoProviding {
     /// The App's zoom per site, through the runtime as `pageInfoSettings`.
     public var siteZoomLevels: SiteZoomLevels? { runtime.stores.siteZoom }
 
+    /// The App's persisted website chrome colors, through the runtime as `pageInfoSettings`.
+    public var siteChromeColors: SiteChromeColors? { runtime.stores.siteChrome }
+
     public var supportedSitePermissions: Set<SitePermissionKind> { Set(SitePermissionKind.allCases) }
 
     public var pageInfoInUse: Set<SitePermissionKind> { [] }

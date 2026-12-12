@@ -38,6 +38,9 @@ impl Snapshot {
                     *workspace = workspace.opening_missing_folders(home, exists);
                 }
             }
+            if let Some(dock) = &mut window.dock {
+                *dock = dock.opening_missing_folders(home, exists);
+            }
         }
         opened
     }
@@ -49,6 +52,11 @@ impl Snapshot {
         for window in &mut self.windows {
             for workspace in &mut window.workspaces {
                 workspace.layout.for_each_tab(&mut |tab| {
+                    tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
+                });
+            }
+            if let Some(dock) = &mut window.dock {
+                dock.layout.for_each_tab(&mut |tab| {
                     tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
                 });
             }
@@ -75,6 +83,10 @@ pub struct Window {
     /// The index into `workspaces` that was selected.
     pub selected_workspace: Option<i64>,
     pub workspaces: Vec<Workspace>,
+    /// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`), when non-empty.
+    /// Restored as cmux NEXT's right dock, hidden by default until Option-Command-B opens it (cmux#74660).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Workspace>,
     /// Groups in sidebar order.
     pub groups: Vec<Group>,
 }
@@ -154,12 +166,18 @@ impl Remote {
     }
 }
 
-/// A Claude Code or Codex session classic recorded on a terminal, to resume as a chat.
+/// A Claude Code or Codex session classic recorded on a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
-    /// The acpmux harness: `claude` or `codex`.
+    /// The terminal CLI: `claude`, `codex`, or `antigravity` (agy).
     pub harness: String,
     pub session_id: String,
+    /// A running local agent may resume automatically. A past session waits for Return.
+    #[serde(default)]
+    pub auto_resume: bool,
+    /// Only the provider's account directory, never the launch command or other environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_directory: Option<String>,
     pub working_directory: Option<String>,
 }
 

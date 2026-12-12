@@ -84,6 +84,10 @@ FAULT_AT_S = 8.0
 COUNT, RATE = 240, 4.0  # a 60 s reply: every fault lands mid-turn and the turn outlives it
 
 
+class SetupFailure(RuntimeError):
+    """The suite could not prepare the app and its agent harness."""
+
+
 def log(msg: str):
     print(f"conn-chaos: {msg}", file=sys.stderr, flush=True)
 
@@ -102,21 +106,33 @@ class Run:
         self.config = {}
         self.scratch = None
         self.generation = 0
-        self.launch()
+        try:
+            self.launch()
+        except Exception:
+            self.close()
+            raise
 
     def launch(self):
         self.pid, self.sock, self.scratch = bm.launch(self.bundle, self.config, self.env, scratch=self.scratch)
         self.app = bm.App(self.bundle, self.sock)
         args = shlex.quote(AGENT) + " " + shlex.quote(self.agent_log)
-        for _ in range(5):
+        try:
+            daemon_socket = bm.FakeChats.acpmux_socket(self.bundle, home=self.acpmux_home)
+        except (SystemExit, OSError) as error:
+            raise SetupFailure(f"app acpmux daemon did not become ready: {error}") from error
+        added = {}
+        for attempt in range(5):
             added = self.app.run("agent.harness.add", id=bm.FAKE_AGENT_ID, name="Conn chaos", command=sys.executable,
                                  args=args, protocol="acp", replace="true")
-            if "timeout" not in str(added.get("code") or added.get("error") or ""):
+            error_text = str(added.get("message") or added.get("error") or added.get("code") or "")
+            if not error_text:
                 break
-            time.sleep(5)  # test script: the app is still starting (bench_memory.FakeChats)
-        if added.get("error") or added.get("code"):
-            raise SystemExit(f"conn-chaos: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.cli_env = bm.acpmux_cli_env(bm.FakeChats.acpmux_socket(self.bundle, home=self.acpmux_home), home=self.acpmux_home)
+            daemon_unavailable = "timeout" in error_text.lower() or "unavailable" in error_text.lower()
+            daemon_unavailable = daemon_unavailable or "daemon is not running" in error_text.lower()
+            if not daemon_unavailable or attempt == 4:
+                raise SetupFailure(f"agent.harness.add: {error_text}")
+            time.sleep(5)  # test script: the app's daemon can finish attaching after its socket listens
+        self.cli_env = bm.acpmux_cli_env(daemon_socket, home=self.acpmux_home)
 
     def pane(self, action: str, timeout: float = 30, **params) -> dict:
         result = bp.rpc(self.sock, "debug.agent_pane", dict(params, action=action), timeout=timeout)
@@ -413,6 +429,12 @@ def run_case(run: Run, case: str) -> dict:
     fault_start = time.monotonic()
     try:
         info = inject(run, case, watch, ping)
+    except SetupFailure as error:
+        watch.stop.set()
+        watch.join(5)
+        result["status"] = "setup"
+        result["failures"].append(f"setup: {error!r}"[:400])
+        return result
     except Exception as error:  # a fault the harness could not inject is a harness failure, reported as one
         info = {"fault_end": time.monotonic(), "harness_error": repr(error)[:300]}
         result["failures"].append(f"harness: {error!r}"[:300])
@@ -490,6 +512,8 @@ def run_case(run: Run, case: str) -> dict:
 
 
 def verdict(result: dict) -> str:
+    if result.get("status") == "setup":
+        return "setup"
     if result.get("status") == "not-run":
         return "not-run"
     failed = bool(result["failures"])
@@ -528,24 +552,36 @@ def main(argv=None):
             raise SystemExit(f"conn-chaos: unknown case {case} (known: {', '.join(CASES)})")
     signal.signal(signal.SIGTERM, bm.interrupted)
     bp.wipe_state(args.app)
-    run = Run(args)
     results = []
+    run = None
     try:
+        run = Run(args)
+    except SetupFailure as error:
         for case in cases:
-            log(f"case {case}")
-            try:
-                result = run_case(run, case)
-            except Exception as error:
-                result = {"case": case, "failures": [f"harness: {error!r}"[:400]]}
-            result["verdict"] = verdict(result)
-            if result["case"] in XFAIL:
-                result["xfail_until"] = XFAIL[result["case"]]
+            result = {"case": case, "status": "setup", "bound_s": BOUND[case],
+                      "failures": [f"setup: {error}"], "verdict": "setup"}
             results.append(result)
-            waits = f" waits_on={XFAIL[case]}" if case in XFAIL else ""
-            print(f"AGENT-CONN-CHAOS case={case} verdict={result['verdict'].upper()}{waits} recovery_s={result.get('recovery_s')} "
-                  f"bound_s={result.get('bound_s')} failures={json.dumps(result['failures'])}", flush=True)
-    finally:
-        run.close()
+            print(f"AGENT-CONN-CHAOS case={case} verdict=SETUP recovery_s=None bound_s={BOUND[case]} "
+                  f"failures={json.dumps(result['failures'])}", flush=True)
+    else:
+        try:
+            for case in cases:
+                log(f"case {case}")
+                try:
+                    result = run_case(run, case)
+                except SetupFailure as error:
+                    result = {"case": case, "status": "setup", "failures": [f"setup: {error}"[:400]]}
+                except Exception as error:
+                    result = {"case": case, "failures": [f"harness: {error!r}"[:400]]}
+                result["verdict"] = verdict(result)
+                if result["case"] in XFAIL:
+                    result["xfail_until"] = XFAIL[result["case"]]
+                results.append(result)
+                waits = f" waits_on={XFAIL[case]}" if case in XFAIL else ""
+                print(f"AGENT-CONN-CHAOS case={case} verdict={result['verdict'].upper()}{waits} recovery_s={result.get('recovery_s')} "
+                      f"bound_s={result.get('bound_s')} failures={json.dumps(result['failures'])}", flush=True)
+        finally:
+            run.close()
     print("AGENT-CONN-CHAOS-TABLE-BEGIN")
     print("| case | verdict | recovery s | bound s | failures |\n|---|---|---|---|---|")
     for r in results:
@@ -555,7 +591,7 @@ def main(argv=None):
     if args.out:
         with open(args.out, "w") as handle:
             json.dump({"app": args.app, "results": results}, handle, indent=1)
-    bad = [r for r in results if r["verdict"] in ("fail", "xpass")]
+    bad = [r for r in results if r["verdict"] in ("fail", "setup", "xpass")]
     return 1 if bad or not results else 0
 
 

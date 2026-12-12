@@ -462,19 +462,6 @@ extension MacMessageLayout {
 
         if !model.reactionKinds.isEmpty { y += 14 }
 
-        var imageFrames: [CGRect] = []
-        for attachment in model.message.macImageAttachments {
-            var w = min(t.maxImageWidth, floor(available * 0.55))
-            var h = w / CGFloat(attachment.aspectRatio)
-            if h > t.maxImageHeight {
-                h = t.maxImageHeight
-                w = max(90, h * CGFloat(attachment.aspectRatio))
-            }
-            imageFrames.append(bubbleRect(bodyWidth: round(w), y: y, height: round(h)))
-            y += round(h) + t.groupedSpacing
-        }
-        if !imageFrames.isEmpty, model.message.text.isEmpty { y -= t.groupedSpacing }
-
         var linkCardFrame: CGRect?
         var linkCard: ConversationLinkCardLayout?
         let bodyText = model.bodyText
@@ -524,12 +511,29 @@ extension MacMessageLayout {
             y += h
         }
         if model.linkSplit?.cardFirst == false { placeLinkCard() }
-        let linkCardIsLast = linkCardFrame != nil && (model.linkSplit?.cardFirst == false || bubbleFrame == nil)
 
-        let primary = (linkCardIsLast ? linkCardFrame : nil) ?? bubbleFrame ?? emojiFrame ?? imageFrames.last ?? CGRect(x: incomingLeading, y: y, width: 40, height: 1)
-        let first = imageFrames.first ?? (model.linkSplit?.cardFirst == true ? linkCardFrame : nil) ?? bubbleFrame ?? linkCardFrame ?? emojiFrame ?? primary
+        // The pictures follow the words (ConversationMessage.bubbleParts, as on the phone), 4 pt apart.
+        var imageFrames: [CGRect] = []
+        let wordsPlaced = bubbleFrame != nil || emojiFrame != nil || linkCardFrame != nil
+        for attachment in model.message.macImageAttachments {
+            if wordsPlaced || !imageFrames.isEmpty { y += t.groupedSpacing }
+            var w = min(t.maxImageWidth, floor(available * 0.55))
+            var h = w / CGFloat(attachment.aspectRatio)
+            if h > t.maxImageHeight {
+                h = t.maxImageHeight
+                w = max(90, h * CGFloat(attachment.aspectRatio))
+            }
+            imageFrames.append(bubbleRect(bodyWidth: round(w), y: y, height: round(h)))
+            y += round(h)
+        }
+        let linkCardIsLast = imageFrames.isEmpty && linkCardFrame != nil && (model.linkSplit?.cardFirst == false || bubbleFrame == nil)
+        // The words' balloon carries a tail only when no picture follows it.
+        let wordsTailed = imageFrames.isEmpty && (bubbleFrame != nil || linkCardFrame != nil)
+
+        let primary = imageFrames.last ?? (linkCardIsLast ? linkCardFrame : nil) ?? bubbleFrame ?? emojiFrame ?? CGRect(x: incomingLeading, y: y, width: 40, height: 1)
+        let first = (model.linkSplit?.cardFirst == true ? linkCardFrame : nil) ?? bubbleFrame ?? linkCardFrame ?? emojiFrame ?? imageFrames.first ?? primary
         var firstBody = first
-        if bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty {
+        if first != emojiFrame, bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty {
             firstBody.size.width -= t.tailWidth
             if !model.isOutgoing { firstBody.origin.x += t.tailWidth }
         }
@@ -537,7 +541,7 @@ extension MacMessageLayout {
             : (model.isOutgoing ? CGPoint(x: firstBody.minX, y: firstBody.minY) : CGPoint(x: firstBody.maxX, y: firstBody.minY))
 
         // The avatar's bottom lines up with the bottom of the tail.
-        let tailBottom = primary.maxY + (model.showsTail && (bubbleFrame != nil || linkCardFrame != nil) ? t.tailDrop : 0)
+        let tailBottom = primary.maxY + (model.showsTail && wordsTailed ? t.tailDrop : 0)
         let avatarFrame: CGRect? = model.showsAvatar
             ? CGRect(x: margin, y: tailBottom - t.avatarSize, width: t.avatarSize, height: t.avatarSize)
             : nil
@@ -552,7 +556,7 @@ extension MacMessageLayout {
                 ? CGRect(x: margin, y: y, width: bodyTrailing - 5 - margin, height: 14)
                 : CGRect(x: bodyLeading + 5, y: y, width: width - bodyLeading - 5 - margin, height: 14)
         }
-        let tailExtra: CGFloat = model.showsTail && (bubbleFrame != nil || linkCardFrame != nil) ? t.tailDrop : 0
+        let tailExtra: CGFloat = model.showsTail && wordsTailed ? t.tailDrop : 0
         y = max(y, primary.maxY + tailExtra)
         var editedFrame: CGRect?
         var repliesFrame: CGRect?

@@ -18,7 +18,23 @@ extension BrowserChromeView {
         forwardButton.target = self
         backButton.menuProvider = { [weak self] in self?.backForwardMenu(forward: false) }
         forwardButton.menuProvider = { [weak self] in self?.backForwardMenu(forward: true) }
-        reloadButton.menuProvider = { [weak self] in self.map { BrowserReloadMenu.make(for: $0.tab, in: $0.themeScope.fullStrength) } }
+        reloadButton.menuProvider = { [weak self] in self?.reloadMenu() }
+    }
+
+    private func reloadMenu() -> NSMenu {
+        let hardReload: (@MainActor () -> Void)?
+        if let bypassing = tab as? any BrowserCacheBypassingReload {
+            hardReload = { [weak self] in
+                self?.addressBar.revert()
+                bypassing.reloadBypassingCache()
+            }
+        } else {
+            hardReload = nil
+        }
+        return BrowserReloadMenu.make(reload: { [weak self] in
+            self?.addressBar.revert()
+            self?.tab.reload()
+        }, hardReload: hardReload, in: themeScope.fullStrength)
     }
 
     func backForwardMenu(forward: Bool) -> NSMenu? {
@@ -45,6 +61,7 @@ extension BrowserChromeView {
     /// The row's entry through the tab's host, which runs it as the palette does; a tab with no host
     /// goes there itself.
     @objc func goToBackForwardEntry(_ sender: NSMenuItem) {
+        addressBar.revert()
         if let delegate = tab.delegate { return delegate.browserTab(tab, didRequest: .goToHistoryEntry(offset: sender.tag)) }
         (tab as? any BrowserBackForwardListing)?.goToEntry(offset: sender.tag)
     }

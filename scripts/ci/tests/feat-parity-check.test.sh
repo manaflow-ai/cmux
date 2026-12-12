@@ -292,6 +292,29 @@ git -C "$P" fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$head" 
 ARGS=(react-doctor "$tip")
 out=$( (cd "$P" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" "${ARGS[@]}") 2>&1) || true
 grep -q "^base: $fork$" < <(printf '%s\n' "$out") || fail "a depth-1 HEAD must be compared with its merge base $fork, not the tip $tip: $out"
+
+# Land gates report the actual merged checkout before routing, even when no gates match.
+mkdir -p "$O/scripts/ci"
+cat >"$O/scripts/ci/ci_steps.py" <<'PY'
+TABLE = None
+
+def load(path):
+    return []
+
+def controller_land_gates(table, paths):
+    return []
+PY
+git -C "$O" add scripts/ci/ci_steps.py
+oc "land-gate router"
+tip=$(git -C "$O" rev-parse HEAD)
+git -C "$O" checkout -q --detach "$head"
+out=$( (cd "$O" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" land-gates "$tip") 2>&1) || fail "land-gates failed: $out"
+checkout_commit=$(sed -n 's/^land-gate checkout: commit=\([0-9a-f]*\) .*/\1/p' < <(printf '%s\n' "$out"))
+[[ -n "$checkout_commit" ]] || fail "missing land-gate checkout identity: $out"
+checkout_tree=$(git -C "$O" rev-parse "${checkout_commit}^{tree}")
+[[ "$(git -C "$O" rev-parse "$checkout_commit^1" "$checkout_commit^2")" == "$tip"$'\n'"$head" ]] || fail "wrong land-gate merge parents: $out"
+[[ "$out" == *"land-gate checkout: commit=$checkout_commit tree=$checkout_tree parents=$tip $head"$'\n'* ]] || fail "incorrect land-gate checkout identity: $out"
+
 # clippy-changed: a red clippy step (a compile or manifest red; lints never fail it) already makes the check red,
 # so the panic ratchet, which would lint HEAD and the base again, does not run; a green clippy step runs it.
 C="$TMP/clippy"

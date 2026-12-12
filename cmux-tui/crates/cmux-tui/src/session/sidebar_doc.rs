@@ -39,6 +39,18 @@ pub(crate) struct ItemRow {
     order: String,
     /// The workspace public id of a workspace item.
     workspace: Option<String>,
+    /// A member pinned inside its group (`extra.pinned` on an item that has a
+    /// parent; plans/cmux-next/pinning-DESIGN.md rule 3).
+    pinned_in_group: bool,
+}
+
+impl ItemRow {
+    /// Whether the item is pinned: a row at the top level of Pinned, or a
+    /// member pinned inside its group. A plain member of a pinned group is
+    /// not (the daemon's `workspace.list` reads `pinned` the same way).
+    pub(crate) fn pinned(&self) -> bool {
+        (self.section == PINNED_SECTION_ID && self.parent.is_none()) || self.pinned_in_group
+    }
 }
 
 /// What one `session.events` batch did to the model.
@@ -96,12 +108,17 @@ fn parse_item(value: &Value) -> Option<ItemRow> {
             .map(str::to_string)
     })
     .flatten();
+    let parent = value.get("parent").and_then(Value::as_str).map(str::to_string);
+    let pinned_in_group = parent.is_some()
+        && value.get("extra").and_then(|extra| extra.get("pinned")).and_then(Value::as_bool)
+            == Some(true);
     Some(ItemRow {
         id: value.get("id")?.as_str()?.to_string(),
         section: value.get("section")?.as_str()?.to_string(),
-        parent: value.get("parent").and_then(Value::as_str).map(str::to_string),
+        parent,
         order: value.get("order").and_then(Value::as_str).unwrap_or_default().to_string(),
         workspace,
+        pinned_in_group,
     })
 }
 
@@ -255,3 +272,7 @@ impl SidebarDocModel {
         self.items.values().find(|item| item.workspace.as_deref() == Some(workspace_id))
     }
 }
+
+#[cfg(test)]
+#[path = "sidebar_doc_pin_tests.rs"]
+mod pin_tests;

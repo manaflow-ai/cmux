@@ -113,11 +113,12 @@ impl Endpoint {
                     let result = (|| {
                         if let Some(status) =
                             process.wait_timeout(super::COPY_BOUND + Duration::from_secs(5))?
+                        // timeout: give the copy child a short cleanup grace after its transfer bound
                         {
                             return Ok(status);
                         }
                         process.kill().context("ending an overdue lane-copy child")?;
-                        let _ = process.wait_timeout(Duration::from_secs(2));
+                        let _ = process.wait_timeout(Duration::from_secs(2)); // timeout: reap the killed copy child without blocking the move
                         bail!("lane-copy child exceeded the transfer deadline; source retained")
                     })();
                     // Dropping the managed handle also owns cleanup on wait errors.
@@ -141,7 +142,7 @@ impl Endpoint {
         if let Some(done) = self.stop() {
             done.await.context("lane-copy cleanup worker ended without a receipt")??;
         }
-        tokio::time::timeout(Duration::from_secs(2), self.child.wait())
+        tokio::time::timeout(Duration::from_secs(2), self.child.wait()) // timeout: child reaping is bounded after cancellation
             .await
             .context("reaping the lane-copy child timed out")??;
         Ok(())
@@ -210,10 +211,12 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
         if left.is_zero() {
             bail!("lane-copy descendants did not stop within five seconds; source retained");
         }
-        let mut observed = libc::pollfd { fd: lifetime.as_raw_fd(), events: 0, revents: 0 };
+        let mut observed =
+            libc::pollfd { fd: lifetime.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
         // SAFETY: the worker owns this live descriptor and the pollfd storage.
-        // POLLHUP is reported without requesting POLLIN, even for buffered data;
-        // the independent stderr consumer can therefore never hide writer exit.
+        // Darwin requires POLLHUP in the requested mask to register its read
+        // filter. Omitting POLLIN avoids readiness spins on buffered diagnostics;
+        // neither observation nor the independent consumer can hide writer exit.
         let result = unsafe { libc::poll(&mut observed, 1, left.as_millis().min(10) as i32) };
         if result < 0 {
             let error = std::io::Error::last_os_error();
@@ -234,10 +237,10 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
             // still fail cleanup whenever a known relay writer remains alive.
             return Ok(());
         }
-        if let Err(error) = signal {
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error).context("ending the lane-copy process group");
-            }
+        if let Err(error) = signal
+            && error.raw_os_error() != Some(libc::ESRCH)
+        {
+            return Err(error).context("ending the lane-copy process group");
         }
     }
 }

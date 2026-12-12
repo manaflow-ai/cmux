@@ -235,3 +235,86 @@ test("a new Cloud chat lists the plan's included models under Particle's own ent
   // On this Mac nothing routes the included models: no Particle entry, first or anywhere.
   expect(await render(onParticle(false))).not.toContain("particle");
 });
+
+test("a new Cloud chat on an included model offers that model's own reasoning levels before it starts", async () => {
+  // The offer carries the levels (no agent's catalog lists the model): the chip names the offer's default one,
+  // which it only can when the picker's Reasoning column has the offer's levels to list.
+  const levelled = {
+    ...INCLUDED,
+    offer: INCLUDED.offer.map((entry) => ({
+      ...entry,
+      efforts: ["none", "low", "medium", "high"],
+      default_effort: "medium",
+    })),
+  };
+  await teardown();
+  chipProbe.last = null;
+  root = createRoot(installDom());
+  cloudInference.hear({ "cmux.cloud": { inference: levelled } });
+  await act(async () => {
+    root!.render(
+      <ComposerPickers
+        snapshot={{
+          ...chat(true),
+          catalog: [...CATALOG, V2],
+          summary: {
+            sessionId: "",
+            harness: "claude",
+            model: "particle-ai/particle-1",
+            turnCount: 0,
+            cwd: "/Users/test/p",
+          },
+        }}
+        harnessesListed
+        onModel={() => undefined}
+        onMode={() => undefined}
+        onEffort={() => undefined}
+        showPlan
+      />,
+    );
+  });
+  const chip = dom!.window.document.querySelector(".acpmux-chips")!;
+  expect(chip.textContent).toContain("Particle-1");
+  expect(chip.textContent).toContain("Medium");
+});
+
+test("a started Cloud chat's picker lists the other Cloud entries around its own: Particle first, its own in its agent's place", async () => {
+  const started = (model: string): AcpmuxSnapshot => ({
+    ...chat(false),
+    catalog: [
+      ...CATALOG,
+      {
+        ...V2,
+        models: [
+          { id: "claude/opus", name: "Opus" },
+          { id: "claude/particle-ai/particle-1", name: "particle-ai/particle-1" },
+        ],
+      },
+    ],
+    summary: { sessionId: "s1", harness: "cloud-v2", model, turnCount: 1, cwd: "/Users/test/p" },
+  });
+  const render = async (snapshot: AcpmuxSnapshot) => {
+    await teardown();
+    chipProbe.last = null;
+    root = createRoot(installDom());
+    cloudInference.hear({ "cmux.cloud": { inference: INCLUDED } });
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          onModel={() => undefined}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+          showPlan
+        />,
+      );
+    });
+    const probe: { last: Record<string, unknown> | null } = chipProbe;
+    return [...((probe.last?.pickerHarnesses as string[] | undefined) ?? [])];
+  };
+  // On its own Claude login: Particle leads, the chat's own entry stands where Claude Code's would.
+  expect(await render(started("claude/opus"))).toEqual(["particle", "cloud-v2", "codex"]);
+  // On an included model the chat's own entry is Particle's, and Claude Code is one more entry to switch to.
+  expect(await render(started("claude/particle-ai/particle-1"))).toEqual(["cloud-v2", "claude", "codex"]);
+});

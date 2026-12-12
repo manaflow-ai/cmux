@@ -6,7 +6,7 @@ keeps the verdict and the history.
 Leo, 2026-11-12: "we need to start freaking enforcing, like, the speed, you know?" The budget is merge to feed: from
 the landing of a nightly's head commit on feat-cmux-next (its committer time on the first-parent line) to the end of
 its appcast upload, p95 under BUDGET_MIN (30 min). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
-the job-started hook (step "Set up runner") alone held jobs on cmux15 up to 23.5 min each, so a record keeps every
+the job-started hook (step "Set up runner") alone held jobs on the signer Mac up to 23.5 min each, so a record keeps every
 job's queue time (started - created) and hook time with its runner host, not only the stage walls.
 
 A nightly is two nightly.yml runs. A push to nightly-next starts the push run, which builds; its job
@@ -245,7 +245,7 @@ def quantile(values: List[float], p: float) -> Optional[float]:
 
 
 def host_of(runner_name: Optional[str]) -> str:
-    """The machine of a runner: cmux15-glaeda-nightly-only-4 -> cmux15; a hosted runner is github-hosted."""
+    """The machine of a runner: HOST-glaeda-nightly-only-4 -> HOST; a hosted runner is github-hosted."""
     name = runner_name or ""
     if not name:
         return "?"
