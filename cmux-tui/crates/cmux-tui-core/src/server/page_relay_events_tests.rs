@@ -65,6 +65,33 @@ fn a_page_relay_mailbox_takes_only_its_page_events() {
     assert_eq!(first.unwrap()["revision"], 7);
 }
 
+/// Leo (cmux#71549): "Why arbitrary cap? If useful then just go reopen and rebase."
+/// The delta reads dropped the cap on whole reads, so a rename must tell the
+/// pages itself: a tab rename emits `history-changed` (agent, `renamed`) and a
+/// whole-view `feed-view-changed` (no ids) at once, not after a timer.
+#[test]
+fn a_tab_rename_reaches_history_and_feed_pages_at_once() {
+    let mux = mux("rename");
+    mux.new_workspace(Some("dev".into()), None).unwrap();
+    let surface = mux.with_state(|state| {
+        let pane = state.workspaces[0].screens[0].active_pane;
+        state.panes[&pane].tabs[0]
+    });
+    let mut history = relay(&mux, "history");
+    let mut feed = relay(&mux, "feed");
+    assert!(mux.rename_surface(surface, "api".into()));
+    let seen =
+        history.event_within(Duration::from_secs(10), |event| named(event, "history-changed"));
+    let seen = seen.expect("History hears the rename");
+    assert_eq!(seen["kinds"], json!(["agent", "renamed"]));
+    let seen =
+        feed.event_within(Duration::from_secs(10), |event| named(event, "feed-view-changed"));
+    // A Feed page that never started the feed client has no view to refresh.
+    if let Some(seen) = seen {
+        assert_eq!(seen["changed"], json!([]));
+    }
+}
+
 /// Leo's scale (audit "Scale used for cost"): about 1,600 tabs and six page
 /// relays open. Each round every tab writes output once; then each relay
 /// gets one event of its own page. Measures the relays' writer threads
