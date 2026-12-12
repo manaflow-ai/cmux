@@ -504,10 +504,12 @@ class WebValidationTests(unittest.TestCase):
         self.assertIn("CMUX_CI_TYPECHECK_SEPARATE: \"1\"", workflow)
 
 class ReactAppsBaseCheckBudget(unittest.TestCase):
-    """react-apps-base-check's replay budget is its timeout-minutes less REPLAY_RESERVE.
+    """react-apps-base-check reads the base's verdict instead of replaying a red base one file at a time.
 
-    cmux#78091 (job 148134040905): at 55 minutes the first base replay, 1 file at a time on 4 vCPU, reached
-    9 of 15 files before its stop; 6 NOT RUN left 39 base reds with no base result and the change failed.
+    cmux#78091 (job 148134040905): the first base replay, 1 file at a time on 4 vCPU, spent 26 of 28 minutes on 15
+    base files and left 6 NOT RUN. webviews-base-verdict.yml now replays them once per feat-cmux-next commit, in
+    parallel shards, and the base check takes those results. When that verdict is unread its files still replay here
+    one at a time, so the timeout stays at 75: at 55 the first replay reached 9 of 15 files before its stop.
     """
 
     def setUp(self):
@@ -515,6 +517,7 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
         start = text.index("\n  react-apps-base-check:\n")
         end = re.search(r"\n  [A-Za-z0-9_-]+:\n", text[start + 1:])
         self.job = text[start:start + 1 + end.start()] if end else text[start:]
+        self.verdict = (ROOT / ".github/workflows/webviews-base-verdict.yml").read_text()
 
     def test_the_replay_clocks_read_the_jobs_own_timeout(self):
         timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))
@@ -522,6 +525,27 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
         self.assertEqual(len(clocks), 2, clocks)
         self.assertEqual({int(c) for c in clocks}, {timeout})
         self.assertIn('"${JOB_TIMEOUT_MINUTES:-%d}"' % timeout, self.job)
+
+    def test_the_base_check_reads_the_verdict_before_early_known(self):
+        fetch = self.job.index("webviews_test_history.py\" fetch-verdict \"$RUNNER_TEMP/base-early\"")
+        known = self.job.index("webviews_test_history.py\" early-known \"$RUNNER_TEMP/base-early\"")
+        self.assertLess(fetch, known)
+        # Its wait fits the step's own timeout.
+        step = self.job[self.job.rindex("      - name:", 0, fetch):fetch]
+        minutes = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+        wait = int(re.search(r"--wait (\d+)", self.job[fetch:fetch + 400]).group(1))
+        self.assertGreater(minutes * 60, wait + 60)
+
+    def test_the_verdict_runs_once_per_feat_cmux_next_commit_in_shards(self):
+        self.assertRegex(self.verdict, r"on:\n  push:\n    branches: \[feat-cmux-next\]\n")
+        self.assertIn("group: webviews-base-verdict-${{ github.event_name == 'push' && 'push' || inputs.sha || "
+                      "github.event.pull_request.base.sha }}", self.verdict)
+        self.assertIn("cancel-in-progress: false", self.verdict)
+        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.matrix) }}", self.verdict)
+        self.assertGreaterEqual(int(re.search(r"CMUX_WEB_BASE_VERDICT_SHARDS \|\| '(\d+)'", self.verdict).group(1)), 4)
+        # The names early-known and fetch-verdict read.
+        self.assertIn('"$early/out/early-verdict-$SHARD.json"', self.verdict)
+        self.assertIn("name: webviews-base-verdict-${{ needs.plan.outputs.sha }}", self.verdict)
 
     def test_the_first_replay_fits_a_red_bases_fifteen_files(self):
         timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))

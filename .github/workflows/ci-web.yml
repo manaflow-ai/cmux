@@ -2568,6 +2568,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
+    # A red base's own files are normally not replayed here one at a time on 4 vCPU: webviews-base-verdict.yml replays
+    # them once per feat-cmux-next commit, in parallel shards, and this job takes those results (fetch-verdict, then
+    # early-known). cmux#78091 (job 148134040905) spent 26 of 28 minutes replaying 15 base files and needed 75 here.
+    # The base check still replays them here when that verdict is unread ("their files replay"), so it keeps 75.
     # 75 on 2026-12-09: on the 4 vCPU pool the base replay runs its files 1 at a time, and a red base spends each
     # file's whole limit. At 55 the first replay had 1600 s less setup: cmux#78091 (job 148134040905) replayed 9 of
     # 15 files in 26 min (7 FAIL at their limit, 2 TIMEOUT) and left 6 NOT RUN, so 39 base reds had no base result
@@ -2704,7 +2708,7 @@ jobs:
         id: history
         if: ${{ steps.head.outputs.reds != '0' }}
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 13
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
@@ -2739,8 +2743,14 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The files react-apps-base-early already ran on this merge parent take its verdicts (early-known leaves both
-          # files as they were on any failure, so they replay).
+          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
+          # 600 s; none, or one unread, only leaves its files to replay.
+          mkdir -p "$RUNNER_TEMP/base-early"
+          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
+          # (early-known leaves both files as they were on any failure, so they replay).
           python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
             --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
             echo "the early base results are unread: their files replay"

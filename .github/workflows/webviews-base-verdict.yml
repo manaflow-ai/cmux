@@ -1,0 +1,367 @@
+name: webviews base verdict
+
+# The base half of react-apps-base-check, once per feat-cmux-next commit instead of once per pull request. A red base
+# made every pull request's base check replay the same files one at a time on 4 vCPU: cmux#78091 (job 148134040905)
+# spent 26 of its 28 minutes replaying 15 base files, left 6 unrun, and failed a change with no reds of its own. This
+# workflow replays the base's recorded reds once, in parallel shards, when the commit lands, and publishes the results
+# as webviews-base-verdict-<sha>; each pull request's base check reads them (webviews_test_history.py fetch-verdict,
+# then early-known) and replays only what they leave. A missing or partial verdict only leaves files to replay.
+
+on:
+  push:
+    branches: [feat-cmux-next]
+  # A change to this workflow judges its own merge parent, so the same pull request's react-apps-base-check reads the
+  # verdict the changed workflow made (a workflow off the default branch cannot be dispatched).
+  pull_request:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/webviews-base-verdict.yml]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The feat-cmux-next commit to judge (40 hex); empty takes the dispatched ref's head.
+        type: string
+        default: ""
+
+# Pushes share one group: one verdict runs and the newest push waits (GitHub drops the pushes between), so a burst of
+# merges costs two runs, not one each; a pull request on a skipped commit replays its own files as before. A dispatch
+# or a pull request judges its own commit.
+concurrency:
+  group: webviews-base-verdict-${{ github.event_name == 'push' && 'push' || inputs.sha || github.event.pull_request.base.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  plan:
+    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: cmux-lane-host-linux
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.split.outputs.sha }}
+      count: ${{ steps.split.outputs.count }}
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - name: Checkout the commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Restore the webview test duration manifest
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/webviews-durations/manifest.json
+          key: webviews-test-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: webviews-test-durations-
+
+      - name: Restore the branch's webview test history
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: .webviews-test-history-cache
+          key: webviews-test-history-feat-cmux-next-${{ github.run_id }}
+          restore-keys: webviews-test-history-feat-cmux-next-
+
+      # The names red on the newest recorded push at or before this commit (the same known-reds a pull request's
+      # shards read), their files split longest-first across SHARDS shards. No reds: no bundles, no replay.
+      - name: Split the base's red files
+        id: split
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SHARDS: ${{ vars.CMUX_WEB_BASE_VERDICT_SHARDS || '6' }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          dur="$RUNNER_TEMP/webviews-durations"
+          mkdir -p "$dur"
+          [ -s "$dur/manifest.json" ] || printf '{}\n' > "$dur/manifest.json"
+          history="$RUNNER_TEMP/history.json"
+          cached=.webviews-test-history-cache/history.json
+          { if [ -s "$cached" ]; then cp "$cached" "$history"
+            else timeout 90 python3 scripts/ci/webviews_test_history.py fetch "$history" --repo "$GITHUB_REPOSITORY" --branch feat-cmux-next --need-read; fi &&
+            python3 scripts/ci/webviews_test_history.py known-reds "$history" --before "$(git log -1 --format=%ct HEAD)" \
+              --out "$dur/base-reds.json"; } || echo "the branch's webview history is unread: no verdict"
+          python3 - "$SHARDS" "$dur" <<'PY'
+          import json, os, subprocess, sys
+          shards, dur = max(1, min(int(sys.argv[1] or 6), 12)), sys.argv[2]
+          matrix = []
+          if os.path.exists(f"{dur}/base-reds.json"):
+              for shard in range(1, shards + 1):
+                  out = subprocess.run([sys.executable, "scripts/ci/webviews_test_history.py", "early-files", f"{dur}/base-reds.json",
+                                        "--shard", str(shard), "--shard-count", str(shards), "--durations", f"{dur}/manifest.json",
+                                        "--root", "webviews"], capture_output=True, text=True).stdout.split()
+                  if out:
+                      matrix.append({"shard": shard, "files": " ".join(out)})
+          count = sum(len(entry["files"].split()) for entry in matrix)
+          print(f"base red files: {count} in {len(matrix)} shards")
+          for entry in matrix:
+              print(f"  shard {entry['shard']}: {entry['files']}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"count={count}\nmatrix={json.dumps(matrix)}\n")
+          PY
+
+  bundles:
+    needs: plan
+    if: ${{ needs.plan.outputs.count != '0' && needs.plan.outputs.count != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/cmux-next-compile-preflight.yml
+    with:
+      force_web: true
+      source_ref: ${{ needs.plan.outputs.sha }}
+      artifact_prefix: webviews-base-verdict-bundles
+      strings_best_effort: true
+
+  replay:
+    needs: [plan, bundles]
+    if: ${{ !cancelled() && needs.bundles.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    continue-on-error: true
+    # A shard holds its share of the base reds at each file's limit; past 40 minutes the unrun files replay in each
+    # pull request as before.
+    timeout-minutes: 40
+    name: replay (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      # Run the base reds stops starting files 2 minutes before the 40 minutes end, counted from here.
+      - name: Record the job start
+        run: echo "CMUX_WEB_TEST_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout the pushed commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download the base bundles from R2
+        if: ${{ needs.bundles.outputs.web_bundle_transport == 'r2' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
+
+      - name: Download the base bundles without OIDC
+        if: ${{ needs.bundles.outputs.web_bundle_transport == 'github' }}
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
+
+      # This shard's files, as the plan split them; the runner copies are this commit's own.
+      - name: Take this shard's files
+        id: pick
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          runner="$RUNNER_TEMP/base-early/runner"
+          mkdir -p "$runner"
+          cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
+            scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' $FILES > "$RUNNER_TEMP/base-early/files"
+          count="$(grep -c . "$RUNNER_TEMP/base-early/files" || true)"
+          echo "base red files for this shard: $count"; sed 's/^/  /' "$RUNNER_TEMP/base-early/files"
+          echo "files=$count" >> "${GITHUB_OUTPUT:-/dev/null}"
+
+      # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
+      - name: Give this job a HOME and Bun temp dir it can write
+        # A job that never checked out has no script; skip like its checkout did.
+        if: hashFiles('scripts/ci/job-own-home.sh') != ''
+        shell: bash
+        working-directory: .
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: ${{ steps.pick.outputs.files != '0' }}
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        if: ${{ steps.pick.outputs.files != '0' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+
+      - name: Use the base's bun
+        if: ${{ steps.pick.outputs.files != '0' }}
+        run: scripts/cmux-next/private-bun.sh
+
+      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
+      - name: Is this runner's own Bun package cache warm
+        id: bun-warm
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+            echo "warm=true" >> "$GITHUB_OUTPUT"
+            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
+          fi
+        env:
+          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
+
+      - name: Cache Bun package cache
+        timeout-minutes: 3
+        continue-on-error: true
+        if: ${{ (steps.pick.outputs.files != '0') && github.ref == 'refs/heads/feat-cmux-next' }}
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ~/.bun/install/cache
+          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
+          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Bun package cache (restore only off feat-cmux-next)
+        timeout-minutes: 3
+        continue-on-error: true
+        if: ${{ ((steps.pick.outputs.files != '0') && github.ref != 'refs/heads/feat-cmux-next') && steps.bun-warm.outputs.warm != 'true' }}
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ~/.bun/install/cache
+          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
+          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Playwright browsers
+        if: ${{ (steps.pick.outputs.files != '0') && github.ref == 'refs/heads/feat-cmux-next' }}
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webviews-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock') }}
+
+      - name: Cache Playwright browsers (restore only off feat-cmux-next)
+        if: ${{ (steps.pick.outputs.files != '0') && github.ref != 'refs/heads/feat-cmux-next' }}
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webviews-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock') }}
+
+      - name: Restore pinned Node from the CI cache bucket
+        if: ${{ steps.pick.outputs.files != '0' }}
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.pick.outputs.node_version }}" || true
+
+      - name: Setup Node
+        timeout-minutes: 5
+        if: ${{ steps.pick.outputs.files != '0' }}
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: ${{ steps.pick.outputs.node_version }}
+
+      - name: Install webview dependencies
+        if: ${{ steps.pick.outputs.files != '0' }}
+        working-directory: webviews
+        run: bun install --frozen-lockfile
+
+      - name: Build base web bundles
+        if: ${{ steps.pick.outputs.files != '0' }}
+        run: |
+          key="$(python3 scripts/cmux-next/web-bundle-key.py . --source)"
+          python3 -I "$RUNNER_TEMP/compile_preflight.py" web-artifact verify "$RUNNER_TEMP/ci-web-base-bundles" "$key"
+          (cd webviews && bun scripts/pages/gen-strings.mjs)
+          ./scripts/cmux-next/build-web-bundles.sh --from "$RUNNER_TEMP/ci-web-base-bundles"
+
+      - name: Install headless engines
+        if: ${{ steps.pick.outputs.files != '0' }}
+        working-directory: webviews
+        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
+
+      # The replay react-apps-base-check would make, with no retry, at the head shards' widths, once for every pull
+      # request on this commit.
+      - name: Run the base reds
+        if: ${{ steps.pick.outputs.files != '0' }}
+        working-directory: webviews
+        env:
+          CMUX_NEXT_STYLE_GUARDS: warn
+          CMUX_WEB_TEST_JOBS: "8"
+          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
+          CMUX_WEB_TEST_RETRIES: "0"
+          SHARD: ${{ matrix.shard }}
+          JOB_TIMEOUT_MINUTES: "40"
+        run: |
+          early="$RUNNER_TEMP/base-early"
+          # No file starts, and none runs, past 120 s before this job's timeout (the upload's margin); a file it did not
+          # finish has no result, and each pull request's base check replays it.
+          started="${CMUX_WEB_TEST_JOB_STARTED:-}"
+          [[ "$started" =~ ^[0-9]+$ ]] || started=$(( $(date +%s) - 180 ))
+          export CMUX_WEB_TEST_STOP_AT=$(( started + JOB_TIMEOUT_MINUTES * 60 - 120 ))
+          CMUX_WEB_TEST_FILES_FROM="$early/files" \
+            CMUX_WEB_TEST_RESULTS="$early/results.json" \
+            env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+            bash "$early/runner/run-webviews-tests.sh" || true
+          mkdir -p "$early/out"
+          python3 - "$(git rev-parse HEAD)" "$early/files" "$early/results.json" "$early/out/early-verdict-$SHARD.json" <<'PY'
+          import json, sys
+          sha, files, found, out = sys.argv[1:]
+          results = json.load(open(found))
+          json.dump({"sha": sha, "files": [f for f in open(files).read().splitlines() if f], "results": results},
+                    open(out, "w"), sort_keys=True)
+          PY
+
+      - name: Upload this shard's verdict
+        if: ${{ always() && steps.pick.outputs.files != '0' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: webviews-base-verdict-shard${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/base-early/out/
+          if-no-files-found: ignore
+          # A same-run handoff to the publish job below.
+          retention-days: 1  # retention-class: handoff
+
+  publish:
+    needs: [plan, replay]
+    if: ${{ !cancelled() && needs.plan.outputs.count != '0' && needs.plan.outputs.count != '' }}
+    runs-on: cmux-lane-host-linux
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download the shards' verdicts
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: webviews-base-verdict-shard*
+          merge-multiple: true
+          path: ${{ runner.temp }}/verdict
+
+      - name: List the verdict
+        run: |
+          mkdir -p "$RUNNER_TEMP/verdict"
+          ls -la "$RUNNER_TEMP/verdict"
+
+      # Pull requests on this commit read it by name (webviews_test_history.py fetch-verdict); a commit stays a merge
+      # parent for hours, not days.
+      - name: Publish the verdict
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: webviews-base-verdict-${{ needs.plan.outputs.sha }}
+          overwrite: true
+          path: ${{ runner.temp }}/verdict/
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: handoff
