@@ -29,13 +29,16 @@ from pathlib import Path
 import yaml
 
 
-class _Loader(yaml.SafeLoader):
+_BaseLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _Loader(_BaseLoader):
     """Leaves `on`, `yes`, `no` and `off` as the strings Actions reads, not booleans."""
 
 
 _Loader.yaml_implicit_resolvers = {
     first: [(tag, pat) for tag, pat in resolvers if not (first in "yYnNoO" and tag == "tag:yaml.org,2002:bool")]
-    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    for first, resolvers in _BaseLoader.yaml_implicit_resolvers.items()
 }
 
 
@@ -104,7 +107,31 @@ def findings(workflows: Path, allow: dict[str, str]) -> list[str]:
 class WorkflowConcurrency(unittest.TestCase):
     def test_every_push_and_pr_workflow_has_a_group(self) -> None:
         self.assertTrue(list(WORKFLOWS.glob("*.yml")), "no workflow files found, so nothing is checked")
-        self.assertEqual(findings(WORKFLOWS, ALLOW), [], "\n".join(findings(WORKFLOWS, ALLOW)))
+        found = findings(WORKFLOWS, ALLOW)
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_the_concurrency_check_loads_each_workflow_once(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = root / "fixture.yml"
+            workflow.write_text(
+                "on: [push, pull_request]\n"
+                "concurrency: &group {group: shared, cancel-in-progress: true}\n"
+                "jobs: {verify: {concurrency: *group}}\n",
+                encoding="utf-8",
+            )
+            doc = load_workflow(workflow)
+            self.assertEqual(doc["on"], ["push", "pull_request"])
+            self.assertIs(doc["concurrency"], doc["jobs"]["verify"]["concurrency"])
+            self.assertIs(doc["concurrency"]["cancel-in-progress"], True)
+            with patch.object(sys.modules[__name__], "WORKFLOWS", root), patch.object(
+                sys.modules[__name__], "load_workflow", wraps=load_workflow
+            ) as load:
+                self.test_every_push_and_pr_workflow_has_a_group()
+                load.assert_called_once_with(workflow)
 
     def test_every_allowed_workflow_says_why(self) -> None:
         for name, why in ALLOW.items():
