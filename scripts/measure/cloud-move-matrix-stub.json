@@ -59,7 +59,7 @@
       ]
     },
     {
-      "match": "reply with exactly:\\s*[A-Za-z0-9_-]+\\.?\\s*$",
+      "match": "\\breply with exactly:\\s*[A-Za-z0-9_-]+(?=[.\\s]|$)",
       "steps": [
         {
           "text": "{{prompt~reply with exactly:?\\s*([A-Za-z0-9_-]+)}}"

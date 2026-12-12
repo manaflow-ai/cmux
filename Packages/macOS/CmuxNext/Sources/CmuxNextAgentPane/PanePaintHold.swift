@@ -270,6 +270,13 @@ public final class PanePaintHold {
     }
 
     /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    ///
+    /// The incoming view can live on in another container: Cmd-N's stand-in pane holds its New Tab page until it
+    /// paints, the daemon's pane takes the page over in the same window while the hold still has it clear, and the
+    /// stand-in's teardown cancels the hold a frame later. Chromium heard "hidden" while the view was clear, and an
+    /// alpha change tells a child window nothing: the new workspace showed its address row over an empty pane, with
+    /// no composer, until a workspace switch. So the cancel tells Chromium again, as ``end(_:)`` and
+    /// ``handOff(remove:)`` do.
     public func cancel() {
         token &+= 1; holding = false; deadline.cancel()
         release = nil; ended = nil; afterEnd = []
@@ -277,7 +284,11 @@ public final class PanePaintHold {
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("cancel", incoming: incoming)
         #endif
-        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
+        if let incoming {
+            incoming.alphaValue = 1
+            PageWebView.syncChromiumVisibility(in: incoming)
+        }
+        outgoing = nil; incoming = nil
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes

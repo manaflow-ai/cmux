@@ -973,6 +973,10 @@ def main():
     a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
     a.move = a.move or commit_trailer("Pair-E2E-Move") == "1"
     move_ok, move_ends = None, []
+    if a.move:
+        # A launch with CMUX_NEXT_NO_ACTIVATE never follows its sign-in into acpmux ("an agent-launched build enrolls
+        # no machine", AppDelegate), so neither Mac would join the hub (run 48413025731: userId null on both).
+        env.pop("CMUX_NEXT_NO_ACTIVATE", None)
     # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
     one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send
     if a.hold:
@@ -1054,7 +1058,7 @@ def main():
                                    step_root=env["CMUX_NEXT_ACPMUX_ROOT"],
                                    fake_agent=os.path.join(ROOT, "cmux-tui/crates/acpmux/tests/fake_agent.py"),
                                    launch=launch_b, on_b=on_b, home=pwd.getpwuid(os.getuid()).pw_dir, work=a.work,
-                                   out=a.out, screens=screens, note=note)
+                                   out=a.out, screens=screens, note=note, app_pid=app.pid)
             raise MoveLegDone()
         pairing_logs = f'processID == {app.pid} AND subsystem == "com.cmuxterm.app.next" AND category BEGINSWITH "app.iphone"'
         streams.append(mac_log := Stream(["/usr/bin/log", "stream", "--level", "info", "--style", "compact",
@@ -1938,36 +1942,72 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                 pass
         return r
 
-    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
+    def workspaces():
+        snap = rpc("snapshot.get")
+        return (snap.get("topology") or snap).get("workspaces") or []
+
+    existing = {ws.get("id") for ws in workspaces()}
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
-    opened = rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
-    found = wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
-                                   if t.get("id") not in before), None), 30, every=1)
-    if not found:
-        note(f"- open-live: no new agent chat on the Mac in 30 s ({redact(json.dumps(opened))[:200]}) -> FAIL")
+    workspace = wait_for(lambda: next((ws["id"] for ws in workspaces()
+                                      if ws.get("id") and ws["id"] not in existing), None), 30, every=1)
+    if not workspace:
+        note("- open-live: the new workspace did not appear in 30 s -> FAIL")
         return False
-    chat_pane, tab = found
-    made = pane("new_chat", pane=chat_pane.get("id"), harness="claude")
-    # The reply is {"pane", "result"}: the page's chat state is under result.
-    state = wait_for(lambda: (lambda s: s if isinstance(s, dict) and "error" not in s and s.get("connection") else None)(
-        (pane("chat_state", pane=chat_pane.get("id")) or {}).get("result")), 60, every=1)
-    link_id = _tab_link_id(tab)
-    note(f"- open-live: Claude chat on the Mac, tab {'with a link id' if link_id else 'WITHOUT a tab_ link id'}; "
-         f"new_chat {redact(json.dumps(made))[:160]}; state {redact(json.dumps(state))[:200]}")
+
+    rpc("action.run", {"action": "goToWorkspace", "args": {"workspace": workspace},
+                       "focus": True, "origin": "script"}, timeout=60)
+
+    # Use the workspace-owned chat so it starts with the workspace's folder.
+    opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"workspace:{workspace}",
+                                "args": {"harness": "claude"}, "focus": True, "origin": "script"})
+
+    def new_chat_link():
+        for ws in workspaces():
+            if ws.get("id") == workspace:
+                return next((link for _, tab in _conversation_tabs({"workspaces": [ws]})
+                             if (link := _tab_link_id(tab))), None)
+        return None
+
+    link_id = wait_for(new_chat_link, 30, every=1)
     if not link_id:
+        note(f"- open-live: no linked Claude chat in the new workspace in 30 s "
+             f"({redact(json.dumps(opened))[:200]}) -> FAIL")
         return False
-    def chat():
-        r = pane("chat_state", pane=chat_pane.get("id"))
-        st = r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else r
-        return st if isinstance(st, dict) else {}
+
+    rpc("action.run", {"action": "tab.focus", "target": f"tab:{link_id}", "args": {},
+                       "focus": True, "origin": "script"}, timeout=60)
+
+    def chat(key):
+        reply = pane("chat_state", pane=key)
+        if not isinstance(reply, dict) or reply.get("pane") != key or "error" in reply:
+            return {}
+        # The control socket adds the pane key to object replies. Other replies may be wrapped.
+        state = reply.get("result", reply)
+        return state if isinstance(state, dict) and "error" not in state else {}
+
+    def ready_pane():
+        # debug.agent_pane reads the displayed tab, so wait for focus to reach the page.
+        surfaces = rpc("debug.surfaces")
+        for window in surfaces.get("windows") or []:
+            for surface in window.get("panes") or []:
+                key = surface.get("pane")
+                if key and surface.get("selected_tab") == link_id and surface.get("shown_tab") == link_id:
+                    if chat(key).get("connection"):
+                        return key
+        return None
+
+    pane_key = wait_for(ready_pane, 60, every=1)
+    if not pane_key:
+        note("- open-live: the linked Claude chat did not become ready in its pane in 60 s -> FAIL")
+        return False
 
     def streaming(st):
         return bool(st.get("isWorking")) or bool((st.get("lastAssistant") or {}).get("streaming"))
 
     # The idle fixture is a chat at rest after one real reply: wait for that reply, not a fixed time.
-    first = pane("send_prompt", pane=chat_pane.get("id"), text="Reply with the single word ready.")
+    first = pane("send_prompt", pane=pane_key, text="Reply with the single word ready.")
     rest = wait_for(lambda: (lambda st: st if (st.get("lastAssistant") or {}).get("text") and not streaming(st)
-                             else None)(chat()), 120, every=1)
+                             else None)(chat(pane_key)), 120, every=1)
     note(f"- open-live: first prompt {redact(json.dumps(first))[:160]}; reply "
          f"{'at rest, ' + repr(((rest or {}).get('lastAssistant') or {}).get('text', '')[:40]) if rest else 'NOT at rest in 120 s'}")
     if not rest:
@@ -1986,11 +2026,11 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
         for row in ("idle fixture", "duress"):
             samples, why = [], []
             for i in range(runs):
-                if row == "duress" and not streaming(chat()):
+                if row == "duress" and not streaming(chat(pane_key)):
                     # Each duress launch opens onto a reply that is streaming now, not one sent earlier
                     # that may have finished: a fresh long prompt whenever the last one is done.
-                    sent = pane("send_prompt", pane=chat_pane.get("id"), text=long_prompt)
-                    live = wait_for(lambda: streaming(chat()), 60, every=0.5)
+                    sent = pane("send_prompt", pane=pane_key, text=long_prompt)
+                    live = wait_for(lambda: streaming(chat(pane_key)), 60, every=0.5)
                     note(f"- open-live duress launch {i + 1}: long reply {'streaming' if live else 'NOT streaming in 60 s'} "
                          f"({redact(json.dumps(sent))[:120]})")
                 subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
@@ -2007,7 +2047,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                 seen = phone_log.wait_at(re.compile(OPEN_LIVE_CHAT.pattern + rf" pid {pid}\b"), 60,
                                          since=since) if pid else None
                 hit = phone_log.wait_at(LATEST_OUTPUT, 10, since=seen[0]) if seen else None
-                mac_streaming = streaming(chat()) if row == "duress" else None
+                mac_streaming = streaming(chat(pane_key)) if row == "duress" else None
                 shown = seen[1].group(1) if seen else None
                 running = seen[1].group(2) == "true" if seen else None
                 bad = (f"simctl launch failed or gave no pid (exit {launched.returncode}: "
