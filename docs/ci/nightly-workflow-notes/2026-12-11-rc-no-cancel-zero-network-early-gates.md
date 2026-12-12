@@ -7,7 +7,7 @@ as `conclusion=cancelled`, causing every downstream job to skip.
 
 Changes:
 1. **Zero-network early gates**:
-   - `nightly-handoff-gate` drops `actions/checkout`, `*github-token-for-git`, and `*ci-infra-scripts`, raises
+   - `nightly-handoff-gate` drops `actions/checkout`, `*git-token`, and `*ci-infra-scripts`, raises
      `timeout-minutes` to `10`, and runs the self-contained pure-Python handoff check inline (zero network,
      zero git/mirror dependency). Real handoff violations fail loudly with exit 1.
    - `runner-preflight` (timeout raised from 6 to 10 min), `decide`, and `pick-nightly-build-runner` use
