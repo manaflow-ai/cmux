@@ -72,10 +72,9 @@ extension WindowManager {
     /// them (`WindowRegistryStore.repairs`), so what a close reads does not grow with the other windows' lists.
     func repairSelections(previous: [String: [String]], preferred: [String: [String]] = [:], gesture: Bool = false, only: String? = nil, pressed: Bool = false) {
         let machines = services.machines, home = machines.local.store
-        var leaving: [(WindowState, ProfileID)] = [] // windows in a forgotten host's Space with nothing elsewhere
+        var leaving: [WindowState] = [] // windows in a forgotten host's Space with nothing elsewhere
         for window in registry.repairs(only: only) {
-            let state = state(for: window.id)
-            let room = state.profileID
+            let state = state(for: window.id); let room = state.profileID
             // Read again after each space the window enters: entering a space sets its guests (`spaceDidChange`).
             func members() -> [String] { registry.value.window(window.id)?.workspaceIDs ?? window.workspaceIDs }
             // Its room was deleted (here or by another client); cached rooms can lag.
@@ -87,7 +86,7 @@ extension WindowManager {
             if visible.isEmpty, !claims.pending.values.contains(window.id), !services.remoteSpaces.coordinator.waitsForHost(in: state.profileID),
                let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
                 state.enterProfile(fallback); visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
-            } else if visible.isEmpty, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID) { leaving.append((state, away)) }
+            } else if visible.isEmpty, !claims.pending.values.contains(window.id), services.remoteSpaces.coordinator.spaceAway(from: state.profileID) != nil { leaving.append(state) }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).
             var wanted = preferred[window.id] ?? [], gone = state.workspaceID.map { !visible.contains($0) } ?? false
             if state.profileID != room, let remembered = state.profileWorkspaces[state.profileID] { wanted.append(remembered) }
@@ -95,7 +94,8 @@ extension WindowManager {
             registry.repairSelection(of: window.id, shown: state.workspaceID, previous: prior, members: visible, preferred: wanted, gesture: gesture, pressed: pressed, claimed: { claims.pending[$0] != nil }, orders:
                 (controller(for: window.id)?.sidebar.model).map { [$0.drawnWorkspaceOrder().map(\.rawValue), $0.allWorkspaces.map(\.id.rawValue)] } ?? []) { select($0, in: state, keepsCreation: true, keepsPage: gone && !wanted.contains($0 ?? ""), via: gesture ? "repair" : "reconcile-repair") }
         }
-        for (state, away) in leaving { Task { [weak self] in self?.switchProfile(away, in: state) } } // task-owner: one switch, next turn (switchProfile's transition would run this repair inside itself)
+        for state in leaving { Task { [weak self, weak state] in // task-owner: one switch, next turn (switchProfile's transition would run this repair inside itself); asked again then: the window open, still in that Space
+            guard let self, let state, registry.value.window(state.id)?.isOpen == true, states[state.id] === state, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID) else { return }; switchProfile(away, in: state) } }
     }
 
     /// Makes the first open receiver key, else our frontmost window.
