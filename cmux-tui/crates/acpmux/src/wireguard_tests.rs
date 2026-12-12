@@ -1,6 +1,6 @@
 use super::*;
-use base64::Engine as _;
 use crate::config::{Config, PeerConfig, StoreMode};
+use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
