@@ -109,18 +109,26 @@ import CmuxNextWakeupsTestSupport
         }
         _ = try await Self.showCard(list, coordinator, clock, row: try #require(rows.first))
         let shown = try #require(coordinator.machine.shownTarget)
-        let body = try #require(coordinator.panel?.glass.contentView.subviews.compactMap { $0 as? WorkspaceHoverCardView }.first)
+        let panel = try #require(coordinator.panel)
+        let body = try #require(panel.glass.contentView.subviews.compactMap { $0 as? WorkspaceHoverCardView }.first)
+        if let entrance = panel.activeMorph { panel.finishMorph(entrance.generation) }
         // The card opens tabs-first; Show details reveals the history and refits the card in place.
         body.detailsToggle.performClick(nil)
         body.runPendingDetailsPresses()
+        if let expansion = panel.activeMorph { panel.finishMorph(expansion.generation) }
+        panel.glass.layoutSubtreeIfNeeded()
         try #require(!body.timeline.isHidden, "the card shows no history")
-        let card = try #require(coordinator.panel).cardFrame
         #expect(body.timeline.scrollOffset == 0)
         let history = body.timeline.scrollView
+        let document = try #require(history.documentView)
+        try #require(document.frame.height > history.contentView.bounds.height, "the history fixture must overflow")
         let frame = try #require(history.window).convertToScreen(history.convert(history.bounds, to: nil))
-        coordinator.pointerMoved(to: CGPoint(x: frame.midX, y: frame.midY))
-        #expect(card.contains(CGPoint(x: frame.midX, y: frame.midY)))
-        for _ in 0..<5 { _ = coordinator.handleMonitoredEvent(try Self.scrollEvent(dy: -40)) }
+        let pointer = CGPoint(x: frame.midX, y: frame.midY)
+        try #require(panel.cardFrame.contains(pointer), "the history is outside the expanded card")
+        coordinator.pointerMoved(to: pointer)
+        for _ in 0..<5 {
+            #expect(coordinator.handleMonitoredEvent(try Self.scrollEvent(dy: -40)) == nil)
+        }
         #expect(body.timeline.scrollOffset > 0, "the wheel did not scroll the history")
         #expect(coordinator.isShowing(shown.id), "scrolling the history dismissed the card")
         try await Self.tearDown(window, coordinator)
