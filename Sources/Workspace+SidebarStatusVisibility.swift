@@ -2,17 +2,33 @@ import CmuxSidebar
 import Foundation
 
 extension Workspace {
+    func sidebarStatusEntriesInDisplayOrder() -> [SidebarStatusEntry] {
+        sidebarStatusEntriesVisibleForDisplay().sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            let lhsUrgency = sidebarStatusUrgencyRank(forKey: lhs.key)
+            let rhsUrgency = sidebarStatusUrgencyRank(forKey: rhs.key)
+            if lhsUrgency != rhsUrgency { return lhsUrgency > rhsUrgency }
+            if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
+            return lhs.key < rhs.key
+        }
+    }
+
     /// The workspace row is an aggregate of every pane: each visible key shows
     /// its most urgent pane's entry (see `mostUrgentPanelStatusEntry`), not
     /// whichever pane wrote last or the focused one.
     func sidebarStatusEntriesVisibleForDisplay() -> [SidebarStatusEntry] {
         let visibleStructuredStatusKeys = visibleStructuredAgentStatusKeysByPanel()
-        return statusEntries.values.compactMap { entry in
-            guard shouldDisplaySidebarStatusEntry(entry, visibleStructuredStatusKeys: visibleStructuredStatusKeys) else {
+        var entries = statusEntries.values.compactMap { entry -> SidebarStatusEntry? in
+            guard entry.key != Self.remoteTmuxReconnectingStatusKey,
+                  shouldDisplaySidebarStatusEntry(entry, visibleStructuredStatusKeys: visibleStructuredStatusKeys) else {
                 return nil
             }
             return mostUrgentPanelStatusEntry(forKey: entry.key) ?? entry
         }
+        if let remoteTmuxReconnectingStatus {
+            entries.append(remoteTmuxReconnectingStatus)
+        }
+        return entries
     }
 
     /// Keys with at least one live pane waiting on the person; the row sorts
@@ -34,14 +50,19 @@ extension Workspace {
         return agentStatusEntriesByPanelId[panelId]?[key]
     }
 
+    /// Records a reported entry. The Reconnecting row is derived from the remote tmux
+    /// connection by ``RemoteTmuxReconnectingIndicator`` alone, so a report cannot replace it.
     func setStatusEntry(_ entry: SidebarStatusEntry, key: String, panelId: UUID?) {
+        guard key != Self.remoteTmuxReconnectingStatusKey else { return }
         statusEntries[key] = entry
         if let panelId, panels[panelId] != nil {
             agentStatusEntriesByPanelId[panelId, default: [:]][key] = entry
         }
     }
 
+    /// Clears a reported entry. A report cannot clear the Reconnecting row either.
     func clearStatusEntry(key: String, panelId: UUID?) {
+        guard key != Self.remoteTmuxReconnectingStatusKey else { return }
         removeStatusEntry(forKey: key)
     }
 
