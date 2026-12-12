@@ -504,6 +504,19 @@ import Testing
         #expect(Self.staging(in: root.appending(path: "store")).isEmpty)
     }
 
+    @Test func aCasFetchReadsTheBundledWebAfterTheKeptTrees() async throws {
+        let root = try WebUpdateStoreTests.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (server, _, updater, _) = try await Self.casSetup(root)
+        let bundled = root.appending(path: "bundled-pages", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bundled, withIntermediateDirectories: true)
+        updater.bundledRoots = [bundled, root.appending(path: "no-such-folder", directoryHint: .isDirectory)]
+        await updater.check()
+        let request = try #require(server.casRequests.first)
+        #expect(request.have == [bundled])
+        #expect(updater.lastFetch?.by == .cas)
+    }
+
     @Test func aCasMissTakesTheArchiveInTheSameCheck() async throws {
         let root = try WebUpdateStoreTests.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
