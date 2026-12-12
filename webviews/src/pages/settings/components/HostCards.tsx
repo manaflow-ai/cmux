@@ -414,6 +414,13 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
               <span className="backdrop-title">{t("settingsWindow.backdropPicker.chooseImage")}</span>
               <span className="row-help">{t("settingsWindow.backdropPicker.dropHint")}</span>
             </button>
+            <button type="button" className="backdrop-tile" onClick={() => void store.chooseBackdropInFinder()}>
+              <span className="backdrop-thumb backdrop-none backdrop-choose" aria-hidden="true">
+                ↗
+              </span>
+              <span className="backdrop-title">{t("settingsWindow.backdropPicker.chooseInFinder")}</span>
+              <span className="row-help">{t("settingsWindow.backdropPicker.chooseInFinderHelp")}</span>
+            </button>
             <button
               type="button"
               className="backdrop-tile"
@@ -488,6 +495,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
           }
           onLocation={(value) => (value === null ? store.reset(LOCATION_KEY) : store.set(LOCATION_KEY, value))}
           onChooseFolder={() => store.chooseBackdropFolder()}
+          onChooseInFinder={() => store.chooseBackdropInFinder()}
           rotation={rotating ? rotationRow : undefined}
         />
       )}

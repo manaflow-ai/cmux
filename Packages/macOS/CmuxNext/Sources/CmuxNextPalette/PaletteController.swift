@@ -61,7 +61,7 @@ public final class PaletteController {
     private weak var parentWindow: NSWindow?
     /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
-    private weak var anchorView: NSView?
+    private var placement = PalettePlacement()
     private var presentationGeneration = 0
     /// Until when the next lost keys step the palette aside instead of closing it (``stepAsideOnNextResign(within:)``).
     private var stepAsideArmedUntil: TimeInterval?
@@ -100,7 +100,7 @@ public final class PaletteController {
     @discardableResult
     public func show(scope: PaletteScopeID, query: String = "", relativeTo window: NSWindow? = nil) -> Bool {
         endStepAside()
-        anchorView = nil
+        placement.anchor = nil
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
         markOpenStarted()
@@ -220,7 +220,7 @@ public final class PaletteController {
     /// Opens the palette over `window` (default: the key or main window).
     public func show(_ mode: PaletteMode = .commands, relativeTo window: NSWindow? = nil) {
         endStepAside()
-        anchorView = nil
+        placement.anchor = nil
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -233,7 +233,7 @@ public final class PaletteController {
     /// the palette serves as a page), centered on `anchor` when given (a view in `window`), else on the window.
     public func show(page: PalettePageSpec, relativeTo window: NSWindow? = nil, anchor: NSView? = nil) {
         endStepAside()
-        anchorView = anchor
+        placement.anchor = anchor
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -324,8 +324,7 @@ public final class PaletteController {
         }
         // The room (theme) of the window it opens over.
         (parent?.themeScope ?? .app).adopt(panel)
-        let size = PaletteLayout.windowSize(model.experiments)
-        panel.setFrame(frame(for: parent, size: size), display: false)
+        panel.setFrame(placement.frame(for: parent, size: fittedSize(over: parent)), display: false)
         if let parent, panel.parent !== parent {
             panel.parent?.removeChildWindow(panel)
             parent.addChildWindow(panel, ordered: .above)
@@ -516,31 +515,20 @@ public final class PaletteController {
         return panel
     }
 
-    /// The anchor view moved or changed size while the palette is open (its pane's layout): the palette follows it.
+    /// The anchor view moved or changed size while the palette is open (its pane's layout): the palette follows it,
+    /// and a pane that grew or shrank refits the card.
     public func anchorMoved() {
-        guard isVisible, anchorView != nil, let panel else { return }
-        let moved = frame(for: parentWindow, size: panel.frame.size)
+        guard isVisible, placement.anchor != nil, let panel else { return }
+        let moved = placement.frame(for: parentWindow, size: fittedSize(over: parentWindow))
         if moved != panel.frame { panel.setFrame(moved, display: true) }
     }
 
-    /// Centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, the card's top where
-    /// Yab's field puts it (``PaletteLayout/cardTop(in:card:)``), clamped to the visible screen.
-    private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
-        let screen = parent?.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
-        let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
-        let top = PaletteLayout.cardTop(in: anchor.height, card: size.height - 2 * PaletteLayout.shadowMargin)
-        var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY - top - size.height + PaletteLayout.shadowMargin)
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-        return NSRect(origin: origin, size: size)
-    }
-
-    /// The anchor view's frame on screen while it is shown in `parent`, else nil.
-    private func anchorRect(in parent: NSWindow?) -> NSRect? {
-        guard let view = anchorView, let window = view.window, window === parent, !view.isHiddenOrHasHiddenAncestor,
-              view.bounds.width > 0, view.bounds.height > 0 else { return nil }
-        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    /// The panel's size over `parent`: the full card, or within the anchor's pane (``PalettePlacement``), which the
+    /// content view lays out in (``PaletteModel/cardLimit``).
+    private func fittedSize(over parent: NSWindow?) -> CGSize {
+        let limit = placement.limit(in: parent)
+        if model.cardLimit != limit { model.cardLimit = limit }
+        return PaletteLayout.windowSize(model.experiments, limit: limit)
     }
 
     // MARK: Keys

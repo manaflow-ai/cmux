@@ -2184,6 +2184,49 @@ mark {
   margin: var(--ds-space-3) 0;
 }
 
+/* Choose in Finder… beside the cmux picker's own button (FinderFallback.tsx). */
+.finder-fallback {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  align-items: center;
+}
+
+.finder-fallback[data-finder-fallback="link"] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+}
+
+.finder-fallback-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted-text);
+  font: inherit;
+  font-size: 0.92em;
+  cursor: default;
+}
+
+.finder-fallback-link:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.finder-fallback-fused {
+  gap: 1px;
+}
+
+.finder-fallback-fused > :first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.finder-fallback-fused > .finder-fallback-icon {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
 .wallpaper-line {
   display: flex;
   flex-wrap: wrap;

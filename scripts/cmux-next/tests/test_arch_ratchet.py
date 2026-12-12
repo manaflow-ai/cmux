@@ -1378,6 +1378,23 @@ class RatchetTests(Repo):
         self.assertNotEqual(merged.returncode, 0, merged.stdout)
         self.git("merge", "--abort")
 
+    def test_update_adds_only_the_applied_sha_line_to_an_exception_file(self):
+        self.assertEqual(self.update()[0], 0)
+        self.commit("record")
+        self.add_singleton()
+        entry = self.exception_file("31998")
+        path = self.repo / ratchet.EXCEPTIONS_DIR / "31998.json"
+        path.write_text(json.dumps(entry, indent=1) + "\n")
+        before = path.read_text()
+        base = self.commit("a reviewed singleton and its one-space exception file")
+        code, out = self.update()
+        self.assertEqual(code, 0, out)
+        after = path.read_text()
+        self.assertEqual(json.loads(after), dict(entry, applied_sha=base))
+        kept, added = before.rstrip()[:-1].rstrip().splitlines(), after.splitlines()
+        self.assertEqual(added[:len(kept) - 1], kept[:-1], "every line but the last key stays verbatim")
+        self.assertEqual(added[len(kept)], f' "applied_sha": "{base}"')
+
     def test_update_applies_an_exception_file_in_its_file_and_keeps_it_verbatim(self):
         self.assertEqual(self.update()[0], 0)
         record = self.commit("record")

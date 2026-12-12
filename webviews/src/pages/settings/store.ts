@@ -688,6 +688,23 @@ export class SettingsStore {
     });
   }
 
+  /** Choose in Finder…: the native macOS open panel (Leo: "be able to fall back to the actual findr
+   * that's native"). A folder shuffles (`folder:<path>`); a picture or movie is used as a picked
+   * file is. The host writes `appearance.background`, so the recents update as with the cmux picker. */
+  async chooseBackdropInFinder(): Promise<void> {
+    await this.trackAppearance([BACKGROUND], async () => {
+      const reply = await this.request("cmux.settings.backdrop.image.finder", {});
+      if (!reply.ok)
+        this.setError(
+          BACKGROUND,
+          isBackdropRefusal(reply.error.code)
+            ? { ...rowError(reply.error), message: linkRefusal(reply.error.code) }
+            : rowError(reply.error),
+        );
+      else await Promise.all([this.refresh(), this.refreshHost()]);
+    });
+  }
+
   /** Downloads the image or movie at `url` and sets it (backgrounds plan phase 3). Resolves to
    * the picker's refusal code, or null on success. */
   async addBackdropLink(url: string): Promise<string | null> {

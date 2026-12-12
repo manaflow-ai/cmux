@@ -6,5 +6,6 @@
   "author": "claude session for azooz2003-bit (browser host reland)",
   "owner": "azooz2003-bit (an instance owned by BrowserTabService and injected into each writer)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 8b48f14ed0ebdd9436a9a6dca6369933cd8067c4",
-  "expiry": "2027-03-01"
+  "expiry": "2027-03-01",
+  "applied_sha": "fab65840b0843f51beadca1cad7e7edd16f0020b"
 }

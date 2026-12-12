@@ -164,7 +164,7 @@ final class PaletteContentView: NSView {
         let pageToken = model.pageToken
         let menuState = model.actionsMenu
         let recorderState = model.shortcutRecorder
-        let size = PaletteLayout.windowSize(model.experiments)
+        let size = PaletteLayout.windowSize(model.experiments, limit: model.cardLimit)
         let textSizes = PaletteLayout.textSizes
 
         if resultsVersion != appliedResults {
@@ -289,7 +289,7 @@ final class PaletteContentView: NSView {
         super.layout()
         let margin = PaletteLayout.shadowMargin
         stage.frame = bounds
-        glass.frame = NSRect(x: margin, y: margin, width: PaletteLayout.width(model.experiments), height: PaletteLayout.height(model.experiments))
+        glass.frame = NSRect(x: margin, y: margin, width: PaletteLayout.width(model.experiments, limit: model.cardLimit), height: PaletteLayout.height(model.experiments, limit: model.cardLimit))
         glass.cornerRadius = PaletteLayout.cornerRadius
         body.frame = CGRect(origin: .zero, size: glass.bounds.size)
         let width = body.bounds.width
@@ -306,7 +306,7 @@ final class PaletteContentView: NSView {
         y += fieldHintHeight
         // No line between the field and its rows, nor above the foot (Yab: "No line between the field and its rows").
         // [rail: railWidth][list: listWidth][preview]; with no rail and no preview the list is the whole width.
-        let listFrame = NSRect(x: PaletteLayout.railWidth(model.experiments), y: y, width: PaletteLayout.listWidth, height: PaletteLayout.listHeight - fieldHintHeight)
+        let listFrame = NSRect(x: PaletteLayout.railWidth(model.experiments), y: y, width: PaletteLayout.listWidth(model.experiments, limit: model.cardLimit), height: PaletteLayout.listHeight(model.experiments, limit: model.cardLimit) - fieldHintHeight)
         // The list runs up under the field (Raycast's, Lucas 2026-12-08): a scrolled row fades by Raycast's measured
         // curve from the card's top (PaletteFieldBlurView.rowFade) and blurs under the field, and the field stays above
         // it, live for typing. At rest the top inset keeps every row below the field and nothing fades.
@@ -327,7 +327,7 @@ final class PaletteContentView: NSView {
         let titleHeight = PaletteText.height(emptyTitle)
         let emptyTop = listFrame.midY - titleHeight / 2
         emptyTitle.frame = body.pixelAligned(NSRect(x: listFrame.minX, y: emptyTop, width: listFrame.width, height: titleHeight))
-        y += PaletteLayout.listHeight - fieldHintHeight
+        y += PaletteLayout.listHeight(model.experiments, limit: model.cardLimit) - fieldHintHeight
         footer.frame = NSRect(x: 0, y: y, width: width, height: PaletteLayout.footerHeight)
         // The shortcut editor takes the Actions panel's place, over the foot at the bottom right (Lucas 2026-12-07: it
         // opened in the middle of the card).
@@ -408,7 +408,7 @@ final class PaletteContentView: NSView {
     /// Center of the glass panel in this view's coordinates.
     var panelCenter: CGPoint {
         let margin = PaletteLayout.shadowMargin
-        return CGPoint(x: margin + PaletteLayout.width(model.experiments) / 2, y: bounds.height - margin - PaletteLayout.height(model.experiments) / 2)
+        return CGPoint(x: margin + PaletteLayout.width(model.experiments, limit: model.cardLimit) / 2, y: bounds.height - margin - PaletteLayout.height(model.experiments, limit: model.cardLimit) / 2)
     }
 
     /// The panel scaled about its own center (`Motion.scale` accounts for

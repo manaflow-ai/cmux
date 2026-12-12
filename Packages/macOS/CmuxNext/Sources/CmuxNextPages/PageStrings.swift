@@ -18,6 +18,9 @@ nonisolated enum PageStrings {
     static var delete: String { t("pages.confirm.delete", "Delete") }
     static var continueTitle: String { t("pages.confirm.continue", "Continue") }
     static var cancel: String { t("pages.confirm.cancel", "Cancel") }
+    /// Choose in Finder… for the background (BackdropFinderPanel): the native open panel's button and message.
+    static var finderPrompt: String { t("pages.backdrop.finder.prompt", "Use as Background") }
+    static var finderMessage: String { t("pages.backdrop.finder.message", "Choose a folder to shuffle its pictures, or one picture or movie.") }
     static var asksFor: String { t("pages.confirm.asksFor", "It asks for:") }
     static var opensWeb: String { t("pages.confirm.opensWeb", "It opens these web addresses:") }
     /// Install = deploy + pin: the machine the app's server will run on (`%@` is the target).

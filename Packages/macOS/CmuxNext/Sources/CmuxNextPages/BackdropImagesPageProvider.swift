@@ -17,6 +17,10 @@ public import Foundation
 /// - `cmux.settings.backdrop.image.folder`: Shuffle a Folder…: the person picks a folder in the cmux
 ///   picker and the background shuffles its pictures (`folder:<absolute path>`); `{id}`, nil when
 ///   they left it. They chose it, so the write is theirs.
+/// - `cmux.settings.backdrop.image.finder`: Choose in Finder…: the native macOS open panel, a folder or
+///   an image or movie (Leo: "be able to fall back to the actual finder that's native"). A folder
+///   shuffles (`folder:<absolute path>`) as the cmux picker's folder does; a picture or movie is
+///   used as a picked file is; `{id, kind}` (`folder` or `image`), id nil when they left it.
 /// - `cmux.settings.backdrop.image.screen_saver`: Use My Screen Saver: `{id, pending}`, the moving
 ///   wallpaper that is the macOS screen saver (``AppleWallpapers/screenSaver(index:fileManager:)``),
 ///   `pending` while macOS has not downloaded it; `id` null when the screen saver is not an aerial.
@@ -34,6 +38,7 @@ public final class BackdropImagesPageProvider: PageProvider {
     private let inUse: @MainActor () -> BackdropSelection?
     private let settings: SettingsController?
     private let pickFolder: (@MainActor () async -> URL?)?
+    private let pickInFinder: (@MainActor () async -> URL?)?
     /// The screen saver's moving wallpaper (tests); nil reads the Mac's own.
     private let screenSaver: (@Sendable () async -> BackdropSelection?)?
 
@@ -43,6 +48,7 @@ public final class BackdropImagesPageProvider: PageProvider {
     public init(images: BackdropUserImages, use: @escaping @MainActor (URL) async throws -> String,
                 inUse: @escaping @MainActor () -> BackdropSelection? = { nil },
                 settings: SettingsController? = nil, pickFolder: (@MainActor () async -> URL?)? = nil,
+                pickInFinder: (@MainActor () async -> URL?)? = nil,
                 reveal: @escaping @MainActor ([URL]) -> Void = { NSWorkspace.shared.revealInBackground($0) },
                 screenSaver: (@Sendable () async -> BackdropSelection?)? = nil) {
         self.images = images
@@ -50,6 +56,7 @@ public final class BackdropImagesPageProvider: PageProvider {
         self.inUse = inUse
         self.settings = settings
         self.pickFolder = pickFolder
+        self.pickInFinder = pickInFinder
         self.reveal = reveal
         self.screenSaver = screenSaver
     }
@@ -90,9 +97,20 @@ public final class BackdropImagesPageProvider: PageProvider {
         case Self.prefix + "folder":
             guard let settings, let pickFolder else { throw PageError(code: "cmux.page.unavailable", message: "no settings or folder picker") }
             guard let folder = await pickFolder() else { return ["id": .null] }
-            let id = BackdropSelectionSetting.folderPrefix + folder.standardizedFileURL.path
-            try await settings.setSetting(at: BackdropSelectionSetting.configPath, to: .string(id), by: .user)
-            return ["id": .string(id)]
+            return ["id": .string(try await shuffle(folder, settings: settings))]
+        case Self.prefix + "finder":
+            guard let settings, let pickInFinder else { throw PageError(code: "cmux.page.unavailable", message: "no settings or Finder panel") }
+            guard let chosen = await pickInFinder() else { return ["id": .null, "kind": .null] }
+            // Whether it is a folder is read off the main actor (a stat of a file the person picked, maybe on a slow volume).
+            let isFolder = await Task.detached(priority: .userInitiated) { () -> Bool in
+                var folder: ObjCBool = false
+                return FileManager.checked.fileExists(atPath: chosen.path, isDirectory: &folder) && folder.boolValue
+            }.value
+            if isFolder {
+                return ["id": .string(try await shuffle(chosen, settings: settings)), "kind": .string("folder")]
+            }
+            // Checked and copied into the backgrounds folder as the cmux picker's image is.
+            return ["id": .string(try await use(chosen)), "kind": .string("image")]
         case Self.prefix + "screen_saver":
             // The wallpaper store and the aerial folder are read off the main actor.
             let found = if let screenSaver { await screenSaver() } else { await AppleWallpapers.system.screenSaver() }
@@ -102,6 +120,14 @@ public final class BackdropImagesPageProvider: PageProvider {
         default:
             throw PageError.unknownOp(op)
         }
+    }
+
+    /// Shuffles the pictures of `folder` (`folder:<absolute path>`). The person chose it, so the
+    /// write is theirs; the settings owner records the replaced background in the recents.
+    private func shuffle(_ folder: URL, settings: SettingsController) async throws -> String {
+        let id = BackdropSelectionSetting.folderPrefix + folder.standardizedFileURL.path
+        try await settings.setSetting(at: BackdropSelectionSetting.configPath, to: .string(id), by: .user)
+        return id
     }
 
     /// The folder's own image `params.id` names; anything else is refused.
