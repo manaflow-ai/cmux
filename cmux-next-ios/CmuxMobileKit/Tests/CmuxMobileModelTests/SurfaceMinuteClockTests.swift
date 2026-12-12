@@ -92,6 +92,38 @@ import Testing
         #expect(surface.now == Self.start)
     }
 
+    /// The Workspaces list makes its clock the first time its body reads it. Made by reading the
+    /// shared clock's `now`, the surface tied that body to the shared clock: the first minute
+    /// mark after launch ran the list's body again in a tab that was not selected (2026-12-12:
+    /// once per launch, 21.5 ms inside a frame of a Chief conversation).
+    @Test func aSurfaceMadeInsideABodyDoesNotTieThatBodyToTheSharedClock() {
+        let clock = MinuteClock(now: Self.start, ticking: false)
+        let told = Told()
+        let surface = withObservationTracking {
+            let surface = SurfaceMinuteClock(following: clock)
+            _ = surface.now
+            return surface
+        } onChange: { told.value = true }
+        clock.tick(at: Self.start.addingTimeInterval(60))
+        #expect(!told.value, "the body that made the surface was run again by the minute tick")
+        #expect(surface.now == Self.start)
+    }
+
+    /// Showing a surface inside a tracked read (a list that appears while a body runs) ties
+    /// nothing to the shared clock either: only the surface's own time is read.
+    @Test func showingASurfaceReadsOnlyItsOwnTime() {
+        let clock = MinuteClock(now: Self.start, ticking: false)
+        let surface = SurfaceMinuteClock(following: clock)
+        clock.tick(at: Self.start.addingTimeInterval(60))
+        let told = Told()
+        withObservationTracking { surface.setShowing(true, by: "list") } onChange: { told.value = true }
+        #expect(surface.now == Self.start.addingTimeInterval(60))
+        surface.setShowing(false, by: "list")
+        told.value = false
+        clock.tick(at: Self.start.addingTimeInterval(120))
+        #expect(!told.value, "a hidden surface's reader was told of a tick")
+    }
+
     @Test func aSurfaceThatIsGoneIsForgotten() {
         let clock = MinuteClock(now: Self.start, ticking: false)
         var surface: SurfaceMinuteClock? = SurfaceMinuteClock(following: clock)
