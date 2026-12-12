@@ -13,6 +13,7 @@
 //! per host.
 //!
 //! - [`fingerprint`]: a database's per-host hashes (access times excluded);
+//! - [`newer`]: the cookies the cmux profile holds newer than a source's (never overwritten);
 //! - [`diff`]: the domains that differ between two fingerprints;
 //! - [`baseline`]: the last imported fingerprint, saved per source;
 //! - [`schedule`]: the debounce and minimum interval, on an injected clock;
@@ -26,6 +27,7 @@ pub mod engine;
 pub mod ffi;
 pub mod fingerprint;
 mod hash;
+pub mod newer;
 pub mod schedule;
 mod watch;
 

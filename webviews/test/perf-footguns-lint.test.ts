@@ -125,6 +125,12 @@ test("the dev server's save-time lint reads vp lint's JSON report", async () => 
   expect(findings.map((f) => f.rule)).toEqual(["cmux-perf/layout-thrash-in-loop"]);
   expect(findings[0]?.line).toBe(1);
   expect(perfLintFindings("not json")).toEqual([]);
+  // No filename (a file removed between save and lint) or no list: findings, never a throw that ends the server.
+  expect(perfLintFindings(JSON.stringify({ diagnostics: [{ message: "gone" }] }))).toEqual([
+    { file: "(no file)", line: 0, rule: "parse", message: "gone" },
+  ]);
+  expect(perfLintFindings(JSON.stringify({ diagnostics: null }))).toEqual([]);
+  expect(perfLintFindings("null")).toEqual([]);
 }, 30_000);
 
 test("save-time lint reports incomplete JSX without stopping the dev server", async () => {

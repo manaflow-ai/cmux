@@ -56,10 +56,22 @@ on:
         required: false
         default: false
         type: boolean
+      mac_live_only:
+        # MAC_LIVE_ONLY, the PR try build (cmux-tui-tree-request.yml request-pr passes true). Leo (2026-12-09): "we need
+        # to like, fundmaentally just do this, with or without prism rn". `cmux app try N` reads only
+        # cmux-tui/<sha>/mac-live.json and the aarch64-apple-darwin bin files it names
+        # (scripts/ci/cmux-machine-channel.py MAC_LIVE_TARGET, MAC_LIVE_NAMES). true on a branch dispatch builds the
+        # darwin leg alone: no Linux legs, so no publish, commit manifest or tree, and no input pass; publish-try-mac-live
+        # signs the commit's mac-live.json from the darwin leg. Ignored on main, feat-cmux-next, nightly-next,
+        # release-next, rc/** and pin refs. Default false keeps every other dispatch as it was.
+        description: "Try build: build only aarch64-apple-darwin and publish cmux-tui/<sha>/mac-live.json (branch dispatches)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-one-group-per-featcmuxnext-or-nightlynext.md
-  group: cmux-tui-artifacts-${{ github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
+  group: cmux-tui-artifacts-${{ github.event_name == 'workflow_dispatch' && (inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-dry-dispatch-{0}', github.sha) || github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -89,6 +101,11 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-artifacts
+      # Every job of this run waits on this one. On the nightly path (dispatches, nightly-next, feat-cmux-next,
+      # release-next and rc/* pushes) it takes cmux-need-xl like tree-preflight: on 2026-12-10 it queued 34 min on a
+      # full cmux-linux (119 of 119 busy) while cmux-need-xl picked up at once, and nightly-next run 48470228259 waited
+      # 28 min for a tree these runs had not started building.
+      runner: ${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       # The gate reads the overlay, so skip the fetch on the same unrequested pushes as preflight.
       enabled: >-
         ${{ !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') &&
@@ -142,7 +159,8 @@ jobs:
       inputs_unchanged: ${{ steps.inputs.outputs.unchanged }}
     needs: ci-infra-overlay
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
+      - &mirror-action-step
+        name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
         id: mirror-action
         continue-on-error: true
@@ -191,7 +209,8 @@ jobs:
             scripts/ci/api_call_log/
             .gitmodules
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      - &lay-ci-stable-step
+        name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -295,29 +314,19 @@ jobs:
       reuse_hit: ${{ steps.reuse.outputs.hit }}
       reuse_run_url: ${{ steps.reuse.outputs.run_url }}
       reuse_sha: ${{ steps.reuse.outputs.sha }}
+      rc_build_mode: ${{ steps.inspect.outputs.rc_build_mode }}
+      rc_target_set: ${{ steps.inspect.outputs.rc_target_set }}
+      rc_supplement_manifest: ${{ steps.inspect.outputs.rc_supplement_manifest }}
+      rc_reuse_commit: ${{ steps.inspect.outputs.rc_reuse_commit }}
+      rc_reuse_manifest: ${{ steps.inspect.outputs.rc_reuse_manifest }}
+      rc_reuse_x86_64_commit: ${{ steps.inspect.outputs.rc_reuse_x86_64_commit }}
+      rc_reuse_x86_64_manifest: ${{ steps.inspect.outputs.rc_reuse_x86_64_manifest }}
     steps:
       # Only the files these steps read: the full working tree took 54 s of this job's 56 s (n=4,
       # 2026-11-23). Tree keys come from tree objects, which blob:none keeps; cmux_tui_tree_key.py
       # reads cmux-tui-tree-inputs.txt with lazy fetch off, so its blob must be in the sparse set.
       # Any file a step here starts reading is added to this list.
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -336,6 +345,7 @@ jobs:
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
+            scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
@@ -371,6 +381,7 @@ jobs:
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
+            scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
@@ -416,6 +427,7 @@ jobs:
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
+            scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
@@ -433,7 +445,8 @@ jobs:
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       # This checkout is sparse, so it keeps its sparse set (the sparse jobs' form of the repair).
-      - name: Repair a reused self-hosted checkout
+      - &repair-sparse-checkout-step
+        name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -468,16 +481,7 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      # A queued run can be superseded before it gets a runner: on 2026-10-14
-      # 37% of the queued runs of this workflow were cmux-tui-pin-* merge trees
-      # of pull requests that had moved on, or lane-branch pushes whose branch
-      # had moved, and were cancelled by hand. The workflow group cannot drop
-      # them (a queued run is already admitted, GitHub replaces only a pending
-      # one, and cancel-in-progress would stop uploads), so the run asks here,
-      # before it claims its key, and skips its builds and daemon tests when
-      # superseded (stale=true; scripts/ci/cmux_tui_superseded_push.py has the
-      # rules). main, feat-cmux-next and next-batch/* pushes, pull request runs
-      # and dispatches are never superseded; any lookup failure keeps the run.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-superseded-run-recheck.md
       - name: Check whether a newer push superseded this one
         id: stale
         env:
@@ -498,15 +502,7 @@ jobs:
         run: >-
           python3 scripts/ci/cmux_tui_superseded_push.py --event "$EVENT_NAME" --ref "$REF" --sha "$SHA"
 
-      # A lane-branch push publishes its tree without the cmux_next_ daemon
-      # tests (source.json daemonTests "separate", no daemon-tests marker):
-      # they queued on the minis' shared side lane for every branch push,
-      # while the trees that gate a merge are tested by the pull request's own
-      # run and its cmux-tui-pin-* merge tree. feat-cmux-next, main,
-      # cmux-tui-pin-* and next-batch/* pushes, pull requests and dispatches
-      # still run them, and so does a push whose head commit carries the
-      # trailer `Cmux-Daemon-Tests: run`. A testing run that finds a tree
-      # published without the marker runs them and writes it.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-lane-daemon-policy.md
       - name: Decide whether this push runs the daemon tests
         id: daemon-policy
         env:
@@ -929,30 +925,44 @@ jobs:
           # installer then had nothing to fetch).
           commit_manifest_ready=false
           commit_manifest_has_x86_64=false
+          rc_supplement_manifest=false
+          rc_build_mode=""
+          rc_target_set=""
+          rc_reuse_commit=""
+          rc_reuse_manifest=""
+          rc_reuse_x86_64_commit=""
+          rc_reuse_x86_64_manifest=""
           if [[ ( "$REF" == refs/heads/rc/* || "$REF" == refs/heads/rc-dry/* || "${RC_DRY:-}" == intel ) && "$EVENT_NAME" != pull_request ]]; then
-            # An RC head must be its own commit (scripts/release/cut-rc.sh makes one), never a feat-cmux-next tip:
-            # feat-cmux-next's own push run writes that commit's write-once cmux-tui/$SHA/manifest.json arm64-only,
-            # and the RC can then never publish its universal one (rc/v2.0.0 at e1a1da148af2, runs 48672197751 and
-            # 48692109182; its nightly 48672197757 timed out waiting for it). rc-dry/** builds a feat-cmux-next tip on
-            # purpose (rc-intel-dry-run.yml), so only rc/** is refused.
-            if [[ "$REF" == refs/heads/rc/* ]]; then
-              feat_tip="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/feat-cmux-next 2>/dev/null | awk 'NR==1{print $1}' || true)"
-              if [[ "$feat_tip" == "$SHA" ]]; then
-                echo "::error title=RC head is a feat-cmux-next tip::$REF points at $SHA, the feat-cmux-next tip. Its arm64-only commit manifest wins the write-once race and this RC cannot publish the universal (arm64 + x86_64) one. Cut the RC with its own commit: scripts/release/cut-rc.sh ${REF#refs/heads/rc/} (or push one empty commit on $REF: git commit --allow-empty -m 'rc: cut ${REF#refs/heads/rc/}')."
-                exit 1
-              fi
+            # RC universal reuse + arm64-only supplement:
+            # 1. If the cmux-tui tree is already published arm64 + Linux (from feat-cmux-next / nightly-next),
+            #    skip build-linux and aarch64-apple-darwin and build ONLY x86_64-apple-darwin.
+            # 2. If tree/$key/universal.json already names a complete universal commit, skip ALL 4 builds and
+            #    adopt all 4 targets from R2 in publish.
+            # 3. If feat-cmux-next already published an arm64-only write-once cmux-tui/$SHA/manifest.json for
+            #    this exact commit (run 48672197757), supplement it with x86_64-apple-darwin binaries and an
+            #    attested cmux-tui/$SHA/manifest-universal.json instead of failing forever.
+            while IFS='=' read -r rc_k rc_v; do
+              case "$rc_k" in
+                commit_manifest_ready) commit_manifest_ready="$rc_v" ;;
+                commit_manifest_has_x86_64) commit_manifest_has_x86_64="$rc_v" ;;
+                rc_supplement_manifest) rc_supplement_manifest="$rc_v" ;;
+                rc_build_mode) rc_build_mode="$rc_v" ;;
+                rc_target_set) rc_target_set="$rc_v" ;;
+                rc_reuse_commit) rc_reuse_commit="$rc_v" ;;
+                rc_reuse_manifest) rc_reuse_manifest="$rc_v" ;;
+                rc_reuse_x86_64_commit) rc_reuse_x86_64_commit="$rc_v" ;;
+                rc_reuse_x86_64_manifest) rc_reuse_x86_64_manifest="$rc_v" ;;
+              esac
+            done < <(python3 scripts/cmux-next/rc_tui_reuse.py inspect --tree-key "$key" --sha "$SHA" --tree-ready "$tree_ready" --run-id "$RUN_ID")
+            if [[ "$commit_manifest_has_x86_64" == true ]]; then
+              echo "Commit $SHA already has a universal cmux-tui manifest (includes x86_64-apple-darwin)."
+            elif [[ "$rc_build_mode" == reuse-universal ]]; then
+              echo "::notice title=RC cmux-tui universal reuse::tree $key already has universal binaries (base $rc_reuse_commit, x86_64 $rc_reuse_x86_64_commit); skipping all 4 Rust build legs and adopting from R2."
+            elif [[ "$rc_build_mode" == x86_64-only ]]; then
+              echo "::notice title=RC cmux-tui x86_64-only build::tree $key already has arm64 + Linux binaries at $rc_reuse_commit; skipping build-linux and aarch64-apple-darwin and building ONLY x86_64-apple-darwin."
             fi
-            rc_manifest="$RUNNER_TEMP/cmux-tui-rc-manifest.json"
-            if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-                "https://files.cmux.com/cmux-tui/$SHA/manifest.json?preflight=$RUN_ID-commit" -o "$rc_manifest" 2>/dev/null; then
-              commit_manifest_ready=true
-              if python3 -c 'import json,re,sys; v=(json.load(open(sys.argv[1])).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin",""); sys.exit(0 if isinstance(v,str) and re.fullmatch(r"[0-9a-f]{64}", v) else 1)' "$rc_manifest" 2>/dev/null; then
-                commit_manifest_has_x86_64=true
-                echo "Commit $SHA already has a universal cmux-tui manifest (includes x86_64-apple-darwin)."
-              else
-                echo "::error title=arm64-only commit manifest::https://files.cmux.com/cmux-tui/$SHA/manifest.json was already published without cmux-tui-x86_64-apple-darwin (write-once from an arm64-only branch: the RC head was a feat-cmux-next tip); cut the RC with its own commit (scripts/release/cut-rc.sh) or push a fresh commit on $REF (e.g. git commit --allow-empty -m 'chore(rc): cut ...') so rc/* can publish universal macOS binaries." >&2
-                exit 1
-              fi
+            if [[ "$rc_supplement_manifest" == true && "$commit_manifest_has_x86_64" != true ]]; then
+              echo "::notice title=RC manifest-universal supplement::cmux-tui/$SHA/manifest.json was already published arm64-only; publishing x86_64-apple-darwin binaries and attested manifest-universal.json beside it."
             fi
           elif [[ "$EVENT_NAME" == push && "$REF" != refs/heads/cmux-tui-pin-* ]] &&
               curl --head --fail --silent --show-error --connect-timeout 5 --max-time 15 -o /dev/null \
@@ -968,19 +978,29 @@ jobs:
           # tree's bytes (the tree key covers every cmux-tui input) and
           # attests it as this commit's. #42574 rebuilt such a tip on macOS.
           if [[ "$tree_ready" == true && "$REF" != refs/heads/main &&
-                ( ( "$REF" != refs/heads/rc/* && "$REF" != refs/heads/rc-dry/* && "${RC_DRY:-}" != intel ) || "$commit_manifest_has_x86_64" == true ) &&
-                ( "$EVENT_NAME" != workflow_dispatch || "${BRANCH_DISPATCH:-}" == true ) &&
+                ( ( "$REF" != refs/heads/rc/* && "$REF" != refs/heads/rc-dry/* && "${RC_DRY:-}" != intel ) || "$commit_manifest_has_x86_64" == true || "$rc_build_mode" == reuse-universal ) &&
+                ( "$EVENT_NAME" != workflow_dispatch || "${BRANCH_DISPATCH:-}" == true || "$rc_build_mode" == reuse-universal || "$commit_manifest_has_x86_64" == true ) &&
                 ( "$REF" != refs/heads/cmux-tui-pin-* || "$pin_duplicate" == true ) ]]; then
             run_macos=false
-            if [[ "$EVENT_NAME" == push && "$REF" != refs/heads/cmux-tui-pin-* && "$commit_manifest_ready" != true ]]; then
+            if [[ "$EVENT_NAME" == push && "$REF" != refs/heads/cmux-tui-pin-* && "$commit_manifest_ready" != true && "$rc_build_mode" != reuse-universal ]]; then
               echo "Tree $published_key is ready but commit $SHA has no manifest; adopt-commit-manifest writes it from the tree."
             fi
           fi
           if [[ "${STALE:-}" == true ]]; then
             run_macos=false
+            rc_build_mode=""
           fi
-          echo "run_macos=$run_macos" >> "$GITHUB_OUTPUT"
-          echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          {
+            echo "run_macos=$run_macos"
+            echo "superseded=$superseded"
+            echo "rc_build_mode=$rc_build_mode"
+            echo "rc_target_set=$rc_target_set"
+            echo "rc_supplement_manifest=$rc_supplement_manifest"
+            echo "rc_reuse_commit=$rc_reuse_commit"
+            echo "rc_reuse_manifest=$rc_reuse_manifest"
+            echo "rc_reuse_x86_64_commit=$rc_reuse_x86_64_commit"
+            echo "rc_reuse_x86_64_manifest=$rc_reuse_x86_64_manifest"
+          } >> "$GITHUB_OUTPUT"
 
           # tree-owner-wait's wait step has three branches: defer to an owner
           # run, test a published tree that has no daemon-tests marker, or
@@ -1045,7 +1065,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3  # retention-class: report
-      - name: Drop the mirror-borrowing git store
+      - &drop-mirror-store-step
+        name: Drop the mirror-borrowing git store
         # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
@@ -1055,14 +1076,7 @@ jobs:
 
   tree-owner-wait:
     name: wait for same-key tree publisher
-    # A superseded push (tree-preflight's stale step: a moved lane branch, a
-    # moved pin, or a non-trunk head no open pull request has) builds
-    # nothing, so it has no publisher to wait for and spends no API calls here.
-    # A run that already owns its key (tree-preflight owns_key) skips this
-    # job; every consumer reads takeover as owner-wait's or owns_key.
-    # !cancelled(): push-gate, two levels up, is skipped on every trunk push, and without a status
-    # function GitHub's implicit success() skipped this job there too, so a non-owner left no deferred
-    # marker and verify-cdn-publication went red (runs 44818589673, 44834489171).
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-owner-wait-superseded-push.md
     if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.stale != 'true' && needs.tree-preflight.outputs.owns_key != 'true' }}
     needs: tree-preflight
     # Secrets only: no deployment on the PR. The tree-claim authority checks the token's
@@ -1088,24 +1102,7 @@ jobs:
     steps:
       # The owner status and hand-off checks are bounded Actions reads. Keep
       # them off the shared workflow-token budget on the routing App budget.
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Take a CI pool token over the routing App (read-token)
         id: read-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -1178,23 +1175,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Wait for the owning tree publisher
         id: wait
         env:
@@ -1562,20 +1545,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
           overwrite: true
 
-      # The owner's hand-off (notify-unpublished-tree) re-runs only the runs
-      # whose deferred marker exists when it looks. A run that saw its owner
-      # live, then left its marker after that look, ended green with the key
-      # unpublished and nobody to build it (2026-10-14: owners cancelled while
-      # newer feat-cmux-next tips of the key deferred to them). So, with the
-      # marker in place, look once more. An owner that ended unpublished is
-      # taken over through the claim, as in the wait step. An owner whose
-      # hand-off already started may have missed the marker: wait (bounded)
-      # for it to end, then decide. Any other live owner sees the marker.
-      #
-      # The CDN is read first (no API call) and before each owner read; the
-      # owner run is read at most 5 times. Until 2026-11-21 a hand-off held
-      # this step in a 15 s loop of up to 13 owner reads on the routing App
-      # installation's budget (164690637), which runner placement needs.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-owner-handoff-recheck.md
       - name: Re-check the owner after leaving the marker
         id: recheck
         if: steps.wait.outputs.deferred == 'true'
@@ -1684,13 +1654,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3  # retention-class: report
-      - name: Drop the mirror-borrowing git store
-        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-store-step
 
   # MUSL_BUILT_ONCE: each Linux musl target builds once (fat, the shipped bytes), in build-linux. A
   # thin-LTO copy of the same two targets for the Cloud machine channel was dropped on 2026-11-22
@@ -1707,8 +1671,12 @@ jobs:
       ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
           needs.tree-preflight.outputs.reuse_hit != 'true' && needs.tree-preflight.outputs.red_known != 'true' &&
           needs.tree-preflight.outputs.run_macos == 'true' &&
-          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
+          needs.tree-preflight.outputs.rc_build_mode != 'x86_64-only' &&
+          needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal' &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') &&
+          !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) }}
     needs: [tree-preflight, tree-owner-wait]
+    # MAC_LIVE_ONLY (inputs.mac_live_only): a try build needs no Linux target, so it builds none.
     # SPLIT_PAIR_STARVED: a feat-cmux-next push's Linux build keeps one group per run, as its darwin `build` now
     # does (RUN_TO_COMPLETION): in shared feat-push groups a newer window replaced each leg's pending slot on its own
     # (run 46184033844, 2026-11-28), and no window published from about 09:00Z.
@@ -1731,7 +1699,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -1792,10 +1760,12 @@ jobs:
           github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '' &&
           (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') }}
     needs: [tree-preflight, tree-owner-wait]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 25
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       red: ${{ steps.check.outputs.red }}
     steps:
@@ -1812,12 +1782,7 @@ jobs:
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Compile the commit on the fleet's warm target
         id: check
         shell: bash
@@ -1870,12 +1835,7 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Plan the Linux legs to build again
         id: plan
         env:
@@ -1920,7 +1880,7 @@ jobs:
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -1949,7 +1909,9 @@ jobs:
           needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
           needs.tree-preflight.outputs.red_known != 'true' }}
     needs: [tree-preflight, tree-owner-wait]
-    runs-on: cmux-linux
+    # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
+    # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
@@ -1963,16 +1925,22 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
+      # The watch reads this attempt's jobs once a minute for up to 43 min, so it reads on a CI pool token (its
+      # own hourly budget), never github.token, whose budget every workflow in the repository shares
+      # (tests/test_ci_no_github_token_polling.py). No pool token over its floor: no watch this run, never a red.
+      - name: Take a CI pool token for the watch's reads
+        id: watch-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Watch for a build leg queued past its bound
         id: watch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.watch-token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -1981,6 +1949,10 @@ jobs:
           # The script comes from cmux-infra (its ci-stable overlay); until it reaches this run there is no watch.
           if [[ ! -f scripts/ci/cmux_tui_queued_leg_watch.py ]]; then
             echo "::notice title=queued-leg watch::scripts/ci/cmux_tui_queued_leg_watch.py is not in this run's scripts/ci yet; no watch"
+            exit 0
+          fi
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice title=queued-leg watch::no CI pool token over its floor; no watch this run (the shared github.token is not polled)"
             exit 0
           fi
           python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
@@ -2019,7 +1991,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2041,7 +2013,7 @@ jobs:
       # Linux ones build in build-linux (LINUX_CALL_FOR_CHANNEL). Intel only on
       # main and rc/** (CMUX_TUI_DARWIN_X86_64).
       # scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
-      target_set: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
+      target_set: ${{ needs.tree-preflight.outputs.rc_target_set || (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') && 'macos-arm64' || (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
       # As noted above ("Every ref, main and rc/** included (release_profile_main), ...").
       release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
@@ -2066,24 +2038,48 @@ jobs:
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
-  # The Windows legs of the build, in their own call so that publish and
-  # publish-tree start as soon as the macOS and Linux targets are built: the
-  # nightly bundles only the macOS daemon, and nightly-next promotes only a
-  # commit whose tree is published. publish-windows and publish-tree-windows
-  # then add the Windows daemon to this commit's publication and to the tree
-  # (completion-windows.json); a later dispatch with include_windows does the
-  # same for a tree published without Windows.
-  #
-  # Only a workflow_dispatch with include_windows builds it. No Windows release
-  # ships, and this leg spent two Blacksmith Windows jobs (about 24 min, p90 32)
-  # on every push that built a tree (Leo, 2026-10-21: "HOW ... CAN THERE BE ...
-  # WINDOWS ... JOBS WHEN WE DONT EVEN HAVE A RELEASE FOR ... WINDOWS SUPPORT").
-  # The Linux cross-check (cmux-tui-windows-check.yml) still keeps the Windows
-  # build compiling on every change.
-  # A Linux cross build red with a rustc compile error and no machine fix on a feat-cmux-next push
-  # (cmux-tui-build-package.yml's fixit_nofix): fixit-handoff.yml names the culprit and pushes its revert when clear,
-  # else opens the revert's own pull request (check=cargo). A job of its own that only dispatches, as
-  # cmux-next-post-merge.yml's fixit-handoff does for the web type check; the builds stay read-only.
+  # Recover the Intel leg of a full RC build independently. Reuse modes keep the existing caller.
+  build-intel:
+    name: build
+    if: >-
+      ${{ !cancelled() && (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
+          needs.tree-preflight.outputs.reuse_hit != 'true' && needs.tree-preflight.outputs.red_known != 'true' &&
+          needs.tree-preflight.outputs.run_macos == 'true' &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
+    needs: [tree-preflight, tree-owner-wait]
+    concurrency:
+      group: cmux-tui-build-intel-${{ needs.tree-preflight.outputs.key }}-${{ github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+    with:
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      version: 0.0.0-r2.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: macos-x86_64
+      lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
+      build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
+      macos_runner: ${{ inputs.macos_runner || github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+      macos_retry_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+      darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
+      cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
+      linux_runner: cmux-linux
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
+
+
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/windows-legs.md
   fixit-handoff:
     needs: [build-linux, build]
     if: >-
@@ -2150,7 +2146,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2161,17 +2157,7 @@ jobs:
       # No Unix target: build builds those. scripts/cmux-next/cmux-tui-build-profiles.json
       # windows (a tree-key input) holds target_set, include_windows and windows_acpmux.
       target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).windows.target_set }}
-      # The Windows daemon (cmux-tui-x86_64-pc-windows-gnu.exe) for GPUI's
-      # Windows daemon mode: published UNSIGNED (coordinator decision
-      # 2026-10-08; signing is a later release decision) on files.cmux.com
-      # only, under its own prefix cmux-tui-windows/<sha>/ and in the tree,
-      # never in cmux-tui/<sha>/ or cmux-tui/latest/ (the public Windows
-      # installer, web/public/tui/install-static.ps1, installs whatever
-      # cmux-tui/latest/manifest.json lists). pin-cmux-tui.sh fetch checks
-      # its tree .sha256. The same build also makes cmux-tui-hook, cmux-relay
-      # and chatmux-relay for Windows: none is published (the Rust machine
-      # relay has no Windows PTY backend yet; no misleading Windows relay,
-      # machine package or manifest entry).
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-windows-daemon-target.md
       include_windows: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).windows.include_windows }}
       # Optional: a failed Windows build publishes the macOS and Linux tree
       # without it (a ::warning names it); the key gets the Windows daemon on
@@ -2186,17 +2172,7 @@ jobs:
       windows_acpmux: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).windows.windows_acpmux }}
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
 
-  # The Linux cross-link of the macOS targets (darwin_builder=linux) links
-  # against framework stubs (scripts/ci/macos-stubs) that a new framework
-  # import outdates: CFPreferences on 2026-10-10, CFNetwork (#19601) on 10-12.
-  # Both macOS legs failed together each time, so no tree published and
-  # nightly-next stalled until the stub was regenerated. When the build fails
-  # and only macOS artifacts are missing, this run builds those targets on a
-  # Mac (darwin_builder=mac, the real SDK) and publishes with them; a missing
-  # Linux target still fails the run. A rerun would hit the same stub, so the
-  # fallback runs in the same run.
-  # FALLBACK_AFTER_TIMEOUT: a timed-out leg ends as cancelled, so either a
-  # failure or a timeout can trigger the native build of the missing targets.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-darwin-fallback-planner-context.md
   darwin-fallback-plan:
     environment:
       name: ci-routing-agent
@@ -2213,6 +2189,8 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
+      BUILD_RESULT: ${{ needs.build.result }}
+      DARWIN_ONLY_TARGET: ${{ needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && 'x86_64-apple-darwin' || (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') && 'aarch64-apple-darwin' || '' }}
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       # no wait in any step: a reset is up to an hour away and this job has 5 minutes (the cleanup step too)
       GH_BUDGET_WAIT_MAX_SECONDS: '0'
@@ -2227,25 +2205,8 @@ jobs:
       stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
       # COLD_DARWIN_REROUTE: a leg stopped cold on an owned runner; build-darwin-fallback takes the warm route.
       cold: ${{ steps.plan.outputs.cold }}
-    steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+    steps: &darwin-fallback-steps
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -2262,16 +2223,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.repository == 'manaflow-ai/cmux'"
@@ -2309,7 +2261,9 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-          BUILD_RESULT: ${{ needs.build.result }}
+          # MAC_LIVE_ONLY: a try build has no Linux legs, so their missing artifacts refuse nothing.
+          MAC_LIVE_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && '1' || '' }}
+          RC_BUILD_MODE: ${{ needs.tree-preflight.outputs.rc_build_mode }}
           # BRANCH_BUILD_SUPERSEDED (build): on a branch push or dispatch a cancelled build may be one a
           # newer head's build cancelled, not a timeout. A head the branch has moved past needs no fallback.
           # A feat-cmux-next push's build is never replaced (RUN_TO_COMPLETION): a cancelled one gets its fallback.
@@ -2347,8 +2301,9 @@ jobs:
           # fallback still builds the macOS targets, and "Re-run failed jobs" rebuilds the Linux leg.
           # A jobs read that fails or finds no such leg refuses, as before.
           legs=""; legs_read=""
+          if [[ "${RC_BUILD_MODE:-}" != x86_64-only ]]; then
           for linux in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            [[ -n "$unread" ]] && break
+            [[ -n "$unread" || -n "${MAC_LIVE_ONLY:-}" ]] && break
             have "$linux" && continue
             if [[ -z "$legs_read" ]]; then
               legs_read=1
@@ -2371,10 +2326,16 @@ jobs:
             echo "recovered=false" >> "$GITHUB_OUTPUT"
             exit 0
           done
+          fi
           arm=missing; intel=missing
-          have aarch64-apple-darwin && arm=present
+          if [[ "${RC_BUILD_MODE:-}" == x86_64-only ]] || have aarch64-apple-darwin; then arm=present; fi
           # Off main no Intel target is built (CMUX_TUI_DARWIN_X86_64), so none is missing.
-          { [[ -z "${CMUX_TUI_DARWIN_X86_64:-}" ]] || have x86_64-apple-darwin; } && intel=present
+          { [[ -z "${CMUX_TUI_DARWIN_X86_64:-}" && "${RC_BUILD_MODE:-}" != x86_64-only ]] || have x86_64-apple-darwin; } && intel=present
+          darwin_arch='.*'
+          case "${DARWIN_ONLY_TARGET:-}" in
+            aarch64-apple-darwin) intel=present; darwin_arch=aarch64 ;;
+            x86_64-apple-darwin) arm=present; darwin_arch=x86_64; if have x86_64-apple-darwin; then intel=present; else intel=missing; fi ;;
+          esac
           case "$arm/$intel" in
             missing/missing) set=macos ;;
             missing/present) set=macos-arm64 ;;
@@ -2397,19 +2358,28 @@ jobs:
           builder=mac; stubs_ref=""; compile_error=""; cold=""
           if [[ -n "$set" && "$BUILD_RESULT" == failure && "$RUN_ATTEMPT" == 1 ]]; then
             darwin_legs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
+              --jq '.jobs[] | select((.name | test("^build / build '"$darwin_arch"'-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
             if [[ -n "$darwin_legs" ]]; then
               builder=linux
               while IFS=$'\t' read -r job conclusion failures failed build_step failed_name; do
                 if [[ "$conclusion" == failure && ( "$failures" == 0 || ( "$failed" -ge 0 && "$build_step" -gt 0 && "$failed" -lt "$build_step" ) ) ]]; then
                   # COLD_DARWIN_REROUTE (RFD 0021): stopped before a cold owned build; rebuild on the warm route.
                   [[ "$failed_name" == "Hand a cold owned macOS leg to the warm route" ]] && cold=1
+                  # ENOSPC on a full owned runner: route off the owned host onto the warm fat runner.
+                  if [[ -z "$cold" && "$failures" != 0 ]]; then
+                    setup_log="$(gh api "repos/$REPOSITORY/actions/jobs/$job/logs" 2>/dev/null || true)"
+                    [[ "$setup_log" == *'No space left on device'* ]] && cold=1
+                  fi
                   continue
                 fi
                 if [[ "$conclusion" == failure && "$build_step" -gt 0 && "$failed" == "$build_step" ]]; then
                   # Read whole, not piped to grep -q: under pipefail gh's SIGPIPE would fail the match.
                   job_log="$(gh api "repos/$REPOSITORY/actions/jobs/$job/logs" 2>/dev/null || true)"
                   [[ "$job_log" == *'The runner has received a shutdown signal'* ]] && continue
+                  if [[ "$job_log" == *'No space left on device'* ]]; then
+                    cold=1
+                    continue
+                  fi
                   # LINK_FAILS_ON_OLDER_STUBS: an undefined symbol on a head whose stubs are older than the
                   # base branch's (2026-11-24: heads from before #53037) links on Linux with the base's stubs
                   # merged in, not on a Mac. A plain compile error fails identically on a Mac: no fallback.
@@ -2480,8 +2450,13 @@ jobs:
         run: |
           set -euo pipefail
           # The failed macOS leg of build, and its first failed step.
+          darwin_arch='.*'
+          case "${DARWIN_ONLY_TARGET:-}" in
+            aarch64-apple-darwin) darwin_arch=aarch64 ;;
+            x86_64-apple-darwin) darwin_arch=x86_64 ;;
+          esac
           rows="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" and (.name | test("apple-darwin"))) | [.html_url, ([.steps[] | select(.conclusion == "failure") | .name][0] // "unknown step")] | @tsv')"
+            --jq '.jobs[] | select(.conclusion == "failure" and (.name | test("^build / build '"$darwin_arch"'-apple-darwin$"))) | [.html_url, ([.steps[] | select(.conclusion == "failure") | .name][0] // "unknown step")] | @tsv')"
           first="${rows%%$'\n'*}"
           url="$RUN_URL"; step="unknown step"
           if [[ -n "$first" ]]; then url="${first%%$'\t'*}"; step="${first#*$'\t'}"; fi
@@ -2489,13 +2464,34 @@ jobs:
           gh api --method POST "repos/$REPOSITORY/statuses/$HEAD_SHA" -f state=failure \
             -f context=cmux-tui/linux-cross -f target_url="$url" -f description="${description:0:140}" >/dev/null
           echo "posted cmux-tui/linux-cross=failure on $HEAD_SHA: $description ($url)"
-      - name: Drop the mirror-borrowing git store
-        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-store-step
+
+  darwin-fallback-plan-intel:
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    name: plan the Intel macOS fallback build
+    if: ${{ !cancelled() && (needs.build-intel.result == 'failure' || needs.build-intel.result == 'cancelled') && needs.tree-preflight.outputs.darwin_builder == 'linux' }}
+    needs: [tree-preflight, tree-owner-wait, build-intel]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    env:
+      BUILD_RESULT: ${{ needs.build-intel.result }}
+      DARWIN_ONLY_TARGET: x86_64-apple-darwin
+      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_BUDGET_WAIT_MAX_SECONDS: '0'
+    permissions:
+      actions: read # this run's artifacts and its legs' conclusions
+      contents: read # a branch push's current head (BRANCH_BUILD_SUPERSEDED)
+      statuses: write # the non-required cmux-tui/linux-cross status
+    outputs:
+      target_set: ${{ steps.plan.outputs.target_set }}
+      recovered: ${{ steps.plan.outputs.recovered }}
+      builder: ${{ steps.plan.outputs.builder || 'mac' }}
+      stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
+      cold: ${{ steps.plan.outputs.cold }}
+    steps: *darwin-fallback-steps
+
 
   # LINUX_CROSS_CLEARS: darwin-fallback-plan posts the non-required cmux-tui/linux-cross red when the Linux cross
   # build of the macOS targets fails, and nothing posted anything else on that context. A rerun whose build then
@@ -2506,10 +2502,11 @@ jobs:
   # fallback published the tree skips the build (reuse_hit), so only a failed-jobs rerun reaches this job.
   clear-linux-cross:
     name: clear a stale linux-cross red
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
-    needs: [tree-preflight, build]
-    # One API read and at most one post: the shared pool, never the nightly's reserved label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success') && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
+    needs: [tree-preflight, build, build-intel]
+    # One API read and at most one post. Pull requests take the shared pool; trunk runs take their own one-job
+    # label, never plain cmux-linux behind the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       statuses: write # read and post the non-required cmux-tui/linux-cross status
@@ -2568,7 +2565,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2593,6 +2590,39 @@ jobs:
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
+
+  build-darwin-fallback-intel:
+    name: build-darwin-fallback
+    if: ${{ !cancelled() && needs.tree-preflight.outputs.reuse_hit != 'true' && needs.darwin-fallback-plan-intel.outputs.target_set != '' }}
+    needs: [tree-preflight, darwin-fallback-plan-intel]
+    concurrency:
+      group: cmux-tui-build-fallback-intel-${{ needs.tree-preflight.outputs.key }}-${{ github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+    with:
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
+      linux_fat_runner: ${{ needs.darwin-fallback-plan-intel.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      version: 0.0.0-r2.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: ${{ needs.darwin-fallback-plan-intel.outputs.target_set }}
+      lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
+      darwin_builder: ${{ needs.darwin-fallback-plan-intel.outputs.builder }}
+      macos_stubs_ref: ${{ needs.darwin-fallback-plan-intel.outputs.stubs_ref }}
+      linux_runner: cmux-linux
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
+
 
   # The publish jobs take the build from here: the matrix build, or that
   # build with its macOS targets rebuilt by build-darwin-fallback, or every
@@ -2631,17 +2661,7 @@ jobs:
     name: cmux_next_ daemon tests
     # Why: docs/ci/cmux-tui-artifacts-workflow-notes/daemon-tests.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
-    # 60 was the green run's whole length: job 137409209815 (7d439038, 2026-11-23,
-    # cmux-runner-pool) took 59:56: setup 11 min (runner 2:20, checkout 2,
-    # supersede check 1:40, Zig packages 2:16), the test compile 22:40 on a
-    # partial cache hit (18 min of it the cmux-tui and cmux-tui-core lib test
-    # builds), the tests 15:04 (open_file_limit 293 s, cli 196 s, idle_wakeups
-    # 78 s), the cargo cache save 9:35. The next testing run, job 137459375926,
-    # restored no cargo cache (4 s) and was cut at 60 with cargo test 47:39 in,
-    # and a cut job never saves its cache, so the next run compiles cold and is
-    # cut the same way: the feat-cmux-next channel stayed at 7d439038
-    # (cmuxterm-hq#20161). 90 holds a cold compile; cargo test has its own bound
-    # below, so a cut test step still leaves time to save what it compiled.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-job-time-budget.md
     timeout-minutes: 90
     # A feat-cmux-next push saves this job's cargo build to the CI cache bucket for ci/steps.toml's
     # cmux-next-daemon-tests and agent-pane-real-acpmux steps (scripts/ci/cmux-tui-test-target.sh); only
@@ -2668,24 +2688,7 @@ jobs:
       legacy_key: ${{ steps.key.outputs.legacy_key }}
       superseded: ${{ steps.current.outputs.stale }}
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -2701,7 +2704,8 @@ jobs:
           ref: ${{ github.sha }}
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
+      - &repair-full-checkout-step
+        name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -2750,16 +2754,7 @@ jobs:
           # newer published one (the skip on a newer head's tree left the run's tree untested and unpointed).
           python3 scripts/ci/cmux_tui_superseded_push.py --event "$EVENT_NAME" --ref "$REF" --sha "$SHA" --key "$KEY" --run-id "$RUN_ID"
 
-      # On the marker path (a published tree with no marker yet) this job can
-      # wait in its key's concurrency group while another run of the key tests
-      # it, or queue while another run marks it. It asks R2 again now that it
-      # has a runner and skips the tests when the tree has its marker under
-      # both keys; before, it ran them again. The key step still runs, so
-      # publish-tree-tested (a no-op
-      # on a marked tree) and request-nightly-next go ahead. Only a push to a
-      # branch other than main on a tree another run published (tree_ready,
-      # unmarked): main and a dispatch test what they build. A failed read
-      # tests.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-existing-daemon-marker.md
       - name: Check whether another run already marked the tree daemon-tested
         id: marked
         if: steps.current.outputs.stale != 'true' && github.event_name == 'push' && github.ref != 'refs/heads/main' && (needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true')
@@ -2870,14 +2865,7 @@ jobs:
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      # This job's own disk need, before the caches land. A pool runner's start hook cleans in line only under
-      # one job's need (17 GiB, CMUX_DISK_JOB_BYTES); this job's build is more: job 139544478509 (warm) had a
-      # 17 GiB cmux-tui/target after dropping incremental state and its strip removed 18.4 GiB of workspace
-      # output, and every cold run on 2026-11-26 (jobs 139822655314 139828684050 139840540957 139842323699
-      # 139853990320 139880904479) lost its runner "No space left on device" 10-17 min into cargo test. So the
-      # pool's own clean runs again here at 24 GiB (that target, the registry, the save archive), within its
-      # own 120 s bound; it keeps this job's checkout, refuses nothing, and is absent off the pool. It runs before
-      # the disk floor below, which frees only this workspace's target: the other runners' leftovers go first.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-build-disk-budget.md
       - name: Free this job's build need on a pool runner
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         continue-on-error: true
@@ -2976,17 +2964,22 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   record-input-pass:
     name: record cmux-tui input pass
-    needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests]
+    needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     if: >-
       ${{ always() && !cancelled() && needs.tree-preflight.result == 'success' &&
           needs.tree-preflight.outputs.reuse_key != '' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
           needs.tree-preflight.outputs.run_macos == 'true' &&
           needs.build-linux.result != 'failure' && needs.build-linux.result != 'cancelled' &&
+          (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') &&
+          needs.build-intel.result != 'failure' && needs.build-intel.result != 'cancelled' &&
+          needs.darwin-fallback-plan-intel.result != 'failure' && needs.darwin-fallback-plan-intel.result != 'cancelled' &&
+          needs.build-darwin-fallback-intel.result != 'failure' && needs.build-darwin-fallback-intel.result != 'cancelled' &&
           needs.build.result != 'failure' && needs.build.result != 'cancelled' &&
           needs.build-windows.result != 'failure' && needs.build-windows.result != 'cancelled' &&
           needs.darwin-fallback-plan.result != 'failure' && needs.darwin-fallback-plan.result != 'cancelled' &&
           needs.build-darwin-fallback.result != 'failure' && needs.build-darwin-fallback.result != 'cancelled' &&
-          needs.cmux-next-daemon-tests.result != 'failure' && needs.cmux-next-daemon-tests.result != 'cancelled' }}
+          needs.cmux-next-daemon-tests.result != 'failure' && needs.cmux-next-daemon-tests.result != 'cancelled' &&
+          !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
@@ -3035,8 +3028,8 @@ jobs:
     # so Sentry symbolicates their crashes in the app bundle, where the
     # binaries are stripped. Never blocks a publish: a failed upload is a warning.
     name: upload cmux-tui dSYMs to Sentry
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' }}
-    needs: [build, darwin-fallback-plan, build-darwin-fallback]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') && github.event_name != 'pull_request' }}
+    needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     continue-on-error: true
@@ -3048,16 +3041,7 @@ jobs:
           sparse-checkout: scripts
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       - name: Download the dSYMs
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3091,14 +3075,15 @@ jobs:
     # PR runs of this workflow only validate the build. Only the refs the
     # artifacts environment admits publish; a dispatch from any other branch
     # is a green build-only run (publish-ref-notice says how to publish).
-    if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
-    needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
-    # Publish takes its Blacksmith size (linux_sizes: 8) on every run (a literal label: tests/test_ci_linux_runs_on_no_variable.py
-    # forbids a variable in runs-on): it holds only R2 credentials,
-    # and on cmux-need-xl (attempt 1) it lost its runner 17 min in with no log after all three legs were green
+    if: ${{ !cancelled() && (needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || ((needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success' || (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && needs.build-linux.result == 'skipped')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true'))) && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    needs: [tree-preflight, build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
+    # Publish takes the owned credentialed label cmux-need-secret-deploy on every run (a literal label:
+    # tests/test_ci_linux_runs_on_no_variable.py forbids a variable in runs-on): it holds R2 credentials, and a secret never
+    # runs on an overflow vendor (RFD 0106). It was blacksmith-8vcpu-ubuntu-2404, a label no runner of ours carries
+    # (tests/test_ci_runs_on_live_set.py). Before that, on cmux-need-xl (attempt 1) it lost its runner 17 min in with no log after all three legs were green
     # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
     # RFD 0021: the nightly path takes capacity that starts in seconds.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
@@ -3110,6 +3095,7 @@ jobs:
       attestations: write
     outputs:
       image_roll_requested: ${{ steps.image-roll.outputs.requested }}
+      manifest_name: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
     env:
       # publish-windows runs these same steps (the publish-steps anchor) once
       # build-windows is done; this run's Windows build usually ends later.
@@ -3120,21 +3106,12 @@ jobs:
           persist-credentials: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       # DOWNLOAD_STALL_RETRY (cmux#51086, publish-tree below): a stall bound and one retry.
       - name: Download cmux-tui binaries
         id: dl-cmux-tui
+        if: env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'
         timeout-minutes: 10
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3144,7 +3121,7 @@ jobs:
           merge-multiple: true
 
       - name: Download cmux-tui binaries (try 2)
-        if: steps.dl-cmux-tui.outcome == 'failure'
+        if: (env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal') && steps.dl-cmux-tui.outcome == 'failure'
         timeout-minutes: 15
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -3200,6 +3177,7 @@ jobs:
 
       - name: Download cmux-relay binaries
         id: dl-cmux-relay
+        if: env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'
         timeout-minutes: 5
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3209,7 +3187,7 @@ jobs:
           merge-multiple: true
 
       - name: Download cmux-relay binaries (try 2)
-        if: steps.dl-cmux-relay.outcome == 'failure'
+        if: (env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal') && steps.dl-cmux-relay.outcome == 'failure'
         timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -3219,6 +3197,7 @@ jobs:
 
       - name: Download chatmux-relay binaries
         id: dl-chatmux-relay
+        if: env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'
         timeout-minutes: 5
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3228,7 +3207,7 @@ jobs:
           merge-multiple: true
 
       - name: Download chatmux-relay binaries (try 2)
-        if: steps.dl-chatmux-relay.outcome == 'failure'
+        if: (env.CMUX_TUI_PUBLISH_PASS != 'unix' || needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal') && steps.dl-chatmux-relay.outcome == 'failure'
         timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -3236,18 +3215,84 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
+      - *lay-ci-stable-step
+      - name: Determine RC publish mode and supplement state
+        id: rc-publish-mode
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          python3 scripts/cmux-next/rc_tui_reuse.py detect-supplement \
+            --uploader scripts/ci/upload-r2-object.py \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries \
+            --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch reused targets from R2 and verify source attestations
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' || needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || steps.rc-publish-mode.outputs.supplement == 'true')
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ github.repository }}/.github/workflows/cmux-tui-artifacts.yml
+          RC_BUILD_MODE: ${{ needs.tree-preflight.outputs.rc_build_mode }}
+          RC_REUSE_COMMIT: ${{ needs.tree-preflight.outputs.rc_reuse_commit }}
+          RC_REUSE_MANIFEST: ${{ needs.tree-preflight.outputs.rc_reuse_manifest || 'manifest.json' }}
+          RC_REUSE_X86_COMMIT: ${{ needs.tree-preflight.outputs.rc_reuse_x86_64_commit }}
+          RC_REUSE_X86_MANIFEST: ${{ needs.tree-preflight.outputs.rc_reuse_x86_64_manifest || 'manifest.json' }}
+          RC_SUPPLEMENT: ${{ steps.rc-publish-mode.outputs.supplement }}
+        run: |
+          set -euo pipefail
+          base_commit="$RC_REUSE_COMMIT"
+          base_manifest="$RC_REUSE_MANIFEST"
+          extra_args=()
+          if [[ "$RC_SUPPLEMENT" == true ]]; then
+            base_commit="$GITHUB_SHA"
+            base_manifest="manifest.json"
+            extra_args+=(--overwrite-base)
+          fi
+          x86_args=()
+          if [[ "$RC_BUILD_MODE" == reuse-universal && -n "$RC_REUSE_X86_COMMIT" ]]; then
+            x86_args=(--x86-commit "$RC_REUSE_X86_COMMIT" --x86-manifest "$RC_REUSE_X86_MANIFEST")
+          fi
+          manifests_dir="$RUNNER_TEMP/rc-reused-manifests"
+          python3 scripts/cmux-next/rc_tui_reuse.py fetch-reused \
+            --uploader scripts/ci/upload-r2-object.py \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries \
+            --base-commit "$base_commit" \
+            --base-manifest "$base_manifest" \
+            ${x86_args[@]+"${x86_args[@]}"} \
+            ${extra_args[@]+"${extra_args[@]}"} \
+            --assets-dir assets \
+            --manifests-out "$manifests_dir"
+          source scripts/ci/ensure-gh-attestation.sh
+          verify_source_manifest() {
+            local file="$1" commit="$2" digest bundle
+            digest="$(sha256sum "$file" | awk '{print $1}')"
+            bundle="$manifests_dir/$digest.sigstore.json"
+            local args=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --source-digest "$commit")
+            if curl -fsS --connect-timeout 5 --max-time 30 -o "$bundle" \
+                "https://files.cmux.com/cmux-tui-attestations/sha256-$digest.sigstore.json" &&
+                gh attestation verify "$file" --bundle "$bundle" "${args[@]}" >/dev/null; then
+              echo "Verified reused source manifest of $commit (offline Sigstore bundle)."
+            else
+              gh_waiting_out_rate_limit attestation verify "$file" "${args[@]}" >/dev/null
+              echo "Verified reused source manifest of $commit (GitHub attestations API)."
+            fi
+          }
+          verify_source_manifest "$manifests_dir/base-cmux-tui-manifest.json" "$base_commit"
+          if [[ -f "$manifests_dir/x86-cmux-tui-manifest.json" && -n "$RC_REUSE_X86_COMMIT" && "$RC_REUSE_X86_COMMIT" != "$base_commit" ]]; then
+            verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
+          fi
+
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies
         run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
@@ -3261,7 +3306,7 @@ jobs:
       # name them and every upload below is identical. A read that fails stops
       # here, before anything names the bytes.
       - name: Keep the Linux binaries another publisher already uploaded
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && steps.rc-publish-mode.outputs.supplement != 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
@@ -3270,6 +3315,8 @@ jobs:
         run: scripts/ci/cmux-machine-linux-bytes.sh publish assets/cmux-tui
 
       - name: Build manifest and checksums
+        env:
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || {
@@ -3407,7 +3454,7 @@ jobs:
                       },
                   }
               }
-          with open("manifest.json", "w") as out:
+          with open(os.environ.get("MANIFEST_FILENAME") or "manifest.json", "w") as out:
               json.dump(manifest, out, indent=2)
           print(json.dumps(manifest, indent=2))
           PY
@@ -3482,7 +3529,7 @@ jobs:
               "releaseUrl": release_url,
               "artifacts": artifacts,
           }
-          (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          (directory / (os.environ.get("MANIFEST_FILENAME") or "manifest.json")).write_text(json.dumps(manifest, indent=2) + "\n")
           print(json.dumps(manifest, indent=2))
           PY
           }
@@ -3496,18 +3543,25 @@ jobs:
           for target in "${machine_targets[@]}"; do
             cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
           done
-          build_manifest assets/cmux-tui cmux-tui- cmux-tui-checksums.txt
-          if [[ -d assets/cmux-tui-windows ]]; then
-            build_manifest assets/cmux-tui-windows cmux-tui- cmux-tui-windows-checksums.txt
+          checksums_suffix="-checksums.txt"
+          if [[ "${MANIFEST_FILENAME:-manifest.json}" == manifest-universal.json ]]; then
+            checksums_suffix="-universal-checksums.txt"
           fi
-          build_manifest assets/cmux-relay cmux-relay- cmux-relay-checksums.txt
+          build_manifest assets/cmux-tui cmux-tui- "cmux-tui${checksums_suffix}"
+          if [[ -d assets/cmux-tui-windows ]]; then
+            MANIFEST_FILENAME=manifest.json build_manifest assets/cmux-tui-windows cmux-tui- cmux-tui-windows-checksums.txt
+          fi
+          build_manifest assets/cmux-relay cmux-relay- "cmux-relay${checksums_suffix}"
           build_machine_manifest assets/chatmux-relay assets/cmux-tui
 
       - name: Verify Unix manifests before upload
+        env:
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
         run: |
           set -euo pipefail
+          manifest_file="${MANIFEST_FILENAME:-manifest.json}"
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/cmux-tui/manifest.json \
+            --manifest-file "assets/cmux-tui/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-tui-aarch64-apple-darwin \
@@ -3549,7 +3603,7 @@ jobs:
               --artifact-directory assets/cmux-tui-windows
           fi
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/cmux-relay/manifest.json \
+            --manifest-file "assets/cmux-relay/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-relay-aarch64-apple-darwin \
@@ -3559,7 +3613,7 @@ jobs:
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-relay
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/chatmux-relay/manifest.json \
+            --manifest-file "assets/chatmux-relay/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --machine-manifest \
             --machine-target aarch64-apple-darwin \
@@ -3568,28 +3622,7 @@ jobs:
             --machine-target aarch64-unknown-linux-musl \
             --artifact-directory assets/chatmux-relay
 
-      # The attestation is the only GitHub API write on the publish path, and it
-      # fails when GitHub refuses it for the rate limit ("API rate limit exceeded
-      # for installation": runs 40376958903 and 40380418761 on 2026-10-26 left
-      # their trees unpublished, and nightly-next promotion waited an hour). One
-      # retry 4 s later was not enough: run 40422130372's core budget had calls
-      # left, so the refusal was GitHub's secondary limit, and the retry hit it
-      # again. So it is tried four times. Each failed try waits through
-      # scripts/ci/gh_budget_wait.sh --backoff-probe, which reads the attestations
-      # API (the refused write's own API, with the same token) and, while GitHub
-      # refuses that read for the rate limit, waits for the reset the refusal
-      # names and reads again; the next try runs once GitHub answers it. A fixed
-      # 60, 120 and 240 s, at most 15 minutes in all, was not enough: owner run
-      # 41017791425 (2026-10-30) was refused at 07:14, 07:15, 07:17 and 07:21,
-      # the limit still holding at its last try, so tree 13939dda was never published
-      # and the nightly fell behind. When the read is answered at once (a limit
-      # it does not share), the try waits as --backoff does (until the reset when
-      # /rate_limit reads a budget exhausted, else 60, 120, 240 s). At most 50
-      # minutes in all, inside the job's 75 with its 15 minutes of work. The
-      # last try is not continue-on-error, so no binary is published without
-      # provenance.
-      # Attest with the release App's own API budget: GITHUB_TOKEN's shared one held runs 48113865697 and
-      # 48118686758 12 min. feat-cmux-next only (its key stays off branch code); else, or a failed mint: GITHUB_TOKEN.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/attestation-retries.md
       - name: Mint the release App's attestation token
         id: attest-token
         if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
@@ -3611,14 +3644,14 @@ jobs:
           github-token: ${{ steps.attest-token.outputs.token || github.token }}
           subject-path: |
             assets/cmux-tui/cmux-tui-*
-            assets/cmux-tui/manifest.json
+            assets/cmux-tui/manifest*.json
             assets/cmux-tui-windows/cmux-tui-*
             assets/cmux-tui-windows/manifest.json
             assets/cmux-relay/cmux-relay-*
-            assets/cmux-relay/manifest.json
+            assets/cmux-relay/manifest*.json
             assets/chatmux-relay/chatmux-relay-*
             assets/chatmux-relay/cmux-tui-*
-            assets/chatmux-relay/manifest.json
+            assets/chatmux-relay/manifest*.json
           # These are file subjects, not OCI images. No artifact-metadata
           # storage records are created for this R2 publication.
           push-to-registry: false
@@ -3671,13 +3704,14 @@ jobs:
       # itself goes up, so a published manifest has its bundle. Not fatal: an
       # installer with no bundle asks the API as before.
       - name: Publish the manifest's Sigstore bundle
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && hashFiles('assets/cmux-tui/manifest.json') != ''
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && (hashFiles('assets/cmux-tui/manifest.json') != '' || hashFiles('assets/cmux-tui/manifest-universal.json') != '')
         continue-on-error: true
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
           # A failed try still sets bundle-path, to a file it never wrote, so
           # `a || b` picked try 1's empty path after try 2 attested: owner run
           # 47729002581 published no bundle for 3b0be0148b and nightly run
@@ -3693,7 +3727,7 @@ jobs:
             if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
           done
           [[ -s "$BUNDLE" ]] || { echo "::warning title=no attestation bundle::the attest step gave no bundle; installers use the attestations API"; exit 0; }
-          digest="$(sha256sum assets/cmux-tui/manifest.json | awk '{print $1}')"
+          digest="$(sha256sum "assets/cmux-tui/${MANIFEST_FILENAME:-manifest.json}" | awk '{print $1}')"
           # Any valid bundle for these bytes verifies, so a second run's identical
           # manifest finding the key written keeps the first (write-once, 75 = kept).
           status=0
@@ -3711,8 +3745,10 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
         run: |
           set -euo pipefail
+          manifest_file="${MANIFEST_FILENAME:-manifest.json}"
           # An earlier run may have published this commit already (a pull
           # request branch push, then its cmux-tui-pin-* branch after that run
           # finished). A rebuild is not byte-identical, so uploading it would
@@ -3750,13 +3786,14 @@ jobs:
             [[ "$conflict" == 0 ]] || return 75
           }
           published_before() {
-            local status=0
+            local status=0 mname="$manifest_file"
+            [[ "$1" == "cmux-tui-windows/"* ]] && mname="manifest.json"
             curl -fsS --proto '=https' --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 60 -o /dev/null \
-              "https://files.cmux.com/$1/manifest.json?earlier=$GITHUB_RUN_ID${2:+-$2}" 2>/dev/null || status=$?
+              "https://files.cmux.com/$1/$mname?earlier=$GITHUB_RUN_ID${2:+-$2}" 2>/dev/null || status=$?
             case "$status" in
               0) echo "::notice title=commit already published::keeping the earlier publication at https://files.cmux.com/$1/"; return 0 ;;
               22) return 1 ;;
-              *) echo "could not check https://files.cmux.com/$1/manifest.json (curl exit $status)" >&2; exit 1 ;;
+              *) echo "could not check https://files.cmux.com/$1/$mname (curl exit $status)" >&2; exit 1 ;;
             esac
           }
           # The kept publication's file set, from its manifest: two builds of
@@ -3804,8 +3841,10 @@ jobs:
             for name in "$directory"/*-checksums.txt; do
               [[ -f "$name" ]] && checksums="$checksums $(basename "$name")"
             done
+            local mname="$manifest_file"
+            [[ "$prefix" == "cmux-tui-windows/"* ]] && mname="manifest.json"
             find "$directory" -mindepth 1 -maxdepth 1 -type f -delete
-            fetch_published manifest.json
+            fetch_published "$mname"
             # Assigned first so a malformed manifest stops the step (set -e).
             names="$(python3 -c '
           import json, sys
@@ -3814,7 +3853,7 @@ jobs:
           for target in (m.get("artifacts") or {}).values():
               names.update(a["name"] for a in target.values())
           print(" ".join(sorted(names)))
-          ' "$directory/manifest.json")"
+          ' "$directory/$mname")"
             # The files are independent reads, each to its own name: 8 at once.
             # A name is read once: the legacy mux/ manifest also lists its
             # checksums file, and two reads of one name would race on the
@@ -3824,7 +3863,7 @@ jobs:
             # names are not, since the publication may never have had one.
             local seen=" "
             for name in $names; do
-              [[ "$name" == manifest.json || "$seen" == *" $name "* ]] && continue
+              [[ "$name" == "$mname" || "$seen" == *" $name "* ]] && continue
               seen="$seen$name "
               pool_run fetch_published "$name"
             done
@@ -3892,14 +3931,17 @@ jobs:
             # up side by side, and manifest.json still goes last, so it exists
             # only for a complete upload. Any other prefix keeps the serial
             # order.
+            local mname="$manifest_file"
+            [[ "$prefix" == "cmux-tui-windows/"* ]] && mname="manifest.json"
             if [[ "$write_once" == "true" ]]; then
               local sums=("$directory"/*-checksums.txt)
-              if [[ "${#sums[@]}" == 1 && -f "${sums[0]}" ]] && python3 - "${sums[0]}" <<'PY'
+              if [[ "${#sums[@]}" == 1 && -f "${sums[0]}" ]] && python3 - "${sums[0]}" "$mname" <<'PY'
           import hashlib, pathlib, sys
           claim = pathlib.Path(sys.argv[1])
+          mname = sys.argv[2]
           named = {line.split()[0] for line in claim.read_text().splitlines() if line.strip()}
           for path in claim.parent.iterdir():
-              if path == claim or path.name == "manifest.json":
+              if path == claim or path.name == mname:
                   continue
               digest = hashlib.sha256()
               with path.open("rb") as handle:
@@ -3925,7 +3967,13 @@ jobs:
               # last of 33 files (run 43751227908's prefix took 72 s at 8 at once).
               # The order inside this pool does not matter to the race handling.
               while IFS= read -r file; do
-                [[ "$file" == "$claim" || "$(basename "$file")" == manifest.json ]] && continue
+                local base_name
+                base_name="$(basename "$file")"
+                [[ "$file" == "$claim" || "$base_name" == "$mname" ]] && continue
+                # In supplement mode, non-Intel binaries already exist write-once under $prefix/.
+                if [[ "$mname" == manifest-universal.json && "$base_name" != *-x86_64-apple-darwin ]]; then
+                  continue
+                fi
                 pool_run upload_object "$file" "$prefix" "$cache" true
               done < <(ls -1S -- "$directory"/*)
               status=0
@@ -3935,9 +3983,9 @@ jobs:
                 return
               fi
               [[ "$status" == 0 ]] || exit "$status"
-              if [[ -f "$directory/manifest.json" ]]; then
+              if [[ -f "$directory/$mname" ]]; then
                 status=0
-                upload_object "$directory/manifest.json" "$prefix" "$cache" true || status=$?
+                upload_object "$directory/$mname" "$prefix" "$cache" true || status=$?
                 if [[ "$status" == 75 ]]; then
                   adopt_after_conflict "$directory" "$prefix"
                   return
@@ -3947,6 +3995,11 @@ jobs:
               return
             fi
             for file in "$directory"/*; do
+              local base_name
+              base_name="$(basename "$file")"
+              if [[ "$mname" == manifest-universal.json && "$base_name" != "$mname" && "$base_name" != *-x86_64-apple-darwin ]]; then
+                continue
+              fi
               status=0
               upload_object "$file" "$prefix" "$cache" "$write_once" || status=$?
               if [[ "$status" == 75 && "$write_once" == "true" ]]; then
@@ -4000,6 +4053,7 @@ jobs:
           python3 - "$GITHUB_SHA" "$legacy_assets" "$commit_time" <<'PY'
           import hashlib
           import json
+          import os
           import pathlib
           import sys
           from datetime import datetime
@@ -4027,7 +4081,7 @@ jobs:
                   path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files
               },
           }
-          (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          (root / (os.environ.get("MANIFEST_FILENAME") or "manifest.json")).write_text(json.dumps(manifest, indent=2) + "\n")
           PY
           publish_prefix "$legacy_assets" "mux/$GITHUB_SHA" "public, max-age=31536000, immutable" true &
           side_pids+=("$!")
@@ -4036,8 +4090,8 @@ jobs:
             wait "$pid" || side_status=$?
           done
           [[ "$side_status" == 0 ]] || exit "$side_status"
-          echo "Published: https://files.cmux.com/cmux-relay/$GITHUB_SHA/manifest.json"
-          echo "Published: https://files.cmux.com/chatmux-relay/$GITHUB_SHA/manifest.json"
+          echo "Published: https://files.cmux.com/cmux-relay/$GITHUB_SHA/$manifest_file"
+          echo "Published: https://files.cmux.com/chatmux-relay/$GITHUB_SHA/$manifest_file"
 
       # Only where latest is published (main's first pass): it keeps a bad
       # commit manifest out of latest/. Elsewhere "Verify published Unix
@@ -4162,16 +4216,7 @@ jobs:
           }
           publish_legacy_prefix "mux/latest" "no-cache, no-store, must-revalidate"
 
-      # The stable Windows download (CMUX-570; Leo: "anyone should be able to
-      # install/use TUI"): cmux-tui-windows/latest/ rolls to the newest main
-      # commit whose Windows build published, as cmux-tui/latest/ does for
-      # macOS and Linux. Its own prefix, so the public installer's
-      # cmux-tui/latest/ still lists no Windows file. Only a main dispatch
-      # with include_windows builds Windows, and dispatches may overlap or
-      # target an older commit, so latest moves only forward (GitHub's
-      # compare says this commit is ahead of the one it names, or there is
-      # none yet). The immutable manifest is verified first, latest's
-      # manifest.json is written last, and it is read back.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-stable-windows-delivery.md
       - name: Publish rolling Windows latest artifacts
         if: github.ref == 'refs/heads/main' && env.CMUX_TUI_PUBLISH_PASS == 'windows' && steps.windows.outputs.present == 'true'
         env:
@@ -4237,22 +4282,16 @@ jobs:
           verify_windows "cmux-tui-windows/latest" "?verify=$GITHUB_SHA"
           echo "Published: https://files.cmux.com/cmux-tui-windows/latest/manifest.json"
 
-      # The first pass's last gate before publish-tree, read from this job's
-      # own copy: the bytes it uploaded, or the earlier publication it kept
-      # (Upload to R2 reads that one from R2 into the same directories). Each
-      # manifest's provenance, required artifacts and digests are checked as
-      # the read-back below checks them, in seconds. The read-back through
-      # files.cmux.com took 143 s of every push's path to its tree
-      # (run 40921878495) and adds nothing publish-tree needs: the attestation
-      # ran before the upload, each prefix's manifest.json was written last,
-      # and publish-tree checks every companion it takes against that
-      # manifest. So in this pass it runs in verify-publish, beside the tree.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-unix-manifest-verification.md
       - name: Verify the kept Unix manifests
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
+        env:
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
         run: |
           set -euo pipefail
+          manifest_file="${MANIFEST_FILENAME:-manifest.json}"
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/cmux-tui/manifest.json \
+            --manifest-file "assets/cmux-tui/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-tui-aarch64-apple-darwin \
@@ -4285,7 +4324,7 @@ jobs:
             --forbid-artifact cmux-tui-acpmux-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-tui
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/cmux-relay/manifest.json \
+            --manifest-file "assets/cmux-relay/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-relay-aarch64-apple-darwin \
@@ -4295,7 +4334,7 @@ jobs:
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-relay
           python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-file assets/chatmux-relay/manifest.json \
+            --manifest-file "assets/chatmux-relay/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --machine-manifest \
             --machine-target aarch64-apple-darwin \
@@ -4303,6 +4342,32 @@ jobs:
             --machine-target x86_64-unknown-linux-musl \
             --machine-target aarch64-unknown-linux-musl \
             --artifact-directory assets/chatmux-relay
+
+      - name: Publish universal tree marker
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1' && needs.tree-preflight.outputs.key != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
+          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
+          MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
+        run: |
+          set -euo pipefail
+          manifest_file="${MANIFEST_FILENAME:-manifest.json}"
+          key_args=(--tree-key "$TREE_KEY")
+          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$TREE_KEY" ]]; then
+            key_args+=(--tree-key "$LEGACY_KEY")
+          fi
+          python3 scripts/cmux-next/rc_tui_reuse.py write-universal-marker \
+            --uploader scripts/ci/upload-r2-object.py \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries \
+            "${key_args[@]}" \
+            --commit "$GITHUB_SHA" \
+            --manifest-name "$manifest_file" \
+            --manifest-file "assets/cmux-tui/$manifest_file"
 
       # The Cloud VM image roll (cloud-vm-image-roll.yml) for this build, as soon as the immutable,
       # attested commit manifests are published and checked above. It no longer waits for verify-publish's
@@ -4327,12 +4392,13 @@ jobs:
         if: env.CMUX_TUI_PUBLISH_PASS != 'unix'
         run: &verify-published-unix-manifests |
           set -euo pipefail
+          manifest_file="${MANIFEST_FILENAME:-manifest.json}"
           # The manifests are read-only and independent: each check runs at
           # once, and every one is waited on before the step can pass.
           pids=()
           verify() { "$@" & pids+=("$!"); }
           verify python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-url "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json" \
+            --manifest-url "https://files.cmux.com/cmux-tui/$GITHUB_SHA/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-tui-aarch64-apple-darwin \
@@ -4374,7 +4440,7 @@ jobs:
               --artifact-base-url "https://files.cmux.com/cmux-tui-windows/$GITHUB_SHA"
           fi
           verify python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA/manifest.json" \
+            --manifest-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --require-provenance \
             --require-artifact cmux-relay-aarch64-apple-darwin \
@@ -4384,7 +4450,7 @@ jobs:
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA"
           verify python3 cmux-tui/scripts/verify_published_manifest.py \
-            --manifest-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA/manifest.json" \
+            --manifest-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA/$manifest_file" \
             --expected-commit "$GITHUB_SHA" \
             --machine-manifest \
             --machine-target aarch64-apple-darwin \
@@ -4463,24 +4529,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -4493,33 +4542,14 @@ jobs:
           persist-credentials: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       - name: Verify published Unix manifests
+        env:
+          MANIFEST_FILENAME: ${{ needs.publish.outputs.manifest_name || 'manifest.json' }}
         run: *verify-published-unix-manifests
 
-  # A push that builds nothing still gets its commit manifest. A run whose key
-  # another run owns defers to it (tree-owner-wait), and a run whose tree is
-  # published skips its build (tree-preflight); neither ran publish, so 14 of
-  # the 17 first-parent feat-cmux-next commits from ed8510c8 to f8a39fdd had no
-  # cmux-tui/<sha>/manifest.json (2026-11-13). This job writes it from the
-  # published tree's bytes, with no build (scripts/ci/adopt_cmux_tui_commit.py),
-  # and attests it as this commit's, as publish does: installers check the
-  # attestation against the commit they expect, so only a run of this commit
-  # can write it. It writes nothing unless every object it names answers 200
-  # now. A deferring run whose owner has not published yet leaves it pending:
-  # the owner re-runs it once the tree is published (rerun-deferred-commits),
-  # and that attempt writes it. One look, no waiting.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-empty-build-manifest.md
       - name: Drop the mirror-borrowing git store
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
@@ -4557,24 +4587,7 @@ jobs:
       # run (verify-cdn-publication is red).
       state: ${{ steps.adopt.outputs.state }}
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -4590,6 +4603,7 @@ jobs:
             scripts/ci/ensure-gh-attestation.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
+            .node-version
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -4603,26 +4617,13 @@ jobs:
             scripts/ci/ensure-gh-attestation.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
+            .node-version
           sparse-checkout-cone-mode: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Prepare the commit prefix from the published tree
         id: adopt
         env:
@@ -4723,30 +4724,26 @@ jobs:
             --forbid-artifact cmux-tui-acpmux-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-tui
 
-      - name: Attest raw binary subjects
-        id: attest_adopted
+      # Signed offline (scripts/ci/attest-offline/sign.mjs: OIDC, Fulcio and
+      # Rekor, no GitHub REST call), so no API budget gates the manifest. Run
+      # 48895965614 lost both actions/attest-build-provenance tries to the
+      # installation rate limit on the attestations API write, wrote no
+      # manifest, and verify-cdn-publication read a 404 until the next push
+      # re-ran this job. A signing failure fails here, red, before any upload.
+      - name: Put the pinned Node on PATH
         if: steps.adopt.outputs.state == 'adopted'
-        continue-on-error: true
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with: &attest-adopted
-          subject-path: |
-            assets/cmux-tui/cmux-tui-*
-            assets/cmux-tui/manifest.json
-          push-to-registry: false
+        run: bash scripts/ci/ensure-setup-node.sh "$(tr -d '[:space:]' < .node-version)"
 
-      - name: Back off before the last attestation try
-        if: steps.attest_adopted.outcome == 'failure'
+      - name: Sign raw binary subjects offline
+        id: sign_adopted
+        if: steps.adopt.outputs.state == 'adopted'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_BUDGET_WAIT_MAX_SECONDS: "900"
-          ATTEST_PROBE: repos/${{ github.repository }}/attestations/sha256:0000000000000000000000000000000000000000000000000000000000000000
-        run: bash scripts/ci/gh_budget_wait.sh --backoff-probe 1 "$ATTEST_PROBE" "the attestation"
-
-      - name: Attest raw binary subjects (last try)
-        id: attest_adopted_2
-        if: steps.attest_adopted.outcome == 'failure'
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with: *attest-adopted
+          SIGSTORE: ${{ github.event.repository.visibility == 'public' && 'public-good' || 'github' }}
+        run: |
+          set -euo pipefail
+          npm ci --prefix scripts/ci/attest-offline --ignore-scripts --no-audit --no-fund
+          node scripts/ci/attest-offline/sign.mjs "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json" \
+            assets/cmux-tui/cmux-tui-* assets/cmux-tui/manifest.json
 
       # The bundle, the binaries, then manifest.json last: a manifest exists
       # only for a complete prefix. All write-once; an identical object is kept.
@@ -4757,17 +4754,12 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          # A failed try still sets bundle-path to a file it never wrote: take
-          # the first written one ("Publish the manifest's Sigstore bundle").
-          BUNDLE_1: ${{ steps.attest_adopted.outputs.bundle-path }}
-          BUNDLE_2: ${{ steps.attest_adopted_2.outputs.bundle-path }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: |
           set -euo pipefail
-          BUNDLE=""
-          for b in "$BUNDLE_1" "$BUNDLE_2"; do
-            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
-          done
+          # Installers verify the manifest offline from this bundle: no bundle, no manifest.
+          BUNDLE="$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
+          [[ -s "$BUNDLE" ]] || { echo "::error::no signed bundle at $BUNDLE"; exit 1; }
           upload() { # <file> <key> <content type>
             python3 scripts/ci/upload-r2-object.py --write-once --file "$1" --endpoint-url "$R2_ENDPOINT" \
               --bucket cmux-binaries --key "$2" --content-type "$3" \
@@ -4809,13 +4801,15 @@ jobs:
             exit "$status"
           fi
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
-      - name: Drop the mirror-borrowing git store
-        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      # The attestations API copy is a convenience (`gh attestation verify`
+      # without --bundle): one try after the manifest, no budget wait, never red.
+      - name: Store the attestation (one try, no budget wait)
+        if: steps.sign_adopted.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
+      - *drop-mirror-store-step
 
   # A published tree re-runs every run that deferred to it: each built nothing,
   # and its re-run writes its own commit manifest (adopt-commit-manifest). The
@@ -4846,16 +4840,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       # As notify-unpublished-tree's hand-off: a rate-limited workflow token
       # moves to the cmux-bot App's (HANDOFF_NEVER_SILENT).
@@ -4916,24 +4901,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -4957,23 +4925,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       # Two runs skip the check. A deferring run whose owner has not published
       # yet (adopt-commit-manifest state pending): the owner re-runs it once the
       # tree is published, and that attempt adopts and is checked here. And a
@@ -5007,13 +4961,7 @@ jobs:
             exit 0
           fi
           python3 scripts/ci/verify_cmux_tui_publication.py --sha "$GITHUB_SHA" --tree-key "$TREE_KEY"
-      - name: Drop the mirror-borrowing git store
-        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-store-step
 
   # The Windows pass of publish (the same steps): this commit's
   # cmux-tui-windows/<sha>/ prefix, once build-windows is done. The prefixes the
@@ -5025,7 +4973,7 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: publish the Windows daemon to R2
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-windows.outputs.windows_built == 'true' }}
-    needs: [publish, build-windows]
+    needs: [tree-preflight, publish, build-windows]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # As publish: the shared steps' attestation retry may wait up to 50 minutes, and their downloads retry.
     timeout-minutes: 90
@@ -5037,22 +4985,7 @@ jobs:
       CMUX_TUI_PUBLISH_PASS: windows
     steps: *publish-steps
 
-  # The source-addressed copy cmux-next dev, tagged and nightly builds fetch
-  # (scripts/cmux-next/pin-cmux-tui.sh fetch). Published only after the build,
-  # the commit-addressed publication and the cmux_next_ daemon tests of this
-  # commit pass. A key is published once: the first passing commit with a tree
-  # wins, and a later commit with the same tree keeps that binary.
-  # MACOS-CROSS-COMPILE-ON-LINUX shadow. Builds every macOS artifact of the
-  # build job on Linux without an Apple SDK (cmux-app-host, cmux-browser-host,
-  # cmux-cloud, libghostty-vt, and through the framework stubs in
-  # scripts/ci/macos-stubs: cmux-tui, cmux-tui-hook, acpmux, cmux-relay,
-  # chatmux-relay) and compares each with the Mac-built artifact that `publish`
-  # just uploaded for this commit (scripts/ci/macos-cross.sh, macho_parity.py).
-  # It replaces nothing: no job reads its output, it holds no credentials, and
-  # continue-on-error keeps a red comparison out of the run's conclusion. The
-  # report is the job summary and the macos-cross-parity artifact. The switch
-  # file scripts/ci/cmux-tui-darwin-builder moves publication to the same
-  # Linux build once this comparison is clean.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-macos-cross-shadow-context.md
   macos-cross-shadow:
     name: macOS cross-compile shadow (Linux, compare only)
     needs: [tree-preflight, publish]
@@ -5072,12 +5005,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Unit-test the parity verdict and the stub tools
         run: |
           python3 tests/test_ci_macho_parity.py
@@ -5257,12 +5185,7 @@ jobs:
                   raise SystemExit(f"checksum mismatch for {path.name}")
           PY
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail
@@ -5278,23 +5201,8 @@ jobs:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: publish tree-addressed cmux-tui
-    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
-    # Independent of the daemon tests on every ref (chief 2026-10-13, hq-11;
-    # cx-y0nf2): their macOS runner queues up to ~1 h, and every dev build
-    # waited for the tree. A published tree does not mean the daemon tests
-    # passed: source.json says daemonTests "separate", publish-tree-tested
-    # writes tree/<key>/daemon-tests.json when they do, and the feat-cmux-next
-    # channel (point-feat-channel) requires it; nightly-next promotion does not
-    # (2026-10-28, mark-tree-commits). A run whose tests fail
-    # leaves the tree unmarked; any later testing run of the key finds it so
-    # (tree-preflight daemon_tested, tree-owner-wait unmarked), runs them and
-    # writes the marker. A lane-branch push (tree-preflight's daemon-policy)
-    # does not run them at all.
-    # This job must not need cmux-next-daemon-tests: a job starts only after
-    # every job it needs ends, whatever its `if` says. With that need, no
-    # feat-cmux-next tip of 2026-10-14 published a tree while 12 daemon-test
-    # jobs queued for the one promote runner
-    # (tests/test_cmux_tui_feat_publish_order.py).
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.tree-preflight.outputs.rc_build_mode != 'x86_64-only' && needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-independent-tree-publish.md
     needs: [tree-preflight, publish]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # A slow companion fetch may take its retries (fetch below), and each
@@ -5321,17 +5229,7 @@ jobs:
           persist-credentials: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       # DOWNLOAD_STALL_RETRY (cmux#51086): on 2026-11-22 run 45060021944's
       # "Download the Linux arm64 cmux-tui" hung (its first two downloads took
@@ -5394,18 +5292,8 @@ jobs:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
+      - *lay-ci-stable-step
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree
         run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
@@ -5895,16 +5783,7 @@ jobs:
           KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
         run: *verify-tree-key
 
-      # cmux-next runs that probed this tree before it was published left a
-      # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner
-      # waited). Start them now: cmux-next.yml same-tree mode.
-      # NOTIFY_NEVER_LOST (lw#5184): a notify GitHub refuses (a spent
-      # github.token included) leaves a cmux-next-tree-notify-pending record
-      # that the next feat-cmux-next push's sweep-pending-tree-notify makes again
-      # on the cmux-bot App's token. publish-tree mints no App token itself: it
-      # runs in the `artifacts` environment, for cmux-tui-pin-* helper branches
-      # too, which holds only R2 upload secrets
-      # (tests/test_ci_production_secrets_protected_env.py).
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-tree-notify-waiters.md
       - name: Start the cmux-next tree jobs that waited for this tree
         id: tree-notify
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
@@ -5930,18 +5809,7 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
 
-      # RFD 0166 step 2: the smaller acpmux update files beside the tree's
-      # binaries, which `acpmux machine self-update` reads before the raw
-      # binary: <name>.zst and <name>.from-<old sha256>.zst, a zstd
-      # --patch-from against the build feat-cmux-next names now (what the
-      # machines run; A1 measured about 11% of the binary). Content-named and
-      # write-once, made only from the bytes tree/<key>/<name> is, and never a
-      # publish failure: the client checks each against the channel's sha256
-      # and falls back to the raw binary, so a missing one costs a request.
-      # Last in the pass, after the waiting tree jobs, the nightly-next marker
-      # and the tick: it took about 5 min of the job's 8 (controller timing
-      # feed, 2026-12-02) and held all three back, so every tree commit
-      # reached the NEXT nightly 5 min later than it had to.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-acpmux-delta-publish.md
       - name: Publish the acpmux update files (zstd and patch-from)
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
         continue-on-error: true
@@ -5990,15 +5858,7 @@ jobs:
       CMUX_TUI_PUBLISH_PASS: windows
     steps: *publish-tree-steps
 
-  # The daemon tests passed for this tree (chief 2026-10-13): one write-once
-  # marker per key, after publish-tree published the tree,
-  # or for a tree another run published unmarked (tree_ready, unmarked). No
-  # publisher writes it (cx-y0nf2): only this job, only after this run's daemon
-  # tests of the same key passed. point-feat-channel moves the feat-cmux-next
-  # channel to a tree whose source.json says daemonTests "separate" only when
-  # the marker exists. Nightly-next promotion no longer reads it (2026-10-28).
-  # Only a macOS run of those tests writes it: a pin push tests on Linux, and
-  # the feat-cmux-next push of its tree then tests it on its Mac pool.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-tested-marker-context.md
   publish-tree-tested:
     # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
@@ -6008,18 +5868,7 @@ jobs:
     outputs:
       pointed: ${{ steps.point.outputs.pointed }}
     needs: [tree-preflight, tree-owner-wait, publish-tree, cmux-next-daemon-tests]
-    # Any OS: the Linux gate's pass marks the tree (Leo, 2026-10-26), and the
-    # marker names the OS it ran on.
-    # The marker records only that this key's daemon tests passed, so it is written on a pass whether or not the
-    # tree is published yet, by this run or any other. Every reader checks publication itself first
-    # (completion.json or source.json: cmux-tui-point-channel.sh, cmux_tui_channel_keeper.py tree_state,
-    # tree-commit-marker.sh daemon_tested, and the tree_ready-gated preflight and owner-wait reads). Gating the
-    # write on publication lost the marker for good: run 46255018654 passed at 11:30Z, a same-key run published
-    # at 14:04Z, after this run had ended, and the feat-cmux-next channel sat on beeabbc2 for 7 h (2026-11-29).
-    # always(), not !cancelled(): a run cancelled after the tests passed (its darwin build superseded or timed
-    # out) still writes it. A superseded test job has no key output, so the key match keeps it from marking.
-    # A pull_request run keeps the earlier publication gate (it never publishes, and a fork's run has no R2
-    # secrets), so the widening adds no event that reaches the artifacts environment.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-test-tree-marker.md
     if: ${{ always() && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key && (github.event_name != 'pull_request' || needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
@@ -6031,24 +5880,9 @@ jobs:
           persist-credentials: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Write the daemon-tests marker
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6081,14 +5915,7 @@ jobs:
           scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
           echo "pointed=true" >> "$GITHUB_OUTPUT"
 
-  # A Team-signed copy of this push's darwin tree build, for hot-apply into a Team-signed app (a
-  # NIGHTLY, cmuxterm-hq#11364): cmux-tui-team-signed.yml signs it with the NEXT nightly's identity,
-  # which only ref nightly-next can hold, so this asks for a run there. It holds nothing: no job
-  # needs it, it never fails the run, and a missing workflow on nightly-next (before a promotion
-  # carries it) is a warning. A feat-cmux-next dispatch asks too: the windowed tree build
-  # (request-nightly-next.sh, publish-bot-head-tree.sh) is a dispatch, and the pushes of its key
-  # deferred before it published, so a push-only request left that tree unsigned for good and its
-  # daemon never hot-applied into a NIGHTLY (05817a1d2d3a, run 44978301534, 2026-11-22).
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-team-signed-tree-request.md
   request-team-signed-tree:
     name: request the Team-signed tree
     needs: [tree-preflight, publish-tree-tested]
@@ -6111,16 +5938,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       # As request-image-roll: a rate-limited github.token moves the dispatch to the cmux-bot App's
       # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE).
@@ -6134,12 +5952,7 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       # Every push whose tree is published and tested asks, as point-feat-channel moves: also one whose
       # tree another run published and tested (publish-tree-tested is then skipped). Most pushes keep
       # the tree key of the one before, whose set is signed already: those dispatch nothing. The key names the run's concurrency group, so a burst of pushes of one new key signs once.
@@ -6187,17 +6000,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 400
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6239,24 +6042,9 @@ jobs:
           fetch-depth: 400
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
@@ -6305,24 +6093,9 @@ jobs:
           persist-credentials: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
@@ -6352,24 +6125,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *mirror-action-step
       - name: Check out the workspace (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -6383,17 +6139,7 @@ jobs:
           fetch-depth: 41
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       - name: Write the tree-commit markers
         env:
@@ -6407,12 +6153,7 @@ jobs:
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6496,17 +6237,7 @@ jobs:
           fetch-depth: 41
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       # As notify-unpublished-tree's hand-off: a rate-limited workflow token
       # moves to the cmux-bot App's (HANDOFF_NEVER_SILENT).
@@ -6522,12 +6253,7 @@ jobs:
           permission-actions: write
           permission-pull-requests: read
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Re-run the runs of commits whose tree is published and manifest missing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6571,16 +6297,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       # As notify-unpublished-tree's hand-off: a rate-limited workflow token
       # moves to the cmux-bot App's (HANDOFF_NEVER_SILENT).
@@ -6649,40 +6366,9 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
 
-  # Cloud machines keep their cmux-tui and cmux-tui-hook on the newest
-  # feat-cmux-next build by themselves (the updater role of `cmux host run`,
-  # cmux-tui/crates/cmux-host/src/updater): they read the signed
-  # cmux-tui/channels/cloud-machine.json, the commit-addressed URL, sha256
-  # and size of each Linux binary, and update when idle. The payload is
-  # checked against a download of each binary
-  # (scripts/ci/cmux-machine-channel.py) and signed with the web update
-  # key (scripts/ci/cmux-machine-channel-point.sh with
-  # scripts/cmux-next/web-ota-pointer.py, the same envelope; the machine
-  # checks the purpose and channel, the app's web updater refuses any
-  # channel but its own). Only this checkout's scripts touch the key. An
-  # older run never moves the channel back (web-ota-pointer.py newer).
-  #
-  # The thin machine-channel build and its point run in cmux-machine-channel.yml, on every
-  # feat-cmux-next push that changes the tree (MACHINE_CHANNEL_THIN, LINUX_X86_64_FIRST: x86_64 first, then
-  # both targets): here they waited for the
-  # coalesce window (cmux#54889: 75 of 97 merge-to-channel minutes). point-machine-channel below
-  # is the fallback after publish.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-cloud-machine-tree-delivery.md
 
-  # The signed Linux release file of every commit this run built (cmux-tui/<sha>/release.json, and its
-  # tree's when this run published the tree), on a feat-cmux-next or nightly-next push. The NEXT NIGHTLY
-  # ships feat-cmux-next commits, and cmux-linux-nightly-follow.sh (point-machine-channel, every
-  # feat-cmux-next push) re-signs linux-nightly.json for the NIGHTLY's commit only when that commit has a
-  # release.json. point-machine-channel signed the feat ones, but a newer push's point replaces a pending
-  # one, so most built trees got no file, and mark-tree-commits found no tree file to alias for the commits
-  # that adopted them: the NIGHTLY of 2026-11-27 (c6ff1246, tree 96376a3c) had none, and linux-nightly
-  # stayed on 0a6830e6 from 2026-11-26 08:46Z. This job has no concurrency group, so no later push
-  # replaces it. --commit-only: no channel moves here; point-machine-channel moves linux-feat-cmux-next
-  # from this file (linux-release-sign.sh keeps a published one), linux-nightly follows the NIGHTLY's appcast.
-  # The payload's channel is feat-cmux-next, as every per-commit file's: a file is written once and
-  # verified for its signer's channel, so a nightly one would refuse a later feat commit of the same
-  # tree (and its channel's copy of the kept bytes); the follow step re-signs it for nightly (repoint).
-  # The same rule as feat: only bytes equal to this run's own build artifacts are signed. Delivery for the
-  # installers, not a gate: a failure is a warning.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/commit-linux-release-signing.md
   sign-nightly-linux-release:
     environment:
       name: artifacts
@@ -6721,12 +6407,7 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6751,19 +6432,7 @@ jobs:
             echo "::warning::the signed Linux release file of $GITHUB_SHA was not published; linux-nightly keeps its commit"
           fi
 
-  # After publish and verify-publish, as the fallback for cmux-machine-channel.yml's points: it moves the channel when
-  # the early job skipped or failed, and otherwise finds it current and keeps it.
-  # A push that builds nothing (its tree already published, as a PR-first merge's tree is by the lane
-  # head's run, or another run owns its key) has no build, publish or verify-publish, so it
-  # moves the channel from the manifest adopt-commit-manifest wrote (or found) instead: the fat
-  # cmux-tui/<sha>/ names, the first URL updater/channel.rs allowed_urls accepts. No machine/ copy of
-  # such a commit exists (only cmux-machine-channel.yml uploads one, from its own build).
-  # 93d73d7b (run 43479235288) adopted its manifest at 18:07:54Z and, before this, the channel waited
-  # for the next built commit at 18:22Z. The channel still never moves back (web-ota-pointer.py newer).
-  # It never moves for identical code either (cmux-machine-channel-point.sh --same-tree): a channel on
-  # a commit with this commit's tree key stays, so an adopted tree does not swap a machine's thin
-  # build for the fat build of the same source, and the fat build of the commit the early job pointed
-  # at is kept out by its same commit.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-machine-channel-fallback.md
   point-machine-channel:
     # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
@@ -6793,17 +6462,7 @@ jobs:
           fetch-depth: 402
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       # As noted above ("This run's Linux build for linux-release-sign.sh, over ...").
       - name: Download this run's Linux build
@@ -6814,12 +6473,7 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
       # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
       # judged as the server against each of them, with the channel's current commit as the base. The job summary
@@ -6873,21 +6527,7 @@ jobs:
           # --same-tree: a channel on a commit of this commit's tree key (the adopted tree, or this
           # commit's own build from cmux-machine-channel.yml) is the same code and stays.
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir" --same-tree
-          # Then the signed Linux release files (cmuxterm-hq docs/design/linux-signed-packages.md):
-          # cmux-tui/<sha>/release.json (written once) and cmux-tui/channels/linux-feat-cmux-next.json
-          # (forward only), the same envelope and key with purpose cmux-linux-release, so neither file
-          # stands in for a Cloud machine update. A bucket writer controls every byte in the bucket, the
-          # manifest included, and publish adopts (and attests) whatever Linux bytes the prefix already
-          # serves, so CI signs only bytes equal to this run's own build artifacts (GitHub's artifact store,
-          # --binaries-dir). Bytes another run uploaded first are not signed by this one. Delivery for the
-          # installers, not a gate: a failure is a warning and never holds the Cloud machine channel above.
-          # A run that built nothing (an adopted manifest) has no build artifacts to sign against.
-          # The run that published tree/<key>/ (publish-tree) signs the tree's release.json too: the payload
-          # names the tree's copies (--tree-key) and carries tree_key, and cmux-machine-channel-point.sh
-          # writes it once to tree/<key>/release.json, then to cmux-tui/<sha>/release.json, then the channel,
-          # which so names the tree. Its bytes must be this run's build as well: a tree another run published
-          # first (other bytes) is refused, and this run signs its own commit's files as before. The commits
-          # that share the tree and build nothing get their release.json from mark-tree-commits (an alias).
+          # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-signed-release-files.md
           if [[ "$VERIFY_PUBLISH" != success ]]; then
             echo "This run built nothing: the next built push signs its own Linux release file."
             exit 0
@@ -7023,37 +6663,13 @@ jobs:
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
 
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
-      # cmuxterm-hq docs/design/nightly-live-updates.md step 1: cmux-tui/<sha>/mac-live.json (written once; `cmux app
-      # try SHA` takes it live) and cmux-tui/channels/mac-live.json (forward only), the same envelope and key with
-      # purpose cmux-mac-live-update. It names the commit's darwin daemon binaries from the manifest (the Cloud
-      # machine channel's trust: the darwin build is not this job's) and live_from, the app commits that can take
-      # them live. Failure fails this delivery job so it can be retried and alerted; builds do not wait on it.
-      # It also names the NIGHTLY's signed Screen Sharing helper of the commit's helper source key under the
-      # top-level key screen_sharing_helper (never in targets, which every older `cmux app try` refuses to grow),
-      # when cmux-tui-team-signed.yml signed one within 20 minutes (scripts/ci/mac-live-screen-sharing-helper.sh):
-      # the app runs screen sharing only from its helper, so a cmux-rd host change goes live only with it. A helper
-      # that could not be copied is a warning: the file still goes out, carrying none.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-mac-live-signing-envelope.md
       - name: Sign the Mac live update file
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -7098,13 +6714,88 @@ jobs:
                  rm -rf "$ml/binaries"
                  scripts/ci/cmux-machine-channel-point.sh "$ml/payload.json" "$ml" ${only:+"$only"}' _ ${helper[@]+"${helper[@]}"}
 
-  # The fallback for publish's "Request the Cloud VM image roll": only when that dispatch failed, after the
-  # read-back of the same commit manifests point-machine-channel reads. The roll's plan decides whether the
-  # build changes what the image carries; its concurrency keeps one roll running and replaces a waiting one.
-  # It also asks for a push whose tree another run already published (publish skipped, adopt-commit-manifest
-  # wrote or found this commit's manifest): 2026-11-28 10:21-11:20Z every feat-cmux-next window run reused a
-  # tree its PR run had published, so no roll was asked for after 09:00Z and production's image fell 39
-  # commits behind (run 46137991047: tree preflight ready, publish and both roll requests skipped).
+  # MAC_LIVE_ONLY (inputs.mac_live_only): the PR try build's Mac live update, from the darwin leg alone. Leo
+  # (2026-12-09): "we need to like, fundmaentally just do this, with or without prism rn" and "this aint it".
+  # One job instead of publish, verify-publish and point-mac-live-channel: run 48266722745 (a request-pr dispatch,
+  # 2026-12-09) wrote mac-live.json 18 min after its darwin leg ended, 13 of them queued between those jobs.
+  # The files go to cmux-tui/<sha>/machine/<name>-aarch64-apple-darwin: every `cmux app try` takes that url
+  # (cmux-host updater::channel::allowed_urls), and no publish writes darwin files there, so a later full build of
+  # the same commit (fast-forwarded onto feat-cmux-next) uploads its own bytes to cmux-tui/<sha>/ with no write-once
+  # conflict. No commit manifest and no tree are written, so nothing adopts a darwin-only build; that full build's
+  # point-mac-live-channel keeps this per-commit file and still moves the channel (cmux-machine-channel-point.sh).
+  publish-try-mac-live:
+    name: publish the Mac live update (try build)
+    needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') }}
+    environment:
+      name: artifacts
+      deployment: false
+    # It holds R2 credentials, so it takes publish's owned credentialed label, never an overflow vendor (RFD 0106).
+    # It was blacksmith-8vcpu-ubuntu-2404, a label no runner of ours carries (tests/test_ci_runs_on_live_set.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish)
+    # The step's own limits: 600 s (upload), 60 s (helper), 120 s (tree key) and 900 s (sign and upload), plus checkout.
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # live-from walks at most 400 first parents, including a merge's parents.
+          fetch-depth: 402
+
+      # try-upload, `payload --machine-path` and the try-file keep in cmux-machine-channel-point.sh live in
+      # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
+      # failed `invalid choice: 'try-upload'` (run 48798944253). tree-preflight needs ci-infra-overlay.
+      - *lay-ci-stable-step
+
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
+
+      - name: Download the darwin build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-aarch64-apple-darwin
+          path: ${{ runner.temp }}/try-darwin
+
+      - name: Upload the darwin bin files and sign the try build's Mac live update file
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          ml="$RUNNER_TEMP/mac-live"
+          mkdir -p "$ml" && chmod 700 "$ml"
+          export ml GITHUB_SHA GITHUB_RUN_ID
+          # Write-once; a file another attempt already wrote is kept and its bytes are the ones named.
+          timeout 600 python3 scripts/ci/cmux-machine-channel.py try-upload --binaries-dir "$RUNNER_TEMP/try-darwin" \
+            --commit "$GITHUB_SHA" --out "$ml/manifest.json"
+          extra=() status=0
+          # As point-mac-live-channel for a PR head: the helper already signed for its key, or none (no wait).
+          record="$(timeout 60 scripts/ci/mac-live-screen-sharing-helper.sh "$GITHUB_SHA" "$ml" 0)" || status=$?
+          if [[ "$status" != 0 ]]; then
+            echo "::warning::the Screen Sharing helper of $GITHUB_SHA was not copied (exit $status); its Mac live update file carries none"
+          elif [[ -n "$record" ]]; then
+            extra+=(--screen-sharing-helper "$record")
+          fi
+          if tree_key="$(timeout 120 python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)" \
+             && [[ "$tree_key" =~ ^[0-9a-f]{40}$ ]]; then
+            extra+=(--tree-key "$tree_key")
+          fi
+          timeout 900 bash -euo pipefail -c '
+                 python3 scripts/cmux-next/hot-apply.py live-from "$GITHUB_SHA" > "$ml/live-from.json"
+                 python3 scripts/ci/cmux-machine-channel.py payload --purpose mac-live --machine-path --manifest "$ml/manifest.json" \
+                   --live-from "$ml/live-from.json" --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" \
+                   --download-dir "$ml/binaries" --out "$ml/payload.json" "$@"
+                 rm -rf "$ml/binaries"
+                 scripts/ci/cmux-machine-channel-point.sh "$ml/payload.json" "$ml" --commit-only' _ ${extra[@]+"${extra[@]}"}
+          echo "\`cmux app try\` takes https://files.cmux.com/cmux-tui/$GITHUB_SHA/mac-live.json (try build: darwin only)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-cloud-image-roll-fallback.md
   request-image-roll:
     name: request the Cloud VM image roll
     needs: [publish, verify-publish, adopt-commit-manifest]
@@ -7127,16 +6818,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       # publish's own dispatch and this one both failed on "HTTP 403: API rate limit exceeded for
       # installation" in run 43797999732 (2026-11-16): every workflow's github.token shares one hourly
@@ -7152,12 +6834,7 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Dispatch the image roll
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7208,17 +6885,7 @@ jobs:
           fetch-depth: ${{ github.ref == 'refs/heads/feat-cmux-next' && 1 || 40 }}
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-full-checkout-step
 
       # As request-image-roll: a rate-limited github.token moves each gh call to the cmux-bot App's
       # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE), so a spent shared budget asks anyway.
@@ -7233,12 +6900,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-step
       - name: Send gh calls through the budget wrapper
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
 
@@ -7302,16 +6964,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.repository == 'manaflow-ai/cmux'"
@@ -7345,8 +6998,9 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
+      # A try build (MAC_LIVE_ONLY) publishes no tree on purpose: nothing failed to report. It still hands the key on.
       - name: Report the unpublished tree to the cmux-next runs that wait for it
-        if: needs.tree-preflight.outputs.tree_ready != 'true' && needs.cmux-next-daemon-tests.outputs.superseded != 'true'
+        if: needs.tree-preflight.outputs.tree_ready != 'true' && needs.cmux-next-daemon-tests.outputs.superseded != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))
         continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -7373,25 +7027,7 @@ jobs:
           overwrite: true
 
 
-      # Runs of this key that deferred to this one (tree-owner-wait) left a
-      # cmux-tui-tree-deferred-<key> artifact and ended. Re-run one, a
-      # feat-cmux-next push first, so it wins the claim and builds the key.
-      # Each marker is used once, a deferred run is re-run at most twice, and
-      # an owner that failed only on GitHub's rate limit or attestation hands
-      # nothing off (scripts/ci/cmux_tui_tree_handoff.py).
-      #
-      # HANDOFF_NEVER_SILENT: on 2026-11-13 run 43346255778 ended without its
-      # tree while a feat-cmux-next run had deferred to it. The hand-off's
-      # first read answered "API rate limit exceeded for installation" (the
-      # workflow token's hourly budget was spent), the step was
-      # continue-on-error, and the job ended green with nothing re-run: no
-      # run built the tree. The hand-off now moves to the cmux-bot App's
-      # token when the workflow token is rate limited, and a hand-off that
-      # could not run fails this job in red.
-      # A dispatch owner hands off as a push owner does: the claim elects a feat-cmux-next or main dispatch
-      # (a manual or nightly-requested tree build) like any run, and the runs that deferred to it are re-run
-      # only from here. 2026-11-25: owner 45636236995 (a feat-cmux-next dispatch) failed its musl
-      # leg, this step was skipped as push-only, and nightly-next run 45640205782 stayed green and unbuilt.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-deferred-owner-handoff.md
       - name: Hand the key to a run that deferred to this one
         id: handoff
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.tree-preflight.outputs.red_known != 'true'
@@ -7418,21 +7054,10 @@ jobs:
           path: .cmux-tui-red-tree
           key: cmux-tui-red-tree-${{ needs.tree-preflight.outputs.key }}
 
-  # The run's large build outputs (cmux-tui-<target> 112-193 MB,
-  # cmux-tui-dsyms-<target> 290-330 MB) are read only by this run's own jobs (publish, publish-tree,
-  # the machine channel points, darwin-fallback-plan, sentry-dsyms), and
-  # GitHub keeps an artifact at least a day. On 2026-11-14 about 56 builds an
-  # hour held about 2.2 TB of the org's Actions storage that way and filled
-  # the quota (cmuxterm-hq docs/handbook/artifact-quota-fills-on-the-unguarded-branch.md).
-  # This last job deletes them once every job has ended without a failure or
-  # cancel: a run with any red job keeps them for its re-run (cmux-tui-artifacts-retry.yml
-  # re-runs failed jobs, which may download them again). The relay binaries
-  # (1-4 MB) and every marker artifact other runs read stay.
-  # The cmux-bot App's token, not the workflow token: about 6 calls a run,
-  # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-build-artifact-cleanup.md
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, queued-leg-watch, push-gate, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross, ci-infra-overlay]
+    needs: [reject-untrusted-pin-ref, queued-leg-watch, push-gate, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross, ci-infra-overlay, publish-try-mac-live, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.
@@ -7454,16 +7079,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       # As noted above ("The owned GCP build lanes reuse the ...").
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
+      - *repair-sparse-checkout-step
 
       - name: Mint the drop's token
         id: cmux-bot-token
