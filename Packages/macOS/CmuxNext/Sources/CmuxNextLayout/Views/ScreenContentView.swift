@@ -203,6 +203,7 @@ final class ScreenContentView: NSView {
     /// A window resize: frames snap (or, `keepsMotion`, a running spring is carried into the new size: each frame and
     /// its target move together, `AnimatedFrame.rebase`, so the panes follow the resize in this frame and only what
     /// the spring had left still springs), and the scroll keeps the focused column in place on screen, then fits it (L7).
+    /// A live resize may pass `keepsCameraMotion` to carry an already-moving strip camera while its panes snap.
     fileprivate func reconcileAndScroll(keepsMotion: Bool = false, keepsCameraMotion: Bool = false) {
         zoomDim.end() // the screen's size changed: the dim was placed for the old one
         reconcile(animated: keepsMotion, rebasing: keepsMotion, presents: false)

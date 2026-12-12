@@ -11,32 +11,30 @@ struct CmuxDialogDisabledButtonTitleTests {
     func aDisabledButtonDrawsItsTitleInItsOwnInk(_ appearance: NSAppearance.Name, _ role: CmuxDialogButton.Role) throws {
         let enabled = try Self.render(CmuxDialogButton(id: "approve", title: "Approve", role: role), appearance)
         let disabled = try Self.render(CmuxDialogButton(id: "approve", title: "Approve", role: role, isEnabled: false), appearance)
-        #expect(enabled.titlePixels > 40, "the enabled title draws")
-        #expect(disabled.titlePixels > 40, "\(appearance.rawValue) \(role): the disabled title draws in its own ink")
+        #expect(enabled > 40, "the enabled title draws")
+        #expect(disabled > 40, "\(appearance.rawValue) \(role): the disabled title draws in its own ink")
     }
 
-    private static func render(_ button: CmuxDialogButton, _ appearance: NSAppearance.Name) throws -> (titlePixels: Int) {
+    private static func render(_ button: CmuxDialogButton, _ appearance: NSAppearance.Name) throws -> Int {
         let view = CmuxDialogButtonView(button, hint: nil, target: nil, action: #selector(NSObject.description))
         view.appearance = NSAppearance(named: appearance)
         view.frame = NSRect(x: 0, y: 0, width: 140, height: 26)
         view.alphaValue = 1
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
-        func pixel(_ x: Int, _ y: Int) -> [Int] {
-            var value = [Int](repeating: 0, count: 4)
-            rep.getPixel(&value, atX: x, y: y)
-            return value
-        }
-        // The button's own fill (or nothing) at its leading edge, mid height: what is not the title.
-        let ground = pixel(4, rep.pixelsHigh / 2)
+        // Match the resolved title color for this role and appearance. A generic contrast-to-ground count also
+        // includes the rounded border and can pass when AppKit paints a wrong system-disabled gray.
+        let expectedInk = try #require(view.look.title.nsColor.usingColorSpace(.sRGB))
         var titlePixels = 0
-        // Exclude the rounded edge so only title ink differs from the button's own ground.
         for y in 3..<(rep.pixelsHigh - 3) {
             for x in 8..<(rep.pixelsWide - 8) {
-                let value = pixel(x, y)
-                if zip(value, ground).contains(where: { abs($0 - $1) > 48 }) { titlePixels += 1 }
+                guard let value = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let drift = max(abs(value.redComponent - expectedInk.redComponent),
+                                abs(value.greenComponent - expectedInk.greenComponent),
+                                abs(value.blueComponent - expectedInk.blueComponent))
+                if value.alphaComponent > 0.85, drift < 0.12 { titlePixels += 1 }
             }
         }
-        return (titlePixels: titlePixels)
+        return titlePixels
     }
 }

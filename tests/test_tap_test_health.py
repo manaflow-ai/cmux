@@ -28,9 +28,11 @@ def module(name, path):
     return loaded
 
 
-reds = module("tap_reds", "scripts/ci/test_reds.py")
-web_results = module("tap_web_results", "scripts/ci/webviews_test_results.py")
-base = module("tap_base", "tests/test_base_red_excuse.py")
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "tests"))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
+import webviews_test_results as web_results  # noqa: E402
+import test_base_red_excuse as base  # noqa: E402
 excuse = base.excuse
 NOW = datetime.now(timezone.utc)
 ISSUE = "https://github.com/manaflow-ai/cmux/issues/123"
