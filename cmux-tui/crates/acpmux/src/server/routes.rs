@@ -102,7 +102,7 @@ fn enrich_route_view(
         }
         routes::RouteKind::ClaudeToken => {
             let signed_in = route.file.secret.is_some()
-                && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp);
+                && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp);
             obj.insert("signedIn".into(), json!(signed_in));
         }
         routes::RouteKind::DirectApiKey => {

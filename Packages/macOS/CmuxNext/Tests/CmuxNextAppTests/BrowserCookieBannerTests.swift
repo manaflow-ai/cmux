@@ -290,14 +290,23 @@ import Testing
         #expect(offer.state.offers(page), "asked for: showing before no longer holds it back")
     }
 
-    /// Leo 2026-11-22, on a try copy's "Data Access Blocked" notice: a `cmux app try` copy is a new app to
-    /// macOS, with its own defaults, so it would ask on every copy. It never offers the card by itself.
-    @Test func aTryCopyNeverOffersTheCardByItself() {
-        let tryCopy = "com.cmuxterm.app.nightly.side-try-feat-agent-send-pop-f03f49-f7de48"
-        #expect(!BrowserImportOfferState.launchOffers(noActivate: false, bundleID: tryCopy, forced: false))
+    /// Leo 2026-11-22, on a try copy's "Data Access Blocked" notice: a `cmux app try` copy or DEV build is a new app to
+    /// macOS, with its own defaults, so it would ask on every copy/build. It never offers the card by itself.
+    @Test func aTryCopyOrDevBuildNeverOffersTheCardByItself() {
+        let suppressed = [
+            "com.cmuxterm.app.nightly.side-try-feat-agent-send-pop-f03f49-f7de48",
+            "com.cmuxterm.app.nightly.side-pr-1-f7de48-f0a1b2c",
+            "com.cmuxterm.app.debug",
+            "com.cmuxterm.app.debug.next",
+            "com.cmuxterm.app.debug.pr-123",
+            "com.cmuxterm.app.staging.pr-123",
+        ]
+        for bundleID in suppressed {
+            #expect(!BrowserImportOfferState.launchOffers(noActivate: false, bundleID: bundleID, forced: false), "\(bundleID) should not auto-offer")
+            #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: bundleID, forced: true), "forced: tests and demos")
+        }
         #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: "com.cmuxterm.app.nightly", forced: false))
         #expect(!BrowserImportOfferState.launchOffers(noActivate: true, bundleID: "com.cmuxterm.app.nightly", forced: false))
-        #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: tryCopy, forced: true), "forced: tests and demos")
     }
 
     /// A record from before profiles were kept still reads, with no profile shown on.
