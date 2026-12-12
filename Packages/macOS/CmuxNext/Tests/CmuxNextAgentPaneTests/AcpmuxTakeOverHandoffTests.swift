@@ -22,15 +22,15 @@ import Testing
 
     /// A daemon the app hands off (it runs in an ended login session); its executable exists, so
     /// it is not a replaced bundle's daemon and does not swap itself.
-    private static let status = AcpmuxStatus(["build": "abc", "pid": NSNumber(value: getpid()), "agentHosts": true,
+    nonisolated private static let status = AcpmuxStatus(["build": "abc", "pid": NSNumber(value: getpid()), "agentHosts": true,
                                               "store": ["mode": "local"], "agentLaunch": "allow",
                                               "guiSession": NSNumber(value: 100_024)])
-    private static let ended = AcpmuxVersionHandoff.LoginSessions(app: { 103_876 })
+    nonisolated private static let ended = AcpmuxVersionHandoff.LoginSessions(app: { 103_876 })
 
-    private static let launched = AcpmuxDaemonLauncher.Launched(
+    nonisolated private static let launched = AcpmuxDaemonLauncher.Launched(
         endpoint: AcpmuxWebEndpoint(url: URL(fileURLWithPath: "/ws/new"), token: "token-new"), startedHere: true)
 
-    private final class Calls: @unchecked Sendable {
+    nonisolated private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var environments: [AcpmuxEnvironment] = []
         func add(_ environment: AcpmuxEnvironment) { lock.withLock { environments.append(environment) } }
