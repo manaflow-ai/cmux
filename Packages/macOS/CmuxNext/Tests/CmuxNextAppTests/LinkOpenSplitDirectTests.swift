@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
@@ -243,6 +244,41 @@ import Testing
         try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
         #expect(creates.made[0].pane == PaneID(rawValue: 1))
         #expect(creates.made[0].split == ConversationTabSplit(direction: .right, paneID: provisional.paneID, splitID: provisional.splitID))
+    }
+
+    /// Leo: "the new tab at the top opening first in the main pane THEN in the right split is still an issue".
+    /// Automated splits must be created at their destination, including runs that keep the person's focus.
+    @Test(.timeLimit(.minutes(1)), arguments: [ActionOrigin.cli, .mcp, .script], [SplitDirection.right, .down])
+    func anAutomatedBrowserIsMadeInItsSplitNeverInTheSource(origin: ActionOrigin, direction: SplitDirection) async throws {
+        let (services, pane, creates) = try Self.pane(capabilities: Self.served)
+        defer { pane.teardown() }
+        let store = services.daemon.store
+
+        try ActionRunScope.$current.withValue(ActionRunScope(origin: origin, allowsViewChange: false)) {
+            try #require(PaneBrowserTabOpener(controller: pane).opensInSplit, "a background run fell back to make-then-move")
+            _ = try BrowserHandlers.splitBrowser(from: pane, direction: direction, byPerson: false,
+                                                 context: AppActionContext(services: services))
+        }
+
+        let intent = try #require(store.pendingIntents.first, "no split showed in the action's turn")
+        guard case .splitPane(let target, let edge, _, let provisional) = intent else {
+            Issue.record("an automated browser did not open as a split intent: \(intent)")
+            return
+        }
+        #expect(target == PaneID(rawValue: 1))
+        #expect(edge == direction)
+        #expect(provisional.tab?.kind == .browser)
+        #expect(store.pane(PaneID(rawValue: 1))?.tabs.map(\.surface) == [SurfaceID(rawValue: 1)], "the new tab showed in the source pane")
+
+        // The pane mark must exist before the daemon reply or the first real page can load.
+        services.cache.claimAgentDriven(surface: SurfaceID(rawValue: 7), key: "split-before-load",
+                                        pane: provisional.paneID, machine: services.daemon.machineID)
+        #expect(services.cache.agentDrivenTabs.contains("split-before-load"))
+
+        if creates.made.isEmpty { for await _ in creates.heard { break } }
+        try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
+        #expect(creates.made[0].pane == PaneID(rawValue: 1))
+        #expect(creates.made[0].split == ConversationTabSplit(direction: direction, paneID: provisional.paneID, splitID: provisional.splitID))
     }
 
     /// The chat header's Browser opens the New Tab page on the chat's right through ``LinkOpener/browserSplit(_:profile:returningTo:)``

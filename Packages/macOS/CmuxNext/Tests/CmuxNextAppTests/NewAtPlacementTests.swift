@@ -97,6 +97,19 @@ struct NewAtPlacementTests {
         }
     }
 
+    /// Supported right/down splits create at their destination; every other place keeps its fallback.
+    @Test func anAutomatedBrowserSplitsDirectWhereTheDaemonServesIt() throws {
+        for place in ForkConversationTests.destinations.map(\.1.rawValue) {
+            let plan = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true) ?? NewPlacementPlan.fallback(place: place))
+            let direct = [NewPlacementPlan.Op.split(edge: "right"), .split(edge: "bottom"), .tab].contains(plan.op)
+            for origin in [ActionOrigin.cli, .mcp, .script] {
+                let route = NewAtPlacement.route("browser", plan, origin: origin, splitsDirect: true)
+                #expect(route.agentDriven, "\(place) from \(origin)")
+                #expect(route.ownCreate == (plan.madeInPlace && direct), "\(place) from \(origin)")
+            }
+        }
+    }
+
     /// Cmd-D's split on a terminal opens toward the place's edge.
     @Test func aSplitEdgeIsItsPaneDirection() {
         #expect(NewAtPlacement.direction("right") == .right)
