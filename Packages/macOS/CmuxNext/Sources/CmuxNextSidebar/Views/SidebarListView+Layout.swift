@@ -204,7 +204,7 @@ extension SidebarListViewComponents {
         suppressHoverEffects = true
         defer { suppressHoverEffects = previousHoverSuppression }
         defer { updateHover() }
-        defer { reportGooeySelection() } // after the rows took their frames: the flare follows the selected row
+        let drawnBefore = Set(rowViews.keys); defer { reportGooeySelection(); showOwnRowsWhole(newSince: drawnBefore) } // after the rows took their frames: the flare follows the selected row; the person's own new row shows whole
         let old = displayed
         // Read before the loop below shows the new blocks: what this change pins and unpins (`SidebarPinMove`).
         let pins = pinMove(animated: animated && !old.rows.isEmpty)
@@ -338,7 +338,7 @@ extension SidebarListViewComponents {
                         // An inserted row grows from its run's top; an expanded one comes out from under its header.
                         let opening = SidebarRowTransition.insertFrame(row, target: target, runTop: insertRuns[row.key], from: old, to: layout)
                         view.frame = insertMotion?.openFrame(opening, target: target, nudge: nudge) ?? opening
-                        view.alphaValue = 0
+                        view.alphaValue = startsOpaque(row.key) ? 1 : 0 // the person's own Cmd-N row (`startsOpaque`)
                         view.clipsToBounds = true
                         view.opens += 1
                     } else {
@@ -359,7 +359,7 @@ extension SidebarListViewComponents {
             } else if arrives {
                 // At its slot, fading in on the pin's own fade; the move below leaves it there (same frame, opaque).
                 Motion.withoutAnimation { view.alphaValue = 1 }
-                SidebarRegionEnterMotion.enter(view, at: target, animated: true)
+                SidebarRegionEnterMotion.enter(view, at: target, animated: !startsOpaque(row.key)) // the person's own row: no fade
                 targets.append((view, target))
             } else if opens {
                 appearing.append((view, target))
@@ -639,7 +639,7 @@ extension SidebarListViewComponents {
     /// view of its kind instead of a new one (no animation runs here).
     func realizeVisibleRows() {
         guard !isShiftingViewport else { return }
-        withRowGeometry { realizeVisibleRowsNow() }
+        withRowGeometry { let drawn = Set(rowViews.keys); realizeVisibleRowsNow(); showOwnRowsWhole(newSince: drawn) } // a row still opening scrolls in whole if it is the person's
     }
     private func realizeVisibleRowsNow() {
         SidebarPerfCounters.add(.scrollRealizes)

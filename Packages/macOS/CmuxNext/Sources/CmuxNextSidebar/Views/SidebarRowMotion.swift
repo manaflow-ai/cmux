@@ -129,7 +129,7 @@ struct RowMotion {
                               leaving: [(SidebarRowView, NSRect)]) -> [(NSView, CGFloat)] {
         var fades: [(NSView, CGFloat)] = []
         for (view, _) in targets where view.alphaValue != 1 { fades.append((view, 1)) }
-        for (view, _) in appearing { fades.append((view, 1)) }
+        for (view, _) in appearing where view.alphaValue != 1 { fades.append((view, 1)) } // the person's own new row is opaque already
         for (view, _) in leaving { fades.append((view, 0)) }
         return fades
     }

@@ -197,7 +197,7 @@ final class SidebarBridge {
             let creating = PendingWorkspaceRows.shared.rows(in: id).filter { row in
                 self.state?.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
             }
-            BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (creating, NewWorkspacePlacements.home(services.machines))) }
+            BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (creating, NewWorkspacePlacements.home(services.machines))) }; if self.rows.layoutCatchingUp, services.sidebarDoc.catchUp(awaiting: creating, drawn: { self.model.lists(SidebarWorkspaceID($0)) }) { self.sameTurn.syncNow(rows: true) } // a stand-in left out while these rows lag the document (`awaitsCurrentAnchor`): the rows pass runs in this turn, not a paced pass later
             self.selectionHold.flush() // a selection waiting on the new row takes it in this turn, as `show` does
             BenchSpans.measure("sidebar.pendingRow.render") { self.container.sidebarView.renderInFrame() } // the model changed in this turn; the list draws the row in its frame
         }

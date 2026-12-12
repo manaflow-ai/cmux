@@ -13,7 +13,7 @@ extension WorkspaceContentView: PaneFirstPaintGated {
         let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
         let firstFrame = WorkspaceFirstFrame(of: self)
         let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
-        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
+        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: WorkspaceFirstFrame.prerendered(parkedShown: !isHidden && isParkedOffScreen, sizeChanged: sizeChanged, scaleChanged: scaleChanged, childNeedsRedraw: childNeedsRedraw))
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {

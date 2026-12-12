@@ -63,4 +63,11 @@ public struct PendingWorkspaceRow: Equatable {
         }
         return sections
     }
+
+    /// Whether a row of `rows` placed by the setting (no slot of its own) is not drawn (`drawn`): ``adding(_:to:home:catchingUp:)``
+    /// left it out to wait for its window's current row while the window's rows are a projection behind. Its window
+    /// runs its rows pass in the turn of the press then (`SidebarBridge`), so the row draws in that turn at its slot.
+    public static func awaitAnchor(_ rows: [PendingWorkspaceRow], drawn: (String) -> Bool) -> Bool {
+        rows.contains { $0.slot == nil && $0.byDefault != nil && !drawn($0.id) }
+    }
 }

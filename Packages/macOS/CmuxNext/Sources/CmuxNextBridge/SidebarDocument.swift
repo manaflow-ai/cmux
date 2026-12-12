@@ -64,6 +64,17 @@ public final class SidebarDocument {
         return store.version != store.shownVersion
     }
 
+    /// Whether `rows` (a window's creates in flight) hold a row placed by the setting that is not drawn (`drawn`):
+    /// ``PendingWorkspaceRow/adding(_:to:home:catchingUp:)`` left it out to wait for the window's current row while
+    /// the window's rows lag the document. Then the document's applied changes are shown now (as a create's placement
+    /// does, `SidebarDocMachines.place`), so a rows pass the window runs in this turn reads the current projection and
+    /// draws the row at its slot, not a paced pass later.
+    public func catchUp(awaiting rows: [PendingWorkspaceRow], drawn: (String) -> Bool) -> Bool {
+        guard PendingWorkspaceRow.awaitAnchor(rows, drawn: drawn) else { return false }
+        if catchingUp, let store { store.reshow(live: docMachines.liveRefs()) }
+        return true
+    }
+
     public func awaitsPlacement(_ workspace: WorkspaceModel, session: String?) -> Bool {
         guard let store, let shown = store.shown, store.version != store.shownVersion,
               let ref = SidebarDocSections.ref(of: workspace, session: session) else { return false }

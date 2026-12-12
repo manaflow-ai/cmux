@@ -103,6 +103,30 @@ struct SidebarPinEnterMotionTests {
         #expect((fade.fromValue as? NSNumber)?.floatValue == 0)
     }
 
+    /// A row that stands at its slot (the unpin's entrance, also the path a Cmd-N's row took in a session whose top
+    /// sections hold it) and is the person's own (selected, following their request) shows whole in the change's own
+    /// turn, with no fade (cmdn-instant: TRY-CMDN-6 still faded the Cmd-N row in here, after the opening path's fix).
+    @Test func thePersonsSelectedRowThatStandsAtItsSlotShowsWholeWithNoFade() throws {
+        try #require(Motion.sidebar.animatesMovement(in: nil), "sidebar motion is off on this host: the row would not animate")
+        let (model, sidebar) = Fixture.sidebar()
+        let key = SidebarRowKey.workspace(WorkspaceID("ticker"))
+        try #require(sidebar.list.rowViews[key] == nil, "fixture: Ticker is listed while pinned")
+
+        model.noteUserIntent()
+        model.layout = SidebarLayoutDocument(sections: [Fixture.top, Fixture.pinned([])])
+        model.sections = Self.sections(listing: ["ticker"])
+        model.activeWorkspaceID = WorkspaceID("ticker")
+        Fixture.show(sidebar)
+
+        let view = try #require(sidebar.list.rowViews[key], "the workspace draws no row")
+        let row = try #require(sidebar.list.displayed.row(for: key), "the list lays out no row for the workspace")
+        #expect(view.frame == sidebar.list.drawnFrame(for: row), "the row starts at \(view.frame), not at its slot")
+        let layer = try #require(view.layer)
+        #expect(view.alphaValue == 1)
+        #expect(layer.animation(forKey: SidebarRegionEnterMotion.opacityKey) == nil,
+                "the person's own row still fades in (animation keys: \(layer.animationKeys() ?? []))")
+    }
+
     /// Pin Workspace from the list: the row goes at once while its tile fades in in the block, as the unpin above in
     /// reverse; no row of it closes its slot under the tile's fade.
     @Test func aPinnedWorkspacesRowGoesAtOnceWhileItsTileFadesIn() throws {

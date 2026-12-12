@@ -59,8 +59,9 @@ struct SidebarRowFadeOnRenderServerTests {
         })
     }
 
-    /// Cmd-N at the top, selected: in the same turn as the apply (before any display frame), the new row's layer holds a
-    /// Core Animation opacity animation from 0 to 1, for the shipped snap motion and for the grow motion.
+    /// A new row at the top that the person did not ask for here (the selection stays on w1; the person's own Cmd-N row is
+    /// opaque at once, `CmdNOwnRowShowsWholeTests`): in the same turn as the apply (before any display frame), its layer
+    /// holds a Core Animation opacity animation from 0 to 1, for the shipped snap motion and for the grow motion.
     @Test(.enabled("needs an awake display and animations on") { await GUIAnimationTestSupport.animatesHere() },
           arguments: [SidebarInsertMotion.snap, .spring])
     func aNewRowFadesInOnTheRenderServerFromTheApply(_ motion: SidebarInsertMotion) throws {
@@ -69,7 +70,6 @@ struct SidebarRowFadeOnRenderServerTests {
         defer { restore() }
         let next = Self.sections([100] + ids)
         model.sections = next
-        if let id = next.first?.workspaces.first?.id { model.activeWorkspaceID = id }
         list.reload(animated: true)
         let view = try #require(list.rowViews[try Self.key(100)], "the new row has no view")
         let layer = try #require(view.layer)
