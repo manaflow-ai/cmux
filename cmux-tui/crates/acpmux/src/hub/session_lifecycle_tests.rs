@@ -298,8 +298,11 @@ async fn a_chat_taken_the_cap_times_without_going_cold_is_left_until_its_next_tu
         // Both taken the cap times; "turned" ran a turn after them (ended 2 h ago).
         for id in ["stuck", "turned"] {
             let at = now - 10 * HOUR + n * HOUR;
-            lines.push_str(&json!({"id": id, "name": id, "reason": "closed", "bytesBefore": 0,
-                "bytesAfter": 0, "offloaded": false, "at": at}).to_string());
+            lines.push_str(
+                &json!({"id": id, "name": id, "reason": "closed", "bytesBefore": 0,
+                "bytesAfter": 0, "offloaded": false, "at": at})
+                .to_string(),
+            );
             lines.push('\n');
         }
     }
