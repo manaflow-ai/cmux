@@ -36,8 +36,9 @@ public final class PersonalStore {
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
         didSet {
-            if !expectedPins.isEmpty { dropSettledExpectations() }
-            rebuildPinIndex()
+            let pinned = personalPinIndex(pins)
+            if !expectedPins.isEmpty { dropSettledExpectations(using: pinned) }
+            rebuildPinIndex(from: pinned)
         }
     }
     /// Pins this client sent before a workspace's create that no snapshot carries yet, by session then key (client
@@ -47,7 +48,9 @@ public final class PersonalStore {
     /// bounce you back"). A snapshot that pins the workspace, or its create failing, drops one.
     public private(set) var expectedPins: [String: [String: ProfileID]] = [:]
     /// Personal workspace groups in order, each in one room.
-    public internal(set) var groups: [WorkspaceGroupModel] = []
+    public internal(set) var groups: [WorkspaceGroupModel] = [] {
+        didSet { groupIndex = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
     /// Room of each personal group.
     public internal(set) var groupRooms: [WorkspaceGroupID: ProfileID] = [:]
     /// Personal organization per qualified workspace.
@@ -57,16 +60,16 @@ public final class PersonalStore {
             // Keep the daemon's input order for equal positions. Swift's sort is not stable, and
             // `PersonalSidebar.order` uses this projection to avoid sorting every workspace on
             // every sidebar pass.
-            let offsets = Dictionary(workspaces.enumerated().map { (Self.orderKey($0.element), $0.offset) },
-                                     uniquingKeysWith: { first, _ in first })
-            workspaceOrder = workspaces.sorted {
-                $0.index == $1.index
-                    ? (offsets[Self.orderKey($0)] ?? .max) < (offsets[Self.orderKey($1)] ?? .max)
-                    : $0.index < $1.index
-            }
-            workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
+            workspaceOrder = workspaces.enumerated().sorted {
+                $0.element.index == $1.element.index ? $0.offset < $1.offset : $0.element.index < $1.element.index
+            }.map(\.element)
+            var bySession: [String: [PersonalWorkspace]] = [:]
             var positions: [String: [Int]] = [:]
-            for (position, row) in workspaceOrder.enumerated() { positions[row.sessionID, default: []].append(position) }
+            for (position, row) in workspaceOrder.enumerated() {
+                bySession[row.sessionID, default: []].append(row)
+                positions[row.sessionID, default: []].append(position)
+            }
+            workspaceOrderBySession = bySession
             workspacePositionsBySession = positions
             orderMemos = [:]
             refreshChoices(workspaceIndex)
@@ -111,15 +114,13 @@ public final class PersonalStore {
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIconIndex: [String: SessionIcon] = [:]
+    /// `groups` by id, rebuilt when the list is set so `group(_:)` is O(1).
+    @ObservationIgnored private var groupIndex: [WorkspaceGroupID: WorkspaceGroupModel] = [:]
     /// `pins` as session, then workspace key, to room, rebuilt when the list is set: a room lookup per switch or per
     /// row is O(1), never a pass over every pin (switch-scale: each workspace select and space switch built it).
     @ObservationIgnored private var pinIndex: [String: [String: ProfileID]] = [:]
 
     public init() {}
-
-    private static func orderKey(_ workspace: PersonalWorkspace) -> String {
-        workspace.sessionID + "\u{0}" + workspace.workspaceKey.rawValue
-    }
 
     /// The own theme of a session-qualified terminal.
     public func terminalTheme(session: String, terminal: String) -> String? { terminalThemes[session]?[terminal] }
@@ -145,7 +146,10 @@ public final class PersonalStore {
         sessionIDsByKeyBuilds += 1
         return fresh[value]
     }
-    public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? { groups.first { $0.id == id } }
+    public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? {
+        _ = groups
+        return groupIndex[id]
+    }
     /// The group the sidebar-document group item `id` names, as the daemon reads it: `itm_g_<id>` first.
     public func group(item id: String) -> WorkspaceGroupModel? {
         Self.legacyGroupID(item: id).flatMap(group) ?? group(WorkspaceGroupID(rawValue: id))
@@ -184,8 +188,7 @@ public final class PersonalStore {
     }
 
     /// Drops the expectations a snapshot now pins (to any room: the daemon's pin wins).
-    private func dropSettledExpectations() {
-        let pinned = personalPinIndex(pins)
+    private func dropSettledExpectations(using pinned: [String: [String: ProfileID]]) {
         var kept: [String: [String: ProfileID]] = [:]
         for (session, keys) in expectedPins {
             let open = keys.filter { pinned[session]?[$0.key] == nil }
@@ -195,8 +198,8 @@ public final class PersonalStore {
     }
 
     /// `pins` as the index, with each expected pin no snapshot carries yet laid over it.
-    private func rebuildPinIndex() {
-        var index = personalPinIndex(pins)
+    private func rebuildPinIndex(from base: [String: [String: ProfileID]]? = nil) {
+        var index = base ?? personalPinIndex(pins)
         for (session, keys) in expectedPins {
             for (key, room) in keys where index[session]?[key] == nil { index[session, default: [:]][key] = room }
         }

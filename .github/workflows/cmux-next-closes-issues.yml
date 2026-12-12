@@ -27,6 +27,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-closes-issues
@@ -58,6 +59,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/next_closes_issues.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -90,6 +92,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/next_closes_issues.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

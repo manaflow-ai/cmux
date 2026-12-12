@@ -15,7 +15,7 @@
 //! (default 3,000) while the coordinator's folder changes every 400 ms, as a busy chat's runners
 //! change it; it counts the directory entries listed per look.
 
-use super::bg_tasks::{BG_KEEP_ENDED, BG_PRUNE_AFTER_MS, BG_PRUNE_SLACK};
+use super::bg_tasks::{BG_KEEP_ENDED, BG_PRUNE_AFTER_MS, BG_PRUNE_SLACK, BgRetention};
 use super::*;
 
 fn cpu_now() -> std::time::Duration {
@@ -209,6 +209,64 @@ fn ended_tasks_past_the_bound_are_pruned_oldest_first() {
         assert!(has(n, "json"), "bg-{n:012x} is among the newest or running");
     }
     assert_eq!(hub.bg_prune_ended(&dir, now), 0, "inside the slack, nothing to do");
+    drop(held);
+}
+
+/// A retention file (`BgRetention`) bounds a folder by count and by age: a folder under the
+/// shipped count loses its told, ended tasks past the age, keeps the younger ones, a workflow's
+/// (`.claim`) and the running ones; without the file nothing past the shipped bound goes.
+#[test]
+fn ended_tasks_past_the_retention_age_or_count_are_pruned() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("bg");
+    let tasks = 40;
+    let held = fill(&dir, "chat", tasks);
+    std::fs::write(dir.join(format!("bg-{:012x}.claim", 3)), b"").unwrap();
+    let hub = hub();
+    let day = 24 * 3_600_000;
+    // Task n ended at n + 1: give the newest ten an end within the day.
+    let now = 10 * day;
+    for n in tasks - 10..tasks {
+        let id = format!("bg-{n:012x}");
+        let mut r = crate::bg_run::read_record(&dir, &id).unwrap();
+        r.ended_at = Some(now - 2 * BG_PRUNE_AFTER_MS);
+        crate::bg_run::write_record(&dir, &r).unwrap();
+    }
+    assert_eq!(hub.bg_prune_ended_with(&dir, now, BgRetention::default()), 0, "the shipped bound");
+    // The file's form; a bad age or a bad file is the default.
+    let read = |text: &str| {
+        std::fs::write(home.path().join(BgRetention::FILE), text).unwrap();
+        BgRetention::read(home.path())
+    };
+    assert_eq!(
+        read(r#"{"maxAgeHours": 24}"#),
+        BgRetention { keep: BG_KEEP_ENDED, max_age_ms: Some(day) }
+    );
+    assert_eq!(
+        read(r#"{"maxAgeHours": 0.01}"#).max_age_ms,
+        Some(BG_PRUNE_AFTER_MS),
+        "never under the floor"
+    );
+    assert_eq!(read(r#"{"maxAgeHours": -1}"#), BgRetention::default());
+    assert_eq!(read("not json"), BgRetention::default());
+    assert_eq!(read(r#"{"keepEnded": 5}"#), BgRetention { keep: 5, max_age_ms: None });
+    // By age: every task that ended over a day ago, less the claimed one.
+    let by_age = read(r#"{"maxAgeHours": 24}"#);
+    assert_eq!(hub.bg_prune_ended_with(&dir, now, by_age), tasks - 10 - 1);
+    let has = |n: usize| dir.join(format!("bg-{n:012x}.json")).exists();
+    assert!(has(3), "a workflow's task stays");
+    for n in (0..tasks - 10).filter(|n| *n != 3) {
+        assert!(!has(n), "bg-{n:012x} ended over a day ago");
+        assert!(!dir.join(format!("bg-{n:012x}.out.0")).exists());
+    }
+    for n in tasks - 10..tasks + 2 {
+        assert!(has(n), "bg-{n:012x} is young or running");
+    }
+    assert_eq!(hub.bg_prune_ended_with(&dir, now, by_age), 0, "nothing more to do");
+    // By count: the newest four of the young ones stay, with the claimed and the running.
+    let by_count = BgRetention { keep: 4, max_age_ms: Some(day) };
+    assert_eq!(hub.bg_prune_ended_with(&dir, now, by_count), 6);
+    assert_eq!((0..tasks + 2).filter(|n| has(*n)).count(), 1 + 4 + 2);
     drop(held);
 }
 

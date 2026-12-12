@@ -6,7 +6,7 @@ The restore journey (restore-journey.py, restore-journey-slot.sh) drives a captu
 through these names.
 
   build_names.py socket APP_PATH    print the control socket of the app at APP_PATH: the real one
-                                    in ~/.local/state/cmux first, then its /tmp link
+                                    in ~/.local/state/cmux-next first, then its /tmp link
 """
 import os, plistlib, re, sys
 
@@ -73,10 +73,12 @@ def names(bundle_id, bundled_tag, user_home):
 
 
 def socket_paths(tmp_name, user_home):
-    """ControlSocketPath.moved: the socket in `<home>/.local/state/cmux` (when its path fits
-    sun_path, 103 bytes), then the `/tmp` name the app keeps as a link to it (since #20508)."""
-    moved = os.path.join(user_home, ".local", "state", "cmux", os.path.basename(tmp_name))
-    return [moved, tmp_name] if len(moved.encode()) <= 103 else [tmp_name]
+    """ControlSocketPath.moved: the socket in `<home>/.local/state/cmux-next` (NEXT's own folder since #53567;
+    classic's `<home>/.local/state/cmux` next, for a build from before the move), each when its path fits
+    sun_path (103 bytes), then the `/tmp` name the app keeps as a link to it (since #20508)."""
+    base = os.path.basename(tmp_name)
+    moved = [os.path.join(user_home, ".local", "state", folder, base) for folder in ("cmux-next", "cmux")]
+    return [p for p in moved if len(p.encode()) <= 103] + [tmp_name]
 
 
 def bundled_tag(app_path):

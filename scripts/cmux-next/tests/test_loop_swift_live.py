@@ -128,6 +128,8 @@ class DebugSlotGoesLive(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["seconds"], round(out["total_s"], 3))
         self.assertIn("swift-live", rows[0]["source"])
+        self.assertEqual(rows[0]["rung"], "swift-live")
+        self.assertEqual(rows[0]["phases"], {k: v for k, v in out["phases"].items() if isinstance(v, (int, float))})
 
 
 if __name__ == "__main__":

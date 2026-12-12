@@ -112,14 +112,56 @@ impl RemoteRows {
 
     /// Inserts a row its writer shares too (a peer's list announces the rows it changed).
     pub(crate) fn insert_shared(&mut self, key: String, row: Arc<RemoteSession>) {
-        // The usual change (a turn, a status) keeps every index key: replace the row alone, not
-        // a take and re-add that path-copies every index twice.
+        // The usual change (a turn, a status, an updatedAt bump, or closing/reopening) keeps
+        // every static lookup index (`Names`, `by_pair`, `by_peer`, `per_peer`, `by_page_key`):
+        // update only the row (and list-order / closed-bound entries when `updated_ms` or `closed`
+        // moved), instead of `take` + full re-add path-copying all persistent trees.
         if let Some(old) = self.rows.get_mut(&key)
-            && Self::same_index(old, &row)
+            && Self::same_static_index(old, &row)
         {
-            self.route_changes += u64::from(old.summary.closed() != row.summary.closed());
+            let old_updated = old.summary.updated_ms();
+            let new_updated = row.summary.updated_ms();
+            let old_closed = old.summary.closed();
+            let new_closed = row.summary.closed();
+            if old_updated != new_updated || old_closed != new_closed {
+                let mut place = ListPlace::of(&key, old);
+                if old_closed {
+                    self.closed_order.remove(&place);
+                    if !new_closed {
+                        if let Some(closed) = self.closed_by_peer.get_mut(&old.peer) {
+                            closed.remove(&(old_updated, key.clone()));
+                            if closed.is_empty() {
+                                self.closed_by_peer.remove(&old.peer);
+                            }
+                        }
+                    } else if let Some(closed) = self.closed_by_peer.get_mut(&old.peer) {
+                        closed.remove(&(old_updated, key.clone()));
+                        closed.insert((new_updated, key.clone()));
+                    } else {
+                        self.closed_by_peer
+                            .entry(row.peer.clone())
+                            .or_default()
+                            .insert((new_updated, key.clone()));
+                    }
+                } else {
+                    self.open_order.remove(&place);
+                }
+                place.at = std::cmp::Reverse(new_updated);
+                if new_closed {
+                    self.closed_order.insert(place);
+                    if !old_closed {
+                        let closed = self.closed_by_peer.entry(row.peer.clone()).or_default();
+                        closed.insert((new_updated, key.clone()));
+                    }
+                } else {
+                    self.open_order.insert(place);
+                }
+            }
+            self.route_changes += u64::from(old_closed != new_closed);
             *old = row;
-            self.stale_from.remove(&key);
+            if !self.stale_from.is_empty() {
+                self.stale_from.remove(&key);
+            }
             self.writes += 2;
             return;
         }
@@ -145,13 +187,12 @@ impl RemoteRows {
         self.rows.insert(key, row);
     }
 
-    /// Whether two rows file under the same index keys (`Names::entries`, `by_pair`, `by_peer`,
-    /// the list order's `ListPlace` and open or closed set, `by_page_key`).
-    fn same_index(a: &RemoteSession, b: &RemoteSession) -> bool {
+    /// Whether two rows file under the same non-order index keys (`Names`, `by_pair`, `by_peer`,
+    /// `per_peer`, `by_page_key`) and the same `ListPlace` identity (`session_id`, `peer`): only
+    /// `updated_ms` and `closed` may differ.
+    fn same_static_index(a: &RemoteSession, b: &RemoteSession) -> bool {
         a.peer == b.peer
             && a.receipt.mux_session_id == b.receipt.mux_session_id
-            && a.summary.updated_ms() == b.summary.updated_ms()
-            && a.summary.closed() == b.summary.closed()
             && a.summary.session_id() == b.summary.session_id()
             && a.summary.peer() == b.summary.peer()
             && a.summary.name() == b.summary.name()
@@ -168,7 +209,9 @@ impl RemoteRows {
     // A write replaces the row; a reader keeps the version its snapshot holds until it ends.
     pub(crate) fn take(&mut self, key: &str) -> Option<Arc<RemoteSession>> {
         let row = self.rows.remove(key)?;
-        self.stale_from.remove(key);
+        if !self.stale_from.is_empty() {
+            self.stale_from.remove(key);
+        }
         self.writes += 1;
         self.route_changes += 1;
         self.names.remove(key, &row);

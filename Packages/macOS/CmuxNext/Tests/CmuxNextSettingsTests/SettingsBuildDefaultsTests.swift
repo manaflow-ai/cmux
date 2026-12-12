@@ -21,6 +21,18 @@ import Testing
         return (settings, home)
     }
 
+    @Test(arguments: [nil, true, false] as [Bool?])
+    func chiefFeedNoticesRequireOptIn(_ value: Bool?) async throws {
+        let json = value.map { "{\"home\":{\"feedInChief\":\($0)}}" } ?? "{}"
+        let (settings, home) = try await Self.settings(json, .channel(downloadsAutomatically: true))
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(settings.snapshot.homeFeedInChief == (value ?? false))
+        let emptySnapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])
+        #expect(emptySnapshot.homeFeedInChief == false)
+        let descriptor = try #require(SettingsSchema.descriptor(for: ["home", "feedInChief"]))
+        #expect(descriptor.defaultValue == .bool(false))
+    }
+
     @Test func theDogfoodDefaultFillsTheEffectiveSettingsOnly() async throws {
         let (settings, home) = try await Self.settings("{}", .channel(downloadsAutomatically: true))
         defer { try? FileManager.default.removeItem(at: home) }

@@ -88,6 +88,28 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The transcript's page is mounted beside the tab on screen and no part of it shows
+    /// (`TabsKitContentContext.isOffScreen`): its list does not follow the stream change by change.
+    /// The list does nothing there (no reload, no cell, no measure); the store goes on taking the
+    /// stream and keeps its own window (`AgentChatStore.rests`). When this goes back to false (a
+    /// swipe starts toward it, the dock opens, or its tab becomes the active one) the list takes in
+    /// everything at once, in the same update, so the page's first frame is the chat as it is.
+    /// A streaming chat in a tab beside the one on screen reloaded its list 20 times a second,
+    /// drew its cells and measured its rows for nobody (Aziz's iPhone 16 Plus, 2026-12-08: 40 to
+    /// 50% of a core with another chat on screen, thermal state serious ten minutes in).
+    public var pageOffScreen = false {
+        didSet {
+            guard oldValue, !pageOffScreen else { return }
+            pageShownAt = CACurrentMediaTime()
+            // In this same update, before the page's next frame: it slides in as it is now.
+            onPageShown?()
+        }
+    }
+    /// When the page last came back from off screen: what its list takes in then is drawn where
+    /// it rests, not risen to (`ChatTranscriptController.follow`).
+    @ObservationIgnored private(set) var pageShownAt: CFTimeInterval = 0
+    /// The transcript's list takes in what it skipped while off screen.
+    @ObservationIgnored var onPageShown: (@MainActor () -> Void)?
     /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
     /// bottom inset follows that zoom (`TranscriptZoomHold`).
     @ObservationIgnored public var zoomCardScale: CGFloat?
@@ -123,7 +145,26 @@ public final class AgentChatSurface {
         }
     }
     @ObservationIgnored private var storedPosition = ScrollPosition(edge: .bottom)
-    public internal(set) var following = true
+    /// Whether the transcript follows its newest turn. The transcript sets it as it lays out,
+    /// which can be inside SwiftUI's graph update (`ChatGraphUpdate`): the value is stored at
+    /// once, so the same pass reads it, and SwiftUI is told when the update has ended. A write
+    /// that changes nothing tells nobody.
+    public internal(set) var following: Bool {
+        get {
+            access(keyPath: \.following)
+            return storedFollowing
+        }
+        set {
+            guard newValue != storedFollowing else { return }
+            guard ChatGraphUpdate.isRunning else {
+                withMutation(keyPath: \.following) { storedFollowing = newValue }
+                return
+            }
+            storedFollowing = newValue
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.withMutation(keyPath: \.following) {} }
+        }
+    }
+    @ObservationIgnored private var storedFollowing = true
     var showJump = false
     var diffRoute: DiffRoute?
     /// Subagents, a subagent, checkpoints or the handoff, pushed over the chat.
@@ -290,7 +331,24 @@ public final class AgentChatSurface {
     /// A workspace tab's composer stack at rest (the keyboard down), as its transcript placed it
     /// last. The tab's grid card and its page both place the newest turn from this one value
     /// (`restingTranscriptBottomInset`), so a card opens into its page without a jump.
-    var restingStack: ChatRestingStack?
+    /// Set by the transcript as it lays out, like `following`: stored at once, and SwiftUI is told
+    /// after its graph update when the write comes from inside one (`ChatGraphUpdate`).
+    var restingStack: ChatRestingStack? {
+        get {
+            access(keyPath: \.restingStack)
+            return storedRestingStack
+        }
+        set {
+            guard newValue != storedRestingStack else { return }
+            guard ChatGraphUpdate.isRunning else {
+                withMutation(keyPath: \.restingStack) { storedRestingStack = newValue }
+                return
+            }
+            storedRestingStack = newValue
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.withMutation(keyPath: \.restingStack) {} }
+        }
+    }
+    @ObservationIgnored private var storedRestingStack: ChatRestingStack?
     /// The resting stack a tab placed last on this phone, for a tab whose own stack is not
     /// measured yet (not shown in this launch): every tab's resting composer is the same
     /// capsule over the same toolbar, so its card and its page's first frames use this. Kept
@@ -374,10 +432,23 @@ public final class AgentChatSurface {
     /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
     /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
     /// transcript rises to it on the follow (I57).
-    func sentPrompt() {
+    ///
+    /// The message itself shows at once, before the Mac has it: it leaves the field and lands where
+    /// it rests, the top of the view for one that starts a turn (`ChatSendMotion`; Aziz, 2026-12-11).
+    func sentPrompt(_ sent: ChatSentPrompt? = nil) {
+        // Room for its answer is kept under the turn it starts (`ChatTranscriptLayout.sentRow`).
+        if let sent, sent.opensTurn { sentPromptID = sent.promptID }
+        if let sent, let scroller {
+            scroller.promptSent(sent)
+            return
+        }
         guard !following else { return }
         scrollToBottom()
     }
+
+    /// The message the person sent last from this chat's composer, while the transcript keeps room
+    /// under its turn (`ChatTranscriptList.keepSentRoom` clears it once a later turn starts).
+    @ObservationIgnored var sentPromptID: String?
 
     /// The transcript as Markdown (Share transcript).
     public static func transcriptText(_ store: AgentChatStore) -> String {
@@ -998,7 +1069,7 @@ public struct AgentChatBottomStack: View {
             }
         }
         // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
-        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] sent in surface.sentPrompt(sent) })
     }
 }
 
@@ -1006,11 +1077,17 @@ public struct AgentChatBottomStack: View {
 /// animatable modifier's body runs once per animation frame with the
 /// interpolated value).
 ///
-/// `report` runs inside SwiftUI's graph update. It may set values and mark views for layout;
-/// it must never lay a view out or commit or flush a `CATransaction`: on a display-link frame
-/// no transaction is open there, so a commit is the outermost one, lays the window out at once,
-/// and a hosting view rendered mid-update aborts (`AG::precondition_failure`,
-/// `DrawnStackHeightCommitTests`).
+/// `report` runs inside SwiftUI's graph update (`ChatGraphUpdate.isRunning`). It may set
+/// UIKit values and mark views for layout. It must never do either of these:
+///
+/// - lay a view out, or commit or flush a `CATransaction`: on a display-link frame no
+///   transaction is open there, so a commit is the outermost one, lays the window out at once,
+///   and a hosting view rendered mid-update aborts (`AG::precondition_failure`,
+///   `DrawnStackHeightCommitTests`);
+/// - tell SwiftUI of a change (an `@Observable` property a view reads, `@State`): that
+///   invalidates the graph that is updating, and under `withAnimation` SwiftUI flushes it at
+///   once and aborts (`AG::Graph::value_set`, TestFlight 1.2.0 (20261210194441),
+///   `ChatGraphUpdateWriteTests`). Such a change waits for `ChatGraphUpdate.afterUpdate`.
 nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
     var height: CGFloat
     let report: @MainActor (CGFloat) -> Void
@@ -1025,7 +1102,7 @@ nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
             // hands the value to the main thread.
             guard newValue > 0 else { return }
             if Thread.isMainThread {
-                MainActor.assumeIsolated { report(newValue) }
+                MainActor.assumeIsolated { ChatGraphUpdate.run { report(newValue) } }
             } else {
                 let report = report
                 DispatchQueue.main.async { report(newValue) }
@@ -1035,6 +1112,44 @@ nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
 
     @MainActor func body(content: Content) -> some View {
         content.onAppear { if height > 0 { report(height) } }
+    }
+}
+
+/// The parts of SwiftUI's graph update in which the chat's UIKit transcript runs: a
+/// `DrawnHeightReporter` handing its frame's height over from its `animatableData` setter, and
+/// the transcript's `updateUIViewController`.
+///
+/// SwiftUI must not be told of a change there. The crash this guards (Aziz's iPhone, TestFlight
+/// 1.2.0 (20261210194441), 2026-12-10): Send, with the reader scrolled up, hid the jump button
+/// inside `withAnimation`; SwiftUI flushed that transaction at once, which drew the composer's
+/// next animated frame; that frame's report reached `ChatTranscriptController.updateJump`, which
+/// still read the old value (the first write had only announced itself) and wrote the button's
+/// state again, inside the update. SwiftUI flushed that write too and AttributeGraph aborted.
+@MainActor
+enum ChatGraphUpdate {
+    /// True inside one of those parts.
+    private(set) static var isRunning = false
+    private static var changes: [@MainActor () -> Void] = []
+
+    static func run(_ body: () -> Void) {
+        let outer = isRunning
+        isRunning = true
+        defer { isRunning = outer }
+        body()
+    }
+
+    /// Runs `change` now, or, inside a graph update, on the main queue's next turn: after the
+    /// update and before the next frame is drawn. `change` reads what it needs when it runs, so
+    /// a value written meanwhile is not written over with a stale one.
+    static func afterUpdate(_ change: @escaping @MainActor () -> Void) {
+        guard isRunning else { return change() }
+        changes.append(change)
+        guard changes.count == 1 else { return }
+        DispatchQueue.main.async {
+            let due = changes
+            changes = []
+            for change in due { change() }
+        }
     }
 }
 

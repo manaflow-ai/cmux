@@ -4,6 +4,7 @@
 //! no numbers; compare then shows the other side's as unmeasured.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,10 @@ pub(super) const DOCTOR_SCHEMA: &str = "cmux.perf-doctor.v1";
 pub(super) const FRAME_BUDGET_MS: f64 = 1000.0 / 120.0;
 /// Input to the next frame at 60 Hz.
 pub(super) const RESPONSE_BUDGET_MS: f64 = super::probe::RESPONSE_BUDGET_MS;
+/// A main-thread stall the probe counts: six 120 Hz frames.
+pub(super) const STALL_MS: f64 = 50.0;
+/// Web layout shift (CLS) the page may have and still be stable.
+pub(super) const LAYOUT_SHIFT_BUDGET: f64 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -318,4 +323,173 @@ pub(super) fn show(value: Option<f64>) -> String {
             text.trim_end_matches('0').trim_end_matches('.').to_owned()
         }
     }
+}
+
+/// The profile report schema. It remains separate from the doctor schema because profile
+/// includes source availability, app identity and raw detail captures.
+pub(super) const PROFILE_SCHEMA: &str = "cmux.perf.report/1";
+/// A profile metric records which probe produced the value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct ProfileMetric {
+    pub key: String,
+    pub group: String,
+    pub label: String,
+    pub unit: String,
+    pub value: Option<f64>,
+    pub better: Better,
+    pub budget: Option<f64>,
+    /// How many samples a percentile came from. Low-n percentiles have no budget verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub samples: Option<usize>,
+    pub source: String,
+}
+
+impl ProfileMetric {
+    pub fn new(key: &str, group: &str, label: &str, unit: &str, source: &str) -> Self {
+        Self {
+            key: key.into(),
+            group: group.into(),
+            label: label.into(),
+            unit: unit.into(),
+            value: None,
+            better: Better::Lower,
+            budget: None,
+            samples: None,
+            source: source.into(),
+        }
+    }
+
+    pub fn value(mut self, value: Option<f64>) -> Self {
+        self.value =
+            value.filter(|value| value.is_finite()).map(|value| super::stats::round(value, 3));
+        self
+    }
+
+    pub fn budget(mut self, budget: f64) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    /// The percentile came from this many samples.
+    pub fn samples(mut self, samples: Option<usize>) -> Self {
+        self.samples = samples;
+        self
+    }
+
+    /// Too few samples for the percentile to say much (see [`super::stats::LOW_N`]).
+    pub fn low_n(&self) -> bool {
+        self.samples.is_some_and(super::stats::low_n)
+    }
+
+    pub fn higher_is_better(mut self) -> Self {
+        self.better = Better::Higher;
+        self
+    }
+
+    pub fn within(&self, value: Option<f64>) -> Option<bool> {
+        if self.low_n() {
+            return None;
+        }
+        within(self.better, self.budget, value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ProfileSource {
+    pub available: bool,
+    pub release: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct ProfileReport {
+    pub schema: String,
+    pub label: Option<String>,
+    pub created_unix: u64,
+    pub seconds: u64,
+    pub app: Value,
+    pub sources: BTreeMap<String, ProfileSource>,
+    pub metrics: Vec<ProfileMetric>,
+    pub details: Value,
+    pub notes: Vec<String>,
+}
+
+impl ProfileReport {
+    pub fn metric(&self, key: &str) -> Option<&ProfileMetric> {
+        self.metrics.iter().find(|metric| metric.key == key)
+    }
+}
+
+fn profile_pad(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width { text.to_owned() } else { format!("{text}{}", " ".repeat(width - len)) }
+}
+
+/// The profile report as the table printed by `cmux app perf profile`.
+pub(super) fn profile_human(report: &ProfileReport) -> String {
+    let messages = &crate::localization::catalog().app_control.perf;
+    let mut out = String::new();
+    let app = &report.app;
+    let _ = writeln!(
+        out,
+        "{}",
+        super::fill(
+            messages.profile_header,
+            &[
+                ("label", report.label.clone().unwrap_or_else(|| "-".into())),
+                ("seconds", report.seconds.to_string()),
+                ("bundle", app["bundle_id"].as_str().unwrap_or("?").to_owned()),
+                ("version", app["version"].as_str().unwrap_or("?").to_owned()),
+                ("pid", app["pid"].to_string()),
+            ],
+        )
+    );
+    let mut group = "";
+    let width =
+        report.metrics.iter().map(|metric| metric.label.chars().count()).max().unwrap_or(10);
+    for metric in &report.metrics {
+        if metric.group != group {
+            group = &metric.group;
+            let _ = writeln!(out, "\n{group}");
+        }
+        let value = match metric.value {
+            None => "-".into(),
+            Some(_) => format!("{} {}", show(metric.value), metric.unit),
+        };
+        let budget = match metric.budget {
+            None => String::new(),
+            Some(budget) => {
+                let sign = if metric.better == Better::Lower { "<=" } else { ">=" };
+                format!("{sign} {} {}", show(Some(budget)), metric.unit)
+            }
+        };
+        let status = match metric.within(metric.value) {
+            Some(true) => messages.status_ok,
+            Some(false) => messages.status_over,
+            None => "",
+        };
+        let source_info = report.sources.get(&metric.source);
+        let debug = source_info.is_some_and(|source| source.available && !source.release);
+        let source = format!("{}{}", metric.source, if debug { " (Debug)" } else { "" });
+        let _ = writeln!(
+            out,
+            "  {} {} {} {} {}",
+            profile_pad(&metric.label, width),
+            profile_pad(&value, 14),
+            profile_pad(&budget, 16),
+            profile_pad(status, 5),
+            source
+        );
+    }
+    let missing: Vec<_> = report.sources.iter().filter(|(_, source)| !source.available).collect();
+    if !missing.is_empty() {
+        let _ = writeln!(out, "\n{}", messages.unmeasured_header);
+        for (name, source) in missing {
+            let _ = writeln!(out, "  {name}: {}", source.note);
+        }
+    }
+    for note in &report.notes {
+        let _ = writeln!(out, "\n{note}");
+    }
+    out
 }

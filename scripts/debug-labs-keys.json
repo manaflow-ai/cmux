@@ -116,7 +116,6 @@
   "sidebar.notificationIcon": {"case": "keep", "why": "A look comparison of bell versus inbox glyphs; the bell default is the chosen one."},
   "sidebar.nowLine": {"case": "keep", "why": "Off by default (Lawrence 10-21); the switch adds a 'Now:' second line to working rows."},
   "sidebar.presenceDots": {"case": "keep", "why": "Off until the dots are styled into the row (code comment); the feed runs either way."},
-  "sidebar.remoteMachines.resources": {"case": "keep", "why": "A look comparison for how a machine's RAM and cores show; the row default is the shipped look."},
   "sidebar.rowBadge": {"case": "keep", "why": "A look comparison for a row's badge; the one-glyph corner badge is the chosen default."},
   "sidebar.rowBadgePreview": {"case": "keep", "why": "A preview tool that adds sample rows to compare badges without real sessions; it must stay off."},
   "sidebar.rowBadgeStack": {"case": "keep", "why": "A value comparison (3, 5 or 7 glyphs); five is the default Leo chose, adjustable."},

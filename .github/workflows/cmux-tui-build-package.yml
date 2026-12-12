@@ -296,7 +296,12 @@ jobs:
           MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
           # linux_runners() in scripts/ci/cmux_tui_select_targets.py repeats these two for a caller's targets_matrix;
           # tests/test_cmux_tui_select_targets.py fails when they drift.
-          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+          # Owned first; once the overflow switch is on (ci_overflow_watchdog.py sets CI_OVERFLOW_LINUX after a job waited
+          # its after_s with no owned runner), a build leg takes the switch's 16 vCPU label (CI_OVERFLOW_LINUX_L), cold.
+          # The NIGHTLY's own tree (nightly-next) keeps its owned labels: a feed job never moves with the switch
+          # (tests/test_ci_linux_overflow_switch_read.py).
+          # Leo, 2026-12-10, paraphrased: "why isn't it overflowing to namespace or ... any of our like 7 + ... servers".
+          LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
           # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
           # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
           # memory.max 14 GiB (hq#36694, 2026-11-28 11:58Z) the acpmux lib's rustc alone was SIGKILLed by the
@@ -324,7 +329,7 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-owned-build-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -889,9 +894,16 @@ jobs:
       # toolchain stamp skips the R2 restore below; an unrecorded one is seeded from it.
       # Dispatched runs too: cmux-next dispatches each feat-cmux-next tree and its pushes skip this
       # leg, so a push-only step never ran (jobs 139880980337, 139885468132: skipped, 1462 s and 1534 s cold).
-      - name: Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)
+      # Any ref and any slot that keeps HOME (pool-dir decides: cmux-runner-pool-*, or our own boxes'
+      # slots, which carry CMUX_RUNNER_HOME). Why: #71130 moved this leg to cmux-owned-build-x64 slots,
+      # whose names the old runner.name check refused, and a chip build
+      # (`cmux app try` of a lane branch) is a dispatch on that branch, which the old feat-cmux-next
+      # check refused: both built cold, 66 min for the build step (job 142573412669, run 46627521622),
+      # 61 and 64 min (runs 46621536689, 46631549516). A slot's tree is correct on any ref: restore
+      # gives back recorded mtimes only to files whose content matches, so a changed file rebuilds.
+      - name: Locate the slot warm target (fat, aarch64 macOS on Linux)
         id: pool-warm-darwin
-        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
@@ -900,7 +912,7 @@ jobs:
         run: |
           set -euo pipefail
           disk="$(scripts/ci/machine-channel-warm-target.sh pool-dir "$WARM_TARGET")"
-          [[ -n "$disk" ]] || exit 0
+          [[ -n "$disk" ]] || { echo "pool warm target: none on $RUNNER_NAME (no slot that keeps HOME): cold build"; exit 0; }
           hit="$(scripts/ci/machine-channel-warm-target.sh probe "$disk" "$WARM_TARGET")"
           echo "pool warm target: $hit at $disk"
           { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
@@ -1084,6 +1096,27 @@ jobs:
       # path. The newest commit's workspace delta goes on top; sources whose bytes are unchanged get
       # its build's mtimes back, so only what this commit changed rebuilds.
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # The delta is one R2 object of several GB that unpacks to ~3x its size beside the restored target. Run
+      # 48855745452 (2026-12-11): a thin leg's declared 20 GiB passed with a warning on ~17 GiB free, the restore
+      # fetched a 5.36 GB delta and the job died "No space left on device", read as a red build. Measure the need
+      # from the object itself; a VM still short after its in-line clean ends the job now as the VM's failure
+      # (pool-disk-short, rerun on another VM), never as the commit's. Exit 2 is a scripts/ci without --r2: pass.
+      - name: Check this VM has room for the workspace delta
+        if: ${{ (runner.os == 'Linux' && runner.environment == 'self-hosted') && (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          HEADROOM_GIB: ${{ inputs.lto == 'thin' && '4' || '10' }}
+          WS_KEY: ${{ steps.r2-cargo-key.outputs.ws-key }}
+          WS_BASE_PREFIX: ${{ steps.r2-cargo-ws-base.outputs.prefix }}
+          WS_PREFIX: ${{ steps.r2-cargo-key.outputs.ws-prefix }}
+        shell: bash
+        run: |
+          rc=0
+          bash scripts/ci/pool-disk-need.sh --r2 "$HEADROOM_GIB" "$WS_KEY" $WS_BASE_PREFIX $WS_PREFIX || rc=$?
+          if [[ $rc == 2 ]]; then exit 0; fi
+          exit $rc
+
       - name: Restore the workspace delta from R2
         id: r2-cargo-ws
         if: ${{ (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}

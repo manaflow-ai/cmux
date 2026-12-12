@@ -825,6 +825,7 @@ jobs:
         run: |
           bash tests/test_ci_fleet_compilation_cache.sh
           python3 tests/test_ci_fleet_compilation_cache.py
+          python3 tests/test_ci_compile_output_cache.py
 
       - name: Validate the VM runner guest Bun cache marker check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -894,6 +895,10 @@ jobs:
       - name: Validate reload relinks preserve caller output
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_reload_relink_keeps_output.py
+
+      - name: Validate Linux-listed Swift packages import outside their #if gates
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_swift_linux_gated_imports.py
 
       - name: Validate reload's /tmp compat link never fails a built reload
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -2400,6 +2405,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_overflow_holds_no_secret.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
+          python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
@@ -2452,6 +2458,28 @@ jobs:
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+
+      # Registered lane = "linux-guard" ("a workflow step runs this file") but no step ran them, so
+      # scripts/ci/validate_test_execution_registry.py was red on feat-cmux-next; each passes at its tip.
+      - name: Validate the linux-guard tests no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          status=0
+          python3 tests/test_allowlist_json.py || status=1
+          python3 tests/test_ci_auth_coordinator_model.py || status=1
+          python3 tests/test_ci_behavior_model_inventory.py || status=1
+          python3 tests/test_ci_source_mtime_index_flags.py || status=1
+          python3 tests/test_ci_tui_linux_pool_warm.py || status=1
+          python3 tests/test_cloud_power_model.py || status=1
+          python3 tests/test_device_glyph_generator.py || status=1
+          python3 tests/test_nightly_next_retry_guard.py || status=1
+          python3 tests/test_nightly_next_same_sha.py || status=1
+          python3 tests/test_real_app_proof.py || status=1
+          python3 tests/test_sidebar_row_model.py || status=1
+          python3 tests/test_ui_edit_to_see.py || status=1
+          python3 tests/test_ui_shell_edit_shoot.py || status=1
+          python3 tests/test_update_e2e_fetch_retry.py || status=1
+          exit "$status"
 
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3396,6 +3424,10 @@ jobs:
       - name: Validate no nightly job can be routed to Blacksmith
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
+
+      - name: Validate light nightly gates stay off the reserved XL label
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_light_jobs_not_xl.py
 
       # .github/nightly-step-coverage.json: every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.

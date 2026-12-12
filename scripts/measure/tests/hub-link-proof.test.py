@@ -86,9 +86,10 @@ eq(a["hubLinkCount"], 1, "after hub links (two families, one hub)")
 eq(a["fleetLinkCount"], 0, "after fleet links")
 eq(a["acpmuxSocketsByRemote"], {"203.0.113.9": 2, "2001:db8:ffff::7": 1}, "after sockets by remote")
 
-if fails:
-    print("FAIL")
-    for f in fails:
-        print("  " + f)
-    sys.exit(1)
-print("PASS hub-link-proof fixtures")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if fails:
+        print("FAIL")
+        for f in fails:
+            print("  " + f)
+        sys.exit(1)
+    print("PASS hub-link-proof fixtures")

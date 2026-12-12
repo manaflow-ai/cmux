@@ -126,10 +126,11 @@ fn test_shards() {
 /// method module (each `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by
 /// name, declared in `mod.rs`) whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
-    let folder = std::fs::canonicalize("src/server/methods")?;
-    println!("cargo:rerun-if-changed={}", folder.display());
+    let folder = Path::new("src/server/methods");
+    // Package-relative, sorted paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed=src/server/methods");
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(&folder)? {
+    for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return Err(Error::other(format!("non-UTF-8 name in {}", folder.display())));
@@ -139,11 +140,13 @@ fn methods_dispatch() -> Result<()> {
             && stem != "mod"
             && !stem.ends_with("_tests")
         {
-            println!("cargo:rerun-if-changed={}", path.display());
             names.push((stem.to_owned(), path));
         }
     }
     names.sort();
+    for (stem, _) in &names {
+        println!("cargo:rerun-if-changed=src/server/methods/{stem}.rs");
+    }
     // `mod.rs` declares each method module itself: a `mod` here would resolve under OUT_DIR, and
     // an absolute `#[path]` put the checkout's path in the generated source, so the compile cache
     // keyed acpmux per checkout and a new worktree rebuilt it whole. A method file missing there

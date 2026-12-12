@@ -294,8 +294,8 @@ extension HomeChiefOnboardingHarnessTile {
         guard window != nil, Motion.canAnimate(in: self), !Motion.reduceMotion else { return }
         func keyframes(_ layer: CALayer, _ keyPath: String, _ values: [CGFloat], _ times: [NSNumber],
                        _ duration: CFTimeInterval, delay: CFTimeInterval = 0) {
-            // motion: allow a keyframed pop measured from the reference clip; Motion has no keyframe API, and the
-            // guard above keeps it to Motion.canAnimate without Reduce Motion.
+            // Motion has no keyframe API; the guard above keeps this to Motion.canAnimate without Reduce Motion.
+            // motion: allow a keyframed pop measured from the reference clip.
             let animation = CAKeyframeAnimation(keyPath: keyPath)
             animation.values = values
             animation.keyTimes = times

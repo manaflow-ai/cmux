@@ -16,6 +16,8 @@ finish() {
       [[ ! -f "$work/$file" ]] || cp "$work/$file" "$FAST_CHECKS_OUT/$file"
     done
   fi
+  # The caller's fixture directory is separate from git-fixture.sh's config directory.
+  rm -rf -- "$work"
 }
 git_fixture_trap_exit finish
 # Broker snapshots contain the requested tree, not its complete history.

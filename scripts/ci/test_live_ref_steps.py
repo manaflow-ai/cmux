@@ -464,5 +464,58 @@ class CheckRatchetTest(unittest.TestCase):
         self.assertEqual(self.run_check("nightly.yml", WF), 0)
 
 
+ONCE = """\
+on: push
+jobs:
+  a:
+    runs-on: x
+    steps:
+      - &co
+        name: Checkout
+        uses: &a-checkout actions/checkout@0123456789012345678901234567890123456789 # v6
+      - name: Checkout build ref (warm nightly-next builder)
+        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - run: echo a
+  b:
+    runs-on: x
+    steps:
+      # No live-ref step: a guest leg with no secrets.
+      - *co
+      - run: echo b
+"""
+
+
+class OncePerJob(unittest.TestCase):
+    """cmux#78933: nightly.yml runs the overlay once per job (Leo: "stop having these jobs have so much duplication")."""
+
+    def test_one_overlay_after_the_last_tree_step_and_opt_out_honored(self):
+        out, n = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        self.assertEqual(n, 1)
+        self.assertEqual(out.count("- &ci-infra-scripts"), 1)
+        self.assertNotIn("- *ci-infra-scripts", out)
+        self.assertLess(out.index("warm-checkout.sh"), out.index("- &ci-infra-scripts"))
+        self.assertLess(out.index("- &ci-infra-scripts"), out.index("echo a"))
+        self.assertNotIn("ci-infra-scripts", out[out.index("  b:"):])
+        self.assertEqual(M["apply"](out, SCRIPT, once_per_job=True), (out, 0))
+
+    def test_one_overlay_after_any_tree_step_of_the_job_passes(self):
+        out, _ = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        later = out.replace("      - run: echo a", "      - *co\n      - run: echo a", 1)
+        self.assertNotEqual(later, out)
+        self.assertEqual(M["apply"](later, SCRIPT, once_per_job=True)[1], 0)
+        self.assertGreater(M["apply"](later, SCRIPT)[1], 0)  # the every-step rule still wants one after it
+
+    def test_nightly_check_is_once_per_job_and_catches_a_job_without_one(self):
+        out, _ = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        check = CheckRatchetTest().run_check
+        self.assertEqual(check("nightly.yml", out), 0)
+        self.assertEqual(check("nightly.yml", out.replace("# No live-ref step", "# a leg")), 1)
+        linked = out.replace("# No live-ref step: a guest leg with no secrets.",
+                             "# Why: docs/ci/notes/2026-12-11-no-live-ref-step-the-leg.md")
+        self.assertNotEqual(linked, out)
+        self.assertEqual(check("nightly.yml", linked), 0)
+        self.assertEqual(M["ONCE_PER_JOB"], ("nightly.yml",))
+
+
 if __name__ == "__main__":
     unittest.main()

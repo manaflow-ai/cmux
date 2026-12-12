@@ -100,9 +100,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/ios_fast_dispatch.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -192,6 +204,14 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's

@@ -4605,7 +4605,7 @@
 }
 
 :root[data-settings-look="refined"] .ui-popup.models-picker .models-picker-scroll.models-picker-columns {
-  grid-template-columns: 13.75rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   column-gap: var(--look-px-10);
 }
 

@@ -745,7 +745,22 @@ class DownloadStallRetryTests(unittest.TestCase):
                     self.assertIsInstance(first.get("timeout-minutes"), int)
                     self.assertIs(first.get("continue-on-error"), True)
                     self.assertIsNotNone(retry, "no try 2")
-                    self.assertEqual(retry["if"], f"steps.{first['id']}.outcome == 'failure'")
+                    # The Unix RC reuse pass has already verified these binaries.
+                    # Keep both attempts on the same eligibility condition, and
+                    # require the explicit reuse guard wherever the workflow
+                    # declares the RC build-mode output.
+                    eligibility = (
+                        "env.CMUX_TUI_PUBLISH_PASS != 'unix' || "
+                        "needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'"
+                        if job == "publish" and "rc_build_mode" in
+                        jobs.get("tree-preflight", {}).get("outputs", {})
+                        else None
+                    )
+                    self.assertEqual(first.get("if"), eligibility)
+                    failure = f"steps.{first['id']}.outcome == 'failure'"
+                    expected_retry = f"({eligibility}) && {failure}" if eligibility else failure
+                    self.assertEqual(retry["if"], expected_retry)
+                    self.assertEqual(retry["uses"], first["uses"])
                     self.assertEqual(retry["with"], first["with"])
                     self.assertIsInstance(retry.get("timeout-minutes"), int)
                     self.assertNotIn("continue-on-error", retry, "a second stall fails the job")

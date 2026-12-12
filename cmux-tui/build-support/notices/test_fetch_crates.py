@@ -127,6 +127,48 @@ class CrateSources(unittest.TestCase):
         fetch_crates.fetch_crate(self.cache, self.package)  # fails the check: read again from the store
         self.assertEqual((fetch_crates.SOURCES["cas_read"], fetch_crates.SOURCES["local_verified"]), (2, 1))
 
+    def test_pruned_directory_recovers_from_verified_local_archive(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(self.data)
+        before = kept.stat()
+        dest = fetch_crates.crate_dir(self.cache, self.package)
+        partial = dest.with_name(dest.name + ".partial")
+        partial.mkdir(parents=True)
+        (partial / "stale").touch()
+        with mock.patch.object(fetch_crates, "read_source_cache", side_effect=AssertionError("CAS was read")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((dest / "LICENSE").read_text(), "mit\n")
+        self.assertFalse(partial.exists())
+        after = kept.stat()
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 1)
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 0)
+
+    def test_pruned_directory_rejects_corrupt_local_archive(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(crate_bytes("dep", "1.0.0", "wrong\n"))
+        self.put(self.data)
+        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual(kept.read_bytes(), self.data)
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 0)
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+
+    def test_unreadable_archive_falls_back_to_source_cache(self):
+        kept = fetch_crates.kept_crate(self.cache, self.package)
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(self.data)
+        self.put(self.data)
+        with mock.patch.object(Path, "read_bytes", side_effect=OSError("unreadable")), \
+             mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+
     def test_legacy_directory_without_a_store_is_not_counted(self):
         fetch_crates.crate_dir(self.cache, self.package).mkdir(parents=True)
         with mock.patch.dict(os.environ, {"CMUX_SOURCE_CACHE_URL": ""}):

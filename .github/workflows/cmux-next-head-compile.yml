@@ -74,7 +74,8 @@ jobs:
   compile-fleet:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
       actions: read
@@ -82,6 +83,7 @@ jobs:
     # One compile at a time; GitHub keeps one newer one pending and drops older pending ones, and the next covers
     # every push since the last verified commit. A replay is keyed by its head, so it never evicts the push's run.
     # Job-level, so each push's merged-unverified record still runs.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}
       cancel-in-progress: false
@@ -183,7 +185,7 @@ jobs:
       deployment: false
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds a secret that must not reach a vendor runner (cmux#79871)
     permissions:
       issues: write
       pull-requests: write
@@ -207,6 +209,8 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci_scripts

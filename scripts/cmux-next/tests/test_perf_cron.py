@@ -1374,6 +1374,101 @@ class WebUiTests(unittest.TestCase):
                          "no empty sample: no ratio either")
         self.assertTrue(cron.report_is_incomplete(part, {"rows": [], "incomplete": ["no empty-app sample"]}))
 
+    def test_the_workspace_scale_part_judges_its_ratio_and_cpu_rows(self):
+        """1,000 and 5,000 workspaces (workspace-scaling-bench.py --scale): a ratio row over 1.10 and a sidebar CPU row
+        over 10 % miss their target; a latency row at one count keeps the 10 ms action target."""
+        self.assertIn("workspace-scale", FLEET, "a Mac part on the measure host")
+        part = cron.PART_BY_NAME["workspace-scale"]
+        self.assertEqual(part["run_seconds"], 3000)
+        self.assertIn("--scale", part["args"])
+        self.assertIn("--vdisplay-hold=3600", part["args"])
+        self.assertEqual(cron.part_for_row("workspace_scale.switch.ratio_5000@mac-bench"), "workspace-scale")
+        self.assertEqual(cron.part_for_row("workspace_scaling.switch.1000@mac-bench"), "workspace-scaling")
+        report = {"rows": [
+            {"name": "workspace_scale.switch.ratio_5000", "unit": "x", "p50": 4.0, "p95": 4.0, "budget": 1.1, "floor": 0.1},
+            {"name": "workspace_scale.new_workspace.ratio_1000", "unit": "x", "p50": 1.02, "p95": 1.02, "budget": 1.1,
+             "floor": 0.1},
+            {"name": "workspace_scale.sidebar_cpu_active.5000", "unit": "%", "p50": 31.0, "p95": 31.0, "budget": 10.0,
+             "floor": 1.0},
+            {"name": "workspace_scale.switch.5000", "unit": "ms", "p50": 40.0, "p95": 40.0, "budget": None, "floor": 1.0}]}
+        rows = cron.rows_of_part(part, report, budgets_mod, {})
+        self.assertEqual(set(rows), {r["name"] for r in report["rows"]})
+        self.assertTrue(cron.over_target("workspace_scale.switch.ratio_5000@mac-bench",
+                                         rows["workspace_scale.switch.ratio_5000"], 8.33))
+        self.assertFalse(cron.over_target("workspace_scale.new_workspace.ratio_1000@mac-bench",
+                                          rows["workspace_scale.new_workspace.ratio_1000"], 8.33))
+        self.assertEqual(cron.target_of("workspace_scale.sidebar_cpu_active.5000@mac-bench",
+                                        rows["workspace_scale.sidebar_cpu_active.5000"], 8.33), 10.0)
+        self.assertEqual(cron.target_of("workspace_scale.switch.5000@mac-bench",
+                                         rows["workspace_scale.switch.5000"], 8.33), cron.LATENCY_TARGET_MS,
+                         "a latency row at one count keeps the 10 ms action budget")
+        scroll = {"unit": "ms", "p50": 8.3, "p95": 8.4, "budget": None, "floor": 1.0}
+        self.assertEqual(cron.target_of("workspace_scale.sidebar_scroll.5000.frame@mac-bench", scroll, 8.33),
+                         round(8.33 * 1.25, 2), "the scroll row is a frame interval: one refresh, not 10 ms")
+        self.assertTrue(cron.frame_sensitive("workspace_scale.sidebar_scroll.5000.frame@mac-bench", scroll))
+        self.assertFalse(cron.REPORT_ONLY_ROW_RE.match("workspace_scale.switch.ratio_5000"), "judged, not shown only")
+
+    def test_the_memory_day_part_owns_its_rows_and_judges_growth_per_hour_against_flat(self):
+        """Leo, 2026-11-19: memory growth per hour from a time-compressed day, as rows the cron stores
+        (memory-day-replay.py). Each kind's slope is judged against its noise floor (flat), never null."""
+        self.assertIn("memory-day", FLEET, "a Mac part on the measure host")
+        part = cron.PART_BY_NAME["memory-day"]
+        self.assertIn("--suite=memory-day", part["args"])
+        self.assertIn("--config=bench", part["args"], "the Release (bench) build people run, as memory-agents")
+        self.assertEqual(cron.part_for_row("memory.day_replay.total.mb_per_h@studio-bench"), "memory-day")
+        self.assertEqual(cron.part_for_row("memory.day_replay.cef_renderer.mb_per_h@studio2"), "memory-day")
+        self.assertEqual(cron.part_for_row("memory.app_agents.ratio_vs_empty@studio-bench"), "memory-agents")
+        spec2 = importlib.util.spec_from_file_location("memory_day", os.path.join(HERE, "..", "memory-day-replay.py"))
+        day = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(day)
+        self.assertEqual([day.kind_group(k) for k in ("app", "cef-renderer", "cef-gpu", "cef-utility", "webkit-webcontent",
+                                                       "tui-daemon", "terminal-host", "acpmux-daemon")],
+                         ["app", "cef_renderer", "cef_gpu", "cef_other", "webkit", "daemon", "daemon", "daemon"])
+
+        def sample(hour, app, renderer, daemon, workspaces=5):
+            return {"hour": hour, "workspaces": workspaces, "kinds": {
+                "app": {"footprint_mb": app}, "cef-renderer": {"footprint_mb": renderer},
+                "tui-daemon": {"footprint_mb": daemon / 2}, "terminal-host": {"footprint_mb": daemon / 2}}}
+        bench = {"keep": 5, "samples": [sample(0, 100, 400, 50)]  # warm-up: not fitted
+                 + [sample(h, 250 + 3 * h, 500 - h, 80) for h in range(1, 7)]
+                 + [sample(7, 900, 900, 900, workspaces=4)]}  # another shape: not fitted
+        rows, fits = day.rows_from(bench)
+        report = {"rows": rows}
+        got = cron.rows_of_part(part, report, budgets_mod, {})
+        self.assertEqual(got["memory.day_replay.app.mb_per_h"]["p95"], 3.0)
+        self.assertEqual(got["memory.day_replay.app.mb_per_h"]["unit"], "MB/h")
+        self.assertEqual(got["memory.day_replay.cef_renderer.mb_per_h"]["p95"], 0.0, "a shrinking kind is no growth")
+        self.assertEqual(fits["cef_renderer"]["mb_per_h"], -1.0, "the report keeps the signed slope")
+        self.assertEqual(got["memory.day_replay.daemon.mb_per_h"]["p95"], 0.0)
+        self.assertEqual(got["memory.day_replay.total.mb_per_h"]["p95"], 2.0)
+        for name, r in got.items():
+            self.assertEqual(cron.target_of(name, r, 8.33), day.FLOOR_MB_PER_H[name.split(".")[2]],
+                             f"{name}: flat within its noise floor is the target")
+        app = dict(got["memory.day_replay.app.mb_per_h"])
+        self.assertTrue(cron.over_target("memory.day_replay.app.mb_per_h", {**app, "p95": 6.0}, 8.33))
+        self.assertFalse(cron.over_target("memory.day_replay.app.mb_per_h", app, 8.33))
+        self.assertEqual(day.rows_from({"keep": 5, "samples": [sample(h, 1, 1, 1) for h in (0, 1, 2)]}), ([], {}),
+                         "under 3 fitted hours: no rows")
+
+    def test_infinite_items_stores_growth_per_hour_per_daemon(self):
+        """Leo, 2026-11-19: MB/h of a compressed day per process kind; on Linux the daemons' share (infinite-items)."""
+        spec2 = importlib.util.spec_from_file_location("infinite_items", os.path.join(HERE, "..", "..", "measure", "infinite-items.py"))
+        inf = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(inf)
+
+        def s(day, total, acpmux, tui):
+            return {"day": day, "total": {"pss_mb": total}, "roles": {"acpmux": {"pss_mb": acpmux}, "cmux-tui": {"pss_mb": tui}}}
+        got = dict(inf.mb_per_h_rows(100, [s(0, 100, 40, 30), s(1, 124, 52, 29)]))
+        self.assertEqual(got["infinite_items.n100.mb_per_h.total"], 1.0)
+        self.assertEqual(got["infinite_items.n100.mb_per_h.acpmux"], 0.5)
+        self.assertEqual(got["infinite_items.n100.mb_per_h.cmux-tui"], 0.0, "a shrinking daemon is no growth")
+        rows = cron.rows_of_part(cron.PART_BY_NAME["infinite-items"], {"rows": [
+            {"name": "infinite_items.n100.mb_per_h.acpmux", "p50": 0.5, "p95": 0.5, "unit": "MB/h",
+             "floor": inf.MB_PER_H_FLOOR["acpmux"], "target": inf.MB_PER_H_FLOOR["acpmux"]}]}, budgets_mod, {"rows": {}})
+        r = rows["webui.infinite_items.n100.mb_per_h.acpmux"]
+        self.assertEqual(cron.part_for_row("webui.infinite_items.n100.mb_per_h.acpmux@linux"), "infinite-items")
+        self.assertEqual(cron.target_of("webui.infinite_items.n100.mb_per_h.acpmux", r, None), inf.MB_PER_H_FLOOR["acpmux"])
+
     def test_the_hot_swap_part_owns_its_rows_and_stays_due_without_a_p95(self):
         """Goal hot-swap-fast: the hot_swap.mac.<surface>.p95_ms rows NOW reads come from a Mac part every tick, not a
         hand-run capture; a run that stored only its red count rows (an invalid swap) leaves the part due."""
@@ -5631,6 +5726,48 @@ class LinuxClassMoveTests(OneRunRule):
                                 at(2), budgets_mod)
         self.assertEqual([r["name"] for r in state["regressions"]], [f"{chat}@{old}"])
         self.assertIn(f"the Linux runner class is now {new}", state["history"][-1].get("rebased_note") or "")
+
+
+FAST, SLOW = 5.3, 38.0  # the host-speed canary's ms on the two kinds of shared Linux runner (cmux#44255)
+
+
+class PreCanarySpeedTests(unittest.TestCase):
+    """cmux#47368: a regression opened before the canary (every row open in cmux#24569 then) has a baseline of no
+    known speed, so both kinds of host judge it. Each speed keeps its own recovery streak: a slow value does not end
+    the fast kind's, so a regression the slow kind alone shows closes, and a real one stays open on both."""
+
+    def setUp(self):
+        self.state = cron.empty_state(T0)
+        self.n = 0
+
+    def measured(self, value, speed=None, name="t.e2e"):
+        self.n += 1
+        t = at(self.n)
+        self.state["current"] = cron.new_measurement((format(self.n, "x") * 40)[:40], "tip", [], t)
+        self.state["current"]["parts"] = {"motion": {"state": "done"}}
+        rows = {name: {**row(value), **({"speed": speed} if speed else {})}}
+        return cron.finish_measurement(self.state, rows, None, "h", f"u{self.n}", t, budgets_mod)
+
+    def test_an_open_regression_from_before_the_canary_recovers_per_speed(self):
+        for v in (20.0, 20.5, 21.0):
+            self.measured(v)
+        self.measured(27.0)
+        self.assertEqual(self.measured(27.3), "regressed", "a slow host before the canary: nothing told them apart")
+        self.assertEqual(self.measured(20.4, FAST), "still")
+        self.assertEqual(self.measured(27.1, SLOW), "still", "the slow kind is still worse against the old reference")
+        self.assertEqual([v.get("speed") for v in self.state["regressions"][0]["recovering"]], [FAST],
+                         "a slow value does not end the fast kind's recovery streak")
+        self.assertEqual(self.measured(20.6, FAST), "recovered", "the fast kind is within it twice in a row")
+        self.assertEqual([e.get("speed") for e in self.state["row_history"]["t.e2e"]][-2:], [FAST, FAST])
+
+    def test_a_real_regression_from_before_the_canary_stays_open_on_both_kinds(self):
+        for v in (20.0, 20.5, 21.0):
+            self.measured(v)
+        self.measured(27.0)
+        self.measured(27.3)
+        for v, speed in ((27.1, FAST), (35.0, SLOW), (27.4, FAST), (34.0, SLOW)):
+            self.assertEqual(self.measured(v, speed), "still")
+        self.assertEqual([r["name"] for r in self.state["regressions"]], ["t.e2e"])
 
 
 class ReplayControllerResultsTests(unittest.TestCase):

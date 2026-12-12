@@ -137,6 +137,10 @@ impl Hub {
         if self.peer_leases.lock().unwrap_or_else(|e| e.into_inner()).contains_key(peer) {
             return;
         }
+        // A cold peer's rows are its cache file alone (`peer_cold.rs`): a save would empty it.
+        if self.is_cold_peer(peer) {
+            return;
+        }
         let p = self.peer(peer).filter(|p| p.generation == generation);
         let (Some(dir), Some(p)) = (self.store.peer_cache_dir(), p) else { return };
         let at = now_ms();
@@ -207,17 +211,30 @@ impl Hub {
     }
 
     /// A peer that starts with no rows here (this daemon just started) lists
-    /// its saved ones, stale, until its first handshake replaces them.
+    /// its saved ones, stale, until its first handshake replaces them. One whose saved outage
+    /// is past the cold bound, with no live chat, leaves them on disk (`peer_cold.rs`).
     pub(super) fn load_peer_cache(&self, peer: &crate::peer::Peer) {
+        self.load_peer_rows(peer, false);
+    }
+
+    /// [`Self::load_peer_cache`]; `on_demand` (a list that names a cold peer, `peer_cold.rs`)
+    /// reads the rows whatever the outage's age, seeds no link state and dials nothing.
+    pub(super) fn load_peer_rows(&self, peer: &crate::peer::Peer, on_demand: bool) {
         let Some(dir) = self.store.peer_cache_dir() else { return };
         let Some(saved) = disk::load(&dir, &peer.name) else { return };
-        peer.seed_cached_link(saved.last_seen, saved.down_since, saved.next_retry_at);
-        peer.cache_saved_outage
-            .store(saved.down_since.is_some(), std::sync::atomic::Ordering::SeqCst);
+        if !on_demand {
+            peer.seed_cached_link(saved.last_seen, saved.down_since, saved.next_retry_at);
+            peer.cache_saved_outage
+                .store(saved.down_since.is_some(), std::sync::atomic::Ordering::SeqCst);
+        }
         if self.remote_sessions.read().has_peer(&peer.name) {
             return;
         }
         let live = saved.sessions.iter().any(super::peer_idle::live);
+        if !on_demand && !live && Self::outage_is_cold(saved.down_since, now_ms()) {
+            self.mark_peer_cold(&peer.name);
+            return;
+        }
         // Its closed rows past the bound stay out (`peer_closed_bound.rs`).
         let past = super::peer_closed_bound::summaries_past_bound(&saved.sessions);
         // Each row is built (marked, its text written) before the rows writer lock, which only
@@ -243,7 +260,7 @@ impl Hub {
         }
         // A chat that was working or asking when this daemon stopped is read ahead now: its
         // peer dials at once instead of waiting to be used (`peer_demand.rs`).
-        if live {
+        if live && !on_demand {
             peer.want();
         }
         for remote in rows {

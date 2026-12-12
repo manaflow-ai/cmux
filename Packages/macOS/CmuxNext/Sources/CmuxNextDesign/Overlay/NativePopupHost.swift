@@ -271,6 +271,7 @@ public final class NativePopupHost {
         panel.ignoresMouseEvents = true
         let closing = generation
         let panel = panel
+        let closesPanel = closesPanelWhenHidden
         // A closing popup gives the keys back at once: typing during the fade goes to the window.
         if panel.isKeyWindow {
             panel.makeFirstResponder(nil)
@@ -284,7 +285,7 @@ public final class NativePopupHost {
             panel.orderOut(nil)
             panel.resetPopupScale()
             self?.isClosing = false
-            if self?.closesPanelWhenHidden == true { self?.closePanelNow() }
+            if closesPanel { panel.close() }
         }
     }
 

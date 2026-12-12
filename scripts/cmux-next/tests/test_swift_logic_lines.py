@@ -45,6 +45,8 @@ HEADER = "module\tkind\tname\tordinal\tclass\tlogic_share\tmirror_share\tpath\tr
 
 
 def load(name: str, path: Path):
+    if name in sys.modules:  # one module object per file, whichever test loads it first
+        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -52,7 +54,7 @@ def load(name: str, path: Path):
     return module
 
 
-logic = load("cmux_next_swift_logic_lines_under_test", SCRIPTS / "swift-logic-lines.py")
+logic = load("cmux_next_swift_logic_lines", SCRIPTS / "swift-logic-lines.py")
 logic_delta = load("cmux_next_swift_logic_delta_under_test", SCRIPTS / "swift-logic-delta.py")
 
 

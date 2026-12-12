@@ -2,9 +2,10 @@
 // models' use, read through `cmux.settings.billing.summary` (the bundled `cmux --json billing usage`,
 // cmux-tui cli/billing_usage.rs, which works out every meter; the app's SettingsBillingUsage relays it,
 // as it does for Settings > Accounts > Billing). The page draws the numbers; it computes none.
-// It reads on start, on Refresh and when the page is shown again after checkout or the billing
-// portal in the browser. A failed read (not a signed-out one) reads again by itself with jittered
-// backoff while the page is shown; the page says so only once the failure lasts (useLasting).
+// It reads on start, on Refresh and when the person comes back to the page after it was hidden or in the
+// background (checkout or the billing portal in the browser), at most once every 30 s (reloadIfAway). A failed
+// read (not a signed-out one) reads again by itself with jittered backoff while the page is shown; the page says
+// so only once the failure lasts (useLasting). Signed out drops the last account's plan.
 import { isPageError, type PageClient } from "../shared/pageClient";
 import type { AccountUsage, BillingMeter, BillingSummary } from "../settings/ops";
 
@@ -49,8 +50,16 @@ export class BillingStore {
   private request = 0;
   private attempt = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private lastLoad = Number.NEGATIVE_INFINITY;
+  private away = false;
 
-  constructor(private readonly client: PageClient | null) {}
+  constructor(
+    private readonly client: PageClient | null,
+    private readonly now: () => number = () => Date.now(),
+    /** When the retry after a failure runs (tests pass their own clock). */
+    private readonly schedule: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = (run, ms) =>
+      setTimeout(run, ms),
+  ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -63,27 +72,45 @@ export class BillingStore {
   async load(): Promise<void> {
     if (!this.client) return this.set({ loading: false, unavailable: true });
     const id = ++this.request;
+    this.lastLoad = this.now();
     clearTimeout(this.retry);
     this.set({ ...this.snapshot, loading: true });
     try {
       const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, {});
       if (id !== this.request) return;
       this.attempt = 0;
-      this.set({ summary, loading: false });
+      // A reload keeps a button's action state: an action under way stays busy, a failed one stays said.
+      const { busy, actionFailed } = this.snapshot;
+      this.set({ summary, loading: false, ...(busy ? { busy } : {}), ...(actionFailed ? { actionFailed } : {}) });
     } catch (error) {
       if (id !== this.request) return;
       const code = isPageError(error) ? `${error.code} ${error.message}` : "";
       const signedOut = SIGNED_OUT.test(code);
-      this.set({ ...this.snapshot, loading: false, failed: { signedOut } });
+      // Signed out: the last account's plan is no one's now. Any other failure keeps it, marked failed.
+      const next: BillingSnapshot = { ...this.snapshot, loading: false, failed: { signedOut } };
+      if (signedOut) delete next.summary;
+      this.set(next);
       // Signing in is the person's to do; anything else reads again on its own while the page is shown.
       if (!signedOut) this.retryLater();
     }
   }
 
+  /** The page went to the background or was hidden (the person left for the browser or another app). */
+  leave() {
+    this.away = true;
+  }
+
+  /** The page is back in front: reads again if it was away and the last read is over 30 s old. */
+  reloadIfAway(minIntervalMs = 30_000) {
+    if (!this.away) return;
+    this.away = false;
+    if (this.now() - this.lastLoad >= minIntervalMs) void this.load();
+  }
+
   /** The next read after a failure: 1 s, 2 s, 4 s … up to a minute, each jittered by half. */
   private retryLater() {
     const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
-    this.retry = setTimeout(() => {
+    this.retry = this.schedule(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") void this.load();
     }, delay);
   }

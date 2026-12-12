@@ -283,7 +283,7 @@ pub fn export_for_wrapper(
     let name: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
     let dir = home.join(DIR);
     let path = dir.join(format!("{name}.json"));
-    let written = std::fs::create_dir_all(&dir)
+    let written = crate::home_fs::create_dir_all(&dir, 0o777)
         .and_then(|()| crate::agent_login::write_private(&path, text.as_bytes()));
     if let Err(error) = written {
         tracing::warn!(path = %path.display(), %error, "hook providers: the wrapper's user settings could not be written");
@@ -304,7 +304,7 @@ fn prune(dir: &Path, keep: &Path) {
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age > KEEP);
         if old && path != keep && path.extension().is_some_and(|x| x == "json") {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::home_fs::remove_file(&path);
         }
     }
 }
@@ -329,6 +329,6 @@ pub fn config_dir(env: &std::collections::BTreeMap<String, String>) -> Option<st
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hook_owned_settings_tests.rs"]
 mod tests;

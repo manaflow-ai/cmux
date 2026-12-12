@@ -21,6 +21,9 @@ set -euo pipefail
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
+if [[ "${TRACK:-}" == rc || " ${NIGHTLY_COMPILE_ARCHS:-} " == *" x86_64 "* ]]; then
+  export CMUX_TUI_TREE_REQUIRE_X86_64=1
+fi
 scratch="$RUNNER_TEMP/cmux-tui-prefetch/cmux.app"
 case "${1:-}" in
   start)
@@ -32,10 +35,12 @@ case "${1:-}" in
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
       bash "$0" run \
       || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
-    GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
-      python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-fallback -- \
-      bash "$0" fallback \
-      || echo "::warning title=cmux-tui prefetch::could not start the fallback search; Bundle the cmux-tui client searches itself"
+    if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" != 1 ]]; then
+      GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
+        python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-fallback -- \
+        bash "$0" fallback \
+        || echo "::warning title=cmux-tui prefetch::could not start the fallback search; Bundle the cmux-tui client searches itself"
+    fi
     # The in-run tree (RFD 0021): build the tip's own client set beside the compile, so the bundle step never
     # takes an older commit or tree when the tip's tree is still publishing. Leo, 2026-12-10: "ok in these
     # cases i hope you're just building off the latest". arm64 only: the host builds its own arch.

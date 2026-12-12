@@ -329,3 +329,33 @@ fn kiro_example_profile_loads_as_an_acp_harness() {
     assert_eq!(meta.icon.as_deref(), Some("kiro"));
     assert_eq!(meta.auth.and_then(|a| a.login).as_deref(), Some("kiro-cli login"));
 }
+
+/// A `codex app-server` profile runs under the hub's Codex bridge at a real start, so the
+/// doctor speaks ACP through the same bridge. It sent ACP `session/new` straight to the
+/// app-server, which answered "unknown variant `session/new`", and every Codex doctor failed
+/// its session step while Codex chats ran (the move-to-Cloud matrix's Codex doctor check).
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_speaks_to_a_codex_app_server_through_the_bridge() {
+    let root = temp("doctor-codex-app-server");
+    let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
+    let codex = root.join("codex");
+    crate::test_exec::write_executable(
+        &codex,
+        format!("#!/bin/sh\nexec python3 '{app_server}' \"$@\"\n"),
+    );
+    let mut cfg: Config = serde_json::from_value(json!({
+        "store": {"mode": "memory"},
+        "harnesses": {"codex-fake": {
+            "argv": [codex.to_string_lossy(), "app-server"],
+            "family": "codex",
+            "env": {"CODEX_HOME": root.join("codex-home")},
+        }},
+    }))
+    .unwrap();
+    cfg.profile_sources = ProfileSources::none();
+    let report = doctor(&cfg, "codex-fake", &options(&[])).await;
+    for name in ["initialize", "session", "prompt"] {
+        assert_eq!(step(&report, name).status, StepStatus::Pass, "{}", report.text());
+    }
+    assert!(report.reply.as_deref().is_some_and(|r| r.contains("ok")), "{}", report.text());
+}

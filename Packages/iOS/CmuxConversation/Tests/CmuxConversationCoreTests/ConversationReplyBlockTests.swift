@@ -47,6 +47,7 @@ import Testing
             message(3, "me", minute: 2, replyTo: "m1"), message(4, "a", minute: 3, replyTo: "m1"),
             message(5, "me", minute: 4, replyTo: "m1"), message(6, "me", minute: 5),
         ]).entries
+        #expect(entries[2].replyThread == .init(showsQuote: true, arrival: nil, continuesBelow: true, loopsBelow: true), "my reply before theirs: the line loops beside it")
         #expect(entries[3].replyThread == .init(showsQuote: false, arrival: .line, continuesBelow: true))
         #expect(entries[4].replyThread == .init(showsQuote: false, arrival: .belowLeading, continuesBelow: false))
         #expect(entries[5].replyThread == nil)

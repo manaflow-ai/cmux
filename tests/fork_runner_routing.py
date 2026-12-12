@@ -145,6 +145,11 @@ RELEASE_JOBS_FORK_GATED = {
     "on manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner",
     "release-unadopted-nightly-next-source": "releases the R2 source reservation a signer did not adopt; needs "
     "admit-nightly-next-source's attempt, so it runs only where that owner-only job ran, on the nightly JIT runner",
+    "admit-manual-nightly-next-source": "reserves a manual publish's build source in R2 under release-next (#77825); "
+    "runs only when decide's manual_source_admission is true, which needs manaflow-ai/cmux's nightly-next ref (an "
+    "owner-only job), on the nightly JIT runner behind the owner fork branch",
+    "release-manual-nightly-next-source": "releases that manual R2 reservation after split publication; needs "
+    "admit-manual-nightly-next-source's attempt, so it runs only where that job ran, on the nightly JIT runner",
 }
 
 

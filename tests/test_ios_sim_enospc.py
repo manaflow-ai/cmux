@@ -185,8 +185,9 @@ class Watch(unittest.TestCase):
 
     def wait_for_cleanup(self, step: subprocess.Popen, kid: int) -> None:
         # The real step is still alive during its trap. Keep the fixture alive until the watch replies too.
-        readable, _, _ = select.select([step.stdout], [], [], 20)
-        self.assertTrue(readable, "the step did not enter its TERM trap")
+        poller = select.poll()
+        poller.register(step.stdout, select.POLLIN)
+        self.assertTrue(poller.poll(20_000), "the step did not enter its TERM trap")
         self.assertEqual(step.stdout.readline(), "cleanup\n")
         self.assert_gone(kid)
 

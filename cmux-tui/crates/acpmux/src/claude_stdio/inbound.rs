@@ -1006,7 +1006,7 @@ impl Translator {
                 let continue_counts =
                     Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
                         self.stop_condition.load(Ordering::Relaxed)
-                            && crate::hub::stop_condition::continue_enabled()
+                            && crate::stop_continue::continue_enabled()
                     });
                 // And its path rules' counts, while that feature is on (path_rules.rs).
                 let path_rule_counts =
@@ -1070,10 +1070,7 @@ impl Translator {
                         hm.insert("cacheAlarm".into(), misses);
                     }
                     if let Some(counts) = continue_counts {
-                        hm.insert(
-                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
-                            counts.to_json(),
-                        );
+                        hm.insert(crate::stop_continue::CONTINUE_FEATURE.into(), counts.to_json());
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));

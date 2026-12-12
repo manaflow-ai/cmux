@@ -4,27 +4,27 @@ fn on_path(names: &'static [&'static str]) -> impl Fn(&str) -> Option<String> {
     move |name| names.contains(&name).then(|| format!("/opt/bin/{name}"))
 }
 
-/// With the adapter installed, `muse` is an ACP chat harness that runs
-/// the adapter and hands it the `muse` it found; the terminal stays.
+/// Current Muse speaks ACP itself and keeps a terminal fallback available.
 #[test]
-fn muse_acp_makes_muse_an_acp_harness() {
+fn muse_native_acp_makes_muse_an_acp_harness() {
     let found = discover_harnesses_from(None, &on_path(&["muse", "muse-acp"]));
     let muse = &found["muse"];
     assert_eq!(muse.kind, HarnessKind::Acp);
-    assert_eq!(muse.argv, ["/opt/bin/muse-acp"]);
-    assert_eq!(muse.env.get("MUSE_CLI").map(String::as_str), Some("/opt/bin/muse"));
+    assert_eq!(muse.argv, ["/opt/bin/muse", "acp"]);
+    assert_eq!(muse.env.get("MUSE_EXPERIMENTAL_ACP").map(String::as_str), Some("1"));
     assert_eq!(muse.family.as_deref(), Some("muse"));
     let terminal = &found[MUSE_TERMINAL];
     assert_eq!(terminal.kind, HarnessKind::Terminal);
     assert_eq!(terminal.argv, ["/opt/bin/muse"]);
 }
 
-/// Without the adapter, `muse` stays the terminal harness it was.
+/// The native Muse ACP path does not require the legacy adapter.
 #[test]
-fn muse_without_the_adapter_stays_a_terminal_harness() {
+fn muse_without_the_adapter_is_still_acp() {
     let found = discover_harnesses_from(None, &on_path(&["muse"]));
-    assert_eq!(found["muse"].kind, HarnessKind::Terminal);
-    assert!(!found.contains_key(MUSE_TERMINAL));
+    assert_eq!(found["muse"].kind, HarnessKind::Acp);
+    assert_eq!(found["muse"].argv, ["/opt/bin/muse", "acp"]);
+    assert!(found.contains_key(MUSE_TERMINAL));
 }
 
 /// The adapter alone starts nothing: it needs Muse itself.

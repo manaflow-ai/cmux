@@ -103,6 +103,10 @@ public struct LinkMachine: Sendable {
         /// The standby link closed, or stayed silent past
         /// ``LinkController/standbyLimit``.
         case standbyLost(generation: Int)
+        /// The link kept after an unanswered probe has had its first standby probe's time
+        /// (``LinkController/standbySettle``): a redial that landed meanwhile is the link now
+        /// (``LinkMachine/landed``), and one that lands later is the link at once.
+        case standbySettled(generation: Int)
     }
 
     public enum Effect: Equatable, Sendable {
@@ -124,6 +128,9 @@ public struct LinkMachine: Sendable {
         case promoteStandby(generation: Int)
         /// Close the standby link (the redial won, or it died).
         case closeStandby
+        /// The redial's link, held back while the kept link could still answer (``landed``),
+        /// is the link under `generation`: hand it to the coordinator and start its liveness.
+        case handOver(generation: Int)
     }
 
     public private(set) var phase: Phase = .idle
@@ -143,6 +150,23 @@ public struct LinkMachine: Sendable {
     /// The generation of a link kept beside a redial after its probe failed
     /// (``Effect/keepStandby``); nil when there is none.
     public private(set) var standby: Int?
+    /// Whether a redial that lands while the kept link's first standby probe is still out waits
+    /// for that probe (``landed``). On in the app (``LinkController``); a machine driven directly
+    /// lands a redial at once, as before.
+    public var holdsLandedDial = false
+    /// The link kept after an unanswered probe has not had its first standby probe's time yet
+    /// (until ``Event/standbySettled``). A probe that goes unanswered on a link that carried
+    /// traffic a moment ago is most often a slow answer: on 2026-12-11 the kept link answered
+    /// 0.1 to 0.6 s later in 9 of 11 such cases, and in the other two the redial landed 0.8 and
+    /// 1.0 s after the probe failed, before the kept link's first standby probe had its second,
+    /// and replaced a link the Mac was still serving (every channel reopened, every list read
+    /// again).
+    public private(set) var standbyUnsettled = false
+    /// The path of a redial that landed while ``standbyUnsettled``: not the link yet. The kept
+    /// link answering (``Event/standbyAlive``) wins, and this one closes without ever being
+    /// handed over; else it is the link once the kept one settles or is lost
+    /// (``Effect/handOver``). The phase stays `.connecting` meanwhile.
+    public private(set) var landed: LinkPathKind?
     public private(set) var isBackgrounded = false
     /// The current link's WebRTC media session (browser video), `off` between links.
     public private(set) var media: VideoMediaState = .off
@@ -214,7 +238,10 @@ public struct LinkMachine: Sendable {
             // A dial in flight across the suspension may have gone out on a socket that died
             // with it: start one on the path the phone has now, and let the first one land if
             // it can.
-            case .connecting: return redialRacing(attempt: 1)
+            case .connecting:
+                // A redial already landed and waits for the kept link's verdict: nothing to dial.
+                if landed != nil { return [] }
+                return redialRacing(attempt: 1)
             // A retry waiting out its backoff: dial now.
             default: return dial(attempt: 1, closing: false)
             }
@@ -261,17 +288,33 @@ public struct LinkMachine: Sendable {
             // The first of two racing dials to land is the link, under the current generation.
             racing = nil
             networkBlock = nil
+            // The kept link's first standby probe is still out: it may answer yet, and then it
+            // is the link with every channel as it was. The redial's link waits for that.
+            if standby != nil, standbyUnsettled {
+                landed = path
+                return []
+            }
             phase = .connected(transport, path, rttMillis: nil)
             // The new link is up: the old one beside it has nothing left to do.
             return dropStandby()
+        case .standbySettled(let gen):
+            guard gen == standby, standbyUnsettled else { return [] }
+            standbyUnsettled = false
+            guard let path = landed else { return [] }
+            landed = nil
+            phase = .connected(transport, path, rttMillis: nil)
+            return dropStandby() + [.handOver(generation: generation)]
         case .standbyAlive(let gen, let path, let rtt):
             guard gen == standby else { return [] }
             standby = nil
+            standbyUnsettled = false
             switch phase {
             // `.macOffline`: the link kept while presence called its Mac offline answered.
             case .connecting, .waiting, .macOffline:
                 generation += 1
                 racing = nil
+                // A redial that landed meanwhile closes (``Effect/promoteStandby``).
+                landed = nil
                 networkBlock = nil
                 phase = .connected(transport, path, rttMillis: rtt)
                 return [.promoteStandby(generation: generation)]
@@ -280,7 +323,14 @@ public struct LinkMachine: Sendable {
             }
         case .standbyLost(let gen):
             guard gen == standby else { return [] }
-            return dropStandby()
+            var effects = dropStandby()
+            // The kept link is gone: a redial that waited for it is the link.
+            if let path = landed {
+                landed = nil
+                phase = .connected(transport, path, rttMillis: nil)
+                effects.append(.handOver(generation: generation))
+            }
+            return effects
         case .networkBlocked(let gen, let block):
             guard gen == generation, case .connecting = phase else { return [] }
             networkBlock = block
@@ -293,6 +343,10 @@ public struct LinkMachine: Sendable {
                 return []
             }
             guard gen == generation, case .connecting(_, let attempt) = phase else { return [] }
+            // The earlier of two racing dials landed and is held for the kept link's answer
+            // (``landed``): the later one, given up when it landed, is no failure. A retry here
+            // would drop the held link and dial a third.
+            if landed != nil { return [] }
             if networkBlockGeneration != gen { networkBlock = nil }
             // Presence said offline and a dial (``Event/open``) confirmed it:
             // offline now, no retry loop until presence brings the Mac back.
@@ -323,6 +377,11 @@ public struct LinkMachine: Sendable {
             media = state
             return []
         case .linkDropped(let gen, _), .probeFailed(let gen, _):
+            // The redial's link closed while it waited for the kept link's verdict: dial again,
+            // the kept link still beside it.
+            if landed != nil, gen == generation, case .linkDropped = event {
+                return dial(attempt: 1, closing: false)
+            }
             guard gen == generation, case .connected = phase else { return [] }
             if target?.isOnline == false {
                 // Presence says offline and the probe went unanswered, but the link has not
@@ -356,6 +415,7 @@ public struct LinkMachine: Sendable {
                 let kept = generation
                 let effects = dropStandby() + [.keepStandby] + dial(attempt: 1, closing: false)
                 standby = kept
+                standbyUnsettled = holdsLandedDial
                 return effects
             }
             // Redial at once; a failure then takes the usual retry path.
@@ -365,6 +425,7 @@ public struct LinkMachine: Sendable {
             case .connected: return [.quickProbe(generation: generation)]
             // The Mac just came back: dial now, not at the end of the backoff.
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
+            case .connecting where landed != nil: return []
             // A dial in flight sent its offer to a host that was down or
             // restarting (a cmux-mobile-host kill: back on signaling in 1.6 s, the
             // offer unanswered until the 25 s dial timeout). Presence frames
@@ -377,6 +438,7 @@ public struct LinkMachine: Sendable {
         case .networkChanged:
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
+            case .connecting where landed != nil: return []
             // Without this a retry dial on the dead path waited out its whole
             // dial timeout (25 s) and then a backoff step after the network
             // was back (iOS reliability matrix, network_back_during_inflight_dial). The dial in
@@ -425,6 +487,8 @@ public struct LinkMachine: Sendable {
         media = .off
         phase = next
         standby = nil
+        standbyUnsettled = false
+        landed = nil
         racing = nil
         return wasActive ? [.close] : (keptOnly ? [.closeStandby] : [])
     }
@@ -433,6 +497,7 @@ public struct LinkMachine: Sendable {
     private mutating func dropStandby() -> [Effect] {
         guard standby != nil else { return [] }
         standby = nil
+        standbyUnsettled = false
         return [.closeStandby]
     }
 
@@ -441,11 +506,15 @@ public struct LinkMachine: Sendable {
         let wasActive = isActive
         generation += 1
         racing = nil
+        landed = nil
         media = .off
         phase = .connecting(transport, attempt: attempt)
         let effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
         // `.close` closes the standby link too.
-        if closing && wasActive { standby = nil }
+        if closing && wasActive {
+            standby = nil
+            standbyUnsettled = false
+        }
         return closing && wasActive ? [.close] + effects : effects
     }
 
@@ -461,6 +530,7 @@ public struct LinkMachine: Sendable {
     private mutating func wait(attempt: Int, reason: String) -> [Effect] {
         generation += 1
         racing = nil
+        landed = nil
         media = .off
         let seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
         phase = .waiting(transport, attempt: attempt, reason: reason, retryIn: .seconds(seconds))
@@ -584,12 +654,39 @@ extension LinkMachine {
     /// is online, the target stays on it: "mobile mini is offline", then a redial
     /// when it is back. (Falling back to the list's first Mac named a Mac
     /// last seen hours ago in the offline banner.)
-    public static func target(in macs: [MacDevice], remembered: String?, current: String?) -> MacDevice? {
-        macs.first { $0.id == remembered && $0.isOnline }
-            ?? macs.first { $0.id == current && $0.isOnline }
-            ?? macs.first(where: \.isOnline)
+    ///
+    /// `linked` are the Macs this phone holds a connected link to: each counts as
+    /// online whatever presence says. Presence is signaling, the link is peer to
+    /// peer: a Mac whose signaling socket reconnects (its network changed, the
+    /// service restarted its hub) reads offline for a second or two while its link
+    /// is fine. Without this the focus moved to another online Mac at each such
+    /// blip and back when it ended, and Chief and the pairing prompt followed it
+    /// both ways, opening their channels on the other Mac each time (cellular,
+    /// 2026-12-09: a second Mac saw 17 channels opened in 11 s while the focused
+    /// Mac's signaling refreshed).
+    public static func target(in macs: [MacDevice], remembered: String?, current: String?,
+                              linked: Set<String> = []) -> MacDevice? {
+        // A Mac that said why it went (it quit, it sleeps) is gone, link or no link: its link is
+        // about to close, and the focus moves now as it did before links counted.
+        func online(_ mac: MacDevice) -> Bool { mac.isOnline || (linked.contains(mac.id) && mac.offlineReason == nil) }
+        return macs.first { $0.id == remembered && online($0) }
+            ?? macs.first { $0.id == current && online($0) }
+            ?? macs.first(where: online)
             ?? macs.first { $0.id == remembered }
             ?? macs.first { $0.id == current }
             ?? macs.first
+    }
+
+    /// Whether the focus must be chosen again now that `mac`'s link changed. A linked Mac keeps
+    /// the focus while presence calls it offline (``target(in:remembered:current:linked:)``), so
+    /// the presence event that used to move the focus has already passed when its link is then
+    /// given up: the Mac really went without saying (it crashed, its network died). Without this
+    /// the focus stayed on it until something else chose again. A link kept as standby
+    /// (`standby`) is not given up yet: the Mac may only be slow, and the focus waits for it
+    /// (two Macs on the rig, 2026-12-11: choosing again while the standby was probed moved Chief
+    /// to the other Mac and back at each frozen blip).
+    public static func focusFollowsPresenceAgain(_ mac: MacDevice?, linkConnected: Bool, standby: Bool) -> Bool {
+        guard let mac else { return false }
+        return !mac.isOnline && !linkConnected && !standby
     }
 }

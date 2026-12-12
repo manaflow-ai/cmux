@@ -39,13 +39,32 @@ jobs:
     name: fleet compile-check
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
     # The literal fallbacks never schedule: the job's if: skips outside manaflow-ai and when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       statuses: write
       contents: read  # the compare that tells a base verdict from a PR head's check
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 250  # up to 3 client tries (the first, plus 2 retries after no verdict), each waiting up to 1800 + 2400 s plus its own slack; the posts up to 2 x 30 s and 2 x 6 x 30 s, plus backoff (155 s, or up to 5 x 120 s when GitHub sends Retry-After), plus one wait for a spent REST budget's reset (RESET_WAIT_MAX, 3660 s)
     steps:
-      # The gateway checks nothing out: the fleet fetches the commit itself.
+      # A packed slot's container has no ~/.local/bin/cmux-ci (the mac-gateway runner it left in #78954 did), so it
+      # fetches the fleet client like every other gateway job; the fleet still fetches the commit itself. Without this
+      # every run answered "cmux-ci is not installed on runner cmux-ctl-..." (2026-12-12, cmux#79007).
+      - name: Check out the fleet client fetch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+      - name: Fetch the fleet client
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       # Exit 0 is a pass, 1 a compile failure, anything else no verdict; only
       # a pass posts success, and the run fails whenever it is not a pass.
       - name: Compile-check the app on the build fleet and post fleet/compile-check

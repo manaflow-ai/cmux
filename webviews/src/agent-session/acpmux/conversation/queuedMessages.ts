@@ -167,7 +167,7 @@ export function lacksImageBytes(attachments: readonly ComposerAttachment[]): boo
 export async function queuedPromptRestore(
   entry: Pick<QueuedEntry, "id" | "prompt" | "images" | "inlineParts">,
   readImage?: (id: string) => Promise<string | undefined>,
-): Promise<{ text: string; attachments: ComposerAttachment[] }> {
+): Promise<{ text: string; attachments: ComposerAttachment[]; unavailable?: string }> {
   const parts = entry.inlineParts;
   if (!parts?.length) {
     return {
@@ -188,7 +188,9 @@ export async function queuedPromptRestore(
       continue;
     }
     if (part.kind === "file" && part.text && !part.uri) {
-      sawTextPart = true;
+      // A strip-mode attachment summary can contain a file's text but no typed text.
+      // The queue's prompt already holds the question and the file in this case.
+      sawPlaced ||= part.placed === true;
       text += part.text;
       continue;
     }
@@ -230,7 +232,7 @@ export async function queuedPromptRestore(
     }
     if (part.kind === "file" && part.uri) {
       const path = attachmentPath(part.uri);
-      if (!path) continue;
+      if (!path) return { text: entry.prompt, attachments: [], unavailable: part.name };
       const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
       const placed = part.placed === true;
       attachments.push({
@@ -266,12 +268,16 @@ export async function queuedPromptRestore(
         sawPlaced = true;
         text += inlineToken(id);
       }
+      continue;
     }
+    // A summary of a document or audio block contains no original bytes. Never
+    // report a partial draft as safe to dequeue (also covers unknown file parts).
+    return { text: entry.prompt, attachments: [], unavailable: part.name };
   }
   const extraImages = (entry.images ?? []).filter((image) => !usedImageIds.has(image.id));
   if (extraImages.length) {
     attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
   }
-  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt);
+  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt) || text;
   return { text: finalText, attachments };
 }

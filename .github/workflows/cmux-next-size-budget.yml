@@ -315,6 +315,8 @@ jobs:
             /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            scripts/cmux-next/bundle-size-pr.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

@@ -394,6 +394,7 @@ PLATFORM_MSGS = frozenset({
     "mcp_servers.connect_started",
     "mcp_servers.oauth_failed",
     "mcp_servers.removed",
+    "memory.error",
     "mesh.device.delete_pending",
     "mesh.device.delete_refused",
     "mesh.device.enrolled",
@@ -1180,6 +1181,9 @@ WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deploym
 # cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
 # reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
 MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
+# memory.error op: the request method when the credential or membership check failed (upper case, so TOKEN
+# drops it), else the store route that failed.
+MEMORY_ERROR_OPS = frozenset({"GET", "PUT", "POST", "DELETE", "HEAD", "tree", "watch", "batch", "history", "file"})
 
 
 def work_machine(j):
@@ -1708,6 +1712,8 @@ def public_log(j):
             out["power"] = power
     if msg == "mesh.authority.unavailable" and "op" in j:
         out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
+    if msg == "memory.error" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MEMORY_ERROR_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:

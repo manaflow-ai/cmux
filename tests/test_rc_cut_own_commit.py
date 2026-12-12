@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """An RC head is its own commit, never a feat-cmux-next tip (rc/v2.0.0 at e1a1da148af2, 2026-12-10).
 
-cmux-tui-artifacts.yml's tree preflight refuses an rc/** head equal to the feat-cmux-next tip, and
-scripts/release/cut-rc.sh cuts the RC as one empty commit of its own.
+scripts/release/cut-rc.sh cuts the RC as one empty commit of its own. An RC head that is still a
+feat-cmux-next tip (its arm64-only commit manifest already published, write-once) no longer fails the
+tree preflight: since #80541 the preflight reads the published tree with rc_tui_reuse.py, and the
+publish step supplements the arm64-only manifest with a manifest-universal.json beside it
+(detect-supplement), so the RC still ships universal macOS binaries.
 """
 from __future__ import annotations
 
@@ -18,11 +21,11 @@ CUT = ROOT / "scripts/release/cut-rc.sh"
 
 
 class RcCut(unittest.TestCase):
-    def test_preflight_refuses_an_rc_head_that_is_the_feat_tip(self) -> None:
+    def test_an_rc_head_on_the_feat_tip_still_publishes_universal(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("title=RC head is a feat-cmux-next tip", text)
-        self.assertIn('if [[ "$feat_tip" == "$SHA" ]]', text)
-        self.assertIn("refs/heads/feat-cmux-next", text)
+        self.assertIn("python3 scripts/cmux-next/rc_tui_reuse.py inspect", text)
+        self.assertIn("rc_build_mode: ${{ steps.inspect.outputs.rc_build_mode }}", text)
+        self.assertIn("python3 scripts/cmux-next/rc_tui_reuse.py detect-supplement", text)
 
     def test_cut_makes_one_empty_commit_of_its_own(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

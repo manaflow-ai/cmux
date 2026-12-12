@@ -66,7 +66,7 @@ fn sources() -> Sources {
             {"name": "mini-7", "url": "ssh://mini-7.tail1234.ts.net", "state": "connected", "connected": true},
             {"name": "vm-1", "url": "ssh://agent@10.0.4.2", "state": "down", "connected": false,
              "error": "ssh: connect to host 10.0.4.2 port 22: Operation timed out"},
-            {"name": "sandbox", "url": "ws://127.0.0.1:47811", "state": "connected", "connected": true}
+            {"name": "sandbox", "url": "ssh://127.0.0.1:47811", "state": "connected", "connected": true}
         ]}),
         pairing: json!({
             "tickets": [
@@ -106,6 +106,26 @@ fn sources() -> Sources {
             {"kind": "joined", "id": "m_quiet", "name": "quiet-box", "state": "offline"},
             {"kind": "joined", "id": "m_gone", "name": "gone-box", "state": "revoked"}
         ]),
+    }
+}
+
+#[test]
+fn cloud_machines_stay_out_of_devices_even_with_a_screen_or_pairing() {
+    let mut src = sources();
+    src.peers = json!({"peers": [
+        {"name": "sandbox", "where": "cloud", "connected": true,
+         "deviceHub": {"listed": true, "id": "vm-screen", "platform": "linux", "screenShared": true}},
+        {"name": "asleep", "where": "cloud", "connected": false},
+        {"name": "legacy", "url": "wss://example.invalid"},
+        {"name": "local-vm", "url": "ws://127.0.0.1:47811"},
+        {"name": "lease-lease_personal", "where": "device", "connected": true,
+         "deviceHub": {"listed": true, "id": "desk", "platform": "linux", "screenShared": true}}
+    ]});
+    let list = model::merge(&src, tailscale_up(), &nodes());
+    assert_eq!(serde_json::to_value(&list).unwrap()["cloudHubDeviceIDs"], json!(["vm-screen"]));
+    assert_eq!(device(&list, "peer:lease-lease_personal").hub_device.as_deref(), Some("desk"));
+    for name in ["sandbox", "asleep", "legacy", "local-vm"] {
+        assert!(!list.devices.iter().any(|d| d.name == name), "{name}");
     }
 }
 
@@ -789,7 +809,7 @@ fn device_add_enrolls_by_default_and_joins_the_hub_only_with_hub() {
 }
 
 /// Every row says what its device is, with the glyph its kind names: what a peer reported, the
-/// source (a `ws://` peer is a Cloud machine), the OS, a phone pairing, else generic.
+/// OS, a phone pairing, else generic.
 #[test]
 fn every_row_carries_its_device_kind_and_glyph() {
     use cmux_device_kind::DeviceKind;
@@ -807,7 +827,7 @@ fn every_row_carries_its_device_kind_and_glyph() {
     for (id, kind) in [
         ("peer:mini-7", DeviceKind::MacMini),
         ("peer:vm-1", DeviceKind::Generic),
-        ("peer:sandbox", DeviceKind::Cloud),
+        ("peer:sandbox", DeviceKind::Generic),
         ("paired:dv_phone", DeviceKind::IPhone),
         ("paired:dv_tab", DeviceKind::IPad),
         ("paired:dv_leo", DeviceKind::Generic),
@@ -827,7 +847,7 @@ fn every_row_carries_its_device_kind_and_glyph() {
 
 /// Leo, 2026-11-15: "and why dont' i see the other linked up vms and such? and [a Linux desktop]?" The
 /// Screen Sharing page lists every linked machine, and each row says what its kind can do there:
-/// a Mac or a Linux desktop is viewed through the device hub, a Cloud machine through its desktop,
+/// a Mac or a Linux desktop is viewed through the device hub,
 /// and every other machine is listed with why it has nothing to press. Leo, 2026-11-15: "we do
 /// have mac to windows and mac to linux and mac to mac on top of the other way around too right?"
 #[test]
@@ -851,7 +871,6 @@ fn every_machine_says_what_the_screen_sharing_page_offers_for_it() {
     let none = |reason| Some(Screen::None { reason });
     for (id, screen) in [
         ("peer:mini-7", view(ScreenRoute::Hub)),
-        ("peer:sandbox", view(ScreenRoute::Cloud)),
         // A Mac that is not connected (its OS from the network, no health yet).
         ("peer:old-air", none(NoScreen::Offline)),
         ("peer:vm-1", none(NoScreen::NoDesktop)),
@@ -870,7 +889,6 @@ fn every_machine_says_what_the_screen_sharing_page_offers_for_it() {
     }
     let wire = |id| serde_json::to_value(device(&listing, id)).unwrap()["screen"].clone();
     assert_eq!(wire("peer:mini-7"), json!({"action": "view", "route": "hub"}));
-    assert_eq!(wire("peer:sandbox"), json!({"action": "view", "route": "cloud"}));
     assert_eq!(wire("peer:linux-desk"), json!({"action": "view", "route": "hub"}));
     assert_eq!(wire("peer:vm-1"), json!({"action": "none", "reason": "no-desktop"}));
     assert!(wire("allow:austin@manaflow.ai").is_null());

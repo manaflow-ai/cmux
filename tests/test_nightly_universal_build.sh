@@ -17,19 +17,21 @@ text = open(p).read()
 conds = dict(re.findall(r"^ *(?:- )?if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
 text = re.sub(r"^( *(?:- )?if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
 text = re.sub(r"^( *(?:- )?if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
-# #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`).
+# #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`), and
+# #80506 more under any name (`runs-on: &first-attempt-runner ...`, `name: &fast-artifact ...`): each reads as its value.
 scalars = {
-    k: v for k, v in re.findall(r"^ *(?:- )?[A-Za-z0-9_-]+: &(same-[A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
+    k: v for k, v in re.findall(r"^ *(?:- )?[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
     if v.strip() not in ("|", "|-", "|+", ">", ">-", ">+")
 }
 text = re.sub(
-    r"^( *(?:- )?[A-Za-z0-9_-]+: )&(same-[A-Za-z0-9_-]+) ",
-    lambda m: m.group(1) if m.group(2) in scalars else m.group(0),
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )\*([A-Za-z0-9_-]+)[ \t]*$",
+    lambda m: m.group(1) + scalars[m.group(2)] if m.group(2) in scalars else m.group(0),
     text, flags=re.M,
 )
+# An anchor still used elsewhere (a flow mapping, `env: {KEY: *zig-key}`) keeps its definition, so YAML still parses.
 text = re.sub(
-    r"^( *(?:- )?[A-Za-z0-9_-]+: )\*(same-[A-Za-z0-9_-]+)[ \t]*$",
-    lambda m: m.group(1) + scalars[m.group(2)] if m.group(2) in scalars else m.group(0),
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )&([A-Za-z0-9_-]+) ",
+    lambda m: m.group(1) if m.group(2) in scalars and not re.search(r"\*" + re.escape(m.group(2)) + r"\b", text) else m.group(0),
     text, flags=re.M,
 )
 open(p, "w").write(text)
@@ -199,7 +201,8 @@ done
 if ! awk '
   /^  prepare-nightly-variant-primary:/ { in_prepare=1; next }
   in_prepare && /^  [a-zA-Z0-9_-]+:/ { in_prepare=0 }
-  in_prepare && /runs-on: \$\{\{ github\.repository_owner/ { saw_matrix_runner=1 }
+  # #80506 names the expression with a YAML anchor (runs-on: &first-attempt-runner ${{ ... }}).
+  in_prepare && /runs-on: (&[A-Za-z0-9_-]+ )?\$\{\{ github\.repository_owner/ { saw_matrix_runner=1 }
   in_prepare && /strategy:/ { saw_serial_fallback=1 }
   in_prepare && /PREPARE_FALLBACK/ { saw_runner_matrix=1; saw_primary_tolerated=1 }
   # #33340, #49544, then #76094: the preparation is Linux work on the owned nightly-only labels
@@ -870,10 +873,17 @@ if ! awk '
   job == "report" && /report-nightly-failure\.cjs/ { saw_report_label=1 }
   # The result of publish-nightly, carried by published-build (another run on nightly-next).
   job == "close" && /needs\.published-build\.outputs\.publish_result == .success./ { saw_close_gate=1 }
+  # #80787 moved the close into the reusable nightly-close-failure-issue.yml, checked below.
   job == "close" && /state: .closed./ { saw_close=1 }
+  job == "close" && /uses: \.\/\.github\/workflows\/nightly-close-failure-issue\.yml/ { saw_close=1 }
   END { exit !(saw_report_gate && saw_report_perm && saw_report_label && saw_close_gate && saw_close) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: a failing main nightly must open a nightly-failure issue and a successful publish must close it"
+  exit 1
+fi
+
+if ! grep -Fq "state: 'closed'" "$ROOT_DIR/.github/workflows/nightly-close-failure-issue.yml"; then
+  echo "FAIL: the reusable nightly-failure close workflow must close the issue"
   exit 1
 fi
 
@@ -1072,7 +1082,11 @@ BUILD_GATE="needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && 
 # prefix only adds conjuncts, so the build_only exclusion still holds.
 # #80049: an rc-dry/** run signs and publishes nothing; the signer and publish-nightly lead with that conjunct.
 NOT_RC_DRY="needs.decide.outputs.rc_dry_run != 'true'"
-SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success'"
+# #80729: an RC with no optional variants signs from the primary preparation alone (one more alternative inside its own
+# parentheses). #77825: a manual nightly-next source must be admitted first (one more top-level conjunct, after the gate).
+PREPARED="(needs.prepare-nightly-variant.result == 'success' || (needs.decide.outputs.track == 'rc' && needs.decide.outputs.optional_variants == '' && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant.result == 'skipped'))"
+MANUAL_ADMITTED="(needs.decide.outputs.manual_source_admission != 'true' || needs.admit-manual-nightly-next-source.result == 'success' && needs.admit-manual-nightly-next-source.outputs.attempt != '' && needs.admit-manual-nightly-next-source.outputs.published != 'true')"
+SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && $PREPARED"
 # The build jobs and prepare start with !cancelled() and their own needs' success, so a timed-out
 # continue-on-error pick-nightly-build-runner cannot skip a started build (2026-11-12); these are
 # only more conjuncts, so the build_only exclusion still holds.
@@ -1086,7 +1100,7 @@ PREPARE_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.bu
 if [ "$(job_if build-nightly-app)" != "    if: $APP_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB && $VERIFY_XCODE\"" ] \
   || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: $HELPER_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true' && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB\"" ] \
   || [ "$(job_if prepare-nightly-variant-primary)" != "    if: $PREPARE_NEEDS_OK && $BUILD_GATE\"" ] \
-  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"$SIGN_FALLBACK && $BUILD_GATE\"" ] \
+  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"$SIGN_FALLBACK && $BUILD_GATE && $MANUAL_ADMITTED\"" ] \
   || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE" ] \
   || [ "    if: $APP_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB && $VERIFY_XCODE\"" != "$(job_if build-nightly-app)" ] \
   || [ "$(job_if publish-nightly)" != "    if: \"always() && !cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && $MATRIX_PASS\"" ]; then

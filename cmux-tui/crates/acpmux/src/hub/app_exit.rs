@@ -35,6 +35,8 @@ struct Followed {
     procs: HashSet<Proc>,
     /// None of them runs any more.
     gone: bool,
+    // Only a live, followed process can place a registered chat in a terminal.
+    placement: Option<(Proc, String, String)>,
 }
 
 /// Followed chats by id.
@@ -47,6 +49,24 @@ fn followed() -> std::sync::MutexGuard<'static, HashMap<String, Followed>> {
 /// Whether chat `id`'s app exited: every process that ran its conversation is gone.
 pub(super) fn gone(id: &str) -> bool {
     followed().get(id).is_some_and(|f| f.gone)
+}
+
+/// The workspace and terminal of a bridged chat. These are observations for
+/// discovery only. They must never alter the environment used to launch a chat.
+pub(super) fn placement(id: &str) -> Option<(String, String)> {
+    let map = followed();
+    let entry = map.get(id)?;
+    let (proc, workspace, tab) = entry.placement.as_ref()?;
+    entry.procs.contains(proc).then(|| (workspace.clone(), tab.clone()))
+}
+
+#[cfg(unix)]
+fn terminal_placement(pid: u32) -> Option<(String, String)> {
+    let env = crate::agent_host::tree::environ(pid)?;
+    let (ws, _, tab) = crate::session_env::terminal_placement(|key| {
+        env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    })?;
+    Some((ws, tab))
 }
 
 /// The status a watched chat's row reads: `disconnected` once its app exited, else `status`.
@@ -158,6 +178,13 @@ fn seen(hub: &Weak<Hub>, chat: &str, live: Option<Proc>, runtime: &tokio::runtim
         tell(hub, chat, runtime);
     }
     let Some((pid, start)) = arm else { return live.is_some() };
+    // Read once, off the runtime, after the registry matched the process.
+    #[cfg(unix)]
+    if let Some((workspace, tab)) = terminal_placement(pid)
+        && let Some(f) = followed().get_mut(chat)
+    {
+        f.placement = Some(((pid, start), workspace, tab));
+    }
     let on_exit = {
         let (hub, chat, runtime) = (hub.clone(), chat.to_owned(), runtime.clone());
         move || exited(&hub, &chat, (pid, start), &runtime)

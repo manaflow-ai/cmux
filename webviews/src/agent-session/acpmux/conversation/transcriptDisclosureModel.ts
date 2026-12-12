@@ -196,6 +196,8 @@ export type RunDisclosure = (anchorRow: string, apply: () => void) => void;
 export const DisclosureMotion = createContext<RunDisclosure | undefined>(undefined);
 /** The chat's transcript view (transcriptView.ts), read once here for every row under it. */
 export const ViewContext = createContext<TranscriptView>("normal");
+/** Whether the shown chat keeps thoughts visible in Normal mode (Gemini / Antigravity sessions). */
+export const KeepThoughtsContext = createContext<boolean>(false);
 
 /// The chat a transcript's disclosure id belongs to, whose view the chat menu sets: a subagent's
 /// transcript (`<chat>:subagent:<id>`) and a replay (`replay:<chat>`) follow their chat's view.
@@ -208,6 +210,8 @@ export function viewChat(sessionId: string | undefined): string | undefined {
 
 /** The chat's transcript view: Normal, Thinking (thoughts open) or Verbose (tool output open too). */
 export const useTranscriptViewContext = (): TranscriptView => useContext(ViewContext);
+/** Whether thoughts are kept visible in Normal mode so tool groups/runs holding thoughts stay open. */
+export const useKeepThoughtsContext = (): boolean => useContext(KeepThoughtsContext);
 
 export type DisclosureSetter = (value: boolean | ((current: boolean) => boolean)) => void;
 

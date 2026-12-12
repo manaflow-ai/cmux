@@ -17,6 +17,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/release-resolve-cmux-tui-client.sh"
 RELEASE = ROOT / ".github/workflows/release.yml"
@@ -111,6 +113,27 @@ class ResolveReleaseClientTest(unittest.TestCase):
         self.assertIn("run: scripts/cmux-next/release-resolve-cmux-tui-client.sh", job)
         self.assertRegex(job, r"GH_TOKEN: \$\{\{ github\.token \}\}")
         self.assertNotIn("pin-cmux-tui.sh resolve-exact", job, "the job must not wait without requesting")
+
+    def test_every_release_source_checkout_is_pinned_to_event_commit(self) -> None:
+        workflow = yaml.safe_load(RELEASE.read_text())
+        checkouts = []
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []) if isinstance(job, dict) else []:
+                if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@"):
+                    checkouts.append((job_name, step))
+
+        self.assertGreaterEqual(len(checkouts), 4)
+        for job_name, step in checkouts:
+            self.assertEqual(
+                step.get("with", {}).get("ref"),
+                "${{ github.sha }}",
+                f"{job_name} checkout must use the immutable release event commit",
+            )
+
+        self.assertEqual(
+            workflow["jobs"]["generate-ios-screenshots"]["with"]["ref"],
+            "${{ github.sha }}",
+        )
 
 
 if __name__ == "__main__":

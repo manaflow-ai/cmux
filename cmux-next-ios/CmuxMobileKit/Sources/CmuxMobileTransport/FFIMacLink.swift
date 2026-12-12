@@ -47,27 +47,43 @@ public struct FFIMacLinkDialer: MacLinkDialer {
             throw LinkError(code: LinkError.tailscaleOffPhone, message: "Tailscale is off (CMUX_MOBILE_DEV_TAILSCALE=off)")
         }
         #endif
+        // A Swift task's cancellation does not reach a Rust future: the caller dropping this dial
+        // (another dial landed first, the link kept beside it answered) trips `cancel`, and the
+        // Rust dial ends and tells the Mac, so no link comes up for it. Before this the Mac
+        // brought the link up and the phone closed it when it landed.
+        let cancel = DialCancel()
         do {
-            let handle = try await connectWithOptions(
-                baseUrl: endpoint.baseURL.absoluteString,
-                token: accessToken,
-                teamId: endpoint.teamID,
-                deviceId: endpoint.deviceID,
-                macDeviceId: endpoint.macDeviceID,
-                transport: transport.ffi,
-                options: ConnectOptions(relayOnly: endpoint.relayOnly, blockUdp: endpoint.blockUDP,
-                                        proxyOnly: endpoint.proxyOnly, dropWireguard: endpoint.dropWireGuard,
-                                        forceRelay: endpoint.forceRelay,
-                                        noVideoLane: endpoint.browserVideoOnChannel,
-                                        ultra: Self.ultra()),
-                observer: observer
-            )
+            let handle = try await withTaskCancellationHandler {
+                try await connectCancellable(
+                    baseUrl: endpoint.baseURL.absoluteString,
+                    token: accessToken,
+                    teamId: endpoint.teamID,
+                    deviceId: endpoint.deviceID,
+                    macDeviceId: endpoint.macDeviceID,
+                    transport: transport.ffi,
+                    options: ConnectOptions(relayOnly: endpoint.relayOnly, blockUdp: endpoint.blockUDP,
+                                            proxyOnly: endpoint.proxyOnly, dropWireguard: endpoint.dropWireGuard,
+                                            forceRelay: endpoint.forceRelay,
+                                            noVideoLane: endpoint.browserVideoOnChannel,
+                                            ultra: Self.ultra()),
+                    observer: observer,
+                    cancel: cancel
+                )
+            } onCancel: {
+                cancel.cancel()
+            }
             var codes = tags.codes
             codes["path"] = .id(handle.path().kind.rawValue)
             SessionTimeline.shared.emit(.dial, "ok", codes: codes, numbers: ["ms": (ContinuousClock.now - began).timelineMs])
             return FFIMacLink(handle: handle, transport: transport, observer: observer, tags: tags)
         } catch let error as CmuxMobileError {
             var codes = tags.codes
+            if case .Refused(let code, _) = error, code == "cancelled" {
+                // Given up, not failed: its own word in the timeline, and a cancellation to the
+                // caller, which counts it as neither a failure nor a retry.
+                SessionTimeline.shared.emit(.dial, "cancelled", codes: codes, numbers: ["ms": (ContinuousClock.now - began).timelineMs])
+                throw CancellationError()
+            }
             codes["error_code"] = .id(error.linkError.code)
             SessionTimeline.shared.emit(.dial, "failed", codes: codes, numbers: ["ms": (ContinuousClock.now - began).timelineMs])
             if transport == .tailnet, let tailnet = error.tailnetLinkError() {

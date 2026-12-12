@@ -133,8 +133,16 @@ import Testing
         _ = await events.next()
 
         let page = try await backend.history(beforeSeq: nil, limit: 50)
-        let received = try #require(page.messages.flatMap(\.videoAttachments).first)
-        #expect(received.id == "att:\(hash)")
+        let shown = try #require(page.messages.flatMap(\.videoAttachments).first)
+        #expect(shown.id == "att:\(hash)")
+        // The bubble shows at once; its poster is read behind it and the message is drawn again.
+        var drawn: ConversationAttachment?
+        while drawn == nil, let event = await events.next() {
+            if case .message(let message, _) = event, let video = message.videoAttachments.first, video.video?.poster != nil {
+                drawn = video
+            }
+        }
+        let received = try #require(drawn)
         #expect(received.video?.poster == Self.poster)
         #expect(received.video?.clock == "0:12")
         #expect(received.localData == nil)

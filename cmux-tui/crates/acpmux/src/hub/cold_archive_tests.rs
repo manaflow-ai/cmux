@@ -155,6 +155,9 @@ async fn the_automatic_pass_takes_only_chats_idle_past_the_setting() {
         chat(&*store, "today", now_ms(), 2);
         store.flush().unwrap();
     }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
+    age_log(&root.0, "recent", now_ms() - 10 * day);
     let (_, hub) = open(&root.0);
     let after = std::time::Duration::from_millis(30 * day);
     assert_eq!(hub.cold_pass_after(after), 1);
@@ -184,6 +187,8 @@ async fn a_chat_brought_back_is_not_archived_again_by_the_pass_until_the_hold_en
         chat(&*store, "old", now_ms() - 40 * day, 2);
         store.flush().unwrap();
     }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
     let (_, hub) = open(&root.0);
     let after = std::time::Duration::from_millis(30 * day);
     assert_eq!(hub.cold_pass_after(after), 1);
@@ -246,6 +251,8 @@ async fn a_chat_brought_back_stays_out_of_the_pass_after_a_restart() {
         chat(&*store, "old", now_ms() - 40 * day, 2);
         store.flush().unwrap();
     }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
     let after = std::time::Duration::from_millis(30 * day);
     {
         let (_, hub) = open(&root.0);

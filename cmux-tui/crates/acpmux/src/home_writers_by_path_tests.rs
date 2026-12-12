@@ -105,6 +105,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      a cgroup file takes a write in place, and `home_fs::write`'s new copy renamed over it would \
      be refused by cgroupfs.",
     ),
+    (
+        "src/machine_env_files.rs",
+        "write_file_safely",
+        "*",
+        "Writes a Cloud chat's staged `.env` files into the person's project under `$HOME/work` \
+     (the machine user's `HOME`, not the daemon's home), after its own no-symlink walk and \
+     canonical-root check: `home_fs::create_dir` would narrow the project's folders to 0700.",
+    ),
 ];
 
 /// Whether `pattern` (an `ALLOWED` field) matches `value`.

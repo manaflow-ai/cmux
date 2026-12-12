@@ -12,6 +12,7 @@ import { CopyButton } from "./conversation/CopyButton";
 import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
+import { agentDisplayName } from "./agents";
 import { signsInInPlace } from "./localAccountSignIn";
 
 type Kind = "direct-subscription" | "direct-api-key";
@@ -212,10 +213,11 @@ export function AddAccountPanel({
   const [pending, setPendingState] = useState(false);
   const sending = useRef(false);
   const [error, setError] = useState<string>();
-  const brand = known ? t(known.brand) : (harnessName ?? family);
+  const copilot = family === "copilot" || family === "github-copilot-cli";
+  const brand = known ? t(known.brand) : copilot ? agentDisplayName("copilot") : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
-  const cli = known ? t(known.cli) : (harnessName ?? family);
+  const cli = known ? t(known.cli) : brand;
   // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
   const inPlace = !!signIn && signsInInPlace(family);
   // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
@@ -397,10 +399,10 @@ export function AddAccountPanel({
       });
   };
   const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
-  const inlineTitle = known
-    ? `Add ${brand} account`
-    : harnessName
-      ? `Add ${harnessName} account`
+  const inlineTitle = copilot
+    ? `${t("composer.add")} ${brand}`
+    : known || harnessName
+      ? `Add ${brand} account`
       : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
   // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its

@@ -445,6 +445,43 @@ if ! grep -q 'fake build run 1 args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHI
   cat "$TMP_DIR/crash-cas.log" >&2
   exit 1
 fi
+
+# A corrupted XCBuildData database is a build-service failure too. The retry
+# keeps the derived-data products and cache, but recreates the build database.
+cat >"$TMP_DIR/fake-build-database.sh" <<'EOF3'
+#!/usr/bin/env bash
+derived="${FAKE_DATABASE_DERIVED:?}"
+count_file="${FAKE_DATABASE_COUNT_FILE:?}"
+runs=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$runs" >"$count_file"
+database="$derived/Build/Intermediates.noindex/XCBuildData/build.db"
+if (( runs <= FAKE_DATABASE_FAILURES )); then
+  mkdir -p "$(dirname "$database")"
+  echo "stale database" >"$database"
+  echo "error: accessing build database \"$database\": disk I/O error"
+  echo "The build service has encountered an internal inconsistency error: unexpected incomplete target: target-1 (started: 2, completed: 1)"
+  echo "** BUILD FAILED **"
+  exit 65
+fi
+if [[ -e "$database" ]]; then
+  echo "stale build database survived the retry"
+  exit 66
+fi
+echo "** BUILD SUCCEEDED **"
+EOF3
+chmod +x "$TMP_DIR/fake-build-database.sh"
+mkdir -p "$TMP_DIR/database-dd/Build/Products"
+set +e
+FAKE_DATABASE_DERIVED="$TMP_DIR/database-dd" FAKE_DATABASE_COUNT_FILE="$TMP_DIR/database.count" FAKE_DATABASE_FAILURES=1 \
+  "$WRAPPER" -- "$TMP_DIR/fake-build-database.sh" -derivedDataPath "$TMP_DIR/database-dd" >"$TMP_DIR/database.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/database.count")" != 2 ]] \
+  || ! grep -q 'removed .*XCBuildData and building once more' "$TMP_DIR/database.log"; then
+  echo "FAIL: a damaged build database must be removed and retried once, got status $status after $(cat "$TMP_DIR/database.count" 2>/dev/null || echo 0) runs" >&2
+  cat "$TMP_DIR/database.log" >&2
+  exit 1
+fi
 "$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES >"$TMP_DIR/batch-given.log" 2>&1
 if ! grep -q 'fake xcodebuild args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES$' "$TMP_DIR/batch-given.log"; then
   echo "FAIL: a caller's own SWIFT_ENABLE_BATCH_MODE must be kept" >&2
@@ -479,4 +516,4 @@ if grep -q '^::warning::xcodebuild: the Xcode build service crashed' "$TMP_DIR/n
   exit 1
 fi
 
-echo "PASS: xcodebuild failures retain diagnostics, quiet builds emit heartbeats, stalled builds end, and a build service crash builds once more"
+echo "PASS: xcodebuild failures retain diagnostics, quiet builds emit heartbeats, stalled builds end, and build-service failures retry once"
