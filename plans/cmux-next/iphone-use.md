@@ -105,12 +105,24 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   paired with this Mac. Connect to both channels open: 1.2 s.
 - **Keyboard**: works with nothing enabled on the phone (typing, Escape, arrows, Command shortcuts such as
   Command-[ back, Command-F search). 20 characters typed in 0.69 s, all correct. Command-H does not go Home on an
-  iPhone.
+  iPhone. Measured on iOS 27.2 (2026-12-11): Command-Space opens Spotlight only on the Home screen (inside an app it
+  does nothing) and even there SpringBoard drops it often right after the home gesture, so the driver taps the Home
+  screen's Search pill instead. Spotlight keeps its last query (typing appends: clear it first) and needs about a
+  second for results before Return opens the top hit (Return earlier searches the web). After an app is opened from
+  Spotlight, Home brings Spotlight back with the query; Escape closes it. Command-N does nothing in Notes (its
+  compose button does). Settings reopens where it was left, including its search, which neither Escape nor
+  Command-[ leaves (its Cancel button does). Consumer usages (AC Home 0x223, volume) do nothing: the phone keeps
+  the cached map without the consumer report. Secondary pointer button: nothing.
 - **Pointer**: needs AssistiveTouch on. iOS keeps the HID report map it read at the first HID connection from a
   Mac's Bluetooth address: this phone had cached another app's map (pointer = report 2, 32 button bits, X/Y
   absolute 0...32767), so cmux uses that exact layout. AssistiveTouch follows the absolute pointer one to one:
   9 targets across the screen landed 0.24 pt from target (the cursor's centroid; `/tmp/iphone-use/bt/calibration.json`).
-  A tap is press 50 ms and release; Home is a pointer drag up from the bottom edge.
+  A tap is press 50 ms and release. Home is a pointer drag up from the bottom edge, but only when the cursor rests at
+  the edge first (300 ms) and the press is held before the drag (100 ms): a plain swipe that presses with the
+  first move is often read as a touch on the app, the app stays up (the cause of the judge's "Home did nothing").
+  Even so one gesture in two or three is missed; the caller checks the screen and repeats. A HID digitizer (touch)
+  collection, which would need no AssistiveTouch, is not tried: iOS reuses the report map it cached for this Mac, so
+  a new collection needs the phone to forget and re-pair the Mac (a person's step).
 - **Screen**: the CoreMediaIO screen capture device appears (`kCMIOHardwarePropertyAllowScreenCaptureDevices`, an
   external muxed `AVCaptureDevice` named like the phone's lockdown `DeviceName`) but on this macOS/iOS pair it
   delivers no frames: Apple's `iOSScreenCaptureAssistant` logs "StartStream throwing valeria connection not seen".

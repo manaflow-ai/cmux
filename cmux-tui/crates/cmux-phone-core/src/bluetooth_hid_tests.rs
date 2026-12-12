@@ -185,6 +185,14 @@ fn home_is_a_swipe_up_from_the_bottom_edge() {
     assert!(ys.windows(2).all(|w| w[1] <= w[0]), "{ys:?}");
     assert_eq!(steps.first().map(|s| s.report[2]), Some(0));
     assert_eq!(steps.last().map(|s| s.report[2]), Some(0));
+    // iOS 27 only reads it as the home gesture when the cursor rests at the edge before the press and the press
+    // is held before the drag (a plain swipe from the edge left the app up).
+    assert!(steps.first().is_some_and(|s| s.after_ms >= 250), "{:?}", steps.first());
+    let press = steps.iter().position(|s| s.report[2] == 1).unwrap_or(usize::MAX);
+    assert_eq!(press, 1);
+    assert_eq!(steps[press].report[8..10], steps[0].report[8..10]);
+    assert!(steps[press].after_ms >= 80, "{:?}", steps[press]);
+    assert!(ys.last().copied().unwrap_or(u16::MAX) < 32767 / 2, "{ys:?}");
     let switcher = plan(
         &HidInput::Button { button: "app-switch".into() },
         (430.0, 932.0),

@@ -154,6 +154,19 @@ class Driver:
         out = run([self.args.ocr, path, str(scale)], timeout=30)
         return json.loads(out.stdout or "{}").get("items", [])
 
+    def check(self, name: str) -> bool:
+        """A step's state check that text alone cannot prove (judge_core: home_screen, note_editor)."""
+        if name == "note_editor" and self.has_tree and core.note_editor_in_tree(self.tree()):
+            return True
+        if not (self.args.ocr and os.path.exists(self.args.ocr)):
+            return not self.has_tree  # a tree driver without OCR is not held to an OCR-only check
+        items = self.ocr()
+        if name == "home_screen":
+            return core.home_screen_in_ocr(items, self.width, self.height)
+        if name == "note_editor":
+            return core.note_editor_in_ocr(items)
+        raise StepFailed(f"unknown check {name}")
+
     # steps built from the primitives
     def do_scroll(self) -> None:
         x = self.width / 2
@@ -654,9 +667,13 @@ class BluetoothDriver(RealPhone):
         self.kill()
 
     def plan(self) -> Dict[str, str]:
-        return {"home": "pointer drag up from the bottom edge", "launch": "Command-Space, type the app name, Return",
+        return {"home": "pointer at the bottom edge, settle, press, quick drag up; Escape if Spotlight came back; "
+                        "checked on the screenshot",
+                "launch": "Home, tap the Search pill (Command-Space as fallback; SpringBoard drops it often), clear "
+                          "the old query, type the app name, Return once Spotlight shows it",
                 "open_url": "open Safari, Command-L, type the URL, Return", "back": "Command-[",
-                "new_note": "Command-N", "find": "text read off the screenshot (Vision OCR)"}
+                "new_note": "tap Notes' compose button (Command-N does nothing on iOS 27)",
+                "find": "text read off the screenshot (Vision OCR)"}
 
     def screenshot(self, path: str) -> None:
         run(["xcrun", "devicectl", "device", "capture", "screenshot", "--device", self.phone, "--destination", path,
@@ -669,19 +686,25 @@ class BluetoothDriver(RealPhone):
         time.sleep(0.05)
         self.pointer(0, x, y)
 
-    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+    def drag(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3, settle: float = 0.04,
+             hold: float = 0.016) -> None:
+        """Pointer to `from`, `settle`, press, `hold`, move frame by frame to `to`, release."""
         if self.keyboard_only:
             raise StepFailed("swipes need the pointer (AssistiveTouch off)")
         frames = max(2, int(seconds / 0.016))
         self.pointer(0, fx, fy)
-        time.sleep(0.04)
+        time.sleep(settle)
         self.pointer(1, fx, fy)
+        time.sleep(hold)
         for i in range(1, frames + 1):
-            time.sleep(0.016)
             f = i / frames
             self.pointer(1, fx + (tx - fx) * f, fy + (ty - fy) * f)
+            time.sleep(0.016)
         time.sleep(0.03)
         self.pointer(0, tx, ty)
+
+    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+        self.drag(fx, fy, tx, ty, seconds)
 
     def type_text(self, text: str) -> None:
         for ch in text:
@@ -707,10 +730,38 @@ class BluetoothDriver(RealPhone):
             self.kb(0, 0)
             time.sleep(0.03)
 
+    def wait_screen(self, test, seconds: float) -> Optional[List[Dict[str, Any]]]:
+        """Read the screen until `test(items)` holds; the items, or None after `seconds`."""
+        deadline = time.monotonic() + seconds
+        while True:
+            items = self.ocr()
+            if test(items):
+                return items
+            if time.monotonic() > deadline:
+                return None
+            time.sleep(0.2)
+
     def home(self) -> None:
+        """Home, proven on the screenshot. The AssistiveTouch pointer only makes the home gesture when it is drawn at
+        the bottom edge before the press and the press is held a moment before the drag (a press that lands with the
+        move, as a plain swipe does, is often read as a tap on the app). After an app opened from Spotlight, Home
+        brings Spotlight back with its last query: Escape closes it."""
         if self.keyboard_only:
             raise StepFailed("Home needs the pointer (AssistiveTouch off)")
-        self.swipe(self.width / 2, self.height - 2, self.width / 2, self.height * 0.55, 0.25)
+        x = self.width / 2
+        for attempt in range(1, 4):
+            self.drag(x, self.height - 1, x, self.height * 0.43, 0.15, settle=0.3, hold=0.1)
+            items = self.wait_screen(lambda i: core.home_screen_in_ocr(i, self.width, self.height)
+                                     or core.spotlight_visible(t.get("text", "") for t in i), 2.5)
+            if items and core.spotlight_visible(t.get("text", "") for t in items):
+                self.key("escape")
+                self.notes.append("Spotlight came back after Home: Escape")
+                items = self.wait_screen(lambda i: core.home_screen_in_ocr(i, self.width, self.height), 2.0)
+            if items:
+                if attempt > 1:
+                    self.notes.append(f"Home on attempt {attempt}")
+                return
+        raise StepFailed("the Home screen did not come up after three home gestures")
 
     def tap(self, x: float, y: float) -> None:
         if self.keyboard_only:
@@ -724,22 +775,88 @@ class BluetoothDriver(RealPhone):
         run(cmd + [bundle], timeout=60)
         self.notes.append("opened over USB (devicectl)")
 
+    def spotlight(self, app: str) -> None:
+        """Open `app` from Spotlight. iOS 27 takes Command-Space only on the Home screen (inside an app it does
+        nothing), keeps the last query (typing appends to it, and Return then searches the web), and needs the
+        results to catch up with the typing before Return opens the top hit."""
+        self.home()
+
+        def spotlight_up(i: List[Dict[str, Any]]) -> bool:
+            return core.keyboard_in_ocr(i) or core.spotlight_visible(t.get("text", "") for t in i)
+
+        items = None
+        for attempt in range(3):
+            now = self.ocr()
+            if spotlight_up(now):
+                # Spotlight came back by itself a moment after Home (with its last query): use it. Command-Space
+                # here would close it.
+                items = now
+                break
+            # The Home screen's Search pill opens Spotlight every time; Command-Space only sometimes (SpringBoard
+            # drops it right after the home gesture), so it is the fallback.
+            pill = core.home_search_pill(now, self.width, self.height)
+            if pill and attempt < 2:
+                self.tap(*core.center(pill["frame"]))
+            else:
+                self.key("space", ["command"])
+                self.notes.append("Spotlight: Command-Space")
+            items = self.wait_screen(spotlight_up, 2.5)
+            if items:
+                break
+        if not items:
+            raise StepFailed("Spotlight did not open (Search pill, then Command-Space)")
+        self.key("a", ["command"])
+        time.sleep(0.15)
+        self.key("delete")
+        time.sleep(0.3)
+        self.type_text(app)
+        want = app.lower()
+        hit = self.wait_screen(lambda i: any(want in t.get("text", "").lower() and "open" in t.get("text", "").lower()
+                                             for t in i) or core.find_in_ocr(i, "Top Hit") is not None, 4.0)
+        if not hit:
+            self.key("escape")
+            raise StepFailed(f"Spotlight showed no top hit for '{app}'")
+        self.key("return")
+        if not self.wait_screen(lambda i: not core.spotlight_visible(t.get("text", "") for t in i), 4.0):
+            self.key("escape")
+            raise StepFailed(f"Spotlight stayed up after Return on '{app}'")
+
     def launch(self, bundle: str, app: str) -> None:
         if self.keyboard_only:
             return self.usb_launch(bundle)
-        self.key("space", ["command"])
-        time.sleep(0.8)
-        self.type_text(app)
-        time.sleep(0.8)
-        self.key("return")
+        self.spotlight(app)
+        if bundle == "com.apple.Preferences":
+            self.settings_root()
+
+    def settings_root(self) -> None:
+        """Settings reopens where it was left: a page deep (Command-[ goes back) or in its search (the keyboard is
+        up; neither Escape nor Command-[ leaves it, its Cancel button beside the field does). Back out until its
+        root, where General is."""
+        for back in range(8):
+            items = self.wait_screen(lambda i: core.find_in_ocr(i, "General", contains=False) is not None
+                                     and not core.keyboard_in_ocr(i), 1.5)
+            if items:
+                if back:
+                    self.notes.append(f"Settings reopened off its root: {back} key(s) back")
+                return
+            items = self.ocr()
+            if core.keyboard_in_ocr(items):
+                field = core.search_field_in_ocr(items, self.height)
+                y = core.center(field["frame"])[1] if field else self.height * 0.593
+                self.tap(self.width - 34, y)  # the round Cancel (X) button right of the search field
+            else:
+                self.key("[", ["command"])
 
     def open_url(self, url: str, app: str) -> None:
         if self.keyboard_only:
             return self.usb_launch("com.apple.mobilesafari", url)
-        self.launch("com.apple.mobilesafari", app)
-        time.sleep(1.5)
+        self.spotlight(app)
+        time.sleep(1.0)
         self.key("l", ["command"])
-        time.sleep(0.5)
+        if not self.wait_screen(core.keyboard_in_ocr, 3.0):
+            raise StepFailed("Command-L did not focus Safari's address field")
+        self.key("a", ["command"])
+        time.sleep(0.15)
         self.type_text(url)
         time.sleep(0.3)
         self.key("return")
@@ -749,7 +866,7 @@ class BluetoothDriver(RealPhone):
         self.notes.append("back: Command-[")
 
     def do_new_note(self) -> None:
-        frame, _ = self.find("Continue")  # Notes' What's New sheet; Return takes its default button
+        frame, _ = self.find("Continue")  # Notes' What's New sheet
         if frame:
             if self.keyboard_only:
                 self.key("return")
@@ -757,8 +874,21 @@ class BluetoothDriver(RealPhone):
                 self.tap(*core.center(frame))
             time.sleep(1.0)
             self.notes.append("dismissed the What's New sheet")
-        self.key("n", ["command"])
-        self.notes.append("new note: Command-N")
+        if self.keyboard_only:
+            self.key("n", ["command"])
+            self.notes.append("new note: Command-N")
+            return
+        if core.keyboard_in_ocr(self.ocr()):
+            # Notes reopened in a note's editor, where the formatting bar covers the compose button: back to the list.
+            self.key("escape")
+            time.sleep(0.4)
+            self.key("[", ["command"])
+            time.sleep(1.0)
+            self.notes.append("Notes reopened in an editor: back to the list")
+        # Command-N does nothing in iOS 27's Notes on an iPhone. The compose button sits at the bottom right of
+        # every Notes screen (folders, a list, a note) and always starts a new, empty note, never edits one.
+        self.tap(self.width - 54, self.height - 52)
+        self.notes.append("new note: tapped the compose button")
 
 
 class MirroringDriver(RealPhone):
@@ -792,7 +922,8 @@ DRIVERS = {"sim": SimDriver, "xctest": XCTestDriver, "bluetooth": BluetoothDrive
 def settle(driver: Driver, step: Dict[str, Any]) -> Tuple[bool, Optional[float], str, str]:
     """Wait until the step's expectations hold. Returns ok, settle ms, how it was verified, why not."""
     expect, absent = step.get("expect") or [], step.get("expect_absent") or []
-    if not expect and not absent:
+    check = step.get("check")
+    if not expect and not absent and not check:
         time.sleep(1.0)
         return True, None, "command", ""
     t = now_ms()
@@ -810,9 +941,13 @@ def settle(driver: Driver, step: Dict[str, Any]) -> Tuple[bool, Optional[float],
             seen = [text for text in expect if core.find_in_ocr(items, text)]
             if seen:
                 how = "tree+ocr"
-        if (not expect or seen) and not gone:
-            return True, now_ms() - t, how, ""
-        why = (f"none of {expect} on screen" if expect and not seen else f"{gone} still on screen")
+        if expect and not seen and not gone and step.get("or_check") and driver.check(step["or_check"]):
+            return True, now_ms() - t, how + f"+{step['or_check']}", ""
+        checked = (not check) or ((not expect or seen) and not gone and driver.check(check))
+        if (not expect or seen) and not gone and checked:
+            return True, now_ms() - t, how + (f"+{check}" if check else ""), ""
+        why = (f"none of {expect} on screen" if expect and not seen else f"{gone} still on screen" if gone
+               else f"not a {check.replace('_', ' ')}")
         time.sleep(0.25)
     return False, now_ms() - t, how, why
 
@@ -820,6 +955,7 @@ def settle(driver: Driver, step: Dict[str, Any]) -> Tuple[bool, Optional[float],
 def run_step(driver: Driver, step: Dict[str, Any], screens: str) -> Dict[str, Any]:
     record: Dict[str, Any] = {"id": step["id"], "task": step["task"], "do": step["do"], "ok": False}
     driver.notes = []
+    driver.current_step = step
     t = now_ms()
     try:
         kind = step["do"]

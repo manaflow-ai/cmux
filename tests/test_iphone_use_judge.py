@@ -165,6 +165,67 @@ class Tables(unittest.TestCase):
         self.assertIn("needs-setup", page)
 
 
+def ocr(*texts):
+    """OCR items: (text, frame) or bare text (framed off-screen)."""
+    out = []
+    for t in texts:
+        text, frame = (t, [0, 0, 1, 1]) if isinstance(t, str) else t
+        out.append({"text": text, "frame": list(frame)})
+    return out
+
+
+KEYBOARD = tuple("qwertyuiopasdfghjklzxcvbnm")
+
+
+class ScreenChecks(unittest.TestCase):
+    """What the bluetooth driver reads off a screenshot (16 Plus, 430x932 pt, iOS 27.2 OCR, 2026-12-11)."""
+
+    HOME = ("Weather", "FaceTime", "Settings", ("Q Search", (187, 766, 57, 13)))
+
+    def test_home_screen_needs_the_centred_pill_and_no_spotlight(self):
+        self.assertTrue(core.home_screen_in_ocr(ocr(*self.HOME), 430, 932))
+        # An app's search bar (Notes' list: bottom left) is not the Home screen.
+        self.assertFalse(core.home_screen_in_ocr(ocr("Notes", ("Q Search", (42, 871, 84, 18))), 430, 932))
+        # Spotlight brought back over the Home screen after Home (its last query still in it): not Home.
+        self.assertFalse(core.home_screen_in_ocr(ocr(*self.HOME, "Top Hit", "Search in App"), 430, 932))
+        self.assertFalse(core.home_screen_in_ocr(ocr(*self.HOME, *KEYBOARD), 430, 932))
+        # The AssistiveTouch settings page the judge once marked as Notes open has no Search pill.
+        self.assertFalse(core.home_screen_in_ocr(ocr("AssistiveTouch", "Double-Tap", "Pointer Devices"), 430, 932))
+
+    def test_spotlight_words_block_home_and_open_steps(self):
+        steps = {s["id"]: s for s in core.all_steps()}
+        for sid in ("settings.home", "settings.leave", "notes.leave", "safari.leave"):
+            self.assertEqual(steps[sid].get("check"), "home_screen", sid)
+            self.assertIn("Top Hit", steps[sid]["expect_absent"], sid)
+        for sid in ("settings.open", "notes.open", "notes.new"):
+            self.assertIn("Top Hit", steps[sid]["expect_absent"], sid)
+        self.assertTrue(core.spotlight_visible(["Q NotesSafari - Search the Web"]))
+        self.assertFalse(core.spotlight_visible(["Search", "General"]))
+
+    def test_notes_steps_are_not_proved_by_any_screen(self):
+        # The old check passed notes.open and notes.new with no expectation while AssistiveTouch settings was up.
+        steps = {s["id"]: s for s in core.all_steps()}
+        self.assertTrue(steps["notes.open"].get("expect"))
+        self.assertEqual(steps["notes.new"].get("check"), "note_editor")
+        editor = ocr("<", "Aa", "The", "I'm", *[c.upper() for c in KEYBOARD], "123")
+        self.assertTrue(core.note_editor_in_ocr(editor))
+        self.assertFalse(core.note_editor_in_ocr(ocr("Notes", "1 Note", "October", "Q Search")))
+        self.assertFalse(core.note_editor_in_ocr(ocr("AssistiveTouch", "Show Onscreen Keyboard")))
+        # Spotlight's keyboard is not an editor.
+        self.assertFalse(core.note_editor_in_ocr(ocr("Top Hit", "Aa", *KEYBOARD)))
+        self.assertTrue(core.note_editor_in_tree(node("Application", children=[node("TextView", "Note")])))
+
+    def test_ocr_matches_cyrillic_lookalikes(self):
+        # Vision read the typed "cmux judge 4821" with a Cyrillic first letter.
+        self.assertIsNotNone(core.find_in_ocr(ocr("\u0441mux judge 4821"), core.NOTE_TEXT))
+        self.assertIsNone(core.find_in_ocr(ocr("cmux judge 4822"), core.NOTE_TEXT))
+
+    def test_search_field_above_the_keyboard(self):
+        field = core.search_field_in_ocr(ocr(("Assisti", (43, 547, 58, 15)), "General"), 932)
+        self.assertEqual(field["text"], "Assisti")
+        self.assertIsNone(core.search_field_in_ocr(ocr(("General", (69, 680, 50, 15))), 932))
+
+
 class Judge(unittest.TestCase):
     def test_every_step_kind_is_handled_and_draft_clear_deletes_only_typed_text(self):
         judge = load_judge()
@@ -181,6 +242,28 @@ class Judge(unittest.TestCase):
 
         Fake("P", None).do_clear(core.NOTE_TEXT)
         self.assertEqual(sent, [("delete", None, len(core.NOTE_TEXT))])
+
+    def test_settle_fails_a_step_whose_check_fails(self):
+        judge = load_judge()
+        judge.SETTLE_TIMEOUT_S = 0.3
+
+        class Fake(judge.Driver):
+            seen_check = False
+
+            def find(self, text, contains=False):
+                return None, "ocr"
+
+            def check(self, name):
+                return self.seen_check
+
+        args = type("A", (), {"ocr": ""})()
+        d = Fake("P", args)
+        step = {"id": "notes.new", "do": "new_note", "check": "note_editor", "expect_absent": ["Top Hit"]}
+        ok, _, _, why = judge.settle(d, step)
+        self.assertFalse(ok)
+        self.assertIn("note editor", why)
+        d.seen_check = True
+        self.assertTrue(judge.settle(d, step)[0])
 
     def test_back_button_found_by_identifier_anywhere(self):
         judge = load_judge()
