@@ -107,7 +107,11 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
 
   async function waitForAttachReplies(count: number) {
     const signal = AbortSignal.timeout(20_000);
-    while (knobs.attachReplies < count) await once(attachEvents, "reply", { signal });
+    try {
+      while (knobs.attachReplies < count) await once(attachEvents, "reply", { signal });
+    } catch (cause) {
+      throw new Error(`Expected ${count} attach replies, received ${knobs.attachReplies}`, { cause });
+    }
   }
 
   function answer(method: string): unknown {
@@ -286,23 +290,36 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
 
   test("the daemon restarts at load and the chat is missing for a while: the pane comes back on its subagent", async () => {
     const page = await goto();
-    await revealAndWatch(page);
-    await showsSubagent(page);
-    knobs.chatMissing = true;
-    const before = knobs.attachReplies;
-    dropSockets();
-    await waitForAttachReplies(before + 1);
-    // The daemon answered with no_session; after restoring the chat it lists it again and says so.
-    const missingTimeAttaches = knobs.attachReplies;
-    knobs.chatMissing = false;
-    for (const ws of sockets)
-      ws.send(
-        JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
+    try {
+      await revealAndWatch(page);
+      await showsSubagent(page);
+      await page.evaluate(() => {
+        const pane = window as typeof window & { missingChat?: unknown };
+        (pane.cmuxAcpmuxActions ??= {})["chat.missing"] = async ({ session }) => {
+          pane.missingChat = session;
+        };
+      });
+      knobs.chatMissing = true;
+      dropSockets();
+      // A reconnect with retained rows reads the session list first and skips attach if the chat
+      // is absent. Wait for the pane to report the missing chat before advertising its return.
+      await page.waitForFunction(
+        (sessionId) => (window as typeof window & { missingChat?: unknown }).missingChat === sessionId,
+        CHAT,
+        { timeout: 20_000 },
       );
-    await waitForAttachReplies(missingTimeAttaches + 1);
-    await showsSubagent(page);
-    expect(await parentFrames(page)).toEqual([]);
-    await page.close();
+      const missingTimeAttaches = knobs.attachReplies;
+      knobs.chatMissing = false;
+      for (const ws of sockets)
+        ws.send(
+          JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
+        );
+      await waitForAttachReplies(missingTimeAttaches + 1);
+      await showsSubagent(page);
+      expect(await parentFrames(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
   });
 
   test("the subagent's own records are slow: its loading state, never the chat", async () => {
