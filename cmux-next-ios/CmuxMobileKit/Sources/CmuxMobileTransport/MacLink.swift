@@ -88,6 +88,25 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the Workspaces list's lane (PROTOCOL.md "Lanes", `list`): a list load
+    /// then sits in front of no keystroke, and nothing a chat or a file sends in front of the
+    /// list. A link or a Mac without that lane opens what ``openInputChannel(service:args:)``
+    /// does, as the list's channel was before the lane.
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens the chats' `acpmux` channel. The real link splits it by what is on screen
+    /// (PROTOCOL.md "Lanes", `chat` and `body`; cmux-mobile-link `chat_split`): the chats on
+    /// screen and a prompt's images each get an acpmux connection of their own, and the channel
+    /// is then an ``OnScreenChats``. A link without that opens the ordinary channel.
+    func openChatsChannel(args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the open chat's lane (PROTOCOL.md "Lanes", `chat`) for a service
+    /// other than the chats' own: a conversation on screen whose words must wait behind no
+    /// background chat, list or file (Chief's). The lane is fixed for the channel's life. A
+    /// link or a Mac without that lane opens an ordinary channel.
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the lane for large bodies (PROTOCOL.md "Lanes", `body`): a file or a
+    /// video, which then waits behind no chat and no chat behind it. A link without one opens an
+    /// ordinary channel.
+    func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel
     /// Whether ``openInputChannel(service:args:)`` reaches the same Mac on a lane of this link's own
     /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
     /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
@@ -286,9 +305,36 @@ extension MacLink {
         try await ping()
     }
 
+    public func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openInputChannel(service: service, args: args)
+    }
+
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
     }
+
+    public func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: "acpmux", args: args)
+    }
+
+    public func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+
+    public func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+}
+
+/// A chats channel that gives the open chats an acpmux connection of their own
+/// (``MacLink/openChatsChannel(args:)``). It reads which chats are open from the client's own
+/// `_cmux/open_chats` as it passes.
+public protocol OnScreenChats: AnyObject, Sendable {
+    /// Once the connection for open chats is up (or will not be): the chats on the wrong
+    /// connection, each named once (open but attached on the shared one, or closed and detached
+    /// from the other). Each is attached again from its last record, which moves it. Asked
+    /// after each `_cmux/open_chats`.
+    func chatsToMove() async -> [String]
 }
 
 /// One multiplexed channel inside a link.
