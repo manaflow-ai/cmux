@@ -100,7 +100,6 @@
         "cmux-xl",
         "cmux-2xl",
         "cmux-owned-build-x64",
-        "cmux-owned-build-x64-64vcpu",
         "cmux-has-netem",
         "cmux-has-docker",
         "cmux-linux-nightly"

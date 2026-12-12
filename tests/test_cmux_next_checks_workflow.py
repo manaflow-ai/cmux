@@ -2115,17 +2115,10 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         self.assertTrue(runs_on.startswith("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "), runs_on)
         # cmux#68244 retired the Blacksmith labels: a fork pull request takes the hosted label.
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # Its size is the one .github/runners.json linux_sizes names: linux_16, GCP-led with no Freestyle member, so
-        # no failover pool (#59548: on linux_8's Freestyle lead 243 of 653 runs timed out). That pool read is frozen
-        # to the label it resolved to (scripts/ci/one_linux_label.py), and no variable picks the route.
-        sizes = json.loads((ROOT / ".github/runners.json").read_text(encoding="utf-8"))
-        cargo_size = sizes["linux_sizes"]["jobs"]["cmux-next.yml#fast-tier-cargo"]
-        self.assertEqual(cargo_size.get("size"), 16)
-        self.assertNotIn("failover", cargo_size)
-        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
-        # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
-        # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
-        self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
+        # Only the owned size runners carry both words. The class includes memory headroom.
+        classes = json.loads((ROOT / ".github/job-size-classes.json").read_text())["jobs"]
+        size = classes[f".github/workflows/cmux-next.yml|{cargo['name']}"]["class"]
+        self.assertTrue(runs_on.endswith(f"""|| fromJSON('["cmux-linux","cmux-{size}"]') }}}}"""), runs_on)
         self.assertNotIn("cmux-has-netem", runs_on)
         self.assertEqual(str(cargo["timeout-minutes"]), "30")  # the fix is the runner, not a longer timeout
         self.assertNotIn("vars.", runs_on, "no variable picks the cargo job's runner")

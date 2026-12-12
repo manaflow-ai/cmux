@@ -406,7 +406,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: *nightly-control-runner
     timeout-minutes: 50
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-decide-no-build-when-no-app-input-changed.md
@@ -1146,7 +1146,7 @@ jobs:
         if: steps.inputs-source-mirror.outputs.served == 'true'
         shell: bash
         env:
-          EXPECTED_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          EXPECTED_SHA: *build-sha
         run: |
           actual="$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD 2>/dev/null || true)"
           if [ -n "$EXPECTED_SHA" ] && [ "$actual" = "$EXPECTED_SHA" ]; then
@@ -3485,7 +3485,7 @@ jobs:
         id: manual-source-fence
         if: needs.decide.outputs.manual_source_admission == 'true'
         env:
-          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          BUILD_SHA: *build-sha
           ADMITTED_ATTEMPT: ${{ needs.admit-manual-nightly-next-source.outputs.attempt }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
@@ -5274,7 +5274,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-5.md
     if: "always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-3.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     timeout-minutes: ${{ 180 }}
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
@@ -5303,7 +5303,7 @@ jobs:
           OWN_TREE: ${{ (needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && inputs.nightly_next_unsigned_run == '' || needs.await-nightly-tree-marker.result == 'success') && 'ok' || 'unmarked' }}
           RECOVERED_VERIFIED: ${{ needs.verify-recovered-nightly-next.result }}
           OWN_BUILD: *same-nightly-build-42
-          OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          OWN_BUILD_SHA: *build-sha
           OWN_TIP_SHA: *same-tip-sha-12
           OWN_BEHIND: *same-behind-55
           OWN_BEHIND_HOURS: *same-behind-hours-48
@@ -5363,7 +5363,7 @@ jobs:
         if: needs.decide.outputs.manual_source_admission == 'true' && steps.source.outputs.source == 'own'
         env:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          EXPECTED_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          EXPECTED_BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
@@ -5536,7 +5536,7 @@ jobs:
         id: upload-branch-nightly-artifacts
         continue-on-error: true
         if: needs.decide.outputs.should_publish != 'true' && steps.recheck.outputs.already_published != 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *a-upload
         with:
           name: cmux-nightly-${{ steps.source.outputs.build_short_sha }}
           retention-days: 7  # retention-class: publish
@@ -6504,7 +6504,7 @@ jobs:
       group: release-${{ needs.published-build.outputs.track == 'nightly-next' && 'deltas' || 'publish' }}-${{ needs.published-build.outputs.release_tag }}
       cancel-in-progress: false
     # Why: docs/ci/nightly-workflow-notes.md#note-47 and docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-need-xl' || 'cmux-need-xl' }}
+    runs-on: *nightly-jit-runs-on
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-deltas-1.md
     timeout-minutes: ${{ needs.published-build.outputs.track == 'nightly-next' && 15 || 360 }}
     permissions:
@@ -6721,7 +6721,7 @@ jobs:
       - *checkout-nightly-source-admission
       - name: Release the manual build source after split publication
         env:
-          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
@@ -6986,7 +6986,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/checkout-build-ref.md
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: *a-checkout
         with: *build-ref-recursive
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
       - name: Claim the whole Mac for signing (before the publication tooling)
@@ -6999,7 +6999,7 @@ jobs:
       - *pub-tooling-from-mirror
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: *a-checkout
         with: *publish-tooling-scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
@@ -7830,7 +7830,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           # Producer and hedge jobs do not call prebuild-take.sh's take path, so they have no producer needs to read.
           NIGHTLY_NEXT_PREBUILD: *off-signer-prebuild
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -8406,7 +8406,7 @@ jobs:
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-sign-live-code-variant-runs-on.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: *shared-runs-on-13
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
@@ -8779,7 +8779,7 @@ jobs:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: *a-checkout
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -9062,7 +9062,7 @@ jobs:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, early-nightly-webviews]
     if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: docs/ci/nightly-workflow-notes/2026-12-12-retry-nightly-next.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-retry-nightly-next-comments.md
     timeout-minutes: ${{ 70 }}
     permissions:
@@ -9097,7 +9097,7 @@ jobs:
           echo "github.com git fetches: 0 (scripts/ci of $SHA from $mirror)"
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - if: steps.mirror-scripts.outputs.ok != 'true' && steps.run-scripts.outputs.ok != 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: *a-checkout
         with: *sparse-scripts-ci
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-retry-dispatch-release-app.md

@@ -128,9 +128,6 @@ def hosted_route(name: str, attempt: object) -> str:
 # cmux-need-xl the 1 GiB gate waited up to 580 s behind the band's largest xl job), so it is checked as an owned
 # control like the rest; no preflight takes the hosted route now.
 HOSTED_PREFLIGHT_JOBS = ()
-# On our minis for nightly-next only; classic and RC take the ephemeral JIT nightly label, as their release uploads may wait out
-# the rate limit for 360 min (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED).
-NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 # Every other nightly.yml job that holds a secret (holds_secret) runs on our own runners. HOSTED_SECRET_JOBS is a
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
@@ -708,18 +705,16 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'github.ref': 'refs/heads/nightly-next',
                                    'vars.CI_CLOUD_OVERFLOW_SAVED': '{"probe":"x"}',
                                    'needs.prepare-nightly-variant-primary.result': primary,
-                                   # #69145 keeps republish-nightly-deltas off the signer unless this is on; the
-                                   # default (JIT) route is test_nightly_next_republish_off_signer.py's.
+                                   # Even a stale signer switch must leave uploads on Linux.
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS or name in JIT_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
                                    else {CMUX_LINUX} if name in RESERVED_LINUX_CONTROLS
-                                   else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
                             self.assertIn(evaluate(parse_expression(source), context), allowed)
-                        if name in NIGHTLY_NEXT_ONLY_OWNED:
+                        if name == 'republish-nightly-deltas':
                             # Classic (main) and RC runs: the nightly's reserved Linux label (the JIT label until
                             # #75351), so their rate-limit waits never hold the signer.
                             for ref in ('refs/heads/main', 'refs/heads/rc/1.2'):

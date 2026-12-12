@@ -1,6 +1,5 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
 # Adding a label here needs a live runner behind it.
-cmux-fleet-linux-x64
 cmux-need-build-l
 cmux-need-secret-deploy
 cmux-need-gate
@@ -9,11 +8,10 @@ cmux-need-secret-nightly
 cmux-need-xl
 cmux-need-quiet-m
 cmux-need-gate-control
-cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
+cmux-has-docker
 cmux-has-netem
-cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
 cmux-linux-nightly
@@ -62,9 +60,3 @@ ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
-# Mac and Docker trait labels base workflows name; online runners carry each (GitHub runners API, 2026-12-11: cmux-mem-16g 2,
-# cmux-sim-1 1, cmux-size-6c 1, cmux-has-docker 5).
-cmux-has-docker
-cmux-mem-16g
-cmux-sim-1
-cmux-size-6c

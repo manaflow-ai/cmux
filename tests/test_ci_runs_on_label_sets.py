@@ -29,8 +29,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 CARRIED: dict[frozenset[str], str] = {
     frozenset({"cmux-linux", "cmux-has-netem"}):
         "owned-elastic-runners netem VM (cmux-ci owned_elastic_runners.py netem_request_allowed, NETEM_POOL_LABELS)",
-    frozenset({"cmux-fleet-linux-x64", "cmux-has-netem"}):
-        "owned-elastic-runners netem VM (cmux-ci owned_elastic_runners.py netem_request_allowed, NETEM_POOL_LABELS)",
     frozenset({"cmux-mac", "xcode-27.2"}): "owned Mac runners register both (cmux-gh runners --label xcode-27.2)",
     frozenset({"cmux-mac", "cmux-gui-ready"}):
         "the CI controller's GUI-session grant registers both (tests/test_ci_session_label_routing.py GUI_GRANT; "

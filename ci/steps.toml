@@ -688,6 +688,10 @@ inputs = [
   "scripts/ci/owned_pool_sources.py",
   "scripts/ci/check_runs_on_pools.py",
   "tests/test_ci_owned_pool_sources.py",
+  ".github/actionlint.yaml",
+  ".github/live-runner-labels.txt",
+  "scripts/ci/one_linux_label.py",
+  "tests/test_ci_no_retired_gcp_labels.py",
   "tests/test_ci_runner_set.py",
   "tests/test_ci_paid_queue_pin.py",
   "tests/workflow_jobs.py",
@@ -700,6 +704,7 @@ inputs = [
 run = '''
 status=0
 python3 tests/test_ci_owned_pool_sources.py || status=1
+python3 tests/test_ci_no_retired_gcp_labels.py || status=1
 python3 tests/test_ci_runner_set.py || status=1
 python3 tests/test_ci_paid_queue_pin.py || status=1
 exit "$status"

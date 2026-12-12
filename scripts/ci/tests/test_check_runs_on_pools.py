@@ -29,12 +29,10 @@ class LiteralLabelsTests(unittest.TestCase):
         text = f"${{{{ {FORK_REPO} || {FORK_PR} || fromJSON(vars.RUNNER_POOLS).linux }}}}"
         self.assertEqual(module.literal_labels(text), [])
 
-    def test_trusted_fallback_is_not_a_hit(self):
-        # The selector's one-job Blacksmith fallback is ephemeral by design (f1effe9077c); a trusted job never reads
-        # RUNNER_POOLS, whose x64 pools lead with the persistent pool.
+    def test_trusted_selector_cannot_restore_a_vendor_fallback(self):
         text = (f"${{{{ {FORK_REPO} || contains(fromJSON('[\"blacksmith-2vcpu-ubuntu-2404\"]'), "
                 "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}")
-        self.assertEqual(module.literal_labels(text), [])
+        self.assertEqual(module.literal_labels(text), ["blacksmith-4vcpu-ubuntu-2404"])
 
     def test_both_sides_of_a_conditional_are_hits(self):
         text = (f"${{{{ {FORK_REPO} || vars.CI_CLOUD_OVERFLOW_SAVED && 'blacksmith-8vcpu-ubuntu-2404' "
@@ -86,7 +84,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(found, [("w.yml", "a", ["ubuntu-22.04"]),
                                  ("w.yml", "b", ["blacksmith-4vcpu-ubuntu-2404-arm"])])
 
-    def test_a_frozen_exception_line_keeps_its_literal_and_only_its_kind(self):
+    def test_only_hosted_exceptions_admit_a_literal(self):
         found = self.run_on(f"""
             on: push
             jobs:
@@ -106,10 +104,11 @@ class WorkflowTests(unittest.TestCase):
                 runs-on: ubuntu-24.04 # ephemeral-required: boots a microVM as root (#69303: hosted is the one-job label)
                 steps: []
             """)
-        self.assertEqual(found, [("w.yml", "plain", ["blacksmith-4vcpu-ubuntu-2404"]),
+        self.assertEqual(found, [("w.yml", "deploy", ["blacksmith-4vcpu-ubuntu-2404"]),
+                                 ("w.yml", "plain", ["blacksmith-4vcpu-ubuntu-2404"]),
                                  ("w.yml", "wrong-kind", ["ubuntu-latest"])])
 
-    def test_exceptions_are_skipped(self):
+    def test_only_the_existing_label_is_exempt(self):
         found = self.run_on("""
             on: push
             jobs:
@@ -118,6 +117,12 @@ class WorkflowTests(unittest.TestCase):
                 steps: []
             """, name="language-boundaries.yml")
         self.assertEqual(found, [])
+        found = self.run_on("""
+            jobs:
+              language-boundaries:
+                runs-on: blacksmith-8vcpu-ubuntu-2404
+            """, name="language-boundaries.yml")
+        self.assertEqual(found, [("language-boundaries.yml", "language-boundaries", ["blacksmith-8vcpu-ubuntu-2404"])])
 
     def test_repository_workflows_have_no_hits(self):
         self.assertEqual(module.hits(module.workflow_files([])), [])

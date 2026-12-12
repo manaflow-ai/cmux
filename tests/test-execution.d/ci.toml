@@ -919,6 +919,10 @@ path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_retired_gcp_labels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_run_scoped_cache_keys.py"
 lane = "linux-guard"
 
