@@ -6,7 +6,7 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatPlace, chatMachine } from "./chatMachine";
+import { chatMachine, chatPlace } from "./chatMachine";
 import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
