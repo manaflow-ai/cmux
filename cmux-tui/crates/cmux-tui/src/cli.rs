@@ -86,6 +86,7 @@ mod chat_cd;
 mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
+mod chat_send_v2;
 #[cfg(unix)]
 pub(crate) mod chat_start;
 #[cfg(unix)]
