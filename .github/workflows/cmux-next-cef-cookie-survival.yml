@@ -1,0 +1,235 @@
+name: cmux next CEF cookie survival
+
+# Cookies and saved sign-ins made by the previous pinned CEF must survive the next one, with both real engines.
+# Leo, 2026-12-10: "i remember cookies kept breaking with updates to chromium. we want to make sure all that has good
+# lifecycles and states and stuff". The CEF 159 roll (#75865, 2026-12-07) signed everyone out: Chromium 159 picked
+# another Safe Storage key ("v11") for a root that was not Application Support/<CrProductDirName> and deleted every
+# "v10" cookie, and nothing ran the two engines against one profile. scripts/cmux-next/cookie-survival/harness.py
+# does: the base's engine and Info.plist write cookies (persistent, HttpOnly, SameSite, partitioned, session) and a
+# saved sign-in into a root laid out as the app's, with its own keychain item in a throwaway login keychain; the
+# head's engine opens it and must read every one back. Variants: a crash after the flush, a downgrade, two channels
+# side by side, two instances on one root (recorded). Not this check's: the app's own Swift key migration
+# (CEFKeyTagMigration, #77869), which CEFSafeStorageKeyTagTests and safe_storage_keys.py cover.
+#
+# Required check name (for a ruleset on feat-cmux-next): "CEF cookie survival". It starts only on the paths below.
+# Cost: one job in one owned Mac runner slot (never a whole Mac), headless, about 3 min of probes plus the two engine
+# fetches (the host's cache, else the controller's artifact store, sha256-checked). The keychain: a disposable login
+# keychain with cmux's own item where the runner's session can use one, else Chromium's mock keychain (said in the
+# summary); the key Chromium chooses, which is what failed on Dec 7, is the engine's either way.
+on:
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - scripts/cmux-next/cef-manifest.json
+      - Resources/Info.plist
+      - scripts/cmux-next/cookie-survival/**
+      - .github/workflows/cmux-next-cef-cookie-survival.yml
+      # Scripts its steps run.
+      - scripts/cmux-next/ensure-cef.sh
+      - scripts/cmux-next/cef-cache-root.sh
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - scripts/cmux-next/cef-manifest.json
+      - Resources/Info.plist
+      - scripts/cmux-next/cookie-survival/**
+      - .github/workflows/cmux-next-cef-cookie-survival.yml
+      # Scripts its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/cmux-next/ensure-cef.sh
+      - scripts/cmux-next/cef-cache-root.sh
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Commit whose CEF pin and Info.plist write the profile (40 hex; empty is the parent of new)
+        required: false
+        default: ""
+      new:
+        description: Commit whose CEF pin and Info.plist open it (40 hex; empty is this ref)
+        required: false
+        default: ""
+      variants:
+        description: Comma-separated variants (upgrade, crash, downgrade, channel, concurrent)
+        required: false
+        default: upgrade,crash,downgrade,channel,concurrent
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmux-next-cef-cookie-survival-${{ github.event.pull_request.number || github.ref }}-${{ inputs.previous }}-${{ inputs.new }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-cef-cookie-survival
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  survival:
+    name: CEF cookie survival
+    # A fork's pull request gets no owned Mac and no engine (manaflow-ai/cef is private); a maintainer dispatches it.
+    if: >-
+      ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Headless, two Chromium processes at a time at most (the concurrent variant): one owned Mac runner slot, never a
+    # whole Mac (the slot's host packs it beside other jobs: RFD 0106).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
+    timeout-minutes: 45
+    needs: ci-infra-overlay
+    env:
+      # The commit pair: a pull request's base and head, a push's before and after, or the dispatch's.
+      PREVIOUS: ${{ inputs.previous || github.event.pull_request.base.sha || github.event.before }}
+      NEW: ${{ inputs.new || github.event.pull_request.head.sha || github.sha }}
+      VARIANTS: ${{ inputs.variants || 'upgrade,crash,downgrade,channel,concurrent' }}
+      # The engines: the host's cache, the controller's artifact store, else the read-only R2 key (the harness step's
+      # env only; an older pin, CEF 157 for the self-test, is in R2 alone). Every source is sha256-checked against
+      # the manifest. The probes run with a scrubbed environment, so no key reaches Chromium.
+      CMUX_CEF_R2_ENV_FILE: /dev/null
+      CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.new || github.event.pull_request.head.sha || github.sha }}
+          # The head and its parent; the previous commit is fetched by sha below (a full clone took over 5 min).
+          fetch-depth: 2
+      - name: Fetch the previous commit
+        run: |
+          set -euo pipefail
+          if [[ -z "$PREVIOUS" || "$PREVIOUS" =~ ^0+$ ]]; then exit 0; fi
+          git cat-file -e "$PREVIOUS^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$PREVIOUS"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Cookies and sign-ins of the previous CEF survive the new one
+        env:
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
+        run: |
+          set -uo pipefail
+          if [[ -z "$PREVIOUS" || "$PREVIOUS" =~ ^0+$ ]]; then PREVIOUS="$(git rev-parse "$NEW^")"; fi
+          status=0
+          python3 -I scripts/cmux-next/cookie-survival/harness.py --previous-ref "$PREVIOUS" --new-ref "$NEW" \
+            --variants "$VARIANTS" --summary "$GITHUB_STEP_SUMMARY" --json "$RUNNER_TEMP/cookie-survival.json" \
+            --work "$RUNNER_TEMP/cookie-survival" --keep || status=$?
+          case "$status" in
+            0) ;;
+            69) echo "::error title=CEF cookie survival::not judged: an engine or tool was unavailable (see the log)"; exit 69 ;;
+            *) echo "::error title=CEF cookie survival::cookies or sign-ins of ${PREVIOUS:0:12}'s CEF did not survive ${NEW:0:12}'s (job summary)"; exit "$status" ;;
+          esac
+      - name: Keep the logs and profiles
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cef-cookie-survival-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cookie-survival.json
+            ${{ runner.temp }}/cookie-survival/logs
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Whether this change touches the gate itself (its harness or this file): then the self-test below runs too.
+  decide:
+    name: CEF cookie survival self-test decide
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      selftest: ${{ steps.decide.outputs.selftest }}
+    steps:
+      # No checkout (a clone of this repository is minutes): the compare API lists the changed files.
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -uo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then echo "selftest=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Unknown (an API error, a new branch) runs the self-test: it costs two Mac jobs, a missed break costs more.
+          changed="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --paginate --jq '.files[].filename' 2>/dev/null \
+            | grep -E '^(scripts/cmux-next/cookie-survival/|\.github/workflows/cmux-next-cef-cookie-survival\.yml$)' || true)"
+          if ! gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq .status >/dev/null 2>&1; then changed=unknown; fi
+          echo "selftest=$([[ -n "$changed" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "gate files changed: ${changed:-none}"
+
+  # The gate catches the break it was made for and passes its fix, with the real engines. The Dec 7 pair: the pin
+  # before #75865 (CEF 157, 7888cd019c9f) and #75865's (CEF 159, no CrProductDirName): every cookie and the sign-in
+  # must be lost, so the harness must exit 1. The fix: CEF 157 then this head (CEF 159 with #76493's CrProductDirName
+  # and #77869): every one kept, exit 0.
+  self-test:
+    name: CEF cookie survival self-test (${{ matrix.case }})
+    needs: [ci-infra-overlay, decide]
+    if: ${{ needs.decide.outputs.selftest == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: dec7-break-is-caught
+            previous: 7888cd019c9fba3500f1cb825b905e4214f74871
+            new: d2f07173cc47c66ea7660e1080220c5c8d75d747
+            expect: 1
+          - case: 157-to-head-keeps-everything
+            previous: 7888cd019c9fba3500f1cb825b905e4214f74871
+            new: head
+            expect: 0
+    env:
+      CMUX_CEF_R2_ENV_FILE: /dev/null
+      CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      PREVIOUS: ${{ matrix.previous }}
+      NEW: ${{ matrix.new == 'head' && (github.event.pull_request.head.sha || github.sha) || matrix.new }}
+      EXPECT: ${{ matrix.expect }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Fetch the pair's commits
+        run: git fetch --no-tags --depth=1 origin "$PREVIOUS" "$NEW"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: The gate's verdict on a known pair
+        env:
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
+        run: |
+          set -uo pipefail
+          status=0
+          python3 -I scripts/cmux-next/cookie-survival/harness.py --previous-ref "$PREVIOUS" --new-ref "$NEW" \
+            --variants upgrade,crash,downgrade --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/cookie-survival.json" --work "$RUNNER_TEMP/cookie-survival" --keep || status=$?
+          if [[ "$status" != "$EXPECT" ]]; then
+            echo "::error title=CEF cookie survival self-test::${PREVIOUS:0:12} -> ${NEW:0:12} exited $status, expected $EXPECT"
+            exit 1
+          fi
+          echo "${PREVIOUS:0:12} -> ${NEW:0:12}: exit $status as expected"
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cef-cookie-survival-self-test-${{ matrix.case }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cookie-survival.json
+            ${{ runner.temp }}/cookie-survival/logs
+          retention-days: 7
+          if-no-files-found: ignore

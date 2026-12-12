@@ -18419,6 +18419,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
+            # CEF cookie survival (#80244): the pinned engines against one profile; a red is the pin's own.
+            "cmux-next-cef-cookie-survival.yml",
             # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
             "changed-tests.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
