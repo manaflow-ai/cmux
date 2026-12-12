@@ -14,10 +14,10 @@ workspace = true
 default = ["fetch"]
 # The backend's client-config over HTTP (`Resolver::client_config`). The macOS app's launch read
 # (`Resolver::launch_read`, through cmux-daemon-launch-core's FFI) needs none of it: off there.
-fetch = ["dep:reqwest", "dep:rustls"]
+fetch = ["dep:cmux-egress", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
-cmux-egress.workspace = true
+cmux-egress = { workspace = true, optional = true }
 cmux-build-space.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -11,9 +11,10 @@ description = "An owner for async tasks: a Scope spawns them, cancels them and j
 workspace = true
 
 [dependencies]
-tokio = { workspace = true }
+# Keep acpmux-core's task supervision independent of the daemon's I/O drivers.
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
