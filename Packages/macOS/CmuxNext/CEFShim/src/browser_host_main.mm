@@ -234,14 +234,11 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
     SendText(cmux_host::kTitle, title.ToString());
   }
-  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool, bool) override {
-    // Keep the page canvas transparent while a navigation has no painted
-    // document yet. This preserves the pane's existing blank ground through
-    // both the initial host handoff and later navigations. Restore Chromium's
-    // normal page background after the load completes.
-    if (g_set_transparent_background) {
-      g_set_transparent_background(browser->GetIdentifier(), is_loading ? 1 : 0);
-    }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool, bool) override {
+    // The transparent canvas stays enabled after the first paint and across
+    // later navigations. A page that does not provide its own background then
+    // keeps the pane's existing ground instead of snapping to Chromium white
+    // when a slow load completes.
     ScheduleHosting();
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int, const CefString&) override {
