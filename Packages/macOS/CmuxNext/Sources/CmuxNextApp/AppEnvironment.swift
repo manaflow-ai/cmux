@@ -113,7 +113,7 @@ struct AppEnvironment: Sendable {
         #endif
     }
 
-    static func current(_ environment: [String: String] = ProcessInfo.processInfo.environment, arguments: [String] = ProcessInfo.processInfo.arguments, openFiles: OpenFileLimit.Change? = nil) -> AppEnvironment {
+    static func current(_ environment: [String: String] = ProcessInfo.processInfo.environment, arguments: [String] = ProcessInfo.processInfo.arguments, openFiles: OpenFileLimit.Change? = nil, launch: LaunchIdentity? = nil) -> AppEnvironment {
         let noActivate = environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
 #if DEBUG
         let showcase = environment["CMUX_NEXT_SHOWCASE"] == "1" || arguments.contains("--showcase")
@@ -123,7 +123,7 @@ struct AppEnvironment: Sendable {
         let (showcase, authCaptureFixture) = (false, false)
         let immersiveOnboarding = false
 #endif
-        let launch = LaunchIdentity.current()
+        let launch = launch ?? LaunchIdentity.current()
         return AppEnvironment(
             launch: launch,
             noActivate: noActivate,
@@ -142,9 +142,9 @@ struct AppEnvironment: Sendable {
 
     /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
     /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
-    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard) {
-        let shipping: Set<BuildIdentity.Kind> = [.release, .rc, .staging, .nightly]
-        let isShipping = shipping.contains(launch.build.kind) && !launch.build.needsBuildSpace
+    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard,
+                                            isDebugBuild: Bool = Self.isDebugCompile) {
+        let isShipping = FirstLaunchOnboarding.isShippingChannel(launch.build, isDebugBuild: isDebugBuild)
         let facts = FirstLaunchOnboarding.Facts(
             finished: FirstLaunchOnboarding(defaults: defaults).isFinished, shipping: isShipping, steps: launchSteps,
             noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,
