@@ -596,9 +596,6 @@ public final class WorkspaceSync {
         listDevice = (prepared.deviceID, prepared.deviceName)
         listLane = nil
         listLaneDone = 0
-        // A reply that brings nothing for its window is given up only when the link is silent too.
-        await client.setLiveness(Self.liveness(of: owner))
-        await onResumed?(.livenessSet)
         lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
@@ -615,6 +612,16 @@ public final class WorkspaceSync {
             guard !Task.isCancelled else { return }
             await self?.channelClosed(client, owner: owner)
         }
+        // The line is claimed whole above, with no wait in it: its client, its setup, the serial
+        // and its events. Before, the hop below came between the client and the serial. A bind
+        // that started during it read the serial, waited for this client to close, then found the
+        // serial moved by this bind and closed its own channel as the superseded one, while this
+        // bind found its client gone: no line was bound and nothing asked for another.
+        // A reply that brings nothing for its window is given up only when the link is silent too.
+        await client.setLiveness(Self.liveness(of: owner))
+        await onResumed?(.livenessSet)
+        // Bound again meanwhile: that bind stopped this line and closed its client, and this one
+        // goes on only to close the client before it and find its own setup unanswered (below).
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
         if let oldClient, oldClient !== client { await oldClient.close() }
