@@ -128,6 +128,10 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_DURESS_BIG_RECORDS",
     // The bigchat leg's parts left out, to find which one slows the daemon (`bigchat_off`).
     "ACPMUX_DURESS_BIGCHAT_OFF",
+    // Where the bigchat leg's daemon scope runs (`daemon_slice`) and where its CPU loops run
+    // (`cpu_as_sessions`).
+    "ACPMUX_DURESS_DAEMON_SLICE",
+    "ACPMUX_DURESS_CPU_AS",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -191,6 +195,49 @@ const SLOW_READERS: usize = 100;
 const UNSETTLED: usize = 300;
 /// The memory ceiling of the `bigchat` leg's daemon (`systemd-run --user -p MemoryHigh=`).
 const MEMORY_HIGH: &str = "768M";
+
+/// The slice the bigchat leg's daemon scope runs in: `acpmux.service`'s own
+/// ([`acpmux::daemon_priority::DAEMON_SLICE`], whose weight the daemon raises at start), so the
+/// bench's daemon ranks as the unit's does; `ACPMUX_DURESS_DAEMON_SLICE=app.slice` runs it where
+/// the unit ran before 2026-12-08, for an A/B.
+fn daemon_slice() -> String {
+    std::env::var("ACPMUX_DURESS_DAEMON_SLICE")
+        .ok()
+        .filter(|v| v.ends_with(".slice") && !v.contains('/'))
+        .unwrap_or_else(|| acpmux::daemon_priority::DAEMON_SLICE.to_owned())
+}
+
+/// The stand-in sessions' slice for `ACPMUX_DURESS_CPU_AS=sessions`: never acpmux's own
+/// `acpmuxsessions.slice`, which a real daemon on the same host may use.
+const BENCH_SESSIONS_SLICE: &str = "acpmuxbenchsessions.slice";
+
+/// Whether the cpu loops run as acpmux's sessions do (`ACPMUX_DURESS_CPU_AS=sessions`): in a
+/// scope at a session's `CPUWeight` 50 and nice +5, in a slice at the sessions slice's
+/// `CPUWeight` 400 under CPU classes (`session_budget.rs`), so the leg measures the daemon against
+/// its own work (RFD 0124 R3). Default: plain loops in the bench's own cgroup, load that is not
+/// acpmux's.
+fn cpu_as_sessions() -> bool {
+    std::env::var("ACPMUX_DURESS_CPU_AS").is_ok_and(|v| v.trim() == "sessions")
+}
+
+/// `script` as a stand-in session runs it ([`cpu_as_sessions`]), or None when the user manager
+/// will not take the slice's weight.
+fn session_wrapped(script: &str) -> Option<String> {
+    let ok = Command::new("systemctl")
+        .args(["--user", "set-property", "--runtime", BENCH_SESSIONS_SLICE, "CPUWeight=400"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    ok.then(|| {
+        let quoted = script.replace('\'', "'\\''");
+        format!(
+            "exec /usr/bin/systemd-run --user --scope --quiet --slice={BENCH_SESSIONS_SLICE} \
+             -p CPUWeight=50 -- nice -n 5 /bin/sh -c '{quoted}'"
+        )
+    })
+}
 
 /// Whether the bigchat leg runs without `part` (`ACPMUX_DURESS_BIGCHAT_OFF`, a comma list of
 /// `fork`, `resend`, `watch+team`, `outbox`, `gauges`, `readers`, `memoryhigh`, `cpu`): the
@@ -811,7 +858,17 @@ impl Daemon {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
-                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}"), "--"])
+                // In the unit's slice and at its weights (`cli/hosts.rs`), as the unit runs it.
+                let weight = acpmux::daemon_priority::UNIT_WEIGHT;
+                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")])
+                    .arg(format!("--slice={}", daemon_slice()))
+                    .args([
+                        "-p",
+                        &format!("CPUWeight={weight}"),
+                        "-p",
+                        &format!("IOWeight={weight}"),
+                    ])
+                    .arg("--")
                     .arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);
                 for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
@@ -1653,7 +1710,17 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     }
     if stress.cpu && !(stress.bigchat && bigchat_off("cpu")) {
         let count = k.cpu_x * cores();
-        match Stressor::spawn("cpu", &cpu_script(count), k.cap) {
+        let mut script = cpu_script(count);
+        if cpu_as_sessions() {
+            match session_wrapped(&script) {
+                Some(wrapped) => {
+                    script = wrapped;
+                    stress_json.insert("cpuAs".into(), json!(BENCH_SESSIONS_SLICE));
+                }
+                None => notes.push("cpu: sessions slice refused; plain loops".into()),
+            }
+        }
+        match Stressor::spawn("cpu", &script, k.cap) {
             Ok(s) => stressors.push(s),
             Err(e) => notes.push(format!("cpu: spawn failed: {e}")),
         }
