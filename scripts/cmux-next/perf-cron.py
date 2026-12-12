@@ -5291,8 +5291,15 @@ def plan(o):
             cur.setdefault("configs", {})[requested] = part_config(requested)
         # Like a request in its answer window: nothing else runs the part, and the wait is a yield.
         waiting = [*waiting, *detach, *detached]
-    side_request = ""
+    side_request = side_runner = ""
     if not linux_request and not runners and not waiting:
+        side_runner = side_runner_pick(state, tip, t)
+        if side_runner:
+            side_runner_ask(state, side_runner, t)
+            print(f"perf-cron: goal Linux part {side_runner}: the pool answered not queued; on the runner at "
+                  f"{state['side_asks'][side_runner]['sha'][:12]}, not asked of it again")
+            d["reason"] += f"; side: {side_runner} on the runner"
+    if not linux_request and not runners and not waiting and not side_runner:
         side_request = side_linux_pick(state, tip, t, bool(getattr(o, "linux_controller", False)),
                                        commit_has(tip, LINUX_SCRIPT), set(supported_parts_at(tip)))
         if side_request:
@@ -6215,6 +6222,8 @@ def store_side(state, part, part_dir, run_url, t):
             and not ask.get("answered_at")):
         return False
     ask.update({"answered_at": iso(t), "step_id": result.get("step_id"), "state": result.get("state")})
+    if result.get("state") == "yielded" and any(str(x).startswith("not queued") for x in result.get("tail") or []):
+        ask["not_queued"] = True  # the pool is full: side_runner_pick runs it on the runner next (SIDE_RUNNER)
     shim = {"kind": "tip", "sha": ask["sha"], "configs": {part: ask.get("config")} if ask.get("config") else {}}
     tail = [str(line) for line in result.get("tail") or [] if str(line).strip()]
 
@@ -6305,6 +6314,10 @@ def report(o, t=None):
                                                             tempfile.mkdtemp(prefix="perf-cron-linux-detached-"))
         o.result = [*o.result, *found]
         changed = changed or kept
+    side_found, side_kept = side_runner_results(o.repo, state, getattr(o, "linux_runner", ""), t,
+                                                tempfile.mkdtemp(prefix="perf-cron-side-runner-"))
+    o.result = [*o.result, *side_found]
+    changed = changed or side_kept
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
@@ -6911,6 +6924,84 @@ def side_ask_of(state, value):
     if not isinstance(ask, dict) or ask.get("sha") != value.get("sha") or value.get("sha") == cur.get("sha"):
         return None
     return ask
+
+
+# A side ask the pool answered "not queued" (no idle Linux worker) runs on the runner job at its SHA, in a run of its
+# own (start_linux_detached), as a tip part answered so does (LINUX_POOL_FULL_MINUTES, linux_route). Before, it was
+# only asked of the pool again, at the next tip, and refused again: from 2026-11-30 02:17Z the web-ui-ladder side ask
+# (NOW's sim_ladder_marginal_ratio_max) yielded each tick (run 46475447090: "not queued: ... 57 more busy") while the
+# tip measurement held cmux20-bench, and the goal sim-fidelity-flat-ladder-500-tabs read no new row for 17 h.
+
+
+def side_runner_pick(state, tip, t):
+    """The side ask to run on the runner now, or "" (pure): one the pool answered "not queued" (store_side), of a goal
+    part the runner can run, not already on the runner and not at the measurement in flight's SHA."""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    cur = state.get("current") if isinstance(state.get("current"), dict) else {}
+    for name in sorted(asks):
+        ask = asks[name]
+        if (isinstance(ask, dict) and ask.get("not_queued") and ask.get("answered_at") and not ask.get("runner")
+                and name in PART_BY_NAME and side_servable(name) and ask.get("sha") and ask["sha"] != cur.get("sha")):
+            return name
+    return ""
+
+
+def side_runner_ask(state, part, t):
+    """Send the side ask of PART to the runner (side_runner_pick): it is open again, in its answer window
+    (side_linux_pick counts it), and the report starts its run (side_runner_results)."""
+    ask = state["side_asks"][part]
+    for key in ("answered_at", "not_queued", "state", "step_id"):
+        ask.pop(key, None)
+    ask.update({"asked_at": iso(t), "runner": True})
+    ask.pop("run_at", None)
+
+
+def side_runner_results(repo, state, runner, t, out_root, start=None, fetch=None):
+    """The report's side of the side asks on the runner (keeps state['side_asks']): starts the run of each one
+    side_runner_ask sent, reads the result of each started one (stamped with the ask's SHA, so store_side takes it),
+    and ends one with no result linux_answer_minutes after its start (asked again later, as a failed answer is).
+    Returns (specs, changed): SPECS are report --result values of the results read."""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    specs, changed = [], False
+    start, fetch = start or start_linux_detached, fetch or fetch_linux_detached
+    for part in sorted(asks):
+        ask = asks[part]
+        if not (isinstance(ask, dict) and ask.get("runner") and not ask.get("answered_at") and part in PART_BY_NAME):
+            continue
+        ran = parse_started(ask.get("run_at"))
+        try:
+            if not ran and runner and repo:
+                start(repo, ask["sha"], part, runner)
+                ask["run_at"] = iso(t)
+                changed = True
+                print(f"perf-cron: goal Linux part {part}: the pool had no idle worker; started on the runner at "
+                      f"{ask['sha'][:12]} in a run of its own")
+                continue
+            if ran:
+                part_dir = os.path.join(out_root, f"side-{part}")
+                if fetch(repo, ask["sha"], part, ran, part_dir):
+                    path = os.path.join(part_dir, "result.json")
+                    try:
+                        with open(path) as f:
+                            result = json.load(f)
+                    except (OSError, ValueError):
+                        result = {"state": "failed", "tail": [f"perf cron: the {part} runner's run left no result.json"]}
+                    if isinstance(result, dict):
+                        result["sha"] = ask["sha"]  # the commit the run measured (linux_sha): store_side matches it
+                        json.dump(result, open(path, "w"))
+                    specs.append(f"{part}={part_dir}")
+                    changed = True
+                    continue
+        except (RateLimited, urllib.error.URLError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            print(f"perf-cron: goal Linux part {part}: its runner run was not {'read' if ran else 'started'} this tick "
+                  f"({type(error).__name__}: {error}); the next tick tries again")
+        since = ran or parse_started(ask.get("asked_at"))
+        if not since or (t - since).total_seconds() >= linux_answer_minutes(part) * 60:
+            ask.update({"answered_at": iso(t), "state": "failed"})
+            changed = True
+            print(f"perf-cron: goal Linux part {part}: its runner run left no result in {linux_answer_minutes(part)} "
+                  "minutes; it is asked again later")
+    return specs, changed
 
 
 def linux_step_files(artifact, result):

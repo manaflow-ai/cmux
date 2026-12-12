@@ -7386,6 +7386,53 @@ class SideLinuxRequestTests(unittest.TestCase):
             state.setdefault("part_stored", {})[name] = {"sha": self.CDF, "at": self.STORED_AT, "rows": 10}
         return state
 
+    def test_a_side_ask_the_full_pool_refuses_runs_on_the_runner(self):
+        # 2026-11-30 from 02:17Z: the web-ui-ladder side ask (NOW sim_ladder_marginal_ratio_max) was answered "not
+        # queued: ... 57 more busy" (run 46475447090) and only asked of the pool again, at the next tip, for 17 h.
+        state, t = self.state(), self.NOW
+        part = "web-ui-ladder"
+        cron.side_ask(state, part, self.TIP, t)
+        out = tempfile.mkdtemp()
+        os.makedirs(os.path.join(out, part))
+        with open(os.path.join(out, part, "result.json"), "w") as f:
+            json.dump({"sha": self.TIP, "state": "yielded", "tail": [LinuxControllerRouteTests.POOL_FULL]}, f)
+        self.assertTrue(cron.store_side(state, part, os.path.join(out, part), "u", t))
+        self.assertTrue(state["side_asks"][part]["not_queued"])
+        # Before this fix the pick was "" here and the next tip re-asked the pool; now the runner takes it.
+        later = t + datetime.timedelta(minutes=10)
+        self.assertEqual(cron.side_runner_pick(state, self.TIP, later), part)
+        cron.side_runner_ask(state, part, later)
+        self.assertEqual(cron.side_runner_pick(state, self.TIP, later), "", "one runner run per refusal")
+        self.assertNotEqual(cron.side_linux_pick(state, self.TIP, later, True, True), part, "in its answer window")
+        started, fetched = [], []
+
+        def start(repo, sha, p, runner):
+            started.append((sha, p, runner))
+
+        def fetch(repo, sha, p, since, part_dir):
+            fetched.append((sha, p))
+            os.makedirs(part_dir, exist_ok=True)
+            with open(os.path.join(part_dir, "result.json"), "w") as f:
+                json.dump({"state": "done", "worker": cron.LINUX_FLEET_CLASS}, f)  # a runner's result names no SHA
+            return True
+        specs, changed = cron.side_runner_results("o/r", state, "cmux-linux", later, out, start, fetch)
+        self.assertEqual((specs, changed, started), ([], True, [(self.TIP, part, "cmux-linux")]))
+        specs, changed = cron.side_runner_results("o/r", state, "cmux-linux", later + datetime.timedelta(minutes=50),
+                                                  out, start, fetch)
+        self.assertEqual(fetched, [(self.TIP, part)])
+        self.assertEqual(len(specs), 1)
+        with open(os.path.join(specs[0].partition("=")[2], "result.json")) as f:
+            self.assertEqual(json.load(f)["sha"], self.TIP, "stamped with the ask's SHA, so store_side takes it")
+        # A run that leaves nothing in its answer window ends the ask, which is asked again later.
+        state2 = self.state()
+        cron.side_ask(state2, part, self.TIP, t)
+        state2["side_asks"][part].update(answered_at=cron.iso(t), not_queued=True)
+        cron.side_runner_ask(state2, part, t)
+        cron.side_runner_results("o/r", state2, "cmux-linux", t, out, start, lambda *a: False)
+        cron.side_runner_results("o/r", state2, "cmux-linux", t + datetime.timedelta(minutes=cron.linux_answer_minutes(part) + 1),
+                                 out, start, lambda *a: False)
+        self.assertEqual(state2["side_asks"][part]["state"], "failed")
+
     def test_the_11_28_state_before_and_after(self):
         state = self.state()
         cur = state["current"]
