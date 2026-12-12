@@ -731,7 +731,7 @@ park_stop() {
 case "$cmd" in
   make)
     # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
-    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" with_data="" with_data="" bundle_env=()
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" with_data="" keep_spare="" bundle_env=()
     chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
