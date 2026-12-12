@@ -1370,6 +1370,8 @@ export class AcpmuxDirectClient {
   // what it still runs (`checkRequests`, `server/in_flight.rs`); one read but neither run nor
   // answered twice is lost, so the socket drops and the prompt journal recovers it.
   private static readonly REQUEST_CHECK_MS = 10_000;
+  // A liveness timer this late means the page itself was starved (creditPageStall).
+  private static readonly PAGE_STALL_MS = 1_000;
   private static readonly REQUEST_LOST_CHECKS = 2;
   // Answered; reply trails the turn's events.
   private static readonly REQUEST_ANSWERED_CHECKS = 3;
@@ -6471,13 +6473,28 @@ export class AcpmuxDirectClient {
       : probe
         ? probe.at + AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS
         : this.daemonProbeFrom() + AcpmuxDirectClient.DAEMON_PROBE_AFTER_MS;
+    const dueAt = Math.max(due, Date.now());
     this.daemonLivenessTimer = setTimeout(
       () => {
         this.daemonLivenessTimer = undefined;
+        this.creditPageStall(dueAt);
         this.checkDaemonLiveness();
       },
       Math.max(0, due - Date.now()),
     );
+  }
+
+  /// A liveness timer that fires long after its due time means this page stalled (starved
+  /// renderer, host at load 200), not the daemon: frames sit unread in the socket queue behind
+  /// the timer. The stall is not the daemon's silence, so the open probe, request check and
+  /// frameless grace each get it back and the daemon is judged on the time the page could read.
+  private creditPageStall(dueAt: number): void {
+    const late = Date.now() - dueAt;
+    if (late < AcpmuxDirectClient.PAGE_STALL_MS) return;
+    if (this.daemonProbe) this.daemonProbe = { ...this.daemonProbe, at: this.daemonProbe.at + late };
+    if (this.requestCheck) this.requestCheck = { ...this.requestCheck, at: this.requestCheck.at + late };
+    this.daemonLastFrameAt = Math.min(Date.now(), this.daemonLastFrameAt + late);
+    this.wire.lifecycle("page stalled", { lateMs: late });
   }
 
   /// Remote chat or probe refused: no probe.
@@ -6598,9 +6615,11 @@ export class AcpmuxDirectClient {
       if (oldest === Number.POSITIVE_INFINITY) return;
       due = Math.max(oldest, this.requestCheckedAt) + AcpmuxDirectClient.REQUEST_CHECK_MS;
     }
+    const dueAt = Math.max(due, Date.now());
     this.requestCheckTimer = setTimeout(
       () => {
         this.requestCheckTimer = undefined;
+        this.creditPageStall(dueAt);
         this.checkRequests();
       },
       Math.max(0, due - Date.now()),
