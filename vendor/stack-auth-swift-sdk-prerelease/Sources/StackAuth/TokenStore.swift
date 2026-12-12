@@ -26,6 +26,24 @@ public protocol TokenStoreProtocol: AnyObject, Sendable {
     func compareAndSet(compareRefreshToken: String, newRefreshToken: String?, newAccessToken: String?) async
 }
 
+/// A store whose session other processes also hold and refresh (an overlapping instance during an update, a
+/// helper CLI). The SDK runs each refresh exchange inside ``withCrossProcessRefreshLock(_:)``: one process
+/// refreshes at a time, and a process that waited reads the token the other one stored instead of
+/// exchanging the same refresh token again.
+public protocol CrossProcessRefreshingTokenStore: TokenStoreProtocol {
+    /// Runs `exchange` while this store's cross-process refresh lock is held, after the store has
+    /// re-read its backing (so reads inside see what another process wrote).
+    func withCrossProcessRefreshLock(
+        _ exchange: @escaping @Sendable () async -> CrossProcessRefreshOutcome
+    ) async -> CrossProcessRefreshOutcome
+}
+
+/// What an exchange run under ``CrossProcessRefreshingTokenStore/withCrossProcessRefreshLock(_:)`` answers;
+/// opaque outside the SDK.
+public struct CrossProcessRefreshOutcome: Sendable {
+    let outcome: APIClient.RefreshOutcome
+}
+
 /// Token storage configuration
 public enum TokenStoreInit: Sendable {
     #if canImport(Security)

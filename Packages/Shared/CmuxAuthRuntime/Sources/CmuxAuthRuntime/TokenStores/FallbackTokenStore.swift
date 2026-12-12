@@ -28,6 +28,11 @@ public actor FallbackTokenStore: StackAuthTokenStoreProtocol {
         await keychain.tokenReadFailureCount() &+ file.tokenReadFailureCount()
     }
 
+    public func reloadFromBacking() async {
+        await keychain.reloadFromBacking()
+        await file.reloadFromBacking()
+    }
+
     public func getStoredAccessToken() async -> String? {
         if keychainWorks, let value = await keychain.getStoredAccessToken() {
             return value
