@@ -29,6 +29,8 @@ extension LiveCoordinator {
             switch signal {
             case .phase(let phase):
                 self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase), path: Self.ledgerPath(phase))
+                // A dial starts: the phone must be listening when its Mac comes back (``PresenceListener/dialing()``).
+                if case .connecting = phase { self.linkDialStarted() }
             case .dropped(let reason):
                 self.incidents.dropped(macID: session.macID, reason: reason)
             case .dialFailed(let reason, let code):

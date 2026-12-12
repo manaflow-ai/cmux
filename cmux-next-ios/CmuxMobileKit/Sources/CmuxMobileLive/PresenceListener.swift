@@ -105,6 +105,20 @@ public final class PresenceListener {
         start()
     }
 
+    /// A link started a dial to a Mac. Presence frames are how the phone hears that a Mac is back on
+    /// signaling, and a dial whose offer went out before that is never answered: it runs to its 25 s
+    /// timeout and a backoff step follows (a 70 s cut, 2026-12-12: connected 43 s after the network
+    /// was back, the Mac reachable for 37 of them). So a socket waiting out a retry after a failure
+    /// opens now instead: the Mac's return then arrives as a frame, and the link dials at once
+    /// (``LinkMachine/Event/macSignaled``).
+    ///
+    /// Nothing else changes: a socket that is open or opening is left alone (a launch and a
+    /// foreground start the socket and a dial together), a backgrounded listener stays quiet, and a
+    /// retry that fails again goes on with the backoff it had. The extra attempts are one per dial
+    /// start, so they follow the link's own backoff (1, 2, 4, 8, 15, 30 s) and stop when it connects.
+    public func dialing() {
+    }
+
     private func isCurrent(_ generation: UInt64) -> Bool {
         active && self.generation == generation
     }
