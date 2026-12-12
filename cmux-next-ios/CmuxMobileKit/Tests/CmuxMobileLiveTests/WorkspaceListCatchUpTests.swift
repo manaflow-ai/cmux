@@ -232,10 +232,22 @@ import Testing
         // A row the Mac made without noting it in its changes.
         let hidden = mac.add("never said", noted: false)
         mac.rename(9, "nine")
-        let tree = try await sync.listNow()
+        let asks = mac.sinceRequests
+        var published: [[String]] = []
+        sync.onTree = { published.append($0.workspaces.map(\.id)) }
+        _ = try await sync.listNow()
+        // The catch-up that follows the one that was behind, and the whole read after it.
+        await sync.waitForUpdates()
+        let tree = try #require(sync.tree)
+        #expect(mac.sinceRequests >= asks + 2, "the row was not asked for once more before the whole read")
         #expect(mac.snapshotsMade == before + 1, "a catch-up with a hole was shown")
         #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
         #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(hidden) })
+        // No list on the way there held a row the Mac does not have, or a row twice.
+        for ids in published {
+            #expect(Set(ids).count == ids.count)
+            #expect(Set(ids).isSubset(of: Set(mac.keysInOrder)))
+        }
         await sync.unbind()
     }
 
