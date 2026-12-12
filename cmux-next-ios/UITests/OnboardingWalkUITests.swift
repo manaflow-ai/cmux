@@ -56,7 +56,9 @@ final class OnboardingWalkUITests: XCTestCase {
             pause(1.6)
             shot(String(format: "%02d-intro-%@", index + 3, page))
         }
-        XCTAssertFalse(app.buttons["setup.intro.skip"].exists, "no Skip on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        let skip = app.buttons["setup.intro.skip"]
+        XCTAssertFalse(skip.exists && skip.isEnabled, "no Skip on the last page")
         continueButton.tap()
 
         let manaflow = app.buttons["Manaflow"]

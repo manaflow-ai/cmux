@@ -53,7 +53,7 @@ extension XCUIApplication {
     @MainActor
     func leaveHello() {
         let hello = buttons["setup.hello.continue"]
-        guard hello.exists else { return }
+        guard hello.exists, hello.isHittable else { return }
         hello.tap()
         _ = buttons["setup.intro.continue"].waitForExistence(timeout: 5)
     }
