@@ -2558,22 +2558,10 @@ class HookTests(Fixture):
                                   "scripts/cmux-next"], text=True, capture_output=True, check=True).stdout.split()
         checks = [p for p in tracked if "/" not in p[len("scripts/cmux-next/"):]
                   or p.startswith(("scripts/cmux-next/lint/", "scripts/cmux-next/arch_rules/"))]
-        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web_lint_prepush.py",
-                         "scripts/ci/base_merge_warning.py", "scripts/ci/github_release_download.py",
-                         "scripts/ci/deadline_http.py", "scripts/web-lint.sh",
-                         # install-git-hooks.sh installs these beside the hook too (JOB_BOUNDS_CHECK,
-                         # REUSABLE_PERMS_CHECK, the typecheck phase's build-break lint).
-                         "scripts/ci/workflow_job_bounds.py", "scripts/ci/check_reusable_workflow_permissions.py",
-                         "scripts/ci/swift_build_break_lint.py",
-                         "scripts/merge-xcstrings.py",
-                         "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
-                         "scripts/merge-cargo-lock.py", "scripts/merge-workflow-overlay-if.py",
-                         "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
-                         "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
-                         "scripts/ci/workflow_job_bounds.py", "scripts/ci/check_reusable_workflow_permissions.py",
-                         "scripts/ci/swift_build_break_lint.py",
-                         "scripts/merge-workflow-overlay-if.py",
-                         "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
+        # Every file install-git-hooks.sh installs, read from its own `install -m MODE scripts/...` lines, so a file
+        # the installer starts copying is laid out here too, with no hand list to fall behind it.
+        installs = re.findall(r"\binstall -m [0-7]+ (scripts/\S+)", (SOURCE / "scripts/install-git-hooks.sh").read_text())
+        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web-lint.sh", *installs, *checks):
             source, target = SOURCE / relative, self.repo / relative
             if not source.exists() or target.exists():
                 continue

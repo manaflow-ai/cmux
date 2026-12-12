@@ -39,10 +39,24 @@ HOSTED_SWITCH = FORK + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-li
 # Namespace on a re-run. Leo, 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least".
 GATE_SWITCH_TAIL = ("vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && '" + GATE_LABEL
                     + "' || 'nscloud-ubuntu-24.04-amd64-")
+# cmux#79871 (2026-12-12): a job holding a long-lived secret (App keys, pool tokens) never reads an overflow variable
+# or a vendor label (tests/test_secret_jobs_owned_only_overflow.py). On the path land waits on, such a job still leads
+# with the gate label on attempt 1, then the fleet's cmux-linux: owned runners only, never behind cmux-linux's backlog
+# first.
+OWNED_GATE_TAIL = "github.run_attempt == 1 && '" + GATE_LABEL + "' || 'cmux-linux' }}"
+VENDOR_OR_OVERFLOW = ("vars.CI_GATE_LINUX", "vars.CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-")
+# The fleet's last resort: cmux-linux alone, or a label set every member of which is a fleet label led by it.
+FLEET_ENDINGS = ("'cmux-linux' }}", "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}")
 
 
 def hosted(runs_on: str) -> bool:
     return runs_on == HOSTED_SWITCH or (runs_on.startswith(FORK) and GATE_SWITCH_TAIL in runs_on)
+
+
+def owned_gate(runs_on: str, lead: str = FORK) -> bool:
+    """A secret-holding job's route: the gate label on attempt 1, else cmux-linux, never a vendor or overflow label."""
+    return (runs_on == lead + OWNED_GATE_TAIL
+            and not any(word in runs_on for word in VENDOR_OR_OVERFLOW))
 
 
 def jobs(name: str) -> dict:
@@ -74,32 +88,39 @@ class LandGateLabelTest(unittest.TestCase):
         self.assertTrue({"resolve", "fast-gates", "post"} <= path, sorted(path))
         off = {name: all_jobs[name].get("runs-on") for name in sorted(path)
                if not str(all_jobs[name].get("runs-on", "")).startswith(DISPATCH_LEAD)
-               and not hosted(str(all_jobs[name].get("runs-on", "")))}
+               and not hosted(str(all_jobs[name].get("runs-on", "")))
+               and not owned_gate(str(all_jobs[name].get("runs-on", "")))}
         self.assertEqual(off, {}, "a dispatch's path to cmux-next/fast-gates must lead with " + GATE_LABEL
-                         + " or read the hosted gate switch on every event")
+                         + ", read the hosted gate switch on every event, or (holding a secret) take " + GATE_LABEL
+                         + " on attempt 1 and owned cmux-linux after")
 
     def test_the_secret_free_spine_reads_the_hosted_gate_switch(self) -> None:
         all_jobs = jobs("cmux-next-fast-gates.yml")
         self.assertEqual(str(all_jobs["compile-route"].get("runs-on")), HOSTED_SWITCH)
-        for name in ("resolve", "post"):
-            self.assertTrue(hosted(str(all_jobs[name].get("runs-on"))), name)
+        self.assertTrue(hosted(str(all_jobs["resolve"].get("runs-on"))), "resolve")
+
+    def test_the_status_post_holds_a_secret_and_leads_with_the_gate_label_on_owned_runners(self) -> None:
+        # post writes the status with an App key (cmux#79871): the gate label first, never a vendor runner.
+        self.assertTrue(owned_gate(str(jobs("cmux-next-fast-gates.yml")["post"].get("runs-on"))), "post")
 
     def test_a_pull_request_event_keeps_its_pool_route(self) -> None:
         # Only the dispatch (land's wait) takes the reserved label; the per-push pull request runs stay off it.
         for name, job in jobs("cmux-next-fast-gates.yml").items():
             runs_on = str(job.get("runs-on", ""))
-            if GATE_LABEL in runs_on and not hosted(runs_on):
+            if GATE_LABEL in runs_on and not hosted(runs_on) and not owned_gate(runs_on):
                 self.assertTrue(runs_on.startswith(DISPATCH_LEAD), name)
                 self.assertEqual(runs_on.count(GATE_LABEL), 1, name)
-                self.assertTrue(runs_on.endswith("'cmux-linux' }}"), name)
+                self.assertTrue(runs_on.endswith(FLEET_ENDINGS), name)
 
     def test_pr_router_land_status_jobs_lead_with_the_gate_label(self) -> None:
         text = (WORKFLOWS / "pr-router.yml").read_text(encoding="utf-8")
         marked = [line for line in text.splitlines() if "land waits on it" in line and "runs-on:" in line]
         self.assertTrue(marked)
+        lead = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         for line in marked:
-            # The hosted switch (Blacksmith), then the gate label on attempt 1, Namespace on a re-run.
-            self.assertIn(GATE_SWITCH_TAIL, line)
+            # These hold a secret (cmux#79871): the gate label on attempt 1, owned cmux-linux on a re-run.
+            runs_on = line.split("runs-on:", 1)[1].split("}}", 1)[0].strip() + " }}"
+            self.assertTrue(owned_gate(runs_on, lead), line)
 
 
 if __name__ == "__main__":
