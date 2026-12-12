@@ -16,10 +16,12 @@ Per round, from the relaunch request (t0):
   no_window_ms         total time no window of the app (either copy) is on screen, up to 2 s after the new one's first
   longest_gap_ms       the longest such interval
   old_exit_ms          the old copy's exit
-Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians). `--shots` also saves screencapture frames
-(about every 150 ms for 4 s) into DIR/shots-<arm>-<round>/.
+Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians). `--shots` also records each arm's first
+relaunch as a video into DIR/shots-<arm>-1/ through CuaDriver: a fleet step's own screencapture holds no Screen
+Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac where CuaDriver cannot record
+prints `SHOTS-CANNOT reason` and the round still measures.
 """
-import argparse, json, os, signal, statistics, subprocess, sys, threading, time
+import argparse, json, os, signal, statistics, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -83,12 +85,36 @@ def measure(samples, t0, old_pid, old_exit):
             "gaps": len(gaps)}
 
 
-def shoot(folder, stop):
-    os.makedirs(folder, exist_ok=True)
-    started = time.time()
-    while not stop.is_set() and time.time() - started < 4:
-        subprocess.run(["screencapture", "-x", "-t", "jpg", os.path.join(folder, f"{int((time.time() - started) * 1000):05d}ms.jpg")])
-        time.sleep(0.15)
+class Recorder:
+    """One CuaDriver display recording around a relaunch; start() answers None when this Mac cannot record."""
+
+    def __init__(self, folder):
+        self.folder, self.session = folder, None
+
+    def start(self):
+        from tab_switch_capture import CaptureError, CuaSession  # only a --shots round needs CuaDriver
+        try:
+            self.session = CuaSession()
+            self.session.open()
+            self.session.start(self.folder)
+            return self
+        except (CaptureError, OSError) as error:
+            print(f"SHOTS-CANNOT {error}", flush=True)
+            self.close()
+            return None
+
+    def stop(self):
+        from tab_switch_capture import CaptureError
+        try:
+            print(f"SHOTS-VIDEO {self.session.stop(self.folder)}", flush=True)
+        except CaptureError as error:
+            print(f"SHOTS-CANNOT {error}", flush=True)
+        self.close()
+
+    def close(self):
+        if self.session is not None:
+            self.session.close()
+            self.session = None
 
 
 def one_round(app, arm, n, out, sampler, shots, seconds):
@@ -102,11 +128,12 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
     old_pid = int(identity["pid"]) if isinstance(identity, dict) and identity.get("pid") else bench.process.pid
     proc = subprocess.Popen([sampler, executable, str(seconds)], stdout=subprocess.PIPE, text=True)
     time.sleep(0.5)
-    stop = threading.Event()
-    shooter = threading.Thread(target=shoot, args=(os.path.join(out, f"shots-{arm}-{n}"), stop)) if shots else None
+    recorder = Recorder(os.path.join(out, f"shots-{arm}-{n}")).start() if shots else None
+    if recorder:
+        time.sleep(0.5)  # the stream runs before the relaunch
     t0 = time.time()
-    if shooter:
-        shooter.start()
+    if recorder:
+        print(f"SHOTS-T0 {arm} {n} epoch_ms={int(t0 * 1000)}", flush=True)
     answer = bench.rpc("debug.updater", {"action": "simulateRelaunch"}, timeout=30)
     old_exit = None
     while time.time() - t0 < seconds - 1:
@@ -115,9 +142,8 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
         except ProcessLookupError:
             old_exit = old_exit or time.time()
         time.sleep(0.01)
-    stop.set()
-    if shooter:
-        shooter.join()
+    if recorder:
+        recorder.stop()
     samples = [json.loads(line) for line in proc.communicate()[0].splitlines() if line.strip()]
     result = measure(samples, t0, old_pid, old_exit)
     result.update({"round": n, "arm": arm, "answer": answer, "samples": samples, "t0": t0, "old_pid": old_pid})

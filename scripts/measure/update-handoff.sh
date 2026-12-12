@@ -5,7 +5,8 @@
 # the window list, so it runs alone on a display worker:
 #   cmux-ci run --class exclusive --measurement --label measure --display --script scripts/measure/update-handoff.sh \
 #     --ref <sha> --artifact artifacts/update-handoff/report.json [--arg=--rounds=5] [--arg=--shots]
-# --arg=--shots also packs screencapture frames of each arm's first relaunch into artifacts/update-handoff/shots.tar.gz.
+# --arg=--shots also records each arm's first relaunch through CuaDriver (the fleet's one Screen Recording grant;
+# screencapture run by a fleet step records only the desktop) into artifacts/update-handoff/shots.tar.gz.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
@@ -21,7 +22,30 @@ for arg in "$@"; do
   esac
 done
 echo "UPDATE-HANDOFF-MACHINE sha=$(git rev-parse HEAD) model=$(sysctl -n hw.model) cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion)"
-CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log" || { tail -n 80 "$out/reload.log"; exit 1; }
+# >>> follow-log (copied from split-spring.sh, whose test runs these two)
+# follow_log FILE: prints FILE's lines as they come, each prefixed "reload-log: ", from a `tail` this script starts
+# (its PID in follow_pid). FILE starts empty, so only this run's lines show.
+follow_log() {
+  : > "$1" 2>/dev/null || true
+  tail -n +1 -F "$1" 2>/dev/null > >(awk '{ print "reload-log: " $0; fflush() }') &
+  follow_pid=$!
+}
+# unfollow_log: ends the `tail` follow_log started, by its own PID; its awk ends with it.
+unfollow_log() {
+  if [[ -n "${follow_pid:-}" ]]; then
+    kill "$follow_pid" 2>/dev/null || true
+    wait "$follow_pid" 2>/dev/null || true
+  fi
+  follow_pid=""
+}
+# <<< follow-log
+# The controller stops a measurement whose log is silent for 45 min and a cold Debug build takes about that long, so
+# reload.sh's own build log streams to the step log (as in relaunch-shift.sh).
+follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
+trap 'unfollow_log' EXIT
+CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log" || { unfollow_log; tail -n 80 "$out/reload.log"; exit 1; }
+unfollow_log
+trap - EXIT
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then
   echo "update-handoff: the tagged reload printed no app path" >&2
@@ -31,6 +55,6 @@ fi
 status=0
 python3 -u scripts/cmux-next/update-handoff-bench.py --app "$app" --out "$out" ${bench_args[@]+"${bench_args[@]}"} 2>&1 | tee "$out/bench.log" || status=${PIPESTATUS[0]}
 if [[ "$shots" == 1 ]]; then
-  (cd "$out" && tar -czf shots.tar.gz report.json shots-*) || true
+  (cd "$out" && tar -czf shots.tar.gz report.json bench.log $(ls -d shots-* 2>/dev/null)) || true
 fi
 exit "$status"
