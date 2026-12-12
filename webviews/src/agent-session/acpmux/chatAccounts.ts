@@ -13,6 +13,10 @@ export type BuiltinAccountInfo = {
   signedIn?: boolean;
   enabled?: boolean;
   plan?: string;
+  /// Which account the login is (acpmux's `accountKey`: email and organization id).
+  accountKey?: string;
+  /// The organization it signs in to, as acpmux names it (`Personal` for a person's own).
+  org?: string;
 };
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
@@ -25,6 +29,11 @@ export type ChatAccount = {
   signedIn?: boolean;
   email?: string;
   plan?: string;
+  /// Which account the route signs in as (acpmux's `accountKey`: email and organization id), so one
+  /// email in two orgs lists, and switches, as two accounts.
+  accountKey?: string;
+  /// The organization it signs in to (acpmux's `org`), which tells one email's two accounts apart.
+  org?: string;
   builtin?: boolean;
 };
 
@@ -117,6 +126,8 @@ type RawRouteRow = {
   signedIn?: unknown;
   email?: unknown;
   plan?: unknown;
+  accountKey?: unknown;
+  org?: unknown;
   builtin?: unknown;
   anthropicBaseUrl?: unknown;
   openaiBaseUrl?: unknown;
@@ -155,6 +166,8 @@ function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
     ...(typeof row.signedIn === "boolean" ? { signedIn: row.signedIn } : {}),
     ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
     ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
+    ...(typeof row.accountKey === "string" && row.accountKey.trim() ? { accountKey: row.accountKey.trim() } : {}),
+    ...(typeof row.org === "string" && row.org.trim() ? { org: row.org.trim() } : {}),
   };
   return Object.keys(info).length > 0 ? info : undefined;
 }
@@ -261,6 +274,8 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
     if (route.enabled === false && route.id !== active) continue;
     const email = typeof route.email === "string" && route.email.trim() ? route.email.trim() : undefined;
     const plan = typeof route.plan === "string" && route.plan.trim() ? route.plan.trim() : undefined;
+    const accountKey =
+      typeof route.accountKey === "string" && route.accountKey.trim() ? route.accountKey.trim() : undefined;
     accounts.push({
       id: route.id,
       name: typeof route.name === "string" && route.name ? route.name : route.id,
@@ -269,6 +284,8 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
       ...(typeof route.signedIn === "boolean" ? { signedIn: route.signedIn } : {}),
       ...(email ? { email } : {}),
       ...(plan ? { plan } : {}),
+      ...(accountKey ? { accountKey } : {}),
+      ...(typeof route.org === "string" && route.org.trim() ? { org: route.org.trim() } : {}),
       ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
     });
   }
@@ -294,6 +311,8 @@ export type PickerAccountCandidate =
       signedIn: boolean;
       enabled: boolean;
       plan?: string;
+      accountKey?: string;
+      org?: string;
     }
   | {
       kind: "route";
@@ -306,6 +325,13 @@ export type PickerAccountCandidate =
     };
 
 export type MergedPickerAccountGroup = MergedAccountGroup<PickerAccountCandidate>;
+
+/// A stable React/list key for one visible account row. Route ids are sorted so the key survives
+/// a primary-member change, and JSON encoding keeps ids containing punctuation unambiguous.
+export function pickerAccountGroupKey(group: MergedPickerAccountGroup): string {
+  const memberIds = group.members.map((member) => member.routeId ?? "login").sort();
+  return `account:${JSON.stringify(memberIds)}`;
+}
 
 /// Eligible route choices shown as accounts in the model picker.
 export function eligibleChatAccounts(list: ChatAccountList | undefined): ChatAccount[] {
@@ -358,6 +384,8 @@ export function mergePickerAccounts({
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
       ...(builtinMeta?.plan ? { plan: builtinMeta.plan } : {}),
+      ...(builtinMeta?.accountKey ? { accountKey: builtinMeta.accountKey } : {}),
+      ...(builtinMeta?.org ? { org: builtinMeta.org } : {}),
     };
     entries.push({
       item: candidate,
@@ -369,6 +397,7 @@ export function mergePickerAccounts({
       active: !list?.active,
       builtin: true,
       plan: builtinMeta?.plan,
+      accountKey: builtinMeta?.accountKey,
     });
   }
 
@@ -397,6 +426,7 @@ export function mergePickerAccounts({
       active: choice.id === list?.active,
       builtin: false,
       plan: choice.plan,
+      accountKey: choice.accountKey,
     });
   }
 

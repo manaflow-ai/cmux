@@ -250,6 +250,7 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
     out.push(json!({
         "id": CLAUDE_LOGIN_ID, "family": "claude", "name": "Claude Code login", "home": null,
         "shadowOf": null, "signedIn": claude.signed_in, "plan": claude.plan,
+        "accountKey": claude.account_key(),
         "email": claude.email, "org": claude.org, "orgId": claude.org_id,
         "keychainService": usage::claude_usage::keychain_service(None),
         "enabled": true, "builtin": true,
@@ -291,6 +292,7 @@ fn view(
         "plan": login.plan,
         "email": login.email,
         "org": login.org,
+        "accountKey": login.account_key(),
         "orgId": login.org_id,
         "keychainService": keychain,
         "enabled": !route.file.disabled,
@@ -391,6 +393,7 @@ fn set_claude_login(state: &Path, enabled: Option<bool>) -> Result<Value, RpcErr
     Ok(json!({
         "id": CLAUDE_LOGIN_ID, "family": "claude", "name": "Claude Code login", "home": null,
         "shadowOf": null, "signedIn": claude.signed_in, "plan": claude.plan,
+        "accountKey": claude.account_key(),
         "email": claude.email, "org": claude.org, "orgId": claude.org_id,
         "keychainService": usage::claude_usage::keychain_service(None),
         "enabled": claude_login_enabled(&b), "builtin": true,
@@ -503,6 +506,23 @@ pub(crate) struct Login {
     /// That organization's own id (Claude's `organizationUuid`, ChatGPT's account id): two logins
     /// with one email and one org id are the same account.
     pub(crate) org_id: Option<String>,
+}
+
+impl Login {
+    /// Which account this login is, as the model picker and Settings tell two rows apart: its email
+    /// (lowercased) and its organization's id. One email signed in to two orgs (a personal Claude
+    /// and a Team org, a ChatGPT Plus and a Team workspace) is two accounts, and choosing one must
+    /// never land on the other. None while the login names no email or no org id.
+    pub(crate) fn account_key(&self) -> Option<String> {
+        account_key(self.email.as_deref(), self.org_id.as_deref())
+    }
+}
+
+/// `Login::account_key` from its parts: `<email>/<org id>`, the email lowercased and trimmed.
+pub(crate) fn account_key(email: Option<&str>, org_id: Option<&str>) -> Option<String> {
+    let email = email.map(str::trim).filter(|e| e.contains('@'))?.to_lowercase();
+    let org = org_id.map(str::trim).filter(|o| !o.is_empty())?;
+    Some(format!("{email}/{org}"))
 }
 
 /// An organization name as a row shows it: Claude names a person's own one

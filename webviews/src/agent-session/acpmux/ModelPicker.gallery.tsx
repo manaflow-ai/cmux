@@ -434,6 +434,53 @@ const manyProfiles: ModelPickerProps = {
   },
 };
 
+/// One email signed in to a personal Claude plan and a Team org (Austin, 2026-12-11: he could not switch
+/// between them from the picker): two rows, each naming its org, and the other one picks.
+const oneEmailTwoOrgs: ModelPickerProps = {
+  ...quick,
+  quick: {
+    ...quick.quick,
+    account: {
+      sessionId: "gallery-one-email-two-orgs",
+      accounts: {
+        list: async () => ({
+          accounts: [
+            {
+              id: "claude-personal",
+              name: "Claude 2",
+              kind: "direct-subscription",
+              email: "austin@example.com",
+              plan: "max",
+              org: "Personal",
+              accountKey: "austin@example.com/org-personal",
+            },
+            {
+              id: "claude-team",
+              name: "Claude 3",
+              kind: "direct-subscription",
+              email: "austin@example.com",
+              plan: "team",
+              org: "Acme",
+              accountKey: "austin@example.com/org-acme",
+            },
+          ],
+          active: "claude-personal",
+          scope: "chat",
+          family: "claude",
+        }),
+        set: async () => undefined,
+      },
+    },
+  },
+};
+
+/// The columns' footer opens the inline accounts view.
+const openAccountsView: Play = async (ctx) => {
+  await openColumns(ctx);
+  await ctx.click({ selector: ".acpmux-cols-profile-bar" });
+  await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-cols-accounts .acpmux-cols-acct-row").length > 1);
+};
+
 /// The compact list menu: a menu with no rail (a started chat that cannot fork).
 const openQuick: Play = async (ctx) => {
   await ctx.click({ selector: MODEL_PICKER });
@@ -966,6 +1013,8 @@ export default componentEntry<GalleryProps>({
       height: 360,
       play: openAccountCard("Claude account 48"),
     },
+    // One email in a personal and a Team org: two rows, each naming its org (Austin, 2026-12-11).
+    "accounts-one-email-two-orgs": { props: oneEmailTwoOrgs, play: openAccountsView },
     // An agent CLI update on offer: a quiet footer below the columns.
     "quick-update-offer": { props: { ...quick, update }, play: openColumns },
     // Harness updates available under the columns (Lawrence 2026-11-23, msg 48182: "spacing here is

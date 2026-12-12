@@ -49,6 +49,7 @@ import {
 } from "./sessionAuth";
 import {
   signInName,
+  pickerAccountGroupKey,
   useChatAccounts,
   type ChatAccount,
   mergePickerAccounts,
@@ -1641,6 +1642,14 @@ function Columns({
       ? activeGroup.primary.account
       : undefined
     : rawActiveAccount;
+  // One email's accounts in two orgs read the same by email alone: each of those rows names its org.
+  const emailRows = new Map<string, number>();
+  for (const group of mergedGroups) if (group.email) emailRows.set(group.email, (emailRows.get(group.email) ?? 0) + 1);
+  const orgOf = (group: MergedPickerAccountGroup) =>
+    group.email && (emailRows.get(group.email) ?? 0) > 1
+      ? (group.primary.kind === "route" ? group.primary.account.org : group.primary.org) ||
+        group.members.map((member) => (member.kind === "route" ? member.account.org : member.org)).find(Boolean)
+      : undefined;
   const describeGroup = (group: MergedPickerAccountGroup) => {
     const custom = group.members
       .map((member) =>
@@ -1668,7 +1677,7 @@ function Columns({
             : kindLabel(choice.kind);
       return {
         name,
-        detail: emailDiffers ? email : kind,
+        detail: emailDiffers ? email : (orgOf(group) ?? kind),
         kind,
         face: faceOf({ ...choice, name }, name),
         apiKey: choice.kind === "direct-api-key",
@@ -1678,7 +1687,7 @@ function Columns({
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : (orgOf(group) ?? (custom || email ? signIn : undefined));
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1869,14 +1878,6 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
-  // One key per group, whichever member a pick uses, so the active row and the same row before the
-  // pick keep one place in the frozen order.
-  const groupKey = (group: MergedPickerAccountGroup) =>
-    group.email
-      ? `email:${group.email}`
-      : group.primary.kind === "builtin"
-        ? "login"
-        : `account:${group.primary.routeId}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1889,7 +1890,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = groupKey(group);
+            const key = pickerAccountGroupKey(group);
             return {
               key,
               face: info.face,
@@ -1903,7 +1904,7 @@ function Columns({
       : [];
   // The rows keep the order they had when the menu opened: a pick moves only the check, and the
   // picked account goes first the next time the menu opens.
-  const activeKey = activeGroup ? groupKey(activeGroup) : "active";
+  const activeKey = activeGroup ? pickerAccountGroupKey(activeGroup) : "active";
   const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
   if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
   if (open && !rowOrder.current && showAccountsForOwner && accounts.list)

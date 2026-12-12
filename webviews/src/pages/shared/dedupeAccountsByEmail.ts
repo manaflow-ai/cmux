@@ -29,6 +29,12 @@ export type AccountDedupeInput<T> = {
   richness?: number;
   /** Optional raw plan identifier (e.g. "ultra", "max_20x", "max", "pro", "plus"). */
   plan?: string | null;
+  /**
+   * Which account this is, as acpmux names it (`accountKey`: email and organization id, Rust's
+   * `Login::account_key`). Entries of one email with two different keys are two accounts (one
+   * email in a personal org and a Team org) and never merge; an entry with no key joins the first.
+   */
+  accountKey?: string | null;
 };
 
 export type MergedAccountGroup<T> = {
@@ -156,7 +162,27 @@ function splitByAccountKind<T, S extends { kind: "group"; email: string; entries
 }
 
 /**
- * Merges entries sharing the same `(scope, normalizedEmail)` and account kind into a single ranked
+ * Entries of one email that acpmux names as different accounts (`accountKey`) stay separate rows;
+ * an entry with no key joins the first one.
+ */
+function splitByAccountKey<T, S extends { kind: "group"; email: string; entries: RankedEntry<T>[] }>(
+  slot: S | { kind: "singleton"; entry: RankedEntry<T> },
+): Array<S | { kind: "singleton"; entry: RankedEntry<T> }> {
+  if (slot.kind === "singleton") return [slot];
+  const keyOf = (e: RankedEntry<T>) => e.input.accountKey?.trim() || null;
+  const keys = [...new Set(slot.entries.map(keyOf).filter((k): k is string => k !== null))];
+  if (keys.length <= 1) return [slot];
+  return keys.map((key, i) => ({
+    ...slot,
+    entries: slot.entries.filter((e) => {
+      const own = keyOf(e);
+      return own === key || (own === null && i === 0);
+    }),
+  }));
+}
+
+/**
+ * Merges entries sharing the same `(scope, normalizedEmail)`, acpmux account key and account kind into a single ranked
  * group, preserving first-appearance visual order across distinct accounts.
  */
 export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>[]): MergedAccountGroup<T>[] {
@@ -185,28 +211,31 @@ export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>
     }
   });
 
-  return slots.flatMap(splitByAccountKind).map((slot) => {
-    if (slot.kind === "singleton") {
-      const { input } = slot.entry;
+  return slots
+    .flatMap(splitByAccountKey)
+    .flatMap(splitByAccountKind)
+    .map((slot) => {
+      if (slot.kind === "singleton") {
+        const { input } = slot.entry;
+        return {
+          email: null,
+          primary: input.item,
+          members: [input.item],
+          anyActive: input.active === true,
+          anySignedIn: input.signedIn === true,
+          anyEnabled: input.enabled !== false,
+          bestPlan: input.plan?.trim() || null,
+        };
+      }
+      const ranked = [...slot.entries].sort(compareEntries);
       return {
-        email: null,
-        primary: input.item,
-        members: [input.item],
-        anyActive: input.active === true,
-        anySignedIn: input.signedIn === true,
-        anyEnabled: input.enabled !== false,
-        bestPlan: input.plan?.trim() || null,
+        email: slot.email,
+        primary: ranked[0]!.input.item,
+        members: ranked.map((r) => r.input.item),
+        anyActive: ranked.some((r) => r.input.active === true),
+        anySignedIn: ranked.some((r) => r.input.signedIn === true),
+        anyEnabled: ranked.some((r) => r.input.enabled !== false),
+        bestPlan: pickBestPlan(ranked),
       };
-    }
-    const ranked = [...slot.entries].sort(compareEntries);
-    return {
-      email: slot.email,
-      primary: ranked[0]!.input.item,
-      members: ranked.map((r) => r.input.item),
-      anyActive: ranked.some((r) => r.input.active === true),
-      anySignedIn: ranked.some((r) => r.input.signedIn === true),
-      anyEnabled: ranked.some((r) => r.input.enabled !== false),
-      bestPlan: pickBestPlan(ranked),
-    };
-  });
+    });
 }
