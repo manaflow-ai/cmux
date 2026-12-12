@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Tests for routing_sim.py: the routing and capacity replay a workflow change is judged by.
+
+The regression case is the one that built a four-figure queue: a shared reusable workflow every pull request workflow
+calls first had its runs-on pinned to a label few runners carry, while many runners with other labels sat idle.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import routing_sim  # noqa: E402
+
+CALLER = """\
+name: {name}
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  overlay:
+    uses: ./.github/workflows/shared-fetch.yml
+    with:
+      name: {name}
+  work:
+    needs: overlay
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
+    steps:
+      - run: true
+"""
+
+SHARED = """\
+name: shared fetch
+on:
+  workflow_call:
+    inputs:
+      name:
+        type: string
+jobs:
+  fetch:
+    runs-on: {runs_on}
+    steps:
+      - run: true
+"""
+
+BROAD = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+NARROW = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'few-runners' }}"
+VENDOR = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX }}"
+
+
+def tree(root: Path, shared_runs_on: str, callers: int = 30, extra: dict[str, str] | None = None) -> Path:
+    wf = root / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "shared-fetch.yml").write_text(SHARED.format(runs_on=shared_runs_on))
+    for i in range(callers):
+        (wf / f"w{i:02d}.yml").write_text(CALLER.format(name=f"w{i:02d}"))
+    for name, text in (extra or {}).items():
+        (wf / name).write_text(textwrap.dedent(text))
+    return root
+
+
+def census(path: Path, broad: int = 200, few: int = 4) -> Path:
+    runners = [{"id": i, "name": f"b{i}", "status": "online", "busy": False,
+                "labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]} for i in range(broad)]
+    runners += [{"id": 1000 + i, "name": f"f{i}", "status": "online", "busy": False,
+                 "labels": [{"name": "self-hosted"}, {"name": "few-runners"}]} for i in range(few)]
+    path.write_text(json.dumps({"runners": runners}))
+    return path
+
+
+class RoutingSimTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.census = census(self.dir / "census.json")
+        self.vars = self.dir / "vars.json"
+        self.vars.write_text(json.dumps({"CI_GATE_LINUX": "blacksmith-4vcpu-ubuntu-2404"}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_compare(self, base: Path, head: Path, *extra: str) -> tuple[int, str]:
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = routing_sim.main(["compare", "--base", str(base), "--head", str(head), "--census", str(self.census),
+                                   "--vars", str(self.vars), "--expr-dir", str(HERE), "--hours", "2", *extra])
+        return rc, out.getvalue()
+
+    def test_narrow_label_on_shared_first_job_fails(self):
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("queue: [few-runners]", out)
+        self.assertIn("new-literal-label", out)
+
+    def test_same_tree_passes(self):
+        base = tree(self.dir / "base", BROAD)
+        rc, out = self.run_compare(base, base)
+        self.assertEqual(rc, 0, out)
+
+    def test_moving_back_to_broad_label_passes(self):
+        rc, out = self.run_compare(tree(self.dir / "base", NARROW), tree(self.dir / "head", BROAD))
+        self.assertEqual(rc, 0, out)
+
+    def test_vendor_pool_is_elastic(self):
+        rc, out = self.run_compare(tree(self.dir / "base", BROAD), tree(self.dir / "head", VENDOR))
+        self.assertEqual(rc, 0, out)
+
+    def test_label_no_runner_carries_is_stranded(self):
+        head_runs_on = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.NOBODY || 'ghost' }}"
+        rc, out = self.run_compare(tree(self.dir / "base", BROAD), tree(self.dir / "head", head_runs_on))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("stranded", out)
+
+    def test_fan_out_fails(self):
+        base = tree(self.dir / "base", BROAD, callers=30)
+        head = tree(self.dir / "head", BROAD, callers=60)
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("fan-out", out)
+
+    def test_fork_only_literal_is_allowed(self):
+        self.assertEqual(routing_sim._literals(BROAD), ("cmux-linux",))
+        self.assertEqual(routing_sim._literals(NARROW), ("few-runners",))
+        self.assertEqual(routing_sim._literals("${{ inputs.kind == 'heavy' && vars.X || vars.Y }}"), ())
+
+    def test_label_a_variable_names_is_not_new(self):
+        self.vars.write_text(json.dumps({"RUNNER_POOLS": json.dumps({"linux": "few-runners"})}))
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertNotIn("new-literal-label", out)
+        self.assertIn("queue: [few-runners]", out)  # the capacity finding still holds
+
+    def test_no_census_runs_structural_checks(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = routing_sim.main(["compare", "--base", str(tree(self.dir / "base", BROAD)),
+                                   "--head", str(tree(self.dir / "head", NARROW)), "--expr-dir", str(HERE)])
+        self.assertEqual(rc, 1, out.getvalue())
+        self.assertIn("new-literal-label", out.getvalue())
+        self.assertIn("no census", out.getvalue())
+
+    def test_paths_filter_and_types_weight(self):
+        doc = {"on": {"pull_request": {"paths": ["x/**"]}}}
+        self.assertEqual(routing_sim._pr_weight(doc), routing_sim.PATHS_WEIGHT)
+        self.assertEqual(routing_sim._pr_weight({"on": {"pull_request": {"types": ["closed"]}}}), 0.0)
+        self.assertEqual(routing_sim._pr_weight({"on": "push"}), 0.0)
+
+    def test_replay_is_fast(self):
+        import time
+        base = tree(self.dir / "base", BROAD, callers=80)
+        head = tree(self.dir / "head", NARROW, callers=80)
+        t = time.monotonic()
+        self.run_compare(base, head, "--hours", "4")
+        self.assertLess(time.monotonic() - t, 30)
+
+
+if __name__ == "__main__":
+    unittest.main()
