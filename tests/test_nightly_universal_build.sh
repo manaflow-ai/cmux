@@ -24,13 +24,14 @@ scalars = {
     if v.strip() not in ("|", "|-", "|+", ">", ">-", ">+")
 }
 text = re.sub(
-    r"^( *(?:- )?[A-Za-z0-9_-]+: )&([A-Za-z0-9_-]+) ",
-    lambda m: m.group(1) if m.group(2) in scalars else m.group(0),
-    text, flags=re.M,
-)
-text = re.sub(
     r"^( *(?:- )?[A-Za-z0-9_-]+: )\*([A-Za-z0-9_-]+)[ \t]*$",
     lambda m: m.group(1) + scalars[m.group(2)] if m.group(2) in scalars else m.group(0),
+    text, flags=re.M,
+)
+# An anchor still used elsewhere (a flow mapping, `env: {KEY: *zig-key}`) keeps its definition, so YAML still parses.
+text = re.sub(
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )&([A-Za-z0-9_-]+) ",
+    lambda m: m.group(1) if m.group(2) in scalars and not re.search(r"\*" + re.escape(m.group(2)) + r"\b", text) else m.group(0),
     text, flags=re.M,
 )
 open(p, "w").write(text)
