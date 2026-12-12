@@ -1032,6 +1032,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         gapTask = nil
         gapFill = nil
+        gapCost = nil
         gapFailures = 0
         lastSeq = 0
         // What the person saw is counted again on the log it opens on.
@@ -2204,6 +2205,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attaching = false
         refillPending = false
         held = []
+        // A catch-up the drop ended says nothing: the next one does.
+        reattach = nil
         // A gap still filling stays open: the next attach that catches up reads on from
         // where it stopped (`startGapFill`).
         gapTask?.cancel()
@@ -2226,7 +2229,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         attached = false
-        linkUp()
+        linkUp(.lag)
     }
 
     /// A lag that came while an attach ran (`refill`).
@@ -2245,7 +2248,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// closing fails the page, and the attach tries again (`scheduleRetry`).
     static let pageTimeout: Duration = .seconds(30)
 
-    func linkUp() {
+    /// The catch-up running, when the chat held records as it started: what the timeline is told
+    /// when it ends (``ChatReattach``).
+    private var reattach: (said: ChatReattach, began: ContinuousClock.Instant)?
+    /// The last catch-up of a chat that held records, as the timeline was told it; tests read it.
+    private(set) var lastReattach: ChatReattach?
+
+    /// A catch-up ended (caught up, read again, or failed): said once, with what it took.
+    private func sayReattach(_ state: ChatReattach.State? = nil) {
+        guard let run = reattach else { return }
+        reattach = nil
+        var said = run.said
+        if let state { said.state = state }
+        lastReattach = said
+        said.emit(macID: summary.macID, since: run.began)
+    }
+
+    func linkUp(_ trigger: ChatReattach.Trigger = .link) {
         // A channel is ready: prompts held for one the Mac refused go on it now.
         if let hub, hub.isReady { reconnectingRefused = false }
         // Prompts a blip held go first, in order.
@@ -2260,6 +2279,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attaching = true
         generation += 1
         let generation = generation
+        // A chat with nothing yet opens; one that holds records catches up, and says how.
+        reattach = lastSeq > 0
+            ? (said: ChatReattach(state: .resumed, trigger: keptRestored ? .kept : trigger), began: ContinuousClock.now)
+            : nil
         // The task holds the source only between its requests, never across one: a chat
         // nobody keeps goes away while a page is read, and its deinit cancels the read.
         attachTask = Task { [weak self] in
@@ -2293,7 +2316,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.retryTask = nil
-            self?.linkUp()
+            self?.linkUp(.retry)
         }
     }
 
@@ -2331,6 +2354,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         /// A catch-up from kept records found more than one page since them: nothing was read past
         /// the attach reply, and the chat opens on its newest page instead (``dropKept()``).
         var keptTooOld = false
+        /// `keptTooOld`, and `page` is already that newest page (the Mac read the kept copy's
+        /// catch-up tail-first): it is applied as an open's, with no second read.
+        var opensOnPage = false
+        /// Requests made.
+        var requests = 0
     }
 
     /// The next catch-up of attach `generation`, or nil when it is no longer current.
@@ -2375,6 +2403,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var out = CatchUpPages()
         func request(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
             guard current(), !Task.isCancelled else { throw CancellationError() }
+            out.requests += 1
             return try await hub.request(method, .object(params), timeout: pageTimeout)
         }
         do {
@@ -2395,12 +2424,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     // between them (`_acpmux/attach`, cmux-tui acpmux server/requests.rs),
                     // capped as an open is, so a reattach after hours away reads what an
                     // open reads, not every record it missed.
+                    // From kept records too: a gap past one page drops the kept copy
+                    // (`keptTooOld`) instead of filling in behind it, and the page read here is
+                    // then the newest one, the page the chat opens on. Read forward, that page
+                    // (400 records, no byte cap) was thrown away and the newest one read after it.
                     params["beforeSeq"] = .number(tailBeforeSeq)
                     params["maxBytes"] = .number(Double(openBytes))
                     params["toolOutputMaxBytes"] = .number(Double(toolOutputMaxBytes))
                 }
-                // From kept records the read stays forward: a gap past one page drops the kept
-                // copy (`keptTooOld`) instead of filling in behind it.
             }
             out.result = try await request("_acpmux/attach", params)
             let page = out.result["events"]?.arrayValue ?? []
@@ -2418,9 +2449,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 // (``dropKept()``), not on a gap after an old copy.
                 out.page = page
                 out.keptTooOld = true
-                return out
+                // The page holds to the log's end (`pageThrough` is `lastSeq`: acpmux read it
+                // tail-first): it is the newest page. A Mac that ignores `beforeSeq` sent the
+                // oldest records after the kept copy, and one that sends no `pageThrough` cannot
+                // say: the newest page is read next, as before.
+                guard let through = out.result["pageThrough"]?.numberValue, let last = out.result["lastSeq"]?.numberValue,
+                      through == last, !page.isEmpty else { return out }
+                out.opensOnPage = true
             }
-            if !read.firstAttach {
+            // The newest page, as an open reads it.
+            let opens = read.firstAttach || out.opensOnPage
+            if !opens {
                 var more = out.result["hasMore"] == .bool(true)
                 var cursor: Double?
                 if more, read.allowGap, let first = page.first?["seq"]?.numberValue, Int(first) > read.after + 1,
@@ -2466,7 +2505,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 out.page = page
             }
             // First attach: the newest page only; older pages come as the reader scrolls up.
-            out.earlier = read.firstAttach && out.result["hasMore"] == .bool(true)
+            out.earlier = opens && out.result["hasMore"] == .bool(true)
             if out.earlier {
                 if let first = out.page.firstIndex(where: isPrompt) {
                     // What is before the first prompt belongs to an older turn: it comes with
@@ -2499,10 +2538,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// dropped. Applying them would move `lastSeq` past the dropped one for good.
     private func caughtUp(_ pages: CatchUpPages, _ read: CatchUpRead, _ generation: Int) -> Bool {
         guard generation == self.generation else { return false }
+        reattach?.said.requests += pages.requests
+        reattach?.said.records += pages.page.count
+        if let end = pages.result["lastSeq"]?.numberValue, read.after > 0, reattach?.said.behind == 0 {
+            reattach?.said.behind = max(0, Int(end) - read.after)
+        }
+        var read = read
         if pages.keptTooOld {
+            reattach?.said.reread = .keptTooOld
             // The kept turns stay until the newest page is read (`staleKept`).
             staleKept = "too old"
-            return true
+            guard pages.opensOnPage, pages.failure == nil else { return true }
+            // It is here already: applied below as an open's, in this turn.
+            read = CatchUpRead(sessionID: read.sessionID, after: 0)
         }
         // The newest page that replaces what the chat shows is here: the old turns go and it is
         // applied in this turn. A failed read keeps them, and the retry reads the page again.
@@ -2516,9 +2564,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
             log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
             staleKept = "rewound"
+            reattach?.said.reread = .rewound
             return true
         }
         guard apply(pages, read) else {
+            sayReattach(.failed)
             attaching = false
             attachTask = nil
             // Live records held meanwhile are newer than the gap: applying them would move
@@ -2527,8 +2577,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             scheduleRetry()
             return false
         }
-        if let gap = pages.gap { gapFill = GapFill(cursor: gap.after, end: gap.seq) }
+        if let gap = pages.gap {
+            gapFill = GapFill(cursor: gap.after, end: gap.seq)
+            gapCost = (requests: 0, records: 0, began: ContinuousClock.now)
+            reattach?.said.state = .tail
+        }
         if refillPending { return true }
+        if let said = reattach?.said {
+            sayReattach(said.reread != nil ? .reread : said.state == .tail ? .tail : said.requests > 1 ? .forward : .resumed)
+        }
         attaching = false
         attachTask = nil
         failures = 0
@@ -2567,6 +2624,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// Gap pages that failed in a row: the next read waits ``retryDelay(afterFailures:)``.
     private var gapFailures = 0
+    /// What filling the gap took so far, said when its last page is in (`hub`/`chat_gap`).
+    private var gapCost: (requests: Int, records: Int, began: ContinuousClock.Instant)?
 
     /// Reads the gap oldest first, one bounded page at a time, while live records go on
     /// arriving (they are newer than anything in it). A page that fails is read again after the
@@ -2639,6 +2698,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // A page that moves nothing on while promising more would be read forever.
         if !done, cursor == fill.cursor { done = true }
         gapFill = done ? nil : GapFill(cursor: cursor, end: fill.end)
+        gapCost?.requests += 1
+        gapCost?.records += gapRecords.count
+        if done, let cost = gapCost {
+            gapCost = nil
+            ChatReattach.gapFilled(macID: summary.macID, requests: cost.requests, records: cost.records, since: cost.began)
+        }
         var mapped: [AgentSessionEvent] = []
         for record in gapRecords {
             for event in records.map(record) {
