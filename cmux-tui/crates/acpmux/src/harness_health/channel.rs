@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub(super) mod bun;
+mod managers;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +23,8 @@ pub enum Channel {
     /// Run through a launcher, interpreter or shell (`npx`, `uvx`, `node`,
     /// `sh`): the program behind it is not checked, and nothing is updated.
     Launcher,
-    /// A binary placed by hand or by an installer cmux does not know.
+    /// A binary placed by hand, by an installer cmux does not know, or by a tool manager that
+    /// owns its folder (Nix, mise, Volta): cmux never runs an updater for it.
     Standalone,
     /// Not found.
     Missing,
@@ -97,6 +99,11 @@ pub fn detect(program: &str, path: Option<&Path>, home: &Path) -> Install {
                 writes: None,
             };
         }
+    }
+    // A tool manager's folder (the read-only Nix store, a mise tool, a Volta image) looks like
+    // an npm prefix, but only that manager may replace what is in it (`managers`).
+    if managers::owned(path, home) {
+        return plain(Channel::Standalone);
     }
     // Only npm's and bun's global folders; pnpm, yarn and a project's own
     // `node_modules` update some other way.
