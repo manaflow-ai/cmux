@@ -30,24 +30,36 @@ public struct PaletteUiScene {
         palette.configureScopes()
         var page = palette.commandsPage()
         page.initialQuery = "tab"
-        palette.model.reset(to: page)
+        let model = palette.model
+        model.reset(to: page)
+
+        // The shooter can snapshot as soon as show() returns. The catalog is local, so rank
+        // this fixed query before the first render, even on a cold start. Supersede the
+        // asynchronous search scheduled by reset so it cannot replace the captured rows.
+        guard let state = model.current else { return [] }
+        model.searchGeneration += 1
+        model.searchTask?.cancel()
+        model.searchTask = nil
+        var index = PaletteSearchIndex(entries: state.entries)
+        let ranked = PaletteRanker().rank(
+            index: &index, query: state.query, sectionOrders: state.sectionOrders,
+            frecency: model.frecency, now: model.now(), showsRecent: page.showsRecent,
+            keepsSectionOrder: page.keepsSectionOrder, ranksPrefixFirst: page.ranksPrefixFirst
+        )
+        model.deliver(state.resolve(ranked), to: state, generation: state.generation)
+        // No window makes the shooter fail instead of publishing an empty command list.
+        guard model.selectedItem != nil else { return [] }
 
         // Build the capture hierarchy before attaching it. Switching the material on a visible
         // panel reparents the field and table while AppKit is preparing the first frame.
-        let panel = PalettePanel(size: PaletteLayout.windowSize(palette.model.experiments))
+        let panel = PalettePanel(size: PaletteLayout.windowSize(model.experiments))
         scope.adopt(panel)
         panel.backgroundColor = .windowBackgroundColor
-        let content = PaletteContentView(model: palette.model)
+        let content = PaletteContentView(model: model)
         content.prepareForOffscreenCapture()
         panel.contentView = content
         panel.center()
         panel.orderFront(nil)
-        Task {
-            await palette.model.settle()
-            guard panel.isVisible else { return }
-            content.render()
-            content.layoutSubtreeIfNeeded()
-        }
         return [registry, palette, scope, panel]
     }
 }
