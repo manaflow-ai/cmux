@@ -1113,7 +1113,7 @@ def measure_scroll_restore(run, session, base):
             });
             return JSON.stringify({
                 row: row?.dataset.rowId,
-                offset: row ? Math.round(row.getBoundingClientRect().top - view.top) : null,
+                offset: row ? row.getBoundingClientRect().top - view.top : null,
                 gap: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
                 height: scroller.clientHeight,
                 x: view.left + view.width / 2,
