@@ -225,7 +225,7 @@ These are outstanding parts of existing scope or limits that affect its acceptan
 - [Item identity, reply eligibility, and triage semantics](../Packages/iOS/CmuxMobileShellModel/Sources/CmuxMobileShellModel/MobileAgentFeedItem.swift).
 - [Mac terminal submission](../Sources/TerminalController.swift), [active-provider submit-key selection](../Sources/TextBoxAgentDetection.swift).
 - [Reply regression tests](../Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/MobileAgentFeedTerminalReplyTests.swift), [Feed state tests](../Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/MobileShellAgentFeedStateTests.swift).
-- [Real terminal harness](../tests_v2/test_mobile_terminal_paste_submit.py), [provider editor harness](../tests_v2/test_mobile_terminal_paste_providers.py), [hosted provider workflow](../.github/workflows/test-feed-reply-providers.yml).
+- [Real terminal harness](../tests_v2/test_mobile_terminal_paste_submit.py), [provider editor harness](../tests_v2/test_mobile_terminal_paste_providers.py).
 - [Personal account setup and refresh](../scripts/setup-team-dev.sh), [refresh regression tests](../scripts/setup-team-dev.test.mjs).
 
 ## Change log

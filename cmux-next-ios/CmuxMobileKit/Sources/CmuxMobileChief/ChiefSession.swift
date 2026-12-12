@@ -249,6 +249,7 @@ public final class ChiefSession {
     public func discardTranscripts() {
         store.discardKeptTranscript()
         transcripts?.removeAll()
+        ChiefAttachmentBytes.shared.removeAll()
     }
 
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
@@ -330,11 +331,15 @@ public final class ChiefSession {
         let pageSize: Int
         switch backend {
         case is ChiefCloudBackend: pageSize = 200
-        case is ChiefDaemonBackend: pageSize = ConversationStore.macPageSize
+        case is ChiefDaemonBackend: pageSize = ChiefDaemonBackend.newestPageSize
         default: return
         }
         historySync.sync(key, cache: transcripts, pageSize: pageSize) { before, limit in
-            try await backend.history(beforeSeq: before, limit: limit)
+            // The kept history holds no attachment bytes: the Mac's pages are read without them.
+            if let mac = backend as? ChiefDaemonBackend {
+                return try await mac.historyForKeeping(beforeSeq: before, limit: limit)
+            }
+            return try await backend.history(beforeSeq: before, limit: limit)
         }
     }
 

@@ -63,5 +63,6 @@ extension DevSwitches {
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .terminalDeflateStream,
     ]
 }

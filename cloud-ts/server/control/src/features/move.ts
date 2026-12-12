@@ -19,6 +19,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
@@ -33,7 +34,8 @@ import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./type
 // when the computer goes away mid-work.
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
-const fail = (status: number, code: string, message: string) => json({ error: message, code }, status);
+const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
+  json({ error: message, code, ...(details ? { details } : {}) }, status);
 
 type Row = {
   id: string;
@@ -396,7 +398,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
@@ -424,7 +426,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/commit": async (req, rc) => {
