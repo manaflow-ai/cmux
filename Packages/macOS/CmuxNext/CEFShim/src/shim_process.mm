@@ -377,6 +377,7 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(dbsc_is_supported, "cmux_dbsc_is_supported");
   CMUX_BIND(set_partitioned_cookie, "cmux_set_partitioned_cookie");
   CMUX_BIND(list_partitioned_cookies, "cmux_list_partitioned_cookies");
+  CMUX_BIND(browser_reload_isolated_agent_chat, "cmux_browser_reload_isolated_agent_chat");
 #undef CMUX_BIND
 }
 

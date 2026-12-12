@@ -20,6 +20,50 @@ import Testing
 /// on each `CmuxParentViewGeometryDidChange` post and each frame change of the host view itself, as
 /// the tracker does while it follows a superview chain it no longer has (a same-window reparent).
 @MainActor @Suite(.serialized, .closesItsWindows) struct CEFDeferredTabShowTests {
+    @Test(arguments: [false, true]) func reloadReservationNeedsACommittedChatAndShimSupport(supported: Bool) throws {
+        let (runtime, root) = try Self.runtime(isolatedReloadSupported: supported)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, tab, _) = try Self.liveHost(runtime)
+
+        #expect(!tab.reloadWithIsolatedAgentChatRenderer())
+        tab.committedURL = URL(string: "https://example.test/")
+        #expect(!tab.reloadWithIsolatedAgentChatRenderer())
+        #expect(TabSpyShim.isolatedReloads.isEmpty)
+
+        tab.committedURL = URL(string: "cmux-page://cmux.agent/")
+        let started = tab.reloadWithIsolatedAgentChatRenderer()
+        #expect(started == supported)
+        #expect(TabSpyShim.isolatedReloads == (supported ? [10] : []))
+        #expect(TabSpyShim.ordinaryReloads.isEmpty)
+    }
+
+    @Test func gatedReloadReturnsTheNewDocumentAndRejectsDuplicateRequests() throws {
+        let (runtime, root) = try Self.runtime(isolatedReloadSupported: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, tab, _) = try Self.liveHost(runtime)
+        let chatURL = "cmux-page://cmux.agent/"
+        runtime.handle(.loadStart(browser: 10, url: chatURL, fromPost: false))
+        runtime.handle(.loadEnd(browser: 10, httpStatus: 200))
+        let originalDocument = try #require(tab.loadedAgentChatDocument)
+
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument - 1))
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        #expect(TabSpyShim.isolatedReloads == [10])
+        #expect(TabSpyShim.ordinaryReloads.isEmpty)
+
+        runtime.handle(.loadStart(browser: 10, url: chatURL, fromPost: false))
+        #expect(tab.loadedAgentChatDocument == nil)
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        runtime.handle(.loadEnd(browser: 10, httpStatus: 200))
+        let reloadedDocument = try #require(tab.loadedAgentChatDocument)
+        #expect(reloadedDocument > originalDocument)
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: reloadedDocument))
+        #expect(TabSpyShim.isolatedReloads == [10, 10])
+        #expect(TabSpyShim.ordinaryReloads.isEmpty)
+    }
+
     /// A link opens a tab in a pane whose Chromium window is live: it joins as the active tab in the
     /// one `tab_add` (no second activation), layer hosting shows its browser, and the page is placed.
     @Test func aTabJoiningALiveWindowAfterTheFrameIsActivatedOnceAndPlaced() throws {
@@ -487,10 +531,10 @@ import Testing
 
     /// A runtime that outlives the test: a shown tab schedules work (its side panel refresh) that
     /// reads its runtime through an unowned reference after the test returned.
-    static func runtime() throws -> (CEFRuntime, URL) {
+    static func runtime(isolatedReloadSupported: Bool = false) throws -> (CEFRuntime, URL) {
         TabSpyShim.reset()
         let root = FileManager.default.temporaryDirectory.appending(path: "cef-deferred-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let runtime = CEFRuntime(shim: try TabSpyShim.library(), storage: CEFProfileStorage(root: root))
+        let runtime = CEFRuntime(shim: try TabSpyShim.library(isolatedReloadSupported: isolatedReloadSupported), storage: CEFProfileStorage(root: root))
         _ = Unmanaged.passRetained(runtime)
         TabSpyShim.runtime = runtime
         return (runtime, root)
@@ -567,6 +611,8 @@ private nonisolated enum TabSpyShim {
     nonisolated(unsafe) static var activated: [Int32] = []
     nonisolated(unsafe) static var closed: [Int32] = []
     nonisolated(unsafe) static var createWindowCalls = 0
+    nonisolated(unsafe) static var isolatedReloads: [Int32] = []
+    nonisolated(unsafe) static var ordinaryReloads: [Int32] = []
     nonisolated(unsafe) static var resizeSyncs: [(browser: Int32, timeoutMs: Int32)] = []
     nonisolated(unsafe) static weak var runtime: CEFRuntime?
 
@@ -575,11 +621,13 @@ private nonisolated enum TabSpyShim {
         activated = []
         closed = []
         createWindowCalls = 0
+        isolatedReloads = []
+        ordinaryReloads = []
         resizeSyncs = []
         runtime = nil
     }
 
-    static func library() throws -> CEFShimLibrary {
+    static func library(isolatedReloadSupported: Bool) throws -> CEFShimLibrary {
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in
             TabSpyShim.createWindowCalls += 1
             return 1
@@ -596,6 +644,11 @@ private nonisolated enum TabSpyShim {
             return 1
         }
         let close: @convention(c) (Int32) -> Void = { browser in TabSpyShim.closed.append(browser) }
+        let reload: @convention(c) (Int32) -> Void = { browser in TabSpyShim.ordinaryReloads.append(browser) }
+        let isolatedReload: @convention(c) (Int32) -> Int32 = { browser in
+            TabSpyShim.isolatedReloads.append(browser)
+            return 1
+        }
         let resizeSync: @convention(c) (Int32, Int32) -> Int32 = { browser, timeout in
             TabSpyShim.resizeSyncs.append((browser, timeout))
             return 1
@@ -608,6 +661,8 @@ private nonisolated enum TabSpyShim {
             case "cmux_shim_tab_add": unsafeBitCast(tabAdd, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_activate": unsafeBitCast(tabActivate, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_close": unsafeBitCast(close, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_reload": unsafeBitCast(reload, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_reload_isolated_agent_chat": isolatedReloadSupported ? unsafeBitCast(isolatedReload, to: UnsafeMutableRawPointer.self) : nil
             case "cmux_shim_browser_set_resize_sync": unsafeBitCast(resizeSync, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)

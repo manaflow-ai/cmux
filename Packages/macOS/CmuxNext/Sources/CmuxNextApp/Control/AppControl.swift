@@ -154,7 +154,7 @@ final class AppControl {
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
-        service.router.register(perfProbes.methods())
+        service.router.register(perfProbes.methods(chatRenderer: ChatRendererFixtureControl.method(gate: perfProbes.gate) { [weak services] id, session in guard let services, let (tab, pane) = services.locateTab(id), services.daemon(for: pane).isLocal, let tabs = services.madeAgentTabs, let localHost = tabs.localHost, let binding = tab.agentSession, binding.host == localHost, binding.session == session, let view = tabs.views[tabs.tabKey(of: tab)], let page = services.cache.cef.loadedTab(showing: view.focusTarget), let browserID = page.browserID, let document = page.loadedAgentChatDocument else { return nil }; return .init(browser: Int(browserID), document: document) { page.startIsolatedReload(ofAgentChatDocument: document) } }))
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
