@@ -74,6 +74,10 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
 /// first-run setup. The Mac's switch lives in its Settings → Mobile.
 public struct ConnectMacSteps: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var scaledMarker: CGFloat = 22
+    // At accessibility sizes an SF Symbol can be wider than the entire
+    // original column. Let it follow the type without clipping in the scroll view.
+    private var largeMarkers: Bool { CmuxMobileDevice.isPad && typeSize.isAccessibilitySize }
     let email: String?
     /// The first online Mac, once one appears.
     let onlineMac: String?
@@ -127,7 +131,7 @@ public struct ConnectMacSteps: View {
                     .padding(.top, 6)
             }
         }
-        .frame(maxWidth: CmuxMobileDevice.isPad && typeSize.isAccessibilitySize ? 580 : 340,
+        .frame(maxWidth: largeMarkers ? 580 : 340,
                alignment: showsSteps ? .leading : .center)
     }
 
@@ -167,7 +171,7 @@ public struct ConnectMacSteps: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.colors.success.color)
                 }
             }
-            .frame(width: 18)
+            .frame(width: largeMarkers ? scaledMarker : 18)
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             // The row's text says the state; the icon would be a second, unlabeled stop.
             .accessibilityHidden(true)
@@ -256,13 +260,14 @@ public struct ConnectMacSteps: View {
     }
 
     private func step(_ number: Int, _ text: Text) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let diameter = largeMarkers ? scaledMarker : 22
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(theme.colors.label)
-                .frame(width: 22, height: 22)
+                .frame(width: diameter, height: diameter)
                 .background(theme.colors.fill.color, in: .circle)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 6 }
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - diameter * 6 / 22 }
             text
                 .font(theme.type.body)
                 .foregroundStyle(theme.colors.label)

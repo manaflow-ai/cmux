@@ -150,7 +150,11 @@ struct AccountPage: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete Account", role: .destructive) { Task { await delete() } }
         } message: {
-            Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.")
+            if CmuxMobileDevice.isPad {
+                Text("Your cmux account is used by every cmux app (Mac, iPhone, iPad and web). Deleting it signs you out everywhere, removes your devices from the cmux service and permanently deletes your account. This can't be undone.")
+            } else {
+                Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.")
+            }
         }
         // Deleting the account does not cancel an App Store subscription
         // (Guideline 5.1.1(v)): Apple keeps charging until it is cancelled in

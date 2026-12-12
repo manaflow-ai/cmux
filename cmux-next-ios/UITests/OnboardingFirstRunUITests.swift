@@ -162,6 +162,25 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForExistence(timeout: 10), "Back returns to the strip")
     }
 
+    /// A team and its Mac count used to overflow the fixed 60-point row.
+    @MainActor
+    func testFlowIPadSpaceRowsGrowWithAccessibilityText() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad setup")
+        let app = launch(Self.at("team", Self.axText))
+        defer { app.terminate() }
+        let team = app.buttons["Manaflow"].firstMatch
+        let fleet = app.buttons["Build Fleet"].firstMatch
+        let create = app.buttons["setup.teams.create"].firstMatch
+        for row in [team, fleet, create] {
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        }
+        XCTAssertGreaterThan(fleet.frame.height, 60)
+        XCTAssertLessThanOrEqual(team.frame.maxY, fleet.frame.minY)
+        XCTAssertLessThanOrEqual(fleet.frame.maxY, create.frame.minY)
+        let look: Look = XCUIDevice.shared.appearance == .dark ? .dark : .light
+        attachShot(group: "flow", id: "team-ax-text", look: look, miss: nil)
+    }
+
     /// Connect your Mac offers Continue only once a Mac in the space allows this iPhone; while the
     /// Mac asks, the page says so and the button is Not now.
     @MainActor
@@ -199,6 +218,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(failed.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
         XCTAssertTrue(C.label(failed, contains: "Couldn't connect to").waitForExistence(timeout: 5), "a failure is not a refusal")
         XCTAssertTrue(C.label(failed, contains: "identity changed").exists, "the failure's reason shows\n\(failed.debugDescription)")
+        XCTAssertTrue(C.label(failed, contains: "this \(failed.expectedDeviceName) won't connect").exists)
         XCTAssertFalse(C.label(failed, contains: "didn't allow").exists)
         // A changed Mac key fails again on any link: no Try Again, only the Settings way out.
         XCTAssertFalse(failed.buttons["connect-mac.try-again"].exists, "no Try Again for a changed Mac key")
