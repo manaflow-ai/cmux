@@ -733,6 +733,58 @@ async fn a_chat_is_read_from_the_home_its_spawn_runs_it_with() {
     assert_eq!(stats.tokens24h, Some(15));
 }
 
+/// cmux#65717 (2026-11-28): a whole pass builds each chat's launch env ([`Hub::launch_env`]), and
+/// every reader in it (the agent env, the sandbox, the launch choices, the prompt cache, the
+/// provider's launch, the autocompact window) read and parsed the settings file again: six parses a
+/// chat, each pass. A daemon of 646 chats, listed with usage by the app every few seconds, spent
+/// most of a core on it. The file's parse is now kept while the file is unchanged: a pass over 40
+/// chats parses it at most once, and a changed file is read at the next pass.
+///
+/// Sets `CMUX_NEXT_CONFIG_FILE` for its process: nextest runs each test in its own.
+#[tokio::test]
+async fn a_pass_parses_the_settings_file_once_not_once_per_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("cmux-next.json");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    // Written, then left alone past the two seconds a just-written file is read again in.
+    let write = |text: &str| {
+        std::fs::write(&settings, text).unwrap();
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(old).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2_100));
+    };
+    write("// settings\n{\"agents.promptCache\": \"5m\"}\n");
+    // SAFETY: nextest runs this test alone in its process; nothing else reads the environment now.
+    unsafe { std::env::set_var(crate::user_settings::CONFIG_OVERRIDE, &settings) };
+
+    let mut cfg = Config::default();
+    cfg.harnesses.insert(
+        "claude".into(),
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": ["claude"]})).unwrap(),
+    );
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    for i in 0..40 {
+        let sid = format!("01a21fae-7247-7000-8000-{i:012}");
+        let mut chat = meta(&format!("c{i}"), "claude", Some(&sid), "idle", now - 1_000);
+        chat.turn_count = 1;
+        hub.store.save(&chat).unwrap();
+        hub.insert_test_session(chat);
+    }
+    let parses = || crate::user_settings::PARSES.load(Ordering::Relaxed);
+    let before = parses();
+    let read = hub.usage_sources(&hub.sessions(), now).await;
+    assert_eq!(read.len(), 40, "every chat is one a pass reads");
+    let once = parses() - before;
+    assert!(once <= 1, "a pass over 40 chats parsed the settings file {once} times");
+
+    // Changed in place, its length and modification time kept: the next pass reads it again.
+    write("// settings\n{\"agents.promptCache\": \"1h\"}\n");
+    let before = parses();
+    hub.usage_sources(&hub.sessions(), now).await;
+    assert_eq!(parses() - before, 1, "a changed settings file was not read again");
+    unsafe { std::env::remove_var(crate::user_settings::CONFIG_OVERRIDE) };
+}
+
 /// A hub whose chats leave memory after 1 ns, reading Claude Code from an empty home (no
 /// transcript: an unprompted chat reads zeros), and closed chat `id` of today in it, unprompted
 /// when `turns` is 0.

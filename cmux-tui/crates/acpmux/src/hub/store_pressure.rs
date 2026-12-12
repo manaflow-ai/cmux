@@ -44,6 +44,15 @@ const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// A losing or failed archive can already have scanned the whole log for its preview.
 const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
 
+/// The store pressure check's last walk of the sessions folder.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    /// The last walk: when, its bytes, and the disk's free bytes then.
+    pub(super) walk: Option<(std::time::Instant, u64, u64)>,
+    /// Walks of the sessions folder, for tests.
+    pub(super) walks: u64,
+}
+
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Pressure {
@@ -249,7 +258,13 @@ impl Hub {
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
         let mut pressure = self.store_space(store, None)?;
-        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        pressure.store_bytes = pressure.cap.map(|_| {
+            let bytes = dir_bytes(&root);
+            let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+            memo.walk = Some((std::time::Instant::now(), bytes, pressure.free));
+            memo.walks += 1;
+            bytes
+        });
         Some(pressure)
     }
 

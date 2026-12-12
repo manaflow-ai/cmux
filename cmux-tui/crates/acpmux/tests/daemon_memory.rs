@@ -31,6 +31,10 @@ const BENCH_VARS: &[&str] = &[
     "ACPMUX_OUTBOX_MAX_KEPT",
     "ACPMUX_OUTBOX_RECEIPTS",
     "ACPMUX_OUTBOX_PLAIN",
+    "ACPMUX_SETTLE_CHATS",
+    "ACPMUX_SETTLE_BUDGET_S",
+    "ACPMUX_IDLE_CPU_PERCENT",
+    "ACPMUX_LISTING_CPU_PERCENT",
 ];
 
 use serde_json::{Value, json};
@@ -89,20 +93,36 @@ struct Daemon {
 
 impl Daemon {
     fn start(scratch: &Path, home: &Path) -> Self {
-        Self::start_inner(scratch, home, None, false)
+        Self::start_inner(scratch, home, None, false, &[])
     }
 
     /// Only the Linux allocation benchmark logs its daemon.
     #[cfg(target_os = "linux")]
     fn start_logged(scratch: &Path, home: &Path, log: Option<&Path>) -> Self {
-        Self::start_inner(scratch, home, log, false)
+        Self::start_inner(scratch, home, log, false, &[])
     }
 
     fn start_with_peer_listener(scratch: &Path, home: &Path) -> Self {
-        Self::start_inner(scratch, home, None, true)
+        Self::start_inner(scratch, home, None, true, &[])
     }
 
-    fn start_inner(scratch: &Path, home: &Path, log: Option<&Path>, peer_listener: bool) -> Self {
+    /// Started with `env` besides the hermetic environment (a settings file, a log level).
+    fn start_with_env(
+        scratch: &Path,
+        home: &Path,
+        log: &Path,
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> Self {
+        Self::start_inner(scratch, home, Some(log), false, env)
+    }
+
+    fn start_inner(
+        scratch: &Path,
+        home: &Path,
+        log: Option<&Path>,
+        peer_listener: bool,
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> Self {
         let socket = scratch.join("s.sock");
         let level = if log.is_some() { "warn,acpmux::list_cost=debug" } else { "warn" };
         let mut command = match std::env::var_os("ACPMUX_MEMORY_BENCH_BINARY") {
@@ -123,6 +143,7 @@ impl Daemon {
             )
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
+            .envs(env.iter().copied())
             // A dhat build writes its heap profile here when it stops (`heap_profile.rs`).
             .envs(std::env::var_os("ACPMUX_SCALE_DHAT_DIR").map(|dir| {
                 let tag = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1155,5 +1176,175 @@ fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
         "{} settled deliveries went in and {kept} stay (at most {max_kept}); RSS {} MB over empty",
         plain + receipts,
         rss.saturating_sub(empty_rss) >> 20
+    );
+}
+
+/// The daemon's CPU over a busy home once it started (cmux#65717, 2026-11-28): NIGHTLY
+/// 4619889819901's daemon, taking over 646 chats, ran at 245 to 555% CPU for more than ten minutes.
+/// Its samples spent most of it in two places: a walk of the whole store (every file's size) at each
+/// wake of the store pressure check, which every chat's close wakes; and the usage pass, which for
+/// every chat changed in the last day built its agent's launch env and with it read and parsed the
+/// settings file six times, on each list that asks for usage (the app's, every few seconds).
+///
+/// That Mac's disk was under the store's free floor (4 GB free of 1.8 TB, under 15%), so each wake
+/// also ran a full pass (compact every closed chat, try the cold archive) that could free nothing.
+///
+/// Here the real daemon starts over `ACPMUX_SETTLE_CHATS` Claude Code chats (default 600) changed
+/// today, with a 20 KB settings file, on a store whose free floor (`store.minFreePercent` 90) the
+/// test disk is under, and must settle: from its ready line, three 2 s windows in a row under the idle bound,
+/// within `ACPMUX_SETTLE_BUDGET_S` (default 60). Then, alone for 15 s, it stays under
+/// `ACPMUX_IDLE_CPU_PERCENT` of one core (default 5); listing every chat with usage once a second,
+/// as the app's list does, and closing four chats a second, as a take-over that ends idle agents
+/// does, each stays under `ACPMUX_LISTING_CPU_PERCENT` (default 40). Prints `acpmux-settle: {...}`
+/// with each number. The CI gate for both causes is deterministic: their counts
+/// (`a_pass_parses_the_settings_file_once_not_once_per_chat`,
+/// `wakes_walk_the_store_once_and_a_pass_that_cannot_relieve_it_does_not_repeat`).
+///
+/// `cargo nextest run -p acpmux --test daemon_memory --run-ignored only --no-capture -E
+/// 'test(=a_daemon_over_600_chats_settles_and_then_idles)'`
+#[test]
+#[ignore = "same-host CPU benchmark (about 100 s of windows); run explicitly on fleet"]
+fn a_daemon_over_600_chats_settles_and_then_idles() {
+    let chats = env_or("ACPMUX_SETTLE_CHATS", 600) as usize;
+    let settle_budget = std::time::Duration::from_secs(env_or("ACPMUX_SETTLE_BUDGET_S", 60));
+    let idle_percent = env_or("ACPMUX_IDLE_CPU_PERCENT", 5) as f64;
+    let listing_percent = env_or("ACPMUX_LISTING_CPU_PERCENT", 40) as f64;
+    let dir = scratch("settle");
+    let home = dir.join("home");
+    let ids = acpmux::god_fixture::write_scale_home(&home, chats, 4, 4).unwrap();
+    {
+        // Changed today, each a chat the usage pass reads.
+        let mut cfg = acpmux::config::Config::default();
+        cfg.store.mode = acpmux::config::StoreMode::Local;
+        // The fixture's store lets its journal go as it drops; a moment later at most.
+        let store = (0..200)
+            .find_map(|_| {
+                acpmux::store::open(&cfg.store, &home).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    None
+                })
+            })
+            .expect("open the fixture's store again");
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+                as u64;
+        for mut meta in store.list().unwrap() {
+            meta.updated_at = now;
+            meta.family = Some("claude".into());
+            store.save(&meta).unwrap();
+        }
+        store.flush().unwrap();
+    }
+    // A settings file of about the size of a person's (comments and all), read through JSONC.
+    let settings = dir.join("cmux-next.json");
+    let mut text = String::from("// cmux settings\n{\n");
+    for i in 0..400 {
+        text.push_str(&format!(
+            "  // setting {i}\n  \"bench.key{i}\": {{\"on\": true, \"n\": {i}}},\n"
+        ));
+    }
+    text.push_str("  \"agents.promptCache\": \"5m\"\n}\n");
+    std::fs::write(&settings, &text).unwrap();
+    // A disk under the store's free floor, as that Mac's was.
+    std::fs::write(home.join("config.json"), json!({"store": {"minFreePercent": 90}}).to_string())
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let log = dir.join("daemon.log");
+    /// A failed run prints the end of the daemon's log.
+    struct LogOnPanic(PathBuf);
+    impl Drop for LogOnPanic {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().collect();
+                eprintln!(
+                    "daemon log tail:\n{}",
+                    lines[lines.len().saturating_sub(40)..].join("\n")
+                );
+            }
+        }
+    }
+    let _log_on_panic = LogOnPanic(log.clone());
+    let daemon = Daemon::start_with_env(
+        &dir,
+        &home,
+        &log,
+        &[("CMUX_NEXT_CONFIG_FILE", settings.as_os_str())],
+    );
+    let ready_ms = started.elapsed().as_millis();
+    let pid = daemon.child.id();
+    let mut rpc = Rpc::connect(&daemon.socket);
+    let list = |rpc: &mut Rpc| rpc.call("_acpmux/sessions", json!({"usage": true}));
+    list(&mut rpc);
+    // Settled: three 2 s windows in a row under the idle bound (its start's one-off passes ended).
+    let window = std::time::Duration::from_secs(2);
+    let percent_over = |during: &mut dyn FnMut()| {
+        let (cpu0, at) = (cpu_ms(pid), std::time::Instant::now());
+        during();
+        let cpu = cpu_ms(pid).saturating_sub(cpu0) as f64;
+        cpu * 100.0 / at.elapsed().as_millis().max(1) as f64
+    };
+    let settle_from = std::time::Instant::now();
+    let mut windows = Vec::new();
+    let mut quiet = 0;
+    let settled = loop {
+        let percent = percent_over(&mut || std::thread::sleep(window));
+        windows.push((percent * 10.0).round() / 10.0);
+        quiet = if percent < idle_percent { quiet + 1 } else { 0 };
+        if quiet == 3 {
+            break true;
+        }
+        if settle_from.elapsed() >= settle_budget {
+            break false;
+        }
+    };
+    let settle_ms = settle_from.elapsed().as_millis();
+    let idle = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(15)));
+    let listing = percent_over(&mut || {
+        for _ in 0..10 {
+            let tick = std::time::Instant::now();
+            list(&mut rpc);
+            std::thread::sleep(std::time::Duration::from_secs(1).saturating_sub(tick.elapsed()));
+        }
+    });
+    let mut closing_ids = ids.iter();
+    let closing = percent_over(&mut || {
+        for _ in 0..10 {
+            let tick = std::time::Instant::now();
+            for id in closing_ids.by_ref().take(4) {
+                rpc.call("session/close", json!({"sessionId": id}));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1).saturating_sub(tick.elapsed()));
+        }
+    });
+    let after_closing = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(5)));
+    println!(
+        "acpmux-settle: {}",
+        json!({"chats": ids.len(), "ready_ms": ready_ms, "settle_ms": settle_ms,
+               "settle_windows_percent": windows, "idle_percent": (idle * 10.0).round() / 10.0,
+               "listing_percent": (listing * 10.0).round() / 10.0,
+               "closing_percent": (closing * 10.0).round() / 10.0,
+               "after_closing_percent": (after_closing * 10.0).round() / 10.0,
+               "binary_override": std::env::var("ACPMUX_MEMORY_BENCH_BINARY").ok()})
+    );
+    drop(rpc);
+    drop(daemon);
+    assert!(
+        settled,
+        "the daemon over {chats} chats did not settle under {idle_percent}% CPU within {settle_budget:?}: {windows:?}"
+    );
+    assert!(idle < idle_percent, "the daemon over {chats} chats idles at {idle:.1}% CPU");
+    assert!(
+        listing < listing_percent,
+        "the daemon over {chats} chats, listed with usage once a second, runs at {listing:.1}% CPU"
+    );
+    assert!(
+        closing < listing_percent,
+        "the daemon over {chats} chats, four closing a second, runs at {closing:.1}% CPU"
+    );
+    assert!(
+        after_closing < listing_percent,
+        "the daemon over {chats} chats still runs at {after_closing:.1}% CPU after the closes"
     );
 }
