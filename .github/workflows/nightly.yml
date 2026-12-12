@@ -854,7 +854,7 @@ jobs:
       - *wipe-owned-credentials
 
   probe-nightly-tag-permission:
-    permissions:
+    permissions: &publish-perms
       contents: write
       attestations: write
       id-token: write
@@ -943,10 +943,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   build-nightly-ghostty-cli-helper:
-    permissions:
-      contents: write
-      attestations: write
-      id-token: write
+    permissions: *publish-perms
     needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-ghostty-cli-helper-comments.md
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
@@ -5046,7 +5043,7 @@ jobs:
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-10-macos-matrix-leg-phase-bounds.md
     timeout-minutes: 90
-    permissions:
+    permissions: &read-actions-dmg
       contents: read
       actions: read # this run's jobs and the handed-over DMG
     steps: &macos-matrix-leg-steps
@@ -5154,7 +5151,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions:
+    permissions: &read-actions-legs
       contents: read
       actions: read # the legs' verdicts
     outputs:
@@ -5204,9 +5201,7 @@ jobs:
         include: ${{ fromJSON(needs.macos-matrix-retry-route.outputs.retry) }}
     runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 }}
     timeout-minutes: 380
-    permissions:
-      contents: read
-      actions: read # this run's jobs and the handed-over DMG
+    permissions: *read-actions-dmg
     steps: *macos-matrix-leg-steps
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
@@ -5218,9 +5213,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions:
-      contents: read
-      actions: read # the legs' verdicts
+    permissions: *read-actions-legs
     outputs:
       verdict: ${{ steps.matrix.outputs.verdict }}
       checked: ${{ steps.matrix.outputs.checked }}
@@ -5859,7 +5852,7 @@ jobs:
     needs: [published-build, nightly-next-one]
     if: "always() && !cancelled() && vars.NIGHTLY_NEXT_GITHUB_MIRROR != 'off' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && needs.published-build.outputs.cross_run != 'true'"
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-publish-nightly-next-github-comments.md
-    environment: &nightly-release-environment ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
+    environment: &release-environment ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
     permissions:
       contents: write
       actions: read # The published build's artifacts, from the run that published.
@@ -6110,7 +6103,7 @@ jobs:
   keep-published-dsyms:
     needs: [published-build]
     if: "always() && !cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_refused != 'true' && (needs.published-build.outputs.publish_tag_status == 'updated' || needs.published-build.outputs.publish_tag_status == 'stale' || needs.published-build.outputs.publish_already_published == 'true') && needs.published-build.outputs.publish_build_sha != '' && needs.published-build.outputs.cross_run != 'true'"
-    environment: *nightly-release-environment
+    environment: *release-environment
     continue-on-error: true
     permissions:
       contents: read
@@ -6347,7 +6340,7 @@ jobs:
 
   generate-nightly-deltas:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-1.md
-    environment: *nightly-release-environment
+    environment: *release-environment
     needs: [published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
@@ -6495,7 +6488,7 @@ jobs:
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.run_tail == 'true' && needs.generate-nightly-deltas.result != 'skipped'
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-deltas-2.md
     continue-on-error: true
-    environment: *nightly-release-environment
+    environment: *release-environment
     concurrency:
       group: release-${{ needs.published-build.outputs.track == 'nightly-next' && 'deltas' || 'publish' }}-${{ needs.published-build.outputs.release_tag }}
       cancel-in-progress: false
@@ -8849,7 +8842,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-release-notes-1.md
     needs: [published-build, sign-release-notes]
     if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.sign-release-notes.result == 'success'"
-    environment: *nightly-release-environment
+    environment: *release-environment
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-release-notes-2.md
     runs-on: *nightly-jit-runs-on
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-publish-release-notes-comments.md
