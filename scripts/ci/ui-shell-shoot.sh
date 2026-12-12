@@ -26,7 +26,7 @@ set -euo pipefail
 # The hosts the "ui shells build" job builds (.github/workflows/cmux-next-ui-shells.yml). Every UiShellShootKit
 # executable in Prototypes/UiLayerHost/Package.swift: scripts/cmux-next/check-ui-shell-scenes.py fails one left out.
 HOST_PRODUCTS=(cmux-ui-layer cmux-ui-home cmux-ui-layout cmux-ui-browser cmux-ui-agentpane cmux-ui-screen cmux-ui-settings
-  cmux-ui-cloud cmux-ui-actions cmux-ui-accounts cmux-ui-gallery)
+  cmux-ui-cloud cmux-ui-actions cmux-ui-accounts cmux-ui-terminal cmux-ui-palette cmux-ui-gallery)
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package="$repo/Prototypes/UiLayerHost"
