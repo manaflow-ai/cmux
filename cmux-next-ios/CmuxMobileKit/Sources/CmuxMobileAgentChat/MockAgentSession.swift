@@ -287,8 +287,15 @@ public final class MockAgentSession: AgentSessionSource {
             // `LIST_TALL_ANSWER=1`: the last turn's answer is the 240-line log (the shared block
             // builder's tall-row check, as on a subagent's transcript).
             let tall = ListStressSettings.shared.tallAnswer && index == count - 1
-            let answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
+            var answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
                 + (ListStressSettings.shared.screen == "artifacts" ? "\n\n" + MockStressContent.artifacts(index) : "")
+            // `LIST_TALL_PARAGRAPH=N`, `LIST_TALL_CODE=N`: the last answer is one paragraph of N words, or
+            // one code block of N lines (text taller than one label draws, `ChatTallText`).
+            if index == count - 1, let words = ListStressSettings.shared.tallParagraph {
+                answer = MockStressContent.paragraph(words: words)
+            } else if index == count - 1, let lines = ListStressSettings.shared.tallCode {
+                answer = "```swift\n" + MockStressContent.code(lines: lines, seed: 3) + "\n```"
+            }
             emit(.update(.agentMessageChunk(text: answer, messageId: "\(turnID)-m")))
             emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: at.addingTimeInterval(1)))
         }
