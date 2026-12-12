@@ -26,7 +26,7 @@ CULPRITS = {
                 "Validate universal nightly workflow",
                 "Validate every nightly step has a pull request counterpart"]),
     "#56394": ([".github/workflows/nightly.yml"],
-               ["Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac",
+               ["Validate every nightly job runs on our own Mac minis and the publishers hold the signing slot",
                 "Validate the nightly signing jobs take a Blacksmith label with a moving queue"]),
     "#53840": ([".github/workflows/app-store-shelf.yml", ".github/workflows/nightly.yml"],
                ["Validate every nightly step has a pull request counterpart"]),

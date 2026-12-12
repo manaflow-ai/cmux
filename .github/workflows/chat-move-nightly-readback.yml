@@ -150,7 +150,7 @@ jobs:
           # A push runs only when this file changes, so it adds about one urgent step per workflow edit.
           args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
           status=0
-          "$client" run --class exclusive --display --sign-in agent \
+          "$client" run --class light --display --sign-in agent \
             --script "$script" --ref "$REF_SHA" --repo manaflow-ai/cmux \
             --key "$CHECK-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
             --artifact "$report" \

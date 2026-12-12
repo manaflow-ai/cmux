@@ -38,7 +38,7 @@ def steps(name: str) -> list[dict]:
 LIGHT_LABEL = re.compile(r"glaeda-nightly-only-[A-Za-z0-9_.-]+")
 FORK_LABELS = {"macos-26"}
 LIGHT_VARIABLES = {"vars.CI_NIGHTLY_MINI", "vars.CI_NIGHTLY_ONLY_RUNNER"}
-WHOLE_MAC = ("glaeda-trusted-next-signing", "hold-the-whole-mac", "claim-publication-mac")
+WHOLE_MAC = ("glaeda-trusted-next-signing", "hold-the-signing-slot", "claim-publication-mac")
 
 
 def light_route_problems(job: dict) -> list[str]:

@@ -20,7 +20,7 @@
      "nightly-next-one": "failure"
     },
     "why_contains": [
-     "Claim the whole Mac for signing",
+     "Claim the signing slot",
      "127"
     ]
    }

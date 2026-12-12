@@ -1,3 +1,3 @@
 # nightly.yml: - *ci-infra-scripts
 
-The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+The claim like nightly-next-one: glaeda gives the hedge its signing slot before any build step.

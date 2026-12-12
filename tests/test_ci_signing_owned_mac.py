@@ -125,7 +125,7 @@ BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # runner's label, or the signer label alone; read like OWNED_PICKER's owned output (test_the_signer_pick_never_widens).
 SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
-CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
+CLAIM_GATE_NAME = "Hold the signing slot before any credential"
 CLAIM_GATE_ID = "claim-gate"
 # The claim script's refusal and hold lines. cmux-infra's ci-stable copy (what CI runs, RFD 0284) says "its signing
 # slot" where this tree's copy says "the whole mini"; both name the refusal and the exclusive claim, nothing weaker.
@@ -137,7 +137,7 @@ case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
 if [ "${{RUNNER_OS:-}}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
 if [ -n "$owned" ]; then
   if [ "${{GLAEDA_JOB_CLAIM:-}}" != exclusive ]; then
-    echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
+    echo "::error title=Signing runner::This owned Mac did not give the job its signing slot; this run's Blacksmith job signs instead."
     exit 1
   fi
   echo "claim=owned" >> "$GITHUB_OUTPUT"
@@ -146,8 +146,8 @@ fi
 # A nightly signing job has no Blacksmith twin (NIGHTLY_WORKFLOW, test_ci_nightly_off_blacksmith): its gate says a
 # refusal fails the job instead. Only the refusal message differs from CLAIM_GATE.
 NIGHTLY_CLAIM_GATE = (CLAIM_GATE
-                      .replace("whole mini; this run's Blacksmith job signs instead.",
-                               "whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
+                      .replace("signing slot; this run's Blacksmith job signs instead.",
+                               "signing slot, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
                       # nightly-next-one holds the reserved class (its units, no compile guest's): glaeda#3258.
                       .replace('!= exclusive ]; then', '!= exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then'))
 TWIN_SUFFIX = "-blacksmith"
@@ -538,7 +538,7 @@ OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
 NOT_A_CLAIM: dict[tuple[str, str], str] = {
     ("nightly.yml", "nightly-next-one"):
         'if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n'
-        'else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs '
+        'else echo "Signing runner: no checkout yet; the claim gate holds the signing slot, the publication-tooling claim runs '
         'the script"; fi',
 }
 def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:

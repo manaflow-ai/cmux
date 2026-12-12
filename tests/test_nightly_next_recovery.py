@@ -334,18 +334,21 @@ class WorkflowTests(unittest.TestCase):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
         # cmux#80769 (RFD 0217, the signer only signs): publish signs nothing, so it runs on the one-job secret Linux
-        # VM, never a signer or an owned Mac, and takes no whole-Mac claim. The VM holds one job, so no claim gate
-        # comes before its credentials; a claim step here would mean the job went back to a signer Mac.
+        # VM by default. The shared signing-slot gate and claim script no-op on that ephemeral runner while protecting
+        # the job if routing places it on an owned Mac.
         self.assertEqual(job["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
-        for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
-            self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
-        self.assertEqual(job["steps"][0]["name"], "Clean this job's workdir on an owned Mac")
+        self.assertEqual(job["steps"][0]["name"], "Hold the signing slot before any credential")
+        self.assertEqual(job["steps"][0]["id"], "claim-gate")
+        self.assertEqual(job["steps"][1]["name"], "Clean this job's workdir on an owned Mac")
         tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
+        claim_index = job["steps"].index(step(job, "Claim the signing slot"))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step")
-        self.assertLess(tooling_index, min(credential_indices))
+        self.assertLess(tooling_index, claim_index)
+        self.assertLess(claim_index, min(credential_indices))
+        self.assertLess(job["steps"].index(step(job, "Select the build to publish")), min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (

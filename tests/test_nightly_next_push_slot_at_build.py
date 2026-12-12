@@ -357,10 +357,10 @@ else:
     names = [s.get("name") for s in one_steps]
     if leave_step.get("name") != LEAVE_ONE_STEP:
         failures.append(f"nightly-next-one's leave step is named {LEAVE_ONE_STEP!r} (main's tick reads it by name)")
-    # "Claim the whole Mac for signing" until cmux#79086 named it for the signing slot.
+    # Accept the pre-#79086 whole-Mac wording and the current signing-slot wording while rebasing.
     if not {"Claim the signing slot", "Claim the whole Mac for signing"} & set(names[:leave_at]) or leave_at > names.index(
             "Point the signing steps at the build products"):
-        failures.append("the leave step runs right after the whole-Mac claim, before any build step")
+        failures.append("the leave step runs right after the signing-slot claim, before any build step")
     leave_if = str(leave_step.get("if", ""))
     for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
         if not evaluate(parse_expression(leave_if), ctx):

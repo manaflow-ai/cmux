@@ -122,7 +122,7 @@ jobs:
           fi
           log="$RUNNER_TEMP/first-run-setup-walk.log"
           status=0
-          "$client" run --class exclusive --label measure --display --script scripts/measure/first-run-setup-walk.sh \
+          "$client" run --class light --label measure --display --script scripts/measure/first-run-setup-walk.sh \
             --ref "$SHA" --repo "$GITHUB_REPOSITORY" --arg="build=$JOB" \
             --artifact .build/first-run-setup-walk/report.tgz --timeout 1800 \
             --reason "first run setup check ${PR:+#$PR }${SHA:0:12}" \

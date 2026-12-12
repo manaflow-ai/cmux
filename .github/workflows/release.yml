@@ -280,7 +280,7 @@ jobs:
     steps: &build-sign-notarize-steps
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
-      - name: Hold the whole Mac before any credential
+      - name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -289,7 +289,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
           if [ -n "$owned" ]; then
             if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ]; then
-              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
+              echo "::error title=Signing runner::This owned Mac did not give the job its signing slot; this run's Blacksmith job signs instead."
               exit 1
             fi
             echo "claim=owned" >> "$GITHUB_OUTPUT"
@@ -324,7 +324,7 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Validate Sparkle build number is monotonic

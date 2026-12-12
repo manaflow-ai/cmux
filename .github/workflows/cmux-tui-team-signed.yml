@@ -313,7 +313,7 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Download the unsigned helper
@@ -514,7 +514,7 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Fetch the published darwin build, checked

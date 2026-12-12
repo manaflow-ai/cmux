@@ -56,7 +56,7 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 | `two-signers.json` | two signer Macs: the older build's gate refuses it, the feed never goes backwards |
 | `signer-missing.json` | no live runner with the signing label: the publish job queues, named in the report |
 | `routing-capabilities.json` | the focused fixture covers workflow/job runs-on expressions, controller key-label fallback, served-label rejection and a too-small vCPU host |
-| `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the whole Mac for signing" exits 127 |
+| `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the signing slot" exits 127 |
 | `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
 | `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
 | `today-2026-12-10-no-publish.json` | replay of nightly-next 04:03-04:50Z on 2026-12-10 |
