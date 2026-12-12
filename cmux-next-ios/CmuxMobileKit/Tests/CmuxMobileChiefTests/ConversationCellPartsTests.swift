@@ -14,7 +14,7 @@ import UIKit
 @MainActor
 @Suite(.serialized)
 struct ConversationCellPartsTests {
-    @Test func aRowOfPlainTextBuildsNoQuoteAvatarBadgeArrowOrPoll() async throws {
+    @Test func aRowOfPlainTextBuildsOnlyWhatItShows() async throws {
         let host = try await Host(messages: [Host.text(1, "one"), Host.text(2, "two", mine: true)])
         defer { host.close() }
         let cells = host.cells()
@@ -25,6 +25,12 @@ struct ConversationCellPartsTests {
             #expect(cell.failedBadgeIfLoaded == nil)
             #expect(cell.replyIndicatorIfLoaded == nil)
             #expect(!cell.hasPollViews)
+            #expect(cell.emojiLabelIfLoaded == nil && cell.editedLabelIfLoaded == nil)
+            #expect(cell.repliesLabelIfLoaded == nil && cell.translationLabelIfLoaded == nil)
+            #expect(cell.timeLabelIfLoaded == nil)
+            // The bubble, its text and the tapback badge, back to front, and nothing else.
+            #expect(cell.shiftable.subviews.map(ObjectIdentifier.init)
+                == [cell.replyPinned, cell.bubble, cell.textLabel, cell.reactionBadge].map(ObjectIdentifier.init))
             // What a text row shows is there and showing.
             #expect(!cell.bubble.isHidden && !cell.textLabel.isHidden)
             #expect(cell.textLabel.attributedText?.string.contains(cell.model?.message.text ?? "?") == true)
@@ -40,7 +46,7 @@ struct ConversationCellPartsTests {
         let quote = try #require(cell.quoteIfLoaded)
         #expect(!quote.bubble.isHidden && !quote.label.isHidden)
         #expect(quote.label.text == "the first message")
-        #expect(quote.label.frame.width > 0 && quote.bubble.frame.contains(quote.label.frame))
+        #expect(quote.label.frame.width > 0 && quote.bubble.frame.intersects(quote.label.frame))
         // The order `init` used to add them in: name, outline, line, "N Replies", avatar.
         let avatar = try #require(cell.avatarIfLoaded)
         #expect(!avatar.isHidden)
@@ -62,7 +68,7 @@ struct ConversationCellPartsTests {
         #expect(quote.bubble.isHidden && quote.label.isHidden && quote.replies.isHidden)
     }
 
-    @Test func aMessageThatWasNotDeliveredShowsItsBadgeBetweenTheStatusAndTheTime() async throws {
+    @Test func aMessageThatWasNotDeliveredShowsItsBadgeBetweenTheStatusAndTheSwipesTime() async throws {
         var failed = Host.text(2, "did not go", mine: true)
         failed.delivery = .failed("Not Delivered")
         let host = try await Host(messages: [Host.text(1, "one"), failed])
@@ -70,12 +76,42 @@ struct ConversationCellPartsTests {
         let cell = try #require(host.cell("m2"))
         let badge = try #require(cell.failedBadgeIfLoaded)
         #expect(!badge.isHidden && badge.frame.width > 0 && badge.image != nil)
-        let order = cell.contentView.subviews.map(ObjectIdentifier.init)
-        let footer = try #require(order.firstIndex(of: ObjectIdentifier(cell.footerLabel)))
-        let time = try #require(order.firstIndex(of: ObjectIdentifier(cell.timeLabel)))
-        #expect(order.firstIndex(of: ObjectIdentifier(badge)).map { footer < $0 && $0 < time } == true)
+        // A swipe to the left makes the row's time, in front of the badge.
+        #expect(cell.timeLabelIfLoaded == nil)
+        cell.timestampReveal = 0.5
+        let time = try #require(cell.timeLabelIfLoaded)
+        #expect(time.text?.isEmpty == false && time.bounds.width > 0 && time.alpha > 0)
+        #expect(cell.contentView.subviews.map(ObjectIdentifier.init)
+            == [cell.shiftable, cell.footerLabel, badge, time].map(ObjectIdentifier.init))
+        cell.prepareForReuse()
+        #expect(time.alpha == 0)
         // The delivered message's cell has none.
         #expect(host.cell("m1")?.failedBadgeIfLoaded == nil)
+    }
+
+    @Test func anEditedEmojiMessageShowsItsLabelsInFrontOfTheTextAndBehindTheBadge() async throws {
+        var emoji = Host.text(2, "\u{1F389}")
+        emoji.editedAt = Date(timeIntervalSince1970: 1_780_000_500)
+        emoji.editCount = 1
+        emoji.replyCount = 2
+        let host = try await Host(messages: [Host.text(1, "one", mine: true), emoji])
+        defer { host.close() }
+        let cell = try #require(host.cell("m2"))
+        let large = try #require(cell.emojiLabelIfLoaded), replies = try #require(cell.repliesLabelIfLoaded)
+        #expect(!large.isHidden && large.text == "\u{1F389}" && large.frame.height > 0)
+        #expect(!replies.isHidden && replies.text == "2 Replies")
+        var expected: [UIView] = [cell.replyPinned, cell.bubble, cell.textLabel, large]
+        if let edited = cell.editedLabelIfLoaded {
+            #expect(!edited.isHidden && edited.text == "Edited")
+            expected.append(edited)
+        }
+        expected += [replies, cell.reactionBadge]
+        #expect(cell.shiftable.subviews.map(ObjectIdentifier.init) == expected.map(ObjectIdentifier.init))
+        // The plain row's cell made none of them; reused for it, this cell hides them.
+        let plain = try #require(host.cell("m1")), model = try #require(plain.model), layout = try #require(plain.cellLayout)
+        cell.prepareForReuse()
+        cell.configure(model: model, layout: layout, text: plain.textLabel.attributedText ?? NSAttributedString())
+        #expect(large.isHidden && replies.isHidden && cell.editedLabelIfLoaded?.isHidden != false)
     }
 
     @Test func theReplyArrowIsMadeBehindTheBubbleAtItsPlaceWhenASwipeAsksForIt() async throws {

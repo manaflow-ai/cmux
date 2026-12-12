@@ -13,7 +13,7 @@ final class MessageCell: UICollectionViewCell {
 
     let senderLabel = UILabel()
     /// A reply's quote: its outline, its one line and the "N Replies" under
-    /// it. Made for the first reply this cell shows (`MessageCellParts`).
+    /// it, made for the first reply this cell shows.
     private(set) var quoteIfLoaded: (bubble: BubbleBackgroundView, label: UILabel, replies: UILabel)?
     var quoteBubble: BubbleBackgroundView { quote.bubble }
     var quoteLabel: UILabel { quote.label }
@@ -22,7 +22,8 @@ final class MessageCell: UICollectionViewCell {
     let threadLine = CAShapeLayer()
     let bubble = BubbleBackgroundView()
     let textLabel = ConversationEffectLabel()
-    let emojiLabel = UILabel()
+    /// A message of only emoji, drawn large with no bubble.
+    private(set) var emojiLabelIfLoaded: UILabel?
     /// Rich link card, created for the first link row this cell shows: most
     /// rows have none, and every view in a cell costs on each reuse.
     private(set) lazy var linkCard: ConversationLinkPreviewView = {
@@ -36,13 +37,15 @@ final class MessageCell: UICollectionViewCell {
     private(set) var avatarIfLoaded: ConversationAvatarView?
     let reactionBadge = ReactionBadgeView()
     let footerLabel = UILabel()
-    let editedLabel = UILabel()
-    let repliesLabel = UILabel()
-    let translationLabel = UILabel()
+    /// "Edited", "N Replies" and a translation's caption under the bubble.
+    private(set) var editedLabelIfLoaded: UILabel?
+    private(set) var repliesLabelIfLoaded: UILabel?
+    private(set) var translationLabelIfLoaded: UILabel?
     /// The red badge beside a message that was not delivered, made when
     /// this cell first shows one.
     private(set) var failedBadgeIfLoaded: UIImageView?
-    let timeLabel = UILabel()
+    /// The time a swipe to the left uncovers, made when one first does.
+    private(set) var timeLabelIfLoaded: UILabel?
     /// Swipe-to-reply indicator, parked behind the bubble (ChatKit's
     /// CKSwipeActionIndicator), made when a swipe first reaches this cell.
     private(set) var replyIndicatorIfLoaded: ReplySwipeIndicator?
@@ -132,32 +135,22 @@ final class MessageCell: UICollectionViewCell {
         // largest single cost of a frame that shows a screen of new rows
         // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
         // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
-        for label in [textLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
-        emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize)
-        emojiLabel.numberOfLines = 0
+        textLabel.layer.drawsAsynchronously = true
         footerLabel.font = ConversationTheme.footerFont
         footerLabel.textColor = ConversationTheme.timestampText
         footerLabel.textAlignment = .right
-        editedLabel.font = ConversationTheme.editedFont
-        editedLabel.textColor = .systemBlue
-        repliesLabel.font = ConversationTheme.footerFont
-        repliesLabel.textColor = .systemBlue
-        timeLabel.font = ConversationTheme.timestampDrawerFont
-        timeLabel.textColor = ConversationTheme.timestampText
-        timeLabel.alpha = 0
-        translationLabel.accessibilityIdentifier = "conversation.message.translation"
         // The quote and the avatar join `replyPinned` when a row first needs
         // them (`quote`, `avatar`), above the sender's name as before.
         replyPinned.addSubview(senderLabel)
-        for view in [bubble, textLabel, emojiLabel, reactionBadge, editedLabel, repliesLabel, translationLabel] {
+        // The large emoji and the lines under the bubble join in front of
+        // the text when a row first shows them (`makeLabelOverText`).
+        for view in [bubble, textLabel, reactionBadge] as [UIView] {
             shiftable.addSubview(view)
         }
-        shiftable.bringSubviewToFront(reactionBadge)
-        // The not-delivered badge goes between these two (`failedBadge`),
-        // and the reply arrow behind everything (`replyIndicator`).
-        for view in [footerLabel, timeLabel] {
-            contentView.addSubview(view)
-        }
+        // The not-delivered badge and the swipe's time go in front of the
+        // status (`failedBadge`, `timeLabel`), the reply arrow behind
+        // everything (`replyIndicator`).
+        contentView.addSubview(footerLabel)
     }
 
     // MARK: Parts made on first use
@@ -167,8 +160,66 @@ final class MessageCell: UICollectionViewCell {
     // the views below were three fifths of a cell's construction (stack
     // samples of the bench, 2026-12-12: the reply arrow 88 ms, the badge's
     // symbol 76 ms, the poll's button 56 ms of 430 ms in `init`), paid by
-    // every cell and shown by few. Each is made hidden, in the place among
-    // its siblings it had when `init` added them all.
+    // every cell and shown by few. Each is made hidden, in front of and
+    // behind the same siblings as when `init` added them all.
+
+    /// A label of `shiftable` that `init` used to add after the text: the
+    /// large emoji, then "Edited", "N Replies" and the translation, in that
+    /// order from back to front, in front of the text (and the ink and the
+    /// effect stage over it) and behind everything added since. `earlier`
+    /// is the labels behind this one, back to front.
+    private func makeLabelOverText(font: UIFont? = nil, color: UIColor? = nil, after earlier: [UILabel?]) -> UILabel {
+        let label = UILabel()
+        if let font { label.font = font }
+        if let color { label.textColor = color }
+        label.isHidden = true
+        let overText = ([textLabel, inkView, effectStage] as [UIView?]).compactMap { $0 }.last { $0.superview === shiftable } ?? textLabel
+        shiftable.insertSubview(label, aboveSubview: earlier.compactMap { $0 }.last ?? overText)
+        return label
+    }
+
+    var emojiLabel: UILabel {
+        if let emojiLabelIfLoaded { return emojiLabelIfLoaded }
+        let made = makeLabelOverText(font: .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize), after: [])
+        made.numberOfLines = 0
+        made.layer.drawsAsynchronously = true
+        emojiLabelIfLoaded = made
+        return made
+    }
+
+    var editedLabel: UILabel {
+        if let editedLabelIfLoaded { return editedLabelIfLoaded }
+        let made = makeLabelOverText(font: ConversationTheme.editedFont, color: .systemBlue, after: [emojiLabelIfLoaded])
+        editedLabelIfLoaded = made
+        return made
+    }
+
+    var repliesLabel: UILabel {
+        if let repliesLabelIfLoaded { return repliesLabelIfLoaded }
+        let made = makeLabelOverText(font: ConversationTheme.footerFont, color: .systemBlue, after: [emojiLabelIfLoaded, editedLabelIfLoaded])
+        repliesLabelIfLoaded = made
+        return made
+    }
+
+    var translationLabel: UILabel {
+        if let translationLabelIfLoaded { return translationLabelIfLoaded }
+        let made = makeLabelOverText(after: [emojiLabelIfLoaded, editedLabelIfLoaded, repliesLabelIfLoaded])
+        made.accessibilityIdentifier = "conversation.message.translation"
+        translationLabelIfLoaded = made
+        return made
+    }
+
+    private var timeLabel: UILabel {
+        if let timeLabelIfLoaded { return timeLabelIfLoaded }
+        let made = UILabel()
+        made.font = ConversationTheme.timestampDrawerFont
+        made.textColor = ConversationTheme.timestampText
+        made.alpha = 0
+        if let model { made.text = ConversationShortTime.text(for: model.message.sentAt) }
+        contentView.insertSubview(made, aboveSubview: failedBadgeIfLoaded ?? footerLabel)
+        timeLabelIfLoaded = made
+        return made
+    }
 
     private var quote: (bubble: BubbleBackgroundView, label: UILabel, replies: UILabel) {
         if let quoteIfLoaded { return quoteIfLoaded }
@@ -206,7 +257,7 @@ final class MessageCell: UICollectionViewCell {
         made.contentMode = .scaleAspectFit
         made.isHidden = true
         made.transform = shiftable.transform
-        contentView.insertSubview(made, belowSubview: timeLabel)
+        contentView.insertSubview(made, aboveSubview: footerLabel)
         failedBadgeIfLoaded = made
         return made
     }
@@ -256,7 +307,7 @@ final class MessageCell: UICollectionViewCell {
                 configureContents(model: model, layout: layout, text: text)
                 layoutIfNeeded()
             }
-            for view in [bubble, quoteIfLoaded?.bubble, textLabel, emojiLabel, avatarIfLoaded, reactionBadge] as [UIView?] {
+            for view in [bubble, quoteIfLoaded?.bubble, textLabel, emojiLabelIfLoaded, avatarIfLoaded, reactionBadge] as [UIView?] {
                 view?.layer.removeAllAnimations()
             }
             return
@@ -341,12 +392,14 @@ final class MessageCell: UICollectionViewCell {
             linkCard.isHidden = true
         }
 
-        emojiLabel.isHidden = layout.emojiFrame == nil
         if let frame = layout.emojiFrame {
+            emojiLabel.isHidden = false
             emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize(count: MessageCellLayout.emojiCount(message.text)))
             emojiLabel.text = message.text
             emojiLabel.textAlignment = model.isOutgoing ? .right : .left
             emojiLabel.frame = MessageCellLayout.emojiGlyphFrame(in: frame)
+        } else {
+            emojiLabelIfLoaded?.isHidden = true
         }
 
         if let frame = layout.avatarFrame {
@@ -460,26 +513,33 @@ final class MessageCell: UICollectionViewCell {
             failedBadge.layer.add(group, forKey: "failedPop")
         }
 
-        editedLabel.isHidden = layout.editedFrame == nil
         if let frame = layout.editedFrame {
+            editedLabel.isHidden = false
             editedLabel.text = String(localized: "conversation.message.edited", defaultValue: "Edited", bundle: .module)
             editedLabel.frame = frame
             editedLabel.textAlignment = model.isOutgoing ? .right : .left
+        } else {
+            editedLabelIfLoaded?.isHidden = true
         }
-        repliesLabel.isHidden = layout.repliesFrame == nil
         if let frame = layout.repliesFrame {
+            repliesLabel.isHidden = false
             repliesLabel.text = Self.repliesText(message.replyCount)
             repliesLabel.frame = frame
             repliesLabel.textAlignment = model.isOutgoing ? .right : .left
+        } else {
+            repliesLabelIfLoaded?.isHidden = true
         }
-        translationLabel.isHidden = layout.translationFrame == nil
         if let frame = layout.translationFrame, let caption = model.translation {
+            translationLabel.isHidden = false
             translationLabel.attributedText = ConversationTranslationText.caption(caption, alignment: model.isOutgoing ? .right : .left)
             translationLabel.frame = frame
+        } else {
+            translationLabelIfLoaded?.isHidden = true
         }
 
         configureAudio(model: model, layout: layout)
-        timeLabel.text = ConversationShortTime.text(for: message.sentAt)
+        // The swipe's time is formatted when a swipe shows it (`timeLabel`).
+        timeLabelIfLoaded?.text = ConversationShortTime.text(for: message.sentAt)
         setNeedsLayout()
         applyShifts()
         accessibility.update(model: model, layout: layout)
@@ -642,6 +702,7 @@ final class MessageCell: UICollectionViewCell {
         failedBadgeIfLoaded?.transform = shiftable.transform
         // The time slides in from just past the edge, a little faster than
         // the bubbles, to 17 pt inside it; iOS 27 also fades it in.
+        guard let timeLabel = timeLabelIfLoaded else { return }
         timeLabel.alpha = TimestampDrawerLabelGeometry.alpha(fraction: timestampReveal, fadesIn: Self.timestampFadesIn)
         let width = contentView.bounds.width
         let labelWidth = timeLabel.bounds.width

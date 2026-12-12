@@ -380,7 +380,8 @@ extension ConversationViewController {
             let cell = MessageCell(frame: CGRect(x: 0, y: y, width: width, height: cellLayout.height))
             cell.safeSides = transcriptSafeSides
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
-            cell.replyIndicator.isHidden = true
+            // A copy in the thread overlay has no reply swipe, so no arrow.
+            cell.replyIndicatorIfLoaded?.isHidden = true
             configureAccessibility(cell, model: model)
             overlay.content.addSubview(cell)
             cell.layoutIfNeeded()

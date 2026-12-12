@@ -90,9 +90,9 @@ final class MessageCellAccessibility {
             reactions.frameProvider = { [unowned cell] in cell.shiftable.convert(cell.reactionBadge.frame, to: cell.contentView) }
             elements.append(reactions)
         }
-        if !cell.editedLabel.isHidden { elements.append(cell.editedLabel) }
-        if let frame = layout.repliesFrame, !cell.repliesLabel.isHidden {
-            replies.accessibilityLabel = cell.repliesLabel.text
+        if let edited = cell.editedLabelIfLoaded, !edited.isHidden { elements.append(edited) }
+        if let frame = layout.repliesFrame, let label = cell.repliesLabelIfLoaded, !label.isHidden {
+            replies.accessibilityLabel = label.text
             replies.frameProvider = { shifted(frame) }
             elements.append(replies)
         }
