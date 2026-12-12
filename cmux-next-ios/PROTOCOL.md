@@ -1228,8 +1228,8 @@ channel its own SCTP stream:
   (`WorkspaceListLane`): on the main stream each page waited behind what the
   chat, the browser and the terminals had queued, and over a relay the list
   never arrived (2026-12-09). The channel that subscribes stays on the main
-  stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
-  stay bulk.
+  stream, with `auth` ahead of it. Output and attach streams stay bulk;
+  `acpmux` and `file-preview` have lanes of their own (next section).
 - **Probe.** A side that asks whether the link is alive (the app's
   heartbeat, `Link::probe`) pings on the main stream. When that pong is
   500 ms late (a quarter of a shorter timeout) and the link has the lane, it
@@ -1237,6 +1237,102 @@ channel its own SCTP stream:
   answers the probe: a ping behind what the main stream's transport already
   took (an upload through a narrow relay) is not a dead link. No wire
   change: each side already answers a ping on the stream it arrived on.
+
+### Chat, body and list lanes (`chat`, `body`, `list`; added 2026-12-11, backward compatible)
+
+The input lane took keystrokes and the list out of the main stream. Everything
+of the chats stayed in it, in ONE `acpmux` channel: the open chat's words, every
+other chat's rows, and a prompt's image as one message (base64 in the JSON
+answer to `_acpmux/attachment`). acpmux answers a connection in order, so a word
+of the open chat waited behind whatever was written before it; a 5 MB image is
+about 6.7 MB ahead of every word. Files and videos (`file`, `file-preview`) were
+channels of their own, but on the main stream too. Two more lanes:
+
+- **Negotiation.** As the input lane: `lanes` in the phone's first signal and
+  the Mac's answer lists `chat` and `body` when that side supports them, and each
+  is used only when both list it. (`body`, not `media`: the media lane above is
+  browser video as RTP.)
+- **Their streams.** WireGuard: one more TCP stream each, to a port of its own,
+  `overlayIP:7430` (`chat`) and `overlayIP:7431` (`body`). The Mac lists a lane
+  back only once its port is bound, and tells the streams apart by port, so the
+  order they connect in does not matter (the input lane keeps its "second
+  connection to 7420" rule). Tailnet: one more connection each, whose hello
+  names the lane (`2` chat, `3` body, after `0` main and `1` input). WebRTC: not
+  carried; data channels of one peer connection share one SCTP association.
+  As for the input lane, a lane is used once the peer was heard on it, and a
+  lane that did not open in 10 s is not used.
+- **Opening on a lane.** An `open` payload may add `"lane":"chat"` or
+  `"lane":"body"`, and only on that lane's own stream. Without the stream (an
+  older peer, WebRTC, a lane that did not open) the opener sends the same
+  `open` on the main stream with no `lane`: an ordinary bulk channel, which
+  every Mac serves. The peer replies on the stream the `open` arrived on.
+- **The list's lane (`list`).** Negotiated the same way; WireGuard
+  `overlayIP:7432`, tailnet hello `4`. The Workspaces list's channel opens on
+  it with `"lane":"list"`. Without the stream the opener sends what it sent
+  before the lane: `"lane":"input"` on the input lane (or the main stream at
+  input priority), so a Mac or a phone from before `list` sees no change. With
+  it, a list load is never in front of a keystroke's echo in the input stream.
+- **Scheduling.** Inside each stream as before (control, then round robin
+  across its channels, 16 KiB a turn). Across streams, on WireGuard, the
+  tunnel's pacer (cmux-wg `pacing.rs`) orders the link's TCP connections:
+  1. A connection with a short queue (4 packets or fewer, under 12 KB in
+     flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
+  2. Among connections with a backlog, each end ranks them (lower first):
+     input 25 (by the phone's port of that connection), `list` 40, what is on
+     screen 50 (`chat`; one class for whichever tab has focus: a terminal's
+     output, an agent chat or Chief, with no order among them), main 100,
+     `body` 200. The first three are strict: while one of them has a backlog
+     queued, a worse rank sends no new data. The `list` stream carries only a
+     full read of the Workspaces list (its pages); the list's deltas and the
+     chats off screen are on the main stream.
+     - Input is absolute. Keys are a few bytes, so they delay nothing.
+     - The guard: while `list` holds what is on screen, that still sends one
+       byte in five, so a long list on a bad link slows the open tab and never
+       stops it. Main and `body` get none of the guard.
+  3. The ranks after the strict ones share what those leave, by weight
+     600/rank: main 6, `body` 3, so two thirds and one third while both are
+     busy. A rank with nothing to send banks no credit: it joins at the
+     other's current share when it starts.
+  4. No rank is starved: a connection held by a strict rank still sends its
+     ACKs and resends at once, and one data packet each 250 ms (about
+     38 kbit/s), and its weighted share as soon as the strict backlog is gone.
+  5. Equal ranks: shortest queue first, each under its own delay window.
+  So the unit a higher class can wait behind is one packet across streams and
+  one 16 KiB frame inside a stream. The tailnet carrier has the streams but no
+  ranks (each is a TCP connection of the system's tunnel). `Link::lane_stats`
+  reports bytes in and out, queue depth, the oldest queued frame's age and the
+  time senders were held for room, per lane.
+- **Use.** The phone opens the chats as up to three `acpmux` channels behind
+  one handle (cmux-mobile-link `chat_split`, cmux-mobile-link-ffi
+  `open_acpmux_split`): the shared one on the main stream (the chat list, the
+  watch, every chat not on screen), one on the `chat` lane for the chats on
+  screen (their attach, records, prompts, permission answers), one on the
+  `body` lane for `_acpmux/attachment` answers. `file-preview` is opened on
+  the `body` lane. Each of the three is an ordinary `acpmux` channel to the
+  Mac, with the same exposure rules; a Mac before this serves them as three
+  channels on the main stream, where they still take turns frame by frame.
+- **Handover.** A chat moves between the shared connection and the one for
+  chats on screen by attaching again: `_acpmux/attach {sessionId, afterSeq}`
+  with the last `seq` the phone applied goes to the connection the chat is
+  moving to, and `_acpmux/detach {sessionId}` to the one it leaves. Both may
+  carry its records for a moment; each is in order and gapless from its own
+  start, the new one starts at or before the next record the phone needs,
+  and the phone applies a record only when its `seq` is above the last one
+  applied. So no record is lost, doubled or reordered whatever the two
+  connections' delays (`chat_split` tests: 2,000 random interleavings against
+  an oracle). A request goes to the connection its session is on when sent;
+  its answer comes back there. The requests the split adds (the other
+  connections' `initialize`, the detaches) have string ids `cmux-split-N`;
+  the phone's own are numbers.
+- **A body that goes on after a drop.** `file-preview` takes `offset` and
+  `modified` (numbers, or text as a phone's args are). Its header is now
+  `{"size", "offset", "modified"}`: `modified` is the file's modification
+  time in ms. A read that names the `modified` an earlier header gave, with an
+  `offset` inside the file, is answered from that offset (the header says so);
+  any other read from 0. A Mac before this sends `{"size"}` and the whole
+  file, which a phone reads as "from the start" (cmux-mobile-link `body`).
+  A prompt's image is one `_acpmux/attachment` answer and starts over after a
+  drop; it is content-addressed, so a finished one is never read twice.
 
 ### Media session (`webrtc-media`; added 2026-10-19, backward compatible)
 
