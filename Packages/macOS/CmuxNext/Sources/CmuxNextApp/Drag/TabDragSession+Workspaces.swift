@@ -24,11 +24,9 @@ extension TabDragSession {
     /// Takes over a sidebar drag. False when another drag is running.
     func beginWorkspaces(_ handoff: SidebarDragHandoff, from window: WindowController) -> Bool {
         guard drag == nil else { return false }
-        let ids = handoff.workspaceIDs.map(\.rawValue)
-        let group: String? = if case let .group(id) = handoff.payload { id.rawValue } else { nil }
-        begin(item: .workspaces(ids, group: group), payload: nil, frame: handoff.rowScreenFrame, grabOffset: handoff.grabOffset,
-              point: handoff.screenPoint, image: handoff.image, onGlass: handoff.imageOnGlass, previewTab: previewTab(of: ids.first, in: window),
-              draggedCount: ids.count, pane: nil, window: window)
+        begin(item: .workspaces(handoff.itemIDs, group: handoff.groupID), payload: nil, frame: handoff.rowScreenFrame, grabOffset: handoff.grabOffset,
+              point: handoff.screenPoint, image: handoff.image, onGlass: handoff.imageOnGlass, previewTab: previewTab(of: handoff.itemIDs.first, in: window),
+              draggedCount: handoff.itemIDs.count, pane: nil, window: window)
         return true
     }
 
@@ -44,6 +42,8 @@ extension TabDragSession {
     func updateWorkspaces(_ point: CGPoint, drag: Drag) {
         guard case let .workspaces(ids, group) = drag.source.item else { return }
         let controller = window(at: point)
+        // Back over its own sidebar, which takes the drag back (`takesBackDrag`): its card is under the pointer, so the ghost goes at once.
+        if controller === drag.source.window, controller?.sidebar.container.sidebarView.takesBackDrag(atScreenPoint: point) == true { drag.motion.reduceMotion = true; return finish(commit: false) }
         var sidebarHit: WorkspaceDropTarget?
         var highlight: CGRect?
         var sidebar: SidebarTabDropTarget?
