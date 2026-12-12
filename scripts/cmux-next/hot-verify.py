@@ -165,6 +165,7 @@ REASONS = {"swift-live": "Swift", "rebuild": "Swift, resources or manifests", "u
 RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "/cmux-tui/**/Cargo.toml",
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
+RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
 # cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
@@ -613,9 +614,13 @@ def snapshot_on_head(top: Path) -> tuple[str, str]:
     return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
+def git_common_dir(repo: Path, *, check: bool = True) -> str:
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=check)
+    return os.path.realpath(common) if common else ""
+
+
 def same_store(a: Path, b: Path) -> bool:
-    common = [Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve() for p in (a, b)]
-    return common[0] == common[1]
+    return git_common_dir(a) == git_common_dir(b)
 
 
 def resolve_source(repo: Path, spec: str) -> dict:
@@ -665,27 +670,27 @@ def needs_rules_root(repo: Path) -> bool:
                 and (repo / "cmux.xcodeproj/project.pbxproj").is_file())
 
 
-def rules_use(cache: Path, tip: str) -> Path:
-    """The in-use lock of rules tree TIP: a process reading it holds this shared (rules_root) until it ends, so no
+def rules_use(cache: Path, name: str) -> Path:
+    """The in-use lock of rules tree NAME: a process reading it holds this shared (rules_root) until it ends, so no
     other caller moves or removes the tree under it. Beside the tree, not in it, so a move takes nothing along."""
-    return cache / f".{tip}.use"
+    return cache / f".{name}.use"
 
 
-def drop_rules_tree(repo: Path, cache: Path, old: Path) -> None:
-    git(repo, "worktree", "remove", "--force", str(old), check=False)
+def drop_rules_tree(cache: Path, old: Path) -> None:
+    git(old, "worktree", "remove", "--force", str(old), check=False)
     shutil.rmtree(old, ignore_errors=True)
     rules_use(cache, old.name).unlink(missing_ok=True)
 
 
-def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
+def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str, store_key: str) -> bool:
     """Moves the oldest kept rules worktree no process reads (rules_use) to DEST and checks TIP out there, once
     RULES_KEEP of them exist: git rewrites only the files that differ between the two tips (tens), not the ~3.9k a
     fresh checkout writes, which fseventsd counts one by one (2026-12-01: this cache's trees were ~7k new paths in a
     32k-event minute). RULES_SPARSE is set again first, so a tree made under older patterns takes today's.
     False when there is nothing to reuse or git refused: the caller makes a fresh one."""
-    trees = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name) and (p / ROUTE).is_file()),
+    trees = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name) and (p / ROUTE).is_file()),
                    key=lambda p: p.stat().st_mtime)
-    free = [p for p in trees if not lock_held(rules_use(cache, p.name))]
+    free = [p for p in trees if p.name.endswith(f"-{store_key}") and not lock_held(rules_use(cache, p.name))]
     if len(trees) < RULES_KEEP or not free:
         return False
     try:
@@ -701,29 +706,31 @@ def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
 
 
 def rules_root(repo: Path) -> Path:
-    """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
-    (the newest RULES_KEEP kept, besides any another process still reads). It shares REPO's objects and refs, so git
-    answers there as in REPO. This process holds the tree's in-use lock until it ends."""
+    """A sparse worktree of REPO at origin/feat-cmux-next, keyed by tip and Git common directory. Separate clones
+    can have the same tip and different PR objects. The newest RULES_KEEP are kept, plus any with active readers."""
     tip = base_tip(repo)
+    store = git_common_dir(repo)
+    store_key = hashlib.sha256(os.fsencode(store)).hexdigest()[:16]
     cache = cache_dir() / "rules"
     cache.mkdir(parents=True, exist_ok=True)
-    dest = cache / tip
+    dest = cache / f"{tip}-{store_key}"
     with open(cache / ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (dest / ROUTE).is_file():
+        # A persistent runner can replace .git in place between jobs, leaving the old rules files behind.
+        if not (dest / ROUTE).is_file() or git_common_dir(dest, check=False) != store:
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
-            if not recycle_rules_root(repo, cache, dest, tip):
+            if not recycle_rules_root(repo, cache, dest, tip, store_key):
                 git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
                 git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
                 git(dest, "checkout", "-q", tip)
         os.utime(dest)
-        hold_lock(rules_use(cache, tip), shared=True)
-        kept = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
+        hold_lock(rules_use(cache, dest.name), shared=True)
+        kept = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
                       reverse=True)
         for old in kept[RULES_KEEP:]:
             if old != dest and not lock_held(rules_use(cache, old.name)):
-                drop_rules_tree(repo, cache, old)
+                drop_rules_tree(cache, old)
     return dest
 
 
@@ -813,7 +820,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [],
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -1924,8 +1931,12 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
         env.pop(key, None)
+    # The steps file's "tunables" (Debug Settings values, nightly_steps.check_tunables): the kit writes them into the
+    # copy's own override file. Not passed, a look of a Debug Settings look shot the default: cmux#79251's
+    # {"sidebar.bottomControls": "accountRow"} look showed the standard corner (2026-12-12).
+    tunables = data.get("tunables") if isinstance(data, dict) and isinstance(data.get("tunables"), dict) else None
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
-                                engine=engine, fake_dir=files)
+                                engine=engine, fake_dir=files, tunables=tunables)
     try:
         if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
             raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
@@ -1952,8 +1963,11 @@ KIT_APP_ARGS = ("--skip-onboarding",)
 
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    keys = ["HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET",
+            "XDG_CONFIG_HOME"]
+    if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
+        keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+    return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
