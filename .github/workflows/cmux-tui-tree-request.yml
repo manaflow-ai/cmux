@@ -457,6 +457,8 @@ jobs:
   # pr=N: build the PR head on its own branch (see the header). It checks out nothing: one PR read, one live-file
   # read, at most one dispatch. The dispatched run is the branch's own push-equivalent run: pin refs are refused there.
   request-pr:
+    # The CI pool's secrets (below) live in this environment, as for the request job.
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request the pull request head's tree and Mac live update
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -464,15 +466,72 @@ jobs:
     timeout-minutes: 70
     permissions:
       actions: write
+      # contents: read checks out scripts/ci (the CI pool's scripts).
+      contents: read
       pull-requests: read
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
+      # The CI pool, as the request job has had since 2026-11-30: on github.token alone every pr=N request that met the
+      # installation's spent hour slept on its runner until the reset. Run 48261383166 (#78323, 2026-12-09 08:30Z) waited
+      # 1918 s before its one dispatch, and Rust per-PR try builds went 1 of 27 ready in 2 h, p50 54.8 min (Leo: "this
+      # aint it"). Only scripts/ci is checked out; a failed checkout, mint or install leaves github.token, as before.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out scripts/ci (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.ref }}
+          sparse: scripts/ci
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: scripts/ci
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+      - name: Move a rate-limited gh call to the next pool
+        continue-on-error: true
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
+
       - name: Dispatch cmux-tui artifacts on the pull request's branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 3600
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           PR: ${{ inputs.pr }}
           REPO: ${{ github.repository }}
         run: |
