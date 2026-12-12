@@ -50,6 +50,7 @@ pub enum Ask {
     GithubStatus(Result<(), String>),
     /// The session host's relay Register ticket (`carrier_ticket.rs`).
     CarrierTicket(Result<(), String>),
+    CarrierAuthorization(Result<Vec<String>, String>),
     /// One apps route as this machine (`apps_call.rs`).
     /// Boxed, like the other large asks: the minter's queue moves `Ask`s by value.
     AppsCall(Box<Result<super::apps_call::AppsCall, String>>),
@@ -272,6 +273,16 @@ fn run<H: Http>(
                         Ask::CarrierTicket(ask) => {
                             answer_carrier(client.as_deref_mut(), ask, now())
                         }
+                        Ask::CarrierAuthorization(ask) => match (client.as_deref_mut(), ask) {
+                            (_, Err(why)) => github::refusal("request.invalid", &why),
+                            (Some(client), Ok(handles)) => {
+                                client.carrier_authorization(&handles, now())
+                            }
+                            _ => github::refusal(
+                                "vm.unbound",
+                                "this machine is not bound to cmux Cloud yet",
+                            ),
+                        },
                         Ask::AppsCall(ask) => answer_apps(client.as_deref_mut(), *ask, now()),
                         Ask::McpCall(ask) => answer_mcp(client.as_deref_mut(), *ask, now()),
                         Ask::MachineRequest(ask) => {

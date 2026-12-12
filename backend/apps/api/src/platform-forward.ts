@@ -23,8 +23,8 @@ export const OWNER_SURFACE: Readonly<Partial<Record<string, PlatformSurface>>> =
 
 const CLIENT_SESSION_PATH = /^\/v1\/cloud\/machines\/(vm_[a-z0-9]{20})\/client-session$/
 const GUEST_PATH = /^\/v1\/cloud\/machines\/(vm_[a-z0-9]{20})\/(exec|fs\/(?:dir|read|stat|write|mkdir|remove))$/
-/** The carrier ticket (cmux-platform CarrierRoute.ts): the machine's Register ticket and a device's Connect ticket for its relay slot. */
-const CARRIER_PATH = /^\/v1\/cloud\/machines\/(vm_[a-z0-9]{20})\/carrier$/
+/** Cloud carrier tickets and the machine's current authorization check for its connections. */
+const CARRIER_PATH = /^\/v1\/cloud\/machines\/(vm_[a-z0-9]{20})\/carrier(?:-authorization)?$/
 /** The team's (or, under /personal, the person's own) inference gateway (cmux-platform InferenceGatewayRoute.ts): its mode and machine, and the gateway's own socket. */
 const INFERENCE_GATEWAY_PATH = /^\/v1\/cloud\/inference-gateway(?:\/personal)?(?:\/connect)?$/
 /** A machine's SSH endpoint for file push and SCP (cmux-platform SshEndpointRoute.ts, POST). */
@@ -44,7 +44,7 @@ const CLOUD_V2_PATH = /^\/v1\/cloud\/v2(\/.*)?$/
 /** The machine routes only cmux-platform serves (cmux-api has no handler for them). */
 const PLATFORM_ONLY_PATHS: ReadonlyArray<RegExp> = [/^\/v1\/cloud\/bind$/, /^\/v1\/cloud\/keyset$/, CLIENT_SESSION_PATH, GUEST_PATH, CARRIER_PATH, INFERENCE_GATEWAY_PATH, SSH_ENDPOINT_PATH, ACCESS_PATH, DESKTOP_PATH, STATE_PATH, APPS_PATH, VAULT_PATH, CLOUD_V2_PATH]
 
-/** NEXT Cloud's machine routes outside the op path (bind, keyset, client session and access, guest exec and files, the carrier ticket, the team's inference gateway, the SSH endpoint, desktop, the state socket, apps, vault, and Cloud v2), the platform's Native network target read (cmux-platform NativeNetwork.ts) and its client config (cmux-platform Http.ts), which have no op and no route here. Unbound, the client config answers 404 here as before and the app keeps its built-in table. */
+/** NEXT Cloud's machine routes outside the op path (bind, keyset, client session and access, guest exec and files, carrier tickets and authorization, the team's inference gateway, the SSH endpoint, desktop, the state socket, apps, vault, and Cloud v2), the platform's Native network target read (cmux-platform NativeNetwork.ts) and its client config (cmux-platform Http.ts), which have no op and no route here. Unbound, the client config answers 404 here as before and the app keeps its built-in table. */
 const CLOUD_PATHS: ReadonlyArray<RegExp> = [...PLATFORM_ONLY_PATHS, /^\/v1\/host\/network\/target$/, /^\/v1\/client-config$/]
 
 /** Whether a path is a NEXT Cloud machine route only cmux-platform serves. */

@@ -1524,6 +1524,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::carrier_ticket::REQUEST_KEY) {
         return Some(Ask::CarrierTicket(super::carrier_ticket::check_ask(ask)));
     }
+    if let Some(ask) = msg.get(super::carrier_authorization::REQUEST_KEY) {
+        return Some(Ask::CarrierAuthorization(super::carrier_authorization::check_ask(ask)));
+    }
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }

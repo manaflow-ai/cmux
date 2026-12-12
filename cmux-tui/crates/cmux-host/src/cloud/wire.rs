@@ -37,7 +37,8 @@ pub const DAEMON_SOCKET_FILE: &str = "/etc/cmux/daemon-socket";
 
 /// Daemon capabilities a Cloud client gates on; bind accepts at most 32, so
 /// only these travel, plus the agent's own.
-pub const CLOUD_GATED_DAEMON_CAPABILITIES: [&str; 2] = ["fs-v1", "loopback-forward-v1"];
+pub const CLOUD_GATED_DAEMON_CAPABILITIES: [&str; 3] =
+    ["fs-v1", "loopback-forward-v1", cmux_link::carrier_grant::INSTALL_AUTHORIZATION_CAPABILITY];
 pub const AGENT_CAPABILITY: &str = "vm-agent-v1";
 /// Advertised when the image serves link service `desktop`: its
 /// [`DESKTOP_SOCKET_UNIT`] is installed, and this receiver build knows the

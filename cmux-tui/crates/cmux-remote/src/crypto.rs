@@ -315,6 +315,11 @@ impl ServiceAuthority {
         self.grant.as_ref()
     }
 
+    /// The signed install authorization handle retained with this session.
+    pub fn install_authorization(&self) -> Option<&str> {
+        self.grant()?.install_authorization()
+    }
+
     /// This authority, held by a session this machine's own user opened (kernel or SSH
     /// evidence): see [`Self::mux_role`].
     pub fn same_owner(mut self) -> Self {

@@ -4,6 +4,7 @@ pub mod acpmux_bridge;
 #[cfg(unix)]
 pub mod admin;
 pub mod bridge;
+pub mod carrier_authorization;
 pub mod client;
 pub mod connection;
 pub mod crypto;

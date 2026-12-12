@@ -73,6 +73,9 @@ pub(super) async fn run_daemon(
             SessionLimits::default(),
             DaemonSessionPolicy { resume_lease: options.resume_lease },
         )?;
+        #[cfg(unix)]
+        let carrier_authorization_daemon =
+            options.carrier_grant_config.as_ref().map(|_| daemon.clone());
         let workspace = cmux_remote::workspace::WorkspaceService::new();
         // The admin proof and service forwarding must use the same resolved
         // destination, including when the configured path is a symlink.
@@ -302,6 +305,16 @@ pub(super) async fn run_daemon(
                 options.local_sockets.clone(),
                 acpmux_socket,
             );
+            #[cfg(unix)]
+            if let Some(daemon) = carrier_authorization_daemon {
+                tokio::select! {
+                    () = services.run_with_shutdown(clients, shutdown) => {}
+                    () = cmux_remote::carrier_authorization::watch(&daemon, refresh_carrier_authorizations) => {}
+                }
+            } else {
+                services.run_with_shutdown(clients, shutdown).await;
+            }
+            #[cfg(not(unix))]
             services.run_with_shutdown(clients, shutdown).await;
         } else {
             shutdown_failures.push(anyhow!("daemon owner stopped during startup"));
@@ -345,6 +358,32 @@ pub(super) async fn run_daemon(
         let _ = ready.send(Err(format!("{error:#}")));
     }
     setup
+}
+
+#[cfg(unix)]
+async fn refresh_carrier_authorizations(handles: Vec<String>) -> Option<Vec<bool>> {
+    use cmux_host::cloud::carrier_authorization::{REQUEST_KEY, active_of};
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+
+    let mut request = serde_json::to_vec(&serde_json::json!({
+        REQUEST_KEY: { "authorizations": handles },
+    }))
+    .ok()?;
+    request.push(b'\n');
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let mut stream =
+            tokio::net::UnixStream::connect(cmux_host::cloud::wire::AGENT_SOCKET).await.ok()?;
+        stream.write_all(&request).await.ok()?;
+        let mut reply = Vec::new();
+        BufReader::new(stream.take(1024)).read_until(b'\n', &mut reply).await.ok()?;
+        if reply.last() != Some(&b'\n') {
+            return None;
+        }
+        active_of(&serde_json::from_slice(&reply).ok()?, handles.len())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Installs the carrier grant verifier from `path`. A config that cannot be

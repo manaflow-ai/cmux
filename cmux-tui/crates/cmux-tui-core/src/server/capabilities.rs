@@ -620,6 +620,8 @@ pub(super) fn advertised_capabilities(
     }
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     capabilities.extend([crate::image_paste::CAPABILITY, crate::image_paste::FILE_CAPABILITY]);
+    #[cfg(target_os = "linux")]
+    capabilities.push(cmux_link::carrier_grant::INSTALL_AUTHORIZATION_CAPABILITY);
     capabilities.extend(crate::apps::advertised_capabilities());
     capabilities.extend(crate::device_setup::advertised());
     #[cfg(unix)]

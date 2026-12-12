@@ -69,6 +69,7 @@ pub mod apps_spawn;
 mod apps_spawn_tests;
 #[cfg(target_os = "linux")]
 mod bootstrap_role;
+pub mod carrier_authorization;
 #[cfg(unix)]
 pub mod carrier_keyset;
 #[cfg(unix)]
