@@ -12,14 +12,14 @@ public nonisolated struct PaneIntentRules {
 
     /// What a pane's strip shows (quiet: the plain strip). `dockHidesTabBar`: its pinned dock column
     /// holds one shown tab or none; `windowDockHidesTabBar`: its window dock is in the no-tab-bar mode.
-    public static func stripChrome(hidesTabBar: Bool, appWorkspace: Bool, pinnedDock: Bool, dockHidesTabBar: Bool,
+    public static func stripChrome(hidesTabBar: Bool, settingHidesStrip: Bool = false, appWorkspace: Bool, pinnedDock: Bool, dockHidesTabBar: Bool,
                                    dockedWorkspaces: Bool, windowDockHidesTabBar: Bool,
                                    firstShownTab: String?, firstRecordTab: String?) -> StripChrome {
         struct Facts: Encodable {
-            var hidesTabBar, appWorkspace, pinnedDock, dockHidesTabBar, dockedWorkspaces, windowDockHidesTabBar: Bool
+            var hidesTabBar, settingHidesStrip, appWorkspace, pinnedDock, dockHidesTabBar, dockedWorkspaces, windowDockHidesTabBar: Bool
             var firstShownTab, firstRecordTab: String?
         }
-        let facts = Facts(hidesTabBar: hidesTabBar, appWorkspace: appWorkspace, pinnedDock: pinnedDock, dockHidesTabBar: dockHidesTabBar,
+        let facts = Facts(hidesTabBar: hidesTabBar, settingHidesStrip: settingHidesStrip, appWorkspace: appWorkspace, pinnedDock: pinnedDock, dockHidesTabBar: dockHidesTabBar,
                           dockedWorkspaces: dockedWorkspaces, windowDockHidesTabBar: windowDockHidesTabBar,
                           firstShownTab: firstShownTab, firstRecordTab: firstRecordTab)
         return LayoutRules.call("pane_intents_strip_chrome", facts) ?? StripChrome()

@@ -69,6 +69,7 @@ public final class SettingsApplier {
         if design.verticalTabs != snapshot.verticalTabs { design.verticalTabs = snapshot.verticalTabs }
         if design.verticalTabsExpandOnHover != snapshot.verticalTabsExpandOnHover { design.verticalTabsExpandOnHover = snapshot.verticalTabsExpandOnHover }
         if design.hideLoneChatTab != snapshot.hideLoneChatTab { design.hideLoneChatTab = snapshot.hideLoneChatTab }
+        if design.tabStripVisibility != snapshot.tabStripVisibility { design.tabStripVisibility = snapshot.tabStripVisibility }
         if design.stripScrollbar != snapshot.stripScrollbar { design.stripScrollbar = snapshot.stripScrollbar }
         if design.sidebarSections != snapshot.sidebarSections { design.sidebarSections = snapshot.sidebarSections }
         let agentBadges = AgentBadgesExperiment(switches: snapshot.experimentSwitches)

@@ -9,6 +9,16 @@ fn bools(n: usize) -> impl Iterator<Item = Vec<bool>> {
 }
 
 #[test]
+fn strip_visibility_hides_the_strip_but_not_vertical_tabs() {
+    let hidden =
+        strip_chrome(&StripChromeFacts { setting_hides_strip: true, ..Default::default() });
+    assert!(hidden.hides_strip);
+    assert!(!hidden.vertical_tabs_refused);
+    let own = strip_chrome(&StripChromeFacts { hides_tab_bar: true, ..Default::default() });
+    assert!(own.hides_strip && own.vertical_tabs_refused);
+}
+
+#[test]
 fn strip_chrome_matches_the_swift_expressions_for_every_fact() {
     let tabs = [None, Some("a".to_string()), Some("b".to_string())];
     for b in bools(6) {
@@ -16,6 +26,7 @@ fn strip_chrome_matches_the_swift_expressions_for_every_fact() {
             for record in &tabs {
                 let facts = StripChromeFacts {
                     hides_tab_bar: b[0],
+                    setting_hides_strip: false,
                     app_workspace: b[1],
                     pinned_dock: b[2],
                     dock_hides_tab_bar: b[3],

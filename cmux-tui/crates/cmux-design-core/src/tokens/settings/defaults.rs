@@ -39,6 +39,7 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("verticalTabs", json!(false)),
         ("verticalTabsExpandOnHover", json!(true)),
         ("hideLoneChatTab", json!(false)),
+        ("tabStripVisibility", json!("auto")),
         ("stripScrollbar", json!("system")),
         ("agentBadges", json!("off")),
         ("terminalAgentMarks", json!(false)),
