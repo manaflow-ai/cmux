@@ -1,0 +1,4 @@
+{
+  "tiers": ["Pro", "Flash", "Flash Lite"],
+  "prerelease": ["preview", "exp", "experimental", "beta", "alpha"]
+}

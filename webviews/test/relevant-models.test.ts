@@ -155,12 +155,13 @@ test("a vendor-wide family folds within one product line only", () => {
     { id: "gpt-6-sol", name: "GPT-6 Sol", family: "Sol" },
   ];
   const result = relevantModelSections(catalog, ids(catalog));
+  // One brand's newest generation first (modelRank.ts): GPT-6 Sol comes up beside GPT-6 Astra.
   expect(ids(result.shown)).toEqual([
     "openai/gpt-6.1-sol",
     "openai/gpt-6-astra",
+    "gpt-6-sol",
     "openai/gpt-5.4-mini",
     "gpt-5.6",
-    "gpt-6-sol",
   ]);
   expect(ids(result.more)).toEqual(["openai/gpt-6-sol"]);
 });

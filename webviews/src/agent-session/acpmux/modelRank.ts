@@ -16,7 +16,17 @@
 // Flash" of "DeepSeek V4.1 Flash"), so GPT-6.2 Astra never jumps ahead of GPT-6.1 Sol. Lines keep the
 // places they had in the list: only the models of one line trade places, so a harness's own order
 // of its lines (Opus before Fable) stands.
+//
+// Across the lines of one brand (the words before the version: "Gemini", "GPT", "Opus"), the newest
+// generation comes first, then the tier within the generation, in the catalog's tier order
+// (web/data/model-catalog/model-order.json: a flagship or codename, then Pro, Flash, Flash Lite),
+// then a Preview or experimental model after the stable one of its tier (Leo 2026-12-08: "the
+// ordering of the gemini models on main is awkward"; Antigravity's menu listed Gemini 4 Neon,
+// Gemini 3.1 Pro Preview, Gemini 3.8 Flash, Gemini 3.5 Flash Lite, then Gemini 4 Hydrogen). One
+// rule for every harness: models of one generation and tier keep the menu's order, so GPT-6.2 Astra
+// still stays after GPT-6.1 Sol, and other brands keep their places.
 
+import modelOrder from "../../../../web/data/model-catalog/model-order.json";
 import { isDefaultChoice } from "./defaultChoice";
 
 /// A snapshot date in a name ("2025-06-14", "2025-06", "20250614"): a release's date, never its version.
@@ -34,9 +44,22 @@ export type VersionKey = {
   version: number[];
   /// The snapshot date as yyyymmdd (a month alone is day 0); 0 for none.
   date: number;
+  /// The brand: the words before the version ("gemini" of "Gemini 3.8 Flash", "gpt" of "GPT-6.2
+  /// Sol"); "" for a name without a version or with nothing before it.
+  brand: string;
+  /// The catalog tier the words after the version start with (`TIERS`, 1 first); 0 for a flagship
+  /// or codename ("Gemini 4 Neon") and for a tier the catalog does not name.
+  tier: number;
+  /// A Preview or experimental release ("Gemini 3.1 Pro Preview").
+  prerelease: boolean;
 };
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/// The catalog's tiers within a generation, first to last, each as its words ("flash lite").
+const TIERS: readonly string[][] = modelOrder.tiers.map((tier) => words(tier));
+/// Words that mark a release before its stable one ("Gemini 3.1 Pro Preview").
+const PRERELEASE_WORDS: ReadonlySet<string> = new Set(modelOrder.prerelease);
 
 /// Keys by name: a catalog lists one name many times (each provider, each search), and a router's
 /// thousands of names are read on every key. Bounded; past it, the next read starts over.
@@ -53,6 +76,7 @@ export function versionKey(name: string): VersionKey {
   const date = dated ? Number(dated[1]) * 10_000 + Number(dated[2]) * 100 + Number(dated[3] ?? 0) : 0;
   const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
   const found = VERSION.exec(undated);
+  const after = found ? words(undated.slice(found.index + found[0].length)) : [];
   key = {
     // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
     // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
@@ -62,10 +86,33 @@ export function versionKey(name: string): VersionKey {
       .join(" "),
     version: found ? found[0].split(".").map(Number) : [],
     date,
+    brand: found ? words(undated.slice(0, found.index)).join(" ") : "",
+    tier: tierOf(after),
+    prerelease: after.some((word) => PRERELEASE_WORDS.has(word)),
   };
   if (keysKept.size >= KEYS_KEPT) keysKept.clear();
   keysKept.set(name, key);
   return key;
+}
+
+/// The longest catalog tier that `after` (the words after the version) starts with, 1 first; 0 for none.
+function tierOf(after: readonly string[]): number {
+  let best = 0;
+  let length = 0;
+  TIERS.forEach((tier, index) => {
+    if (tier.length > length && tier.every((word, at) => after[at] === word)) {
+      best = index + 1;
+      length = tier.length;
+    }
+  });
+  return best;
+}
+
+/// Negative when `a` comes first within one brand: the newer generation (the version's first
+/// number), then the catalog's tier, then a stable release before a Preview. 0 for models of one
+/// generation, tier and stage, which keep the list's order.
+export function compareGenerations(a: VersionKey, b: VersionKey): number {
+  return (b.version[0] ?? -1) - (a.version[0] ?? -1) || a.tier - b.tier || Number(a.prerelease) - Number(b.prerelease);
 }
 
 /// Negative when `a` comes first: the higher version (a missing number counts lowest, so 5.1 is
@@ -183,6 +230,24 @@ export function newestFirst<T>(
     if (places.length < 2) continue;
     const members = places.map((at) => items[at]!).sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
     places.forEach((at, slot) => (ordered[at] = members[slot]!));
+  }
+  // Then each brand's numbered models, in the places they hold: newest generation first, then tier,
+  // then stable before Preview; one generation, tier and stage keeps the order the lines gave it.
+  const brands = new Map<string, number[]>();
+  ordered.forEach((item, at) => {
+    if (item.key.brand === "" || item.key.version.length === 0) return;
+    if (isDefaultChoice({ id: "", name: nameOf(item.row) }) || fixed?.(item.row)) return;
+    const brand = `${item.strength}\u0000${item.key.brand}`;
+    const places = brands.get(brand);
+    if (places) places.push(at);
+    else brands.set(brand, [at]);
+  });
+  for (const places of brands.values()) {
+    if (places.length < 2) continue;
+    const members = places
+      .map((at, slot) => ({ item: ordered[at]!, slot }))
+      .sort((a, b) => compareGenerations(a.item.key, b.item.key) || a.slot - b.slot);
+    places.forEach((at, slot) => (ordered[at] = members[slot]!.item));
   }
   return ordered.every((item, at) => item.index === at) ? rows : ordered.map((item) => item.row);
 }
