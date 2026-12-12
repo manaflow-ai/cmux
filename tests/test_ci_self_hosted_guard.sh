@@ -1644,6 +1644,9 @@ PYTHON
     fi
     content="$(strip_nightly_only_tail "${line%%:*}" "$content")"
     content="$(strip_signer_tail "${line%%:*}" "$content")"
+    # A membership test of the dispatch input (`contains(fromJSON('[...]'), inputs.runner)`) compares labels, never
+    # selects one: reload-build.yml maps a dispatched retired cmux-macos-26 to cmux-mac there (#74217).
+    content="$(printf '%s\n' "$content" | sed -E "s/contains\\(fromJSON\\('\\[[^]]*\\]'\\), inputs\\.runner\\)//g")"
     if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
       content="${content/"$nightly_only_selector"/}"
       content="${content/"$nightly_only_bootstrap"/}"
