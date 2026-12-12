@@ -408,7 +408,9 @@ actor APIClient {
         /// The server rejected the refresh token (HTTP 400/401, e.g. `invalid_grant`,
         /// and not an answer that blames the client: `refreshRejectionRevokesSession`).
         /// The refresh token will never work again; clearing is correct.
-        case definitivelyRejected
+        /// The rejection names the status and the server error code, so the
+        /// clear that follows is logged with its cause.
+        case definitivelyRejected(StackAuthRefreshRejection)
         /// The refresh could not be completed for a reason that is not the token's
         /// fault (network/server). Tokens must be preserved and the caller retried.
         case transientFailure
@@ -487,7 +489,21 @@ actor APIClient {
             // user out for good. Everything else (5xx, 429, redirects,
             // unexpected) is treated as transient.
             if Self.refreshRejectionRevokesSession(statusCode: httpResponse.statusCode, body: data) {
-                return .definitivelyRejected
+                // A 400/401 whose body is not JSON came from a proxy, captive
+                // portal or edge, not the token server: transient, logged.
+                guard let rejection = StackAuthRefreshRejection.classify(
+                    statusCode: httpResponse.statusCode,
+                    contentType: httpResponse.value(forHTTPHeaderField: "Content-Type"),
+                    knownErrorHeader: httpResponse.value(forHTTPHeaderField: "x-stack-known-error")
+                        ?? httpResponse.value(forHTTPHeaderField: "x-hexclave-known-error"),
+                    data: data
+                ) else {
+                    StackAuthRefreshRejectionReporting.observer?.stackAuthRefreshNotFromTokenServer(
+                        statusCode: httpResponse.statusCode
+                    )
+                    return .transientFailure
+                }
+                return .definitivelyRejected(rejection)
             }
             if httpResponse.statusCode == 400 || httpResponse.statusCode == 401 {
                 return .transientFailure

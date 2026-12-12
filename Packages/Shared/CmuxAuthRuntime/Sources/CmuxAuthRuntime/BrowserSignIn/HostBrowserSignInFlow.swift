@@ -974,7 +974,7 @@ public final class HostBrowserSignInFlow {
         guard signOutGeneration == generation,
               attemptID == nil || activeAttemptID == attemptID else {
             // Drop raced tokens instead of resurrecting a signed-out/replaced session.
-            log.log("auth.callback.tokens.clear attempt=\(attemptID.map(String.init) ?? "external") reason=raced generation=\(signOutGeneration) active=\(activeAttemptID.map(String.init) ?? "nil")")
+            log.notice("auth.callback.tokens.clear attempt=\(attemptID.map(String.init) ?? "external") reason=raced generation=\(signOutGeneration) active=\(activeAttemptID.map(String.init) ?? "nil")")
             await tokenStore.clearTokensIfCurrent(
                 accessToken: payload.accessToken,
                 refreshToken: payload.refreshToken
@@ -1067,7 +1067,7 @@ public final class HostBrowserSignInFlow {
             // user's intent wins. Join the prepared flow-level operation so
             // this rollback cannot clear auth before composition-owned state
             // has been durably quarantined.
-            log.log("auth.callback.coordinator.rollback attempt=\(attemptID.map(String.init) ?? "external") reason=signOutRaced generation=\(signOutGeneration)")
+            log.notice("auth.callback.coordinator.rollback attempt=\(attemptID.map(String.init) ?? "external") reason=signOutRaced generation=\(signOutGeneration)")
             await signOut()
             await tokenStore.clearTokensIfCurrent(
                 accessToken: payload.accessToken,

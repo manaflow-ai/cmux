@@ -41,6 +41,7 @@ public struct StackAuthClient: AuthClient {
     private init(stack: StackClientApp, apiBaseURL: URL?,
                  keepsServerSession: (@Sendable (_ refreshToken: String) async -> Bool)?,
                  tokenReadFailures: (@Sendable () async -> UInt64)?) {
+        StackRefreshRejectionLog.install()
         self.stack = stack
         self.apiBaseURL = apiBaseURL
         self.keepsServerSession = keepsServerSession

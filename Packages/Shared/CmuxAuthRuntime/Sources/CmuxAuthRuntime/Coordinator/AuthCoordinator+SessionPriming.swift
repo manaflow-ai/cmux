@@ -17,7 +17,7 @@ extension AuthCoordinator {
     /// auto-login — then run the normal existing-session check.
     func bootstrapSession() async {
         if launch.shouldClearStoredSessionBeforePriming {
-            await clearPersistedStackSession()
+            await clearPersistedStackSession(cause: "auth_environment_switched")
         }
         await checkExistingSession()
     }
@@ -521,7 +521,7 @@ extension AuthCoordinator {
         if let expectedRefreshToken {
             await client.clearLocalSession(ifRefreshTokenMatches: expectedRefreshToken)
         } else {
-            await clearPersistedStackSession()
+            await clearPersistedStackSession(cause: "stale_session")
         }
         guard generation == sessionGeneration,
               tokenStoreWriteHighWater == storeWriteHighWater else { return }

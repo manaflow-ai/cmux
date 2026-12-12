@@ -120,6 +120,7 @@ extension AuthCoordinator {
         var clearedStaleRefreshToken = false
         if let refreshTokenAfterValidation,
            refreshTokenAfterValidation != latestSignInRefreshToken {
+            log.notice("auth.session.clear cause=validation_timed_out_stale_write")
             await client.clearLocalSession(ifRefreshTokenMatches: refreshTokenAfterValidation)
             clearedStaleRefreshToken = await client.refreshToken() == nil
         }
