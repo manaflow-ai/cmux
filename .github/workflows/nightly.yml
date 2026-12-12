@@ -7882,6 +7882,7 @@ jobs:
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
+            /scripts/ci/shadow_release_publisher.py
             !/cmux-next-ios/verify/
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
