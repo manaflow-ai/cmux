@@ -610,8 +610,7 @@ mod unix {
         let initial_pty_size = pty_size(launch.cols, launch.rows, cell_pixels);
         let pty = cmux_pty::open(initial_pty_size)?;
         crate::debug_spans::mark("host.pty_opened");
-        // A frontend's shell starts through login(1) (`login_shell`); the
-        // recorded launch command stays the shell's.
+        // A frontend's shell starts in login mode; its recorded argv is unchanged.
         let login = crate::login_shell::wrap(&launch.command, &launch.extra_env);
         let argv = login.as_deref().unwrap_or(&launch.command);
         let Some((program, args)) = argv.split_first() else {
