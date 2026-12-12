@@ -17,12 +17,16 @@ struct SidebarGroupLine: Equatable {
     /// and width, drawn as a view of its own (``blockRailLine``) in a neutral color (Lawrence 2026-11-17: the host-made "Chief's workspaces", a
     /// group with no color, had no left rail). Nil for a rail line (its `frame` is the rail) and a collapsed group.
     var rail: CGRect?
+    /// The stretch of the rail beside a held drag's slot in this group, as a y range of the list
+    /// (`SidebarListView.dropStretch`): the rail takes the drop's tint there, as the group's header takes its drop fill.
+    /// Nil with no held drag and for a slot that is not in the group.
+    var drop: ClosedRange<CGFloat>?
 
     /// A block's members' rail (`rail`) as a line of its own, in list coordinates: drawn as a colored group's rail is,
     /// over the rows (`SidebarGroupLineViews.place`), while the block goes under them. Nil for any other line.
     var blockRailLine: SidebarGroupLine? {
         guard isBlock, let rail else { return nil }
-        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level)
+        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level, drop: drop)
     }
 
     /// The line draws above the rows: a rail, in its lane beside them (`SidebarStyle.groupRailOffset`). A block or card
@@ -52,19 +56,26 @@ extension SidebarListViewComponents {
         let (rows, edge) = lineRows(layout, around: window)
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)
-        return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
-                                             style: model.groupHeaderDetails.background, enrolling: enrolling) { row in
+        let lines = styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
+                                                  style: model.groupHeaderDetails.background, enrolling: enrolling) { row in
             current ? rowViews[row.key]?.drawnFrame ?? frame(for: row) : frame(for: row)
         }.filter { $0.group != edge })
+        // The slot's stretch is of the layout the lines move to, as the slot's reach is.
+        return current ? lines : markingDropStretch(lines, in: layout)
     }
 
-    /// The group a held drag's open slot joins and the slot's bottom (list coordinates): the group's rail reaches over
+    /// The group a drag's slot joins and the slot's bottom (list coordinates): the group's rail reaches over
     /// it, on the rows' spring, so the rail takes the row in as it enters and lets it go as it leaves (Leo 2026-11-08,
     /// Chrome's groups: "that group enrollment animation is really nice"). Nil with no drag, no slot or a loose slot.
+    ///
+    /// The slot is a tile's open gap or the dragged rows the look holds under the card (`groupSlot`). Those rows are
+    /// hidden and end no rail themselves (`groupLines`), and only the gap was read here: under a group's last member
+    /// the rail stopped at the last shown member, so the slot's tint (`SidebarGroupLine.drop`) lay under the rail's
+    /// own view, whose clip removed it, and nothing but the header said "in the group". A dropped drag keeps the reach
+    /// while its card settles and lands (`landing`, which opens no gap): its rows are still hidden then.
     func enrollment(_ layout: SidebarLayout) -> (group: GroupID, bottom: CGFloat)? {
-        guard let gapY = layout.gapY, layout.gapHeight > 0, case let .position(position)? = shownDrag?.target,
-              let group = position.group else { return nil }
-        return (group, gapY + layout.gapHeight)
+        let drag = shownDrag ?? (layout.gapHeight > 0 ? nil : landing)
+        return groupSlot(of: drag, in: layout).map { ($0.group, $0.range.upperBound) }
     }
 
     /// `lines` in the sidebar's settings: the header's `sidebar.groupHeader.background` look (Sections draws none), and
