@@ -60,9 +60,6 @@ public final class RemoteLayerPaneSession {
     @ObservationIgnored private var hangWaitsFor: UInt64?
     /// The running helper's end, which its exit watcher marks (pid 0: none).
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
-    /// The helper was attached, not started: it has no process, so its socket closing is its end. Not `pid == 0`: a
-    /// started helper's pid is 0 too once it is reaped, and the socket cmux closes then reports its close afterwards.
-    @ObservationIgnored private var attached = false
     private var helloSent = false
     @ObservationIgnored private var launching: Task<Void, Never>?
     /// Screenshots waiting for the helper's picture (``picture(timeout:)``).
@@ -133,7 +130,6 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        attached = handle.pid == 0
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
             guard let self, self.generation == generation else { return }
@@ -196,7 +192,6 @@ public final class RemoteLayerPaneSession {
         }
         ending = nil
         pid = 0
-        attached = false
         helloSent = false
         sentSeq = 0
         ackedSeq = 0
@@ -355,11 +350,8 @@ public final class RemoteLayerPaneSession {
         default:
             break
         }
-        if attached {
-            // There is no process to wait for. A started helper's end is its exit (`helperEnded`), even when its
-            // socket's close comes after it: a crash reaped first must not be recorded again as a clean disconnect
-            // (2026-12-11: a helper that aborted showed the "quit" card).
-            attached = false
+        if ending?.pid == 0 {
+            // Attached: no process to wait for. Not `pid == 0`, which a started helper's crash reaped first also reads.
             ended(.disconnected)
         }
     }
