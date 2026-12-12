@@ -2907,6 +2907,10 @@ name = "swift:UiBrowserScenes"
 paths = ["Prototypes/UiLayerHost/Sources/UiBrowserScenes/**"]
 
 [[unit]]
+name = "swift:UiPaletteHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiPaletteHost/**"]
+
+[[unit]]
 name = "swift:UiCloudHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiCloudHost/**"]
 

@@ -283,6 +283,39 @@ final class PaletteContentView: NSView {
         if wasHidden { animateActionsMenu(appearing: true) }
     }
 
+    #if DEBUG
+    /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
+    /// Keep the real search bar and table, using the same frames and insets without those effects.
+    func prepareForOffscreenCapture() {
+        fieldBlur.isHidden = true
+        list.removeFromSuperview()
+        body.replaceSubview(listHost, with: list)
+        needsLayout = true
+        searchBar.needsLayout = true
+        layoutSubtreeIfNeeded()
+        // Reparenting the scroll view bypasses the window-backed layout pass that normally
+        // tiles its clip and document views. Force that pass before bitmap capture so the
+        // table gets a non-zero frame and asks for its visible cells.
+        list.tile()
+        list.layoutSubtreeIfNeeded()
+        list.documentView?.layoutSubtreeIfNeeded()
+        list.prepareForOffscreenCapture()
+
+        // `cacheDisplay` can reuse a view's backing cache when a subtree was laid out off-window.
+        // Paint every descendant once after the reparenting, including text fields and table cells.
+        func displayTree(_ view: NSView) {
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            for child in view.subviews { displayTree(child) }
+            view.needsDisplay = true
+            // `displayIfNeeded` skips windowless views. `display(_:)` forces their drawRect into
+            // the backing store that `cacheDisplay` composites later.
+            view.display(view.bounds)
+        }
+        displayTree(body)
+    }
+    #endif
+
     // MARK: Layout
 
     override func layout() {
@@ -311,7 +344,13 @@ final class PaletteContentView: NSView {
         // curve from the card's top (PaletteFieldBlurView.rowFade) and blurs under the field, and the field stays above
         // it, live for typing. At rest the top inset keeps every row below the field and nothing fades.
         let underField = listFrame.minY
-        listHost.frame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
+        let scrollFrame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
+        #if DEBUG
+        if list.superview === body {
+            list.frame = scrollFrame
+        }
+        #endif
+        listHost.frame = scrollFrame
         listHost.topClip = 0
         listHost.topCurve = PaletteFieldBlurView.rowFade
         listUnderField = underField

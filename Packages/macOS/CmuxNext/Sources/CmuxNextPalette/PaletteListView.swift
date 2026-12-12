@@ -232,6 +232,42 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         heldHeights = rowHeights
     }
 
+    #if DEBUG
+    /// Reparenting the scroll view for a bitmap shot bypasses the window-backed display pass that normally
+    /// paints its clip, table and view-based cells. Ask each visible layer to draw before the parent cache walks it.
+    func prepareForOffscreenCapture() {
+        tile()
+        layoutSubtreeIfNeeded()
+        contentView.layoutSubtreeIfNeeded()
+        documentView?.layoutSubtreeIfNeeded()
+
+        // A windowless table does not ask its delegate for cells during `tile()`. Materialize the
+        // rows explicitly so `cacheDisplay` has the same view hierarchy the window server paints.
+        for row in 0..<table.numberOfRows {
+            _ = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+            _ = table.rowView(atRow: row, makeIfNecessary: true)
+        }
+        tile()
+        layoutSubtreeIfNeeded()
+
+        let views: [NSView] = [self, contentView, documentView].compactMap { $0 }
+        for view in views {
+            view.needsDisplay = true
+            view.displayIfNeeded()
+        }
+        table.enumerateAvailableRowViews { rowView, row in
+            rowView.needsDisplay = true
+            rowView.displayIfNeeded()
+            if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: true) {
+                cell.needsDisplay = true
+                cell.displayIfNeeded()
+            }
+        }
+        table.needsDisplay = true
+        table.displayIfNeeded()
+    }
+    #endif
+
     private func refresh(_ id: String?, hoverAnimated: Bool = true) {
         guard let id, let row = rowIndexByID[id] else { return }
         if let rowView = table.rowView(atRow: row, makeIfNecessary: false) as? PaletteTableRowView {

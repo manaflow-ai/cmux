@@ -25,6 +25,8 @@ let package = Package(
         // Every host's scenes in one app: a sidebar of each screen and panel in its named states, window-size
         // presets, light/dark (docs/cmux-next/ui-gallery.md). gallery.sh builds it and swaps it in on each save.
         .executable(name: "cmux-ui-gallery", targets: ["UiGallery"]),
+        .executable(name: "cmux-ui-palette", targets: ["UiPaletteHost"]),
+        .executable(name: "cmux-ui-terminal", targets: ["UiTerminalHost"]),
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -55,7 +57,7 @@ let package = Package(
             dependencies: [
                 "UiShellScenes", "UiHomeScenes", "UiLayoutScenes", "UiBrowserScenes", "UiAgentPaneScenes",
                 "UiScreenScenes", "UiSettingsScenes", "UiCloudScenes", "UiActionsScenes", "UiAccountsScenes",
-                "UiShellShootKit",
+                "UiPaletteScenes", "UiTerminalScenes", "UiShellShootKit",
             ],
             path: "Sources/UiGallery"
         ),
@@ -177,6 +179,32 @@ let package = Package(
                 "UiShellShootKit",
             ],
             path: "Sources/UiAccountsScenes"
+        ),
+        .executableTarget(
+            name: "UiPaletteHost",
+            dependencies: ["UiPaletteScenes", "UiShellShootKit"],
+            path: "Sources/UiPaletteHost"
+        ),
+        .target(
+            name: "UiPaletteScenes",
+            dependencies: [
+                .product(name: "CmuxNextUiPaletteModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiPaletteScenes"
+        ),
+        .executableTarget(
+            name: "UiTerminalHost",
+            dependencies: ["UiTerminalScenes", "UiShellShootKit"],
+            path: "Sources/UiTerminalHost"
+        ),
+        .target(
+            name: "UiTerminalScenes",
+            dependencies: [
+                .product(name: "CmuxNextUiTerminalModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiTerminalScenes"
         ),
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
         .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellScenes", "UiShellShootKit"]),
