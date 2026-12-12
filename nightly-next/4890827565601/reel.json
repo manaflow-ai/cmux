@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "build": "4890827565601",
+  "notes": "notes/4890827565601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 42950,
+      "title": "fix(next): show device hub startup failures and retry initialization",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80699,
+      "title": "iOS: a keyboard show reversed into a hide no longer flashes the composer off screen",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80976,
+      "title": "chat-move readback: delete the Cloud machines its moves left",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80925,
+      "title": "fix(acpmux): mesh_relay grant-reload test's sender carries a daemon id (#78608 base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79992,
+      "title": "cmux NEXT: fix the swift test base red (classic grouped pin order; Updated card hover test waits for the close)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80943,
+      "title": "ci: route pr-router status posts and the path-route label read off the shared job token",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80531,
+      "title": "ci: clear short timeout ratchet base red",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80531/hv-91eea110859a-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 81001,
+      "title": "acpmux: shard-gate the hook_owned_settings test module",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80905,
+      "title": "ci: nightly-sim script-missing resolves the step working-directory; ci-web fsr-bun-cache runs from the repo root",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80914,
+      "title": "ci: sync live_ref_steps.py to ci-stable bytes (live-ref-steps red on nightly.yml)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81040,
+      "title": "Fix Classic import terminal restoration",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80896,
+      "title": "test(nightly): register base nightly steps, exempt the repeated overlay step",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80876,
+      "title": "ci(tui): probe the exact published tip before deepening release history",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80892,
+      "title": "test(ci): enforce RC reuse eligibility on both download attempts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80774,
+      "title": "ci(ios): fall back to selected Xcode when the version probe fails",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80964,
+      "title": "ci: declare the ctl-linux, GUI-grant and nightly Linux runner labels; overflow-switch the Intel fallback plan",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80867,
+      "title": "ci: isolate signed canary CLI context and require a completed synthetic agent turn",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77030,
+      "title": "Usage & Billing: the profile menu's Usage opens one page for the plan, model usage and Cloud",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77030/hv-8b1f0da88a5a-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 80932,
+      "title": "Proof harness: find NEXT's socket folder and the app's own socket name; refuse with \"no automation socket\"",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80948,
+      "title": "cmux-tui package: check the VM has room for the workspace delta before restoring it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80522,
+      "title": "ci: seed and reuse one Rust toolchain bundle across Unix package targets",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80970,
+      "title": "acpmux fork test: a custom Claude Code profile is named my-claude, not the team's own launcher",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80355,
+      "title": "refactor(acpmux): sink five hub pieces into base (RFD 0280, base->hub 93 -> 78)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80941,
+      "title": "ci: jobs that lay ci-stable scripts/ci leave it out of what they diff, stage and check",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81029,
+      "title": "nightly: pass the prepared app to cmux-ci artifact-put as FILE, not --file (RFD 0265 shadow)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74596,
+      "title": "vault edge e2e: a failed platform call records the platform's message, not only its code",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80703,
+      "title": "ci: run the router's landing gates on a ready head's push",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81000,
+      "title": "mobile Worker: session timeline on in production for verified manaflow.ai accounts (deploys prod)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70150,
+      "title": "cmux-tui: dev builds compile proc macros and build scripts at opt-level 0",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/70150/hv-353d51b4f335-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
