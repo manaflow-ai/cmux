@@ -4022,8 +4022,8 @@
   color: var(--polish-muted);
 }
 
-/* Vertical hairline guide centered directly under the 20 px provider mark (16 px pad + 10 px = 26 px).
-   Child content starts at 16 + 20 + 12 = 48 px, plumb with the parent provider title. */
+/* Child content starts at 16 + 20 + 12 = 48 px, plumb with the parent provider title. No guide line:
+   the indent alone ties the accounts to their provider. */
 :root[data-settings-look="refined"] .settings .models-stack-children {
   position: relative;
   display: flex;
@@ -4031,20 +4031,9 @@
   padding: 0 var(--look-row-pad-x) var(--ds-space-2) calc(var(--look-row-pad-x) + 20px + var(--row-main-gap));
 }
 
-:root[data-settings-look="refined"] .settings .models-stack-children::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: calc(var(--look-row-pad-x) + 10px);
-  inset-block-start: 0;
-  inset-block-end: var(--ds-space-3);
-  inline-size: 1px;
-  background: var(--look-line);
-  pointer-events: none;
-}
-
 :root[data-settings-look="refined"] .settings .models-stack-children > .models-stack-child.row {
-  padding: var(--ds-space-2) 0;
-  min-block-size: 42px;
+  padding: var(--ds-space-3) 0;
+  min-block-size: 56px;
   background-image: none;
   box-shadow: none;
   border-top: 1px solid color-mix(in srgb, var(--look-line) 75%, transparent);
@@ -4056,6 +4045,9 @@
 
 :root[data-settings-look="refined"] .settings .models-stack-child .row-label {
   max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 :root[data-settings-look="refined"] .settings .models-stack-child .models-row-meta {
@@ -4613,7 +4605,7 @@
 }
 
 :root[data-settings-look="refined"] .ui-popup.models-picker .models-picker-scroll.models-picker-columns {
-  grid-template-columns: 13.75rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   column-gap: var(--look-px-10);
 }
 
@@ -5254,4 +5246,86 @@
 :root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .group > .rows,
 :root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] [data-card] {
   transition: none;
+}
+
+/* Settings > Models: an account row's plan usage (AccountUsageLine.tsx): the 5-hour window and the
+   week side by side before the row's menu, in fixed 148 px slots so the bars line up down the list.
+   Each slot is a label line (name and time to reset, share used at the end) over a 4 px bar.
+   Amber from 80% used, red from 90%. */
+:root[data-settings-look="refined"] .settings .models-usage-cells {
+  display: grid;
+  grid-template-columns: 148px 148px;
+  column-gap: var(--ds-space-4);
+  flex: none;
+  margin-inline-end: var(--ds-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-value {
+  flex: none;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-bar {
+  display: block;
+  block-size: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-bar-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--polish-ink) 55%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="warn"] .models-usage-value {
+  color: var(--warning);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="warn"] .models-usage-bar-fill {
+  background: var(--warning);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="critical"] .models-usage-value {
+  color: var(--danger);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="critical"] .models-usage-bar-fill {
+  background: var(--danger);
+}
+
+/* An account's plan on its own line under its name; "Out of usage" in red takes its place. */
+:root[data-settings-look="refined"] .settings .models-row-plan {
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
+  color: var(--danger);
 }

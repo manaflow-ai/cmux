@@ -70,6 +70,10 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
         var engine: TelemetryEngine?
         var configuration: Configuration?
         var isTeam = false
+        /// The session timeline is on (``SessionTimeline``): its records are accepted whatever the build's policy says.
+        var timeline = false
+        /// The policy alone says off and only the timeline keeps the uplink open: nothing but its records is taken.
+        var timelineOnly = false
         /// The policy's verdict; true until the uplink starts, so early records wait for it.
         var local = true
         var remote = TelemetryRemotePolicy.default
@@ -159,6 +163,22 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
         reevaluate()
     }
 
+    /// The session timeline turned on or off (``SessionTimeline/isOn``: granted by the service and not switched
+    /// off). On, its `timeline_event` records are taken in any build; off, the policy alone decides again.
+    public func setTimeline(on: Bool) {
+        let (changed, engine) = state.withLock { state -> (Bool, TelemetryEngine?) in
+            defer { state.timeline = on }
+            if !on { state.intake.removeAll { $0.kind == .timelineEvent } }
+            return (state.timeline != on, state.engine)
+        }
+        guard changed else { return }
+        reevaluate()
+        if !on, let engine {
+            // task-owner: drops the timeline's waiting records; ends when done.
+            Task { await engine.drop(kind: .timelineEvent) }
+        }
+    }
+
     /// The person's choice or the developer switch may have changed: read the policy again.
     public func reevaluate() {
         let (engine, local) = state.withLock { state -> (TelemetryEngine?, Bool) in
@@ -166,10 +186,14 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
             let enablement = TelemetryEnablement(
                 config: configuration.client.buildConfig, isTeam: state.isTeam,
                 appStoreShares: configuration.appStoreShares(), developerSwitch: configuration.developerSwitch())
-            state.local = enablement.isEnabled
+            // The session timeline keeps the uplink open for its own records when the policy says off (a Debug
+            // build, an App Store build whose person does not share): the service granted that account.
+            let open = enablement.isEnabled || state.timeline
+            state.local = open
+            state.timelineOnly = !enablement.isEnabled && state.timeline
             // Off drops what waits at once; the engine clears the outbox and its file.
-            if !enablement.isEnabled { state.intake = [] }
-            return (state.engine, enablement.isEnabled)
+            if !open { state.intake = [] } else if state.timelineOnly { state.intake.removeAll { $0.kind != .timelineEvent } }
+            return (state.engine, open)
         }
         // The engine reads the verdict itself; off also clears what it holds.
         guard let engine, !local else { return }
@@ -191,6 +215,7 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
     public func submit(_ record: TelemetryRecord) {
         let engine: TelemetryEngine? = state.withLock { state in
             guard state.local, state.remote.enabled else { return nil }
+            if record.kind == .timelineEvent ? !state.timeline : state.timelineOnly { return nil }
             var record = record
             if state.remote.sampleEvery > 1, Self.isSampled(record) {
                 state.seen += 1
