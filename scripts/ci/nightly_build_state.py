@@ -143,8 +143,8 @@ def owned(runner: str) -> bool:
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only M4 Pro minis (<member>-glaeda-nightly-only-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:
@@ -181,8 +181,21 @@ def flagged() -> bool:
     return os.environ.get(KEEP_STATE_FLAG) == '1'
 
 
+NEXT_STATE_TRACKS = ('nightly-next', 'rc')
+
+
 def state_key(runner: str) -> str:
     return ONE_JOB_STATE if flagged() else runner
+
+
+def track_state_key(runner: str, track: str = 'nightly-next') -> str:
+    """Keep RC DerivedData separate from nightly-next (different ARCHS/defines/icon) while sharing notices crates."""
+    base = state_key(runner)
+    return f'rc-{base}' if track == 'rc' else base
+
+
+def runner_state_roots(home: Path, runner: str) -> tuple[Path, ...]:
+    return tuple((home / STATE_ROOT / track_state_key(runner, t)).resolve() for t in NEXT_STATE_TRACKS)
 
 
 def one_job_host_root(home: Path) -> Path:
@@ -227,6 +240,11 @@ LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
 LEASE_BOUND_DEFAULT_MINUTES = 360
 # The waiter keeps this much of its own bound for its build.
 LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
+# The longest a job waits for the kept tree, whatever the holder's bound: past it a cold build in its own workspace
+# is faster than more waiting. Run 48757528629's nightly-next-build (2026-12-11) waited 2138 s at "Start
+# Release DerivedData empty" behind earlier runs' holders (its bound was the 6 h default), then built from empty
+# DerivedData in 394 s; the run showed no step moving for 35 min.
+LEASE_WAIT_MAX_SECONDS = 10 * 60
 LEASE_POLL_SECONDS = 10
 
 
@@ -257,7 +275,7 @@ def take_lease(state: Path) -> bool:
     started = time.time()
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
           'worker': worker_pid(), 'job': job, 'deadline': int(started + lease_bound_seconds(job))}
-    own_end = started + max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS)
+    own_end = started + min(LEASE_WAIT_MAX_SECONDS, max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS))
     announced = False
     while True:
         holder: dict = {}
@@ -568,7 +586,7 @@ def mark_built(workspace: Path, home: Path, runner: str) -> bool:
     if not (dedicated(runner) or flagged()) or not derived.is_symlink():
         return False
     state_file = derived.resolve().parent / INCREMENTAL_STATE
-    if (home / STATE_ROOT / state_key(runner)).resolve() not in state_file.parents:
+    if not any(root in state_file.parents for root in runner_state_roots(home, runner)):
         return False
     state = read_state(state_file)
     if not checkpoint_complete(state):
@@ -640,9 +658,9 @@ def notices_cache(home: Path, runner: str) -> Path:
 
 
 def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str) -> bool:
-    if not (keeps_state(runner) or flagged()) or track != 'nightly-next':
+    if not (keeps_state(runner) or flagged()) or track not in NEXT_STATE_TRACKS:
         return False
-    runner_state = home / STATE_ROOT / state_key(runner)
+    runner_state = home / STATE_ROOT / track_state_key(runner, track)
     if flagged():
         runner_state.mkdir(parents=True, exist_ok=True)
         for private in (home / STATE_ROOT, runner_state):
@@ -675,6 +693,7 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
                   f'in {runner_state / identity}')
         else:
             print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
+            print(f'swift-build: {mode} reason={why}')
         if output := os.environ.get('GITHUB_OUTPUT'):
             with open(output, 'a', encoding='utf-8') as stream:
                 stream.write(f'mode={mode}\n')
@@ -701,22 +720,29 @@ def toolchain_identity() -> str:
 
 
 def seed_packages(packages: Path, workspace: Path) -> None:
-    """The host's package checkouts, seeded once from this slot's own (a clone, so nothing is fetched again),
-    without the slot's workspace-state.json."""
+    """The host's package checkouts, seeded once from this slot's own (or sibling nightly-next host root for rc)
+    as a clone so nothing is fetched again, without workspace-state.json."""
     if packages.exists():
         return
-    slot = workspace / '.spm-cache'
-    if slot.is_dir():
+    candidates = [workspace / '.spm-cache']
+    if packages.parent.name == 'rc':
+        candidates.append(packages.parent.parent / 'nightly-next' / 'SourcePackages')
+    for slot in candidates:
+        if not slot.is_dir():
+            continue
+        resolved = slot.resolve()
+        if not any(resolved.iterdir()):
+            continue
         staging = packages.with_name(f'{packages.name}.seed.{os.getpid()}')
         remove(staging)
         try:
             import apfs_clone
-            cloned = apfs_clone.clone_directory(slot.resolve(), staging)
+            cloned = apfs_clone.clone_directory(resolved, staging)
         except (ImportError, OSError):
             cloned = False
         try:
             if not cloned:
-                shutil.copytree(slot.resolve(), staging, symlinks=True)
+                shutil.copytree(resolved, staging, symlinks=True)
             # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
             # that one slot's artifacts (run 43304572615). The build's resolve writes this tree's own.
             remove(staging / 'workspace-state.json')
@@ -774,7 +800,52 @@ def prune_reason(root: Path) -> str:
 BUILD_DATABASE = ('Build/Intermediates.noindex/XCBuildData',)
 
 
-def prune_host(root: Path) -> str:
+# A per-path identity tree (RUNNER_STATE/<32 hex>: CompilationCache, SourcePackages, incremental.json) no build read
+# for this long belongs to a source path that no longer builds here: prepare_incremental drops another identity's
+# DerivedData but kept its compilation cache and package checkouts for good (the second NIGHTLY publisher, 2026-12-11:
+# two retired paths' trees, 12 GiB, idle 19-20 h, while the data volume sat at 17 GiB free and the host root's own
+# compilation cache was next in line). Leo, 2026-12-10: "but we should aim for 0 full rebuilds".
+IDENTITY_IDLE_HOURS = 12
+IDENTITY_NAME = re.compile(r'^[0-9a-f]{32}$')
+
+
+def last_write(path: Path) -> float:
+    """The newest mtime of PATH and its direct entries (a build rewrites incremental.json and the cache folders)."""
+    newest = path.lstat().st_mtime
+    for entry in path.iterdir():
+        try:
+            newest = max(newest, entry.lstat().st_mtime)
+        except OSError:
+            pass
+    return newest
+
+
+def evict_idle_identities(runner_state: Path, keep: set[str], now: float | None = None) -> int:
+    """Remove RUNNER_STATE's identity trees idle IDENTITY_IDLE_HOURS (never the host build root, the notices cache, or
+    an identity in KEEP); prints one line each and returns the bytes freed. They go before any cache a live build
+    reads: the host root's compilation cache and DerivedData are the last thing a full disk costs."""
+    now = time.time() if now is None else now
+    freed = 0
+    if not runner_state.is_dir():
+        return 0
+    for tree in sorted(runner_state.iterdir()):
+        if not IDENTITY_NAME.match(tree.name) or tree.name in keep or tree.is_symlink() or not tree.is_dir():
+            continue
+        try:
+            idle = (now - last_write(tree)) / 3600
+        except OSError:
+            continue
+        if idle < IDENTITY_IDLE_HOURS:
+            continue
+        size = tree_bytes(tree)
+        remove(tree)
+        freed += size
+        print(f'NEXT build cache evicted: {tree} ({size / 2**30:.1f} GiB): another source path\'s compilation cache and '
+              f'package checkouts, no build for {idle:.0f} h (over {IDENTITY_IDLE_HOURS})', flush=True)
+    return freed
+
+
+def prune_host(root: Path, workspace: Path | None = None) -> str:
     """Drop ROOT's CAS (a path this script made) when prune_reason says so; returns the reason, or ''. The DerivedData
     stays: a clean build writes the same DerivedData back, so emptying it makes no room for this build and turns it
     into a clean one; a full disk is the disk-hygiene pass's job. After a crashed Xcode build service only the build
@@ -785,14 +856,19 @@ def prune_host(root: Path) -> str:
         (root / HOST_CRASH_MARK).unlink(missing_ok=True)
         print(f'NEXT host build root: the Xcode build service crashed in the last build; removed only its build '
               f'database ({", ".join(BUILD_DATABASE)}) in {root}', flush=True)
+    # Other caches go first, every build: idle identity trees of retired source paths (evict_idle_identities).
+    if root.name == HOST_ROOT_NAME:
+        keep = {hashlib.sha256(f'{workspace.resolve()}'.encode()).hexdigest()[:32]} if workspace else set()
+        evict_idle_identities(root.parent, keep)
     why = prune_reason(root)
     if not why:
         return ''
     cache = root / 'CompilationCache'
     freed = tree_bytes(cache) if cache.is_dir() and not cache.is_symlink() else 0
     remove(cache)
-    print(f'NEXT host build root pruned: {why}; removed CompilationCache ({freed / 2**30:.1f} GiB) in {root}; '
-          'kept DerivedData (a clean build writes it back)', flush=True)
+    print(f'NEXT host build root pruned: {why} after evicting every idle cache this script owns; removed '
+          f'CompilationCache ({freed / 2**30:.1f} GiB) in {root}; kept DerivedData (a clean build writes it back)',
+          flush=True)
     return why
 
 
@@ -803,7 +879,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    prune_host(root)
+    prune_host(root, workspace)
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
@@ -873,7 +949,7 @@ def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
     derived = workspace / 'build-universal'
     if derived.is_symlink():
         slot = derived.resolve()
-        if (home / STATE_ROOT / state_key(runner)).resolve() in slot.parents:
+        if any(r in slot.parents for r in runner_state_roots(home, runner)):
             remove(slot.parent / INCREMENTAL_STATE)
             remove(slot)
     remove(derived)
@@ -893,7 +969,7 @@ def main(argv: list[str]) -> int:
     workspace = Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve()
     if len(argv) == 3 and argv[1] == 'prepare':
         runner = os.environ.get('RUNNER_NAME', '')
-        if (keeps_state(runner) or flagged()) and argv[2] == 'nightly-next':
+        if (keeps_state(runner) or flagged()) and argv[2] in NEXT_STATE_TRACKS:
             if prepare(workspace, Path.home(), runner, argv[2], toolchain_identity()):
                 cache = notices_cache(Path.home(), runner)
                 print(f'NEXT third-party notices read crate sources kept in {cache}')
@@ -914,6 +990,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == 'prepare-host':
         mode, why = prepare_host(Path(argv[2]), workspace, toolchain_identity())
         print(f'NEXT Release build: {mode} DerivedData ({why}) in {Path(argv[2]) / "DerivedData"} (host build root)')
+        # One fixed-form line per Release build, for counting clean builds from the run logs.
+        print(f'swift-build: {mode} reason={why}')
         # This decides the build, not the slot's own prepare line above it in the log.
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as stream:
