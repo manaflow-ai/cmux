@@ -504,7 +504,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   // layer is kept while it is open, also while its row is out of the list (a long chat's rows are
   // virtual): the editor stays in the same parent, so it is never mounted again and keeps its words.
   const editingMarker = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
-  const editorScrollerKept = useRef<{ id: string; scroller: Element }>();
+  const editorScrollerKept = useRef<{ id: string; scroller: Element } | undefined>(undefined);
   const editorScroller =
     editingMarker?.scroller ??
     (editing && editorScrollerKept.current?.id === editing.id ? editorScrollerKept.current.scroller : undefined);
