@@ -159,6 +159,7 @@ jobs:
             scripts/ci/pr_merge_diff.py
             scripts/ci/pr_router.json
             scripts/ci/pr_plan_shadow.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/pr_plan_outside.json
             scripts/ci/_vendor/
             docs/benches/relevance-map.toml
@@ -1309,6 +1310,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_config.py
             scripts/ci/ios_fast_verdict.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/ci_steps.py
@@ -1452,6 +1454,7 @@ jobs:
             scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
