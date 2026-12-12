@@ -245,6 +245,16 @@ impl StandInHost {
     /// application reads every session (so the daemon sees a lost link and starts its resume
     /// lease); the returned task ends with the daemon, and aborting it drops every session.
     async fn serve(&self, name: &str, resume_lease: Duration) -> (UnixServer, ReadSessions) {
+        let (server, reading, _daemon) = self.serve_daemon(name, resume_lease).await;
+        (server, reading)
+    }
+
+    /// [`Self::serve`], with the daemon itself, to end its sessions as a stopping daemon does.
+    async fn serve_daemon(
+        &self,
+        name: &str,
+        resume_lease: Duration,
+    ) -> (UnixServer, ReadSessions, Arc<RemoteDaemon>) {
         let auth =
             AuthDatabase::load_or_create(self.path("daemon"), "relink-logins", true).unwrap();
         let (daemon, mut accepted) = RemoteDaemon::with_policy(
@@ -254,7 +264,7 @@ impl StandInHost {
         )
         .unwrap();
         let socket = self.path(name);
-        let server = serve_unix(daemon, &socket, MAX_CARRIER_FRAME_BYTES).await.unwrap();
+        let server = serve_unix(daemon.clone(), &socket, MAX_CARRIER_FRAME_BYTES).await.unwrap();
         let pending = self.path("daemon-path.next");
         fs::write(&pending, socket.to_string_lossy().as_bytes()).unwrap();
         fs::rename(&pending, self.path("daemon-path")).unwrap();
@@ -265,7 +275,7 @@ impl StandInHost {
                     .spawn(async move { while let Ok(Some(_)) = connection.receive().await {} });
             }
         });
-        (server, ReadSessions(reading))
+        (server, ReadSessions(reading), daemon)
     }
 
     fn options(&self) -> ClientRuntimeOptions {
@@ -575,6 +585,40 @@ async fn a_daemon_restart_costs_no_ssh_login() {
     let after = &host.log()[mark..];
     assert_eq!(host.count_since(mark, "login"), 0, "logins after the restart: {after:?}");
     assert!(host.count_since(mark, "mux") >= 2, "the redial and the relink: {after:?}");
+    host.assert_one_login_in_flight();
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    second.shutdown().await.unwrap();
+}
+
+/// A daemon that stops ends its sessions with the notice its client asked for
+/// (`session-close-notice-v1`): the client opens its new session on the next daemon at once,
+/// with no remote start spent on a resume that daemon must refuse, and no ssh login.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopping_daemon_costs_no_resume_attempt() {
+    let host = StandInHost::new();
+    let lease = cmux_remote::daemon::DEFAULT_RESUME_LEASE;
+    let (first, first_clients, first_daemon) = host.serve_daemon("daemon-a.sock", lease).await;
+    let runtime = start(host.options()).await;
+    let mut sessions = runtime.subscribe_sessions();
+    await_ready(&host).await;
+    // The next daemon already serves (the next remote start reaches it), so each remote start
+    // after the mark is one the client chose.
+    let (second, _second_clients) = host.serve("daemon-b.sock", lease).await;
+    let mark = host.log().len();
+
+    // The first daemon stops: it ends its sessions as a stopping runtime does, then goes.
+    first_daemon.end_sessions(Duration::from_secs(1)).await;
+    drop(first_clients);
+    first.shutdown().await.unwrap();
+    if tokio::time::timeout(HANG_GUARD, sessions.changed()).await.is_err() {
+        panic!("no new session after the daemon stopped; ssh runs: {:?}", host.log());
+    }
+    await_ready(&host).await;
+
+    let after = &host.log()[mark..];
+    assert_eq!(host.count_since(mark, "login"), 0, "logins after the stop: {after:?}");
+    assert_eq!(host.count_since(mark, "mux"), 1, "only the new session's remote start: {after:?}");
     host.assert_one_login_in_flight();
 
     tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();

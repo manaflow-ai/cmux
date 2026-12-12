@@ -209,6 +209,9 @@ pub struct ServerConnection {
     input_at_ms: AtomicU64,
     /// The session's tunnel mode, fixed for its life (`crate::tunnel_resume`).
     tunnel: TunnelReplay,
+    /// The session's hello asked for the notice that its session ends
+    /// (`crate::session_close_notice`).
+    close_notice: Option<crate::session_close_notice::Asked>,
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +356,7 @@ impl ServerConnection {
         service_authority: ServiceAuthority,
         session: ReliableSession,
         lane_bindings: Vec<Vec<Lane>>,
+        close_notice: Option<crate::session_close_notice::Asked>,
     ) -> Arc<Self> {
         let device_id = key.device_id.clone();
         let session_id = key.session;
@@ -391,6 +395,7 @@ impl ServerConnection {
             opened: Instant::now(),
             input_at_ms: AtomicU64::new(0),
             tunnel,
+            close_notice,
         })
     }
 
@@ -770,6 +775,32 @@ impl ServerConnection {
         self.close_if_disconnected_generation(None).await.map(|_| ())
     }
 
+    /// The daemon ends for good: tell a client whose hello asked that this session ends
+    /// (`crate::session_close_notice`), while its carrier is up, then close the session. A
+    /// held session (no carrier) gets no notice; its client's resume is refused as before.
+    async fn end_with_notice(&self, within: Duration) {
+        let connected =
+            self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state
+                == ConnectionState::Connected;
+        if let Some(_asked) = self.close_notice
+            && connected
+        {
+            let generation = self.current_generation();
+            let _ = tokio::time::timeout(
+                within,
+                self.send_in_generation(
+                    Some(generation),
+                    Lane::Control,
+                    0,
+                    Bytes::new(),
+                    crate::session_close_notice::FLAGS,
+                ),
+            )
+            .await;
+        }
+        let _ = tokio::time::timeout(within, self.close()).await;
+    }
+
     async fn close_if_disconnected_generation(
         &self,
         disconnected_generation: Option<u64>,
@@ -883,6 +914,9 @@ pub struct RemoteDaemon {
     handshakes: Semaphore,
     approvals: Semaphore,
     revocation_monitor: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The daemon is ending ([`Self::end_sessions`]): it takes no new link, so a client it told
+    /// its session ended opens the new one on the next daemon, not on this one.
+    stopping: AtomicBool,
 }
 
 struct DaemonState {
@@ -901,6 +935,8 @@ struct PendingLinks {
     client_resume: BTreeMap<Lane, u64>,
     /// The tunnel mode every link of the group was told in its link-ready.
     tunnel: TunnelReplay,
+    /// The first link's hello asked for the session close notice.
+    close_notice: Option<crate::session_close_notice::Asked>,
     grant_generation: u64,
     service_authority: ServiceAuthority,
     /// A new session's admission permit, moved to `client_permits` once it
@@ -966,6 +1002,7 @@ impl RemoteDaemon {
             handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
             approvals: Semaphore::new(MAX_PENDING_APPROVALS),
             revocation_monitor: StdMutex::new(None),
+            stopping: AtomicBool::new(false),
         });
         daemon.spawn_revocation_monitor();
         Ok((daemon, accepted_rx))
@@ -982,6 +1019,12 @@ impl RemoteDaemon {
 
     pub async fn accept(self: &Arc<Self>, inbound: InboundLink) -> Result<(), DaemonError> {
         let (raw, evidence) = inbound.into_parts();
+        if self.stopping.load(Ordering::Acquire) {
+            // A retryable refusal: the client dials again and reaches the next daemon.
+            let refusal = HandshakeRefusal::retryable(DaemonError::Stopping.to_string());
+            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
+            return Err(DaemonError::Stopping);
+        }
         let Ok(permit) = self.handshakes.try_acquire() else {
             // Say so rather than drop the link: the client then retries on a named, retryable
             // refusal instead of "link closed during handshake". No drain: under a handshake
@@ -1200,6 +1243,7 @@ impl RemoteDaemon {
                 assigned: BTreeSet::new(),
                 client_resume: accepted.resume.clone(),
                 tunnel,
+                close_notice: crate::session_close_notice::asked(accepted.session_close_notice),
                 grant_generation: accepted.grant.revocation_generation,
                 service_authority: accepted.grant.authority.clone(),
                 client_permit: None,
@@ -1294,6 +1338,7 @@ impl RemoteDaemon {
                 pending.service_authority,
                 reliable,
                 lane_bindings,
+                pending.close_notice,
             );
             let mut state = self.state.lock().await;
             if state.clients.contains_key(&key) {
@@ -1478,6 +1523,20 @@ impl RemoteDaemon {
 
     pub async fn connections(&self) -> Vec<Arc<ServerConnection>> {
         self.state.lock().await.clients.values().cloned().collect()
+    }
+
+    /// This daemon ends for good (its process exits; no session it holds outlives it): end
+    /// every session, telling each connected client whose hello asked that its session ended
+    /// (`crate::session_close_notice`), so it opens a new session at once instead of a
+    /// resume the next daemon must refuse. Each session gets at most `within` for its notice
+    /// and its close; they end side by side.
+    pub async fn end_sessions(&self, within: Duration) {
+        self.stopping.store(true, Ordering::Release);
+        let mut ending = JoinSet::new();
+        for connection in self.connections().await {
+            ending.spawn(async move { connection.end_with_notice(within).await });
+        }
+        while ending.join_next().await.is_some() {}
     }
 
     pub async fn connection_snapshots(&self) -> Vec<ServerConnectionSnapshot> {
@@ -1983,6 +2042,8 @@ pub enum DaemonError {
     },
     GenerationExhausted,
     HandshakeBusy,
+    /// The daemon is ending ([`RemoteDaemon::end_sessions`]) and takes no new link.
+    Stopping,
     ApprovalBusy,
     HandshakeTimeout,
     Closed,
@@ -2009,6 +2070,7 @@ impl fmt::Display for DaemonError {
             }
             Self::GenerationExhausted => formatter.write_str("connection generation exhausted"),
             Self::HandshakeBusy => formatter.write_str("too many concurrent remote handshakes"),
+            Self::Stopping => formatter.write_str("the remote daemon is stopping"),
             Self::ApprovalBusy => formatter.write_str("too many pending enrollment approvals"),
             Self::HandshakeTimeout => formatter.write_str("remote handshake timed out"),
             Self::Closed => formatter.write_str("daemon connection is closed"),

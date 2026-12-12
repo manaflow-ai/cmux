@@ -46,6 +46,7 @@ pub mod service;
 mod service_window;
 pub mod services;
 pub mod session;
+mod session_close_notice;
 mod ssh_args;
 pub mod switch_duplicate;
 mod tunnel_pacing;

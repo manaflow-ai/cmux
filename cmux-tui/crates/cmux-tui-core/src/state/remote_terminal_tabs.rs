@@ -43,7 +43,9 @@ impl PresentationSnapshot {
     pub fn shown_title(&self, surface: &Surface) -> crate::TabTitle {
         let raw = surface.title();
         let remote_terminal = self.remote_terminal_id(surface).is_some_and(|id| {
-            matches!(self.remote_terminals[id.as_str()].object, RemoteObject::Terminal(_))
+            self.remote_terminals
+                .get(id.as_str())
+                .is_some_and(|tab| matches!(tab.object, RemoteObject::Terminal(_)))
         });
         if matches!(surface, Surface::Pty(_)) || remote_terminal {
             crate::TabTitle::terminal(&raw)

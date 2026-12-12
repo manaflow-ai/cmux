@@ -1698,7 +1698,15 @@ async fn fold_initial_ssh_probe(
         return Ok(None);
     }
     let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
-    authenticate_initial_ssh_route(&bootstrap, shutdown).await?;
+    let shared = tokio::select! {
+        result = bootstrap.connect_shared() => result?,
+        () = wait_for_shutdown_request(shutdown) => return Err(SshBootstrapInterrupted.into()),
+    };
+    // A live master carries the link's ssh, so its login is done. No master (sharing a
+    // caller manages, or one that could not open): the bootstrap runs as before.
+    if !shared {
+        return Ok(None);
+    }
     Ok(Some(serde_json::to_string(&bootstrap.installed_rule())?))
 }
 

@@ -336,6 +336,13 @@ impl Mux {
     ) -> bool {
         let Some(selectors) = self.ordinary_tab_selectors(target) else { return false };
         let shown = (!name.is_empty()).then(|| name.clone());
+        // Whether the tab showed a restored name before the commit: only then can an adoption
+        // between the commit and the block below have taken the old name.
+        let was_restored = self
+            .restored_tab_names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&target);
         if self
             .commit_ordinary_topology_operation_by(
                 actor,
@@ -360,13 +367,14 @@ impl Mux {
                 (Some(_), None) => {
                     restored.remove(&target);
                 }
-                (None, shown) => {
+                (None, shown) if was_restored => {
                     if let Some(surface) = state.surfaces.get(&target)
                         && surface.name() != shown
                     {
                         surface.set_name(shown);
                     }
                 }
+                (None, _) => {}
             }
         }
         // A kept tab (keep-layout) has no surface after a restart; its tree

@@ -284,8 +284,15 @@ impl SshBootstrapper {
     /// a password) before any bootstrap step, so command timeouts never
     /// include authentication. Does nothing when sharing is off.
     pub async fn connect(&self) -> Result<(), BootstrapError> {
-        self.config.connection_share.client_arguments(&self.ssh_target()).await?;
-        Ok(())
+        self.connect_shared().await.map(|_| ())
+    }
+
+    /// [`Self::connect`], and whether a shared connection now carries this target's later ssh
+    /// runs (their login is done). False when sharing is off or no master could open: each
+    /// later ssh then logs in on its own.
+    pub async fn connect_shared(&self) -> Result<bool, BootstrapError> {
+        let arguments = self.config.connection_share.client_arguments(&self.ssh_target()).await?;
+        Ok(!arguments.is_empty())
     }
 
     fn ssh_target(&self) -> SshTarget {

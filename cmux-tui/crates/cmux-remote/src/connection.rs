@@ -324,6 +324,9 @@ pub struct ClientConnection {
     /// Reconnect attempts do not hold this gate while dialing or replaying.
     shutdown_gate: Mutex<()>,
     deferred_receive: StdMutex<Option<Result<ReceivedFrame, ConnectionError>>>,
+    /// The daemon said it ends this session (`crate::session_close_notice`): frames it sent
+    /// before still arrive, and the end of this carrier is the session's end, not a cut.
+    close_noticed: AtomicBool,
     last_received: StdMutex<Instant>,
     /// Woken on every received frame, so a heartbeat whose answer an
     /// application reader consumed sees it at once.
@@ -546,6 +549,7 @@ impl ClientConnection {
             receiving: Mutex::new(()),
             shutdown_gate: Mutex::new(()),
             deferred_receive: StdMutex::new(None),
+            close_noticed: AtomicBool::new(false),
             last_received: StdMutex::new(Instant::now()),
             received: Notify::new(),
             closed: AtomicBool::new(false),
@@ -947,6 +951,11 @@ impl ClientConnection {
             match session.receive().await {
                 Ok(Some(frame)) => {
                     self.mark_received();
+                    if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags)
+                    {
+                        self.close_noticed.store(true, Ordering::Release);
+                        continue;
+                    }
                     if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                         continue;
                     }
@@ -1004,6 +1013,10 @@ impl ClientConnection {
         match session.receive().await {
             Ok(Some(frame)) => {
                 self.mark_received();
+                if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags) {
+                    self.close_noticed.store(true, Ordering::Release);
+                    return true;
+                }
                 if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                     return true;
                 }
@@ -1204,6 +1217,9 @@ impl ClientConnection {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
         }
+        if self.close_noticed.load(Ordering::Acquire) {
+            return Err(self.end_closed_session().await);
+        }
         let mut close_state = self.close_state.subscribe();
         let _reconnecting = match deadline {
             None => self.lock_reconnecting(&mut close_state).await?,
@@ -1251,6 +1267,18 @@ impl ClientConnection {
             self.retire_gone_session().await;
         }
         result
+    }
+
+    /// The daemon said it ended this session (`crate::session_close_notice`) and its carrier
+    /// ended after: the session is gone as surely as one whose resume the daemon refused, so
+    /// it ends the same way, with no redial spent on a resume that cannot succeed.
+    async fn end_closed_session(&self) -> ConnectionError {
+        self.session_unavailable.store(true, Ordering::Release);
+        if !self.closed.load(Ordering::Acquire) {
+            self.set_diagnostics_state(ConnectionState::Disconnected);
+        }
+        self.retire_gone_session().await;
+        ConnectionError::SessionUnavailable
     }
 
     /// Close the carrier of a session the daemon no longer has, so a reader
@@ -1364,6 +1392,11 @@ impl ClientConnection {
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
+            }
+            // A reader took the daemon's notice that the session ended
+            // (`crate::session_close_notice`) after this recovery began: dial no resume.
+            if self.session_unavailable() || self.close_noticed.load(Ordering::Acquire) {
+                return Err(ConnectionError::SessionUnavailable);
             }
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });

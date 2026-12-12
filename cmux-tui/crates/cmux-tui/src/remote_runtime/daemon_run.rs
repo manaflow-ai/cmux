@@ -250,7 +250,7 @@ pub(super) async fn run_daemon(
             push_unique_route(&mut routes, unix_route);
 
             let admin = serve_admin_with_mux_binding(
-                daemon,
+                daemon.clone(),
                 &admin_socket,
                 routes.clone(),
                 Some(lifecycle_id.clone()),
@@ -302,7 +302,27 @@ pub(super) async fn run_daemon(
                 options.local_sockets.clone(),
                 acpmux_socket,
             );
-            services.run_with_shutdown(clients, shutdown).await;
+            // The owner's stop ends every session before the services stop: a client whose
+            // hello asked is told its session ended (`session-close-notice-v1`) while its
+            // carrier is still up, so it opens a new session at once rather than a resume the
+            // next daemon must refuse. The services stop after, so no service's cleanup closes
+            // a session before its notice.
+            let (services_stop, services_stopped) = watch::channel(false);
+            let mut owner_stop = shutdown;
+            let run = services.run_with_shutdown(clients, services_stopped);
+            tokio::pin!(run);
+            tokio::select! {
+                () = &mut run => {}
+                () = wait_for_shutdown(&mut owner_stop) => {
+                    // The services keep running while the sessions end: a handler that holds a
+                    // session's control lane finishes its send, so the notice is not held up.
+                    let ending = async {
+                        daemon.end_sessions(SESSION_END_NOTICE_WITHIN).await;
+                        let _ = services_stop.send(true);
+                    };
+                    tokio::join!(ending, &mut run);
+                }
+            }
         } else {
             shutdown_failures.push(anyhow!("daemon owner stopped during startup"));
         }
@@ -398,6 +418,9 @@ fn report_unknown_kid(kid: &str) {
 
 /// Each step of an unknown-kid report (connect is local and immediate).
 const UNKNOWN_KID_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
+/// The longest a stopping daemon spends on one session's end notice, and again on its close
+/// (`RemoteDaemon::end_sessions`); the sessions end side by side.
+const SESSION_END_NOTICE_WITHIN: Duration = Duration::from_millis(250);
 
 pub(super) async fn load_daemon_auth_during_handoff(
     state_dir: &Path,

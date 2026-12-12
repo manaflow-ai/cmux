@@ -367,6 +367,8 @@ pub struct AcceptedSecureLink {
     pub tunnel_resume: bool,
     /// The hello asked for `link-probe-v1` (`crate::link_probe`).
     pub link_probe: bool,
+    /// The hello asked for `session-close-notice-v1` (`crate::session_close_notice`).
+    pub session_close_notice: bool,
 }
 
 pub(crate) struct VerifiedSecureLink {
@@ -379,6 +381,7 @@ pub(crate) struct VerifiedSecureLink {
     early: Vec<Bytes>,
     tunnel_resume: bool,
     link_probe: bool,
+    session_close_notice: bool,
 }
 
 /// The range a client's prelude offers: `protocol` up to `protocol_max`.
@@ -475,6 +478,10 @@ struct ClientHello {
     /// an older daemon ignores it and its link-ready never grants it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     link_probe: bool,
+    /// The client asks for `session-close-notice-v1` (`crate::session_close_notice`). Absent
+    /// from an older client, which never gets the notice; an older daemon ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    session_close_notice: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -815,6 +822,7 @@ async fn complete_handshake(
             early,
             tunnel_resume: crate::tunnel_resume::requested(),
             link_probe: crate::link_probe::requested(),
+            session_close_notice: crate::session_close_notice::requested(),
         })
         .map_err(CryptoError::Json)?;
         // IK is chosen only with a pinned key.
@@ -933,6 +941,7 @@ pub(crate) async fn verify_secure_link(
         early,
         tunnel_resume: hello.tunnel_resume,
         link_probe: hello.link_probe,
+        session_close_notice: hello.session_close_notice,
     })
 }
 
@@ -992,6 +1001,7 @@ pub(crate) async fn authorize_secure_link(
         connection_attempt: verified.connection_attempt,
         tunnel_resume: verified.tunnel_resume,
         link_probe: verified.link_probe,
+        session_close_notice: verified.session_close_notice,
     })
 }
 
