@@ -404,6 +404,62 @@ async fn overlapping_edits_keep_both_sides_and_publish_both() {
 }
 
 #[tokio::test]
+async fn a_conflict_on_a_generated_index_makes_no_side_copy() {
+    let (client, _store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut a, mut b) =
+        (machine(&client, a_root.path(), "a"), machine(&client, b_root.path(), "b"));
+    for rel in ["MEMORY.md", "INDEX-all.md"] {
+        put_file(
+            a_root.path(),
+            rel,
+            "one
+two
+three
+",
+        );
+    }
+    a.pass().await.unwrap();
+    b.pass().await.unwrap();
+    for rel in ["MEMORY.md", "INDEX-all.md"] {
+        put_file(
+            a_root.path(),
+            rel,
+            "one
+FROM A
+three
+",
+        );
+        put_file(
+            b_root.path(),
+            rel,
+            "one
+FROM B
+three
+",
+        );
+    }
+    a.pass().await.unwrap();
+    let report = b.pass().await.unwrap();
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert_eq!(
+        read(b_root.path(), "MEMORY.md").as_deref(),
+        Some(
+            "one
+FROM A
+three
+"
+        )
+    );
+    let names: Vec<_> = std::fs::read_dir(b_root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("conflict"))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[tokio::test]
 async fn a_change_here_survives_a_delete_there() {
     let (client, _store) = fake().await;
     let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
