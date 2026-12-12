@@ -325,12 +325,12 @@ const CHECKED_MAX: usize = 1 << 16;
 
 /// What a copy file was when its lines last checked: its device, inode and birth, its length and
 /// modify time, and the length and FNV-1a hash of the lines its header covered.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Check {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Check {
     file: (u64, u64, u64),
     len: u64,
     mtime: Option<std::time::SystemTime>,
-    lines_len: u64,
+    pub(super) lines_len: u64,
     lines_hash: u64,
 }
 
@@ -397,6 +397,25 @@ impl Checked {
     pub(super) fn forget(&self, id: &str) {
         self.lock().retain(|(chat, _), _| chat != id);
     }
+
+    /// Copy `index` of chat `id` as its last check saw it.
+    fn get(&self, id: &str, index: u32) -> Option<Check> {
+        self.lock().get(&(id.to_owned(), index)).copied()
+    }
+
+    /// Copy `index` of chat `id` is `check`: this process just wrote it so.
+    fn set(&self, id: &str, index: u32, check: Check) {
+        let key = (id.to_owned(), index);
+        let mut map = self.lock();
+        if map.len() >= CHECKED_MAX && !map.contains_key(&key) {
+            map.clear();
+        }
+        map.insert(key, check);
+    }
+
+    fn forget_segment(&self, id: &str, index: u32) {
+        self.lock().remove(&(id.to_owned(), index));
+    }
 }
 
 /// A copy as [`LocalStore::read_kind_index`] read it: its lines, the bytes of the segment they
@@ -418,6 +437,8 @@ pub(super) struct Window {
     len: u64,
     /// Whether every line of the bytes it covers read ([`Copied::parsed`]).
     parsed: bool,
+    /// The copy file as it checked, which its placed lines are of (`store/kind_lines.rs`).
+    check: Check,
 }
 
 impl std::io::Read for Window {
@@ -919,6 +940,15 @@ impl LocalStore {
         let mut file = super::cold_segments::open_segment(path)?;
         // What a copy is of: the file this reads, however its path changes meanwhile.
         let stamp = if scan.copied { Some(Stamp::of_segment(&file)?) } else { None };
+        // A copy as the last check saw it, its lines placed: only the lines of the scan's kinds
+        // are read (`store/kind_lines.rs`).
+        if let Some(stamp) = stamp.as_ref()
+            && let Some(window) = self.kind_index_window(id, index, stamp)
+            && (window.parsed || !(scan.strict || scan.whole))
+            && let Some(held) = self.kind_lines.get(id, index, &window.check)
+        {
+            return self.scan_placed(id, index, path, file, stamp, window, held, scan, visit);
+        }
         let (mut copy, from, mut parsed, copy_hash) =
             match stamp.as_ref().and_then(|s| self.read_kind_index(id, index, s)) {
                 Some(c) if c.parsed || !(scan.strict || scan.whole) => {
@@ -938,7 +968,117 @@ impl LocalStore {
         let lines = copy.get_or_insert_with(Vec::new);
         // The copy's own lines: an addition writes only the lines past them.
         let copied = lines.len();
-        // The bytes past `from` read up to the end of their last whole line.
+        let Some(covered) =
+            self.read_past_copy(path, file, scan, stamp.is_some(), &mut parsed, lines, visit)?
+        else {
+            return Ok(false);
+        };
+        let Some(stamp) = stamp else { return Ok(true) };
+        if !had_copy || covered >= COPY_AFTER {
+            let len = from.saturating_add(covered);
+            let (old, added) = lines.split_at(copied.min(lines.len()));
+            let appended = if had_copy {
+                self.append_kind_index(id, index, &stamp, len, parsed, (old.len() as u64, copy_hash), added)
+                    .unwrap_or_else(|e| {
+                        tracing::debug!(session = %id, segment = index, "adding to the log's kind index failed: {e}");
+                        None
+                    })
+            } else {
+                None
+            };
+            let check = match appended {
+                Some(check) => Some(check),
+                None => self.write_kind_index(id, index, &stamp, len, parsed, lines).unwrap_or_else(|e| {
+                    tracing::warn!(session = %id, segment = index, "saving the log's kind index failed: {e}");
+                    None
+                }),
+            };
+            if let Some(check) = check {
+                self.kind_index_checks.set(id, index, check);
+                self.kind_lines.put_whole(id, index, check, lines);
+            }
+        } else if let Some(check) = self.kind_index_checks.get(id, index)
+            && check.lines_len == copied as u64
+            && let Some(old) = lines.get(..copied)
+        {
+            // The copy as read and checked, unchanged: its lines placed for the next scan.
+            self.kind_lines.put_whole(id, index, check, old);
+        }
+        Ok(true)
+    }
+
+    /// [`Self::scan_segment`] of a copy whose lines are placed (`store/kind_lines.rs`): the lines
+    /// of the scan's kinds, read where they are, then the segment past the copy, whose new
+    /// indexed lines are added to the copy and placed once they reach [`COPY_AFTER`] bytes.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_placed(
+        &self,
+        id: &str,
+        index: u32,
+        path: &Path,
+        mut file: super::cold_segments::SegmentFile,
+        stamp: &Stamp,
+        mut window: Window,
+        held: std::sync::Arc<super::kind_lines::Placed>,
+        scan: &Scan<'_>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<bool> {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let mut line = Vec::new();
+        for (at, len) in held.wanted(scan) {
+            window.seek(SeekFrom::Start(window.start.saturating_add(at)))?;
+            line.resize(len, 0);
+            window.read_exact(&mut line)?;
+            if !scan.line(path, &line, visit)? {
+                return Ok(false);
+            }
+        }
+        let from = window.len;
+        let old = (window.check.lines_len, window.check.lines_hash);
+        let mut parsed = window.parsed;
+        drop(window);
+        file.seek(SeekFrom::Start(from))?;
+        let mut added = Vec::new();
+        let Some(covered) =
+            self.read_past_copy(path, file, scan, true, &mut parsed, &mut added, visit)?
+        else {
+            return Ok(false);
+        };
+        if covered >= COPY_AFTER {
+            let len = from.saturating_add(covered);
+            match self.append_kind_index(id, index, stamp, len, parsed, old, &added) {
+                Ok(Some(check)) => {
+                    self.kind_index_checks.set(id, index, check);
+                    self.kind_lines.put_added(id, index, held, check, &added);
+                }
+                result => {
+                    if let Err(e) = result {
+                        tracing::debug!(session = %id, segment = index, "adding to the log's kind index failed: {e}");
+                    }
+                    // The next scan reads the copy whole and makes it again where it must.
+                    self.kind_index_checks.forget_segment(id, index);
+                    self.kind_lines.forget_segment(id, index);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Reads segment `file` from where it stands to its last whole line, visiting the scan's
+    /// records and adding its indexed lines to `lines` when `copying`; the bytes it covered, or
+    /// None when `visit` stopped the scan.
+    #[allow(clippy::too_many_arguments)]
+    fn read_past_copy(
+        &self,
+        path: &Path,
+        file: super::cold_segments::SegmentFile,
+        scan: &Scan<'_>,
+        copying: bool,
+        parsed: &mut bool,
+        lines: &mut Vec<u8>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<Option<u64>> {
+        // The bytes read up to the end of their last whole line.
         let mut covered = 0u64;
         let mut reader = BufReader::with_capacity(256 * 1024, file);
         let mut line = Vec::new();
@@ -955,47 +1095,32 @@ impl LocalStore {
             // all of its bytes read, so a strict scan of it fails where one of the segment would.
             // A copy by heads reads none, and says so.
             if scan.heads && !blank && !torn {
-                parsed = false;
+                *parsed = false;
             } else if !blank
-                && (scan.strict || stamp.is_some())
+                && (scan.strict || copying)
                 && let Err(e) = record_reads(&line)
             {
                 if scan.strict {
                     anyhow::bail!("{}: a record could not be read: {e}", path.display());
                 }
                 if !torn {
-                    parsed = false;
+                    *parsed = false;
                 }
             }
             if !torn {
                 covered = covered.saturating_add(line.len() as u64);
-                if stamp.is_some() && indexed(&line) {
+                if copying && indexed(&line) {
                     lines.extend_from_slice(&line);
                 }
             }
             if !scan.line(path, &line, visit)? {
-                return Ok(false);
+                return Ok(None);
             }
             if torn {
                 break;
             }
         }
-        if let Some(stamp) = stamp
-            && (!had_copy || covered >= COPY_AFTER)
-        {
-            let len = from.saturating_add(covered);
-            let added = had_copy
-                && self
-                    .append_kind_index(id, index, &stamp, len, parsed, lines, (copied, copy_hash))
-                    .unwrap_or_else(|e| {
-                        tracing::debug!(session = %id, segment = index, "adding to the log's kind index failed: {e}");
-                        false
-                    });
-            if !added && let Err(e) = self.write_kind_index(id, index, &stamp, len, parsed, lines) {
-                tracing::warn!(session = %id, segment = index, "saving the log's kind index failed: {e}");
-            }
-        }
-        Ok(true)
+        Ok(Some(covered))
     }
 
     /// The copied lines of segment `index`, the bytes of it they cover, and whether every line of
@@ -1057,6 +1182,7 @@ impl LocalStore {
             lines_len: header.lines_len,
             len: header.len,
             parsed: header.parsed,
+            check: now,
         })
     }
 
@@ -1126,10 +1252,10 @@ impl LocalStore {
         len: u64,
         parsed: bool,
         lines: &[u8],
-    ) -> Result<()> {
+    ) -> Result<Option<Check>> {
         let (dev, ino, born_ns) = segment.id;
         if born_ns == 0 {
-            return Ok(());
+            return Ok(None);
         }
         // Never makes the chat's folder: a scan that outlived a delete leaves none behind. Owner-only
         // whatever the umask: under 002 it would be group-writable, and `private_state_dir`
@@ -1150,15 +1276,28 @@ impl LocalStore {
         );
         let mut out = header.line().ok_or_else(|| anyhow::anyhow!("kind index header too long"))?;
         out.extend_from_slice(lines);
-        crate::config::write_atomic_unsynced(&self.kind_index_path(id, index), &out)
+        let path = self.kind_index_path(id, index);
+        crate::config::write_atomic_unsynced(&path, &out)?;
+        // The copy as written, for the caller to place its lines against ([`Check`]); None when it
+        // cannot be read back (the next scan reads it whole).
+        let Ok(file) = crate::config::private_state_file(&path) else { return Ok(None) };
+        let Ok(meta) = file.metadata() else { return Ok(None) };
+        Ok(Some(Check {
+            file: file_id(&file, &meta),
+            len: meta.len(),
+            mtime: meta.modified().ok(),
+            lines_len: header.lines_len,
+            lines_hash: header.lines_hash,
+        }))
     }
 
-    /// Adds `lines[copied..]`, the lines read past the copy of segment `index` that `lines[..copied]`
-    /// is (`copy`: `copied` and those lines' hash, as the scan read the copy), to that copy, which
-    /// now covers the segment's first `len` bytes: the new lines at the end of the copy's lines,
-    /// then its header again in place ([module docs](self)). False (nothing written) when the copy
-    /// on disk is not the one the scan read, so the caller writes it whole. The copy's lines are
-    /// not hashed again: the scan's read checked them against the hash this compares.
+    /// Adds `new_lines`, the lines read past the copy of segment `index` (`old`: the copy's lines'
+    /// length and hash, as the scan read the copy), to that copy, which now covers the segment's
+    /// first `len` bytes: the new lines at the end of the copy's lines, then its header again in
+    /// place ([module docs](self)). The copy file as it is after, or None (nothing written, or a
+    /// copy not written for a segment without a birth time) when the copy on disk is not the one
+    /// the scan read, so the caller writes it whole. The copy's lines are not hashed again: the
+    /// scan's read checked them against the hash this compares.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_kind_index(
         &self,
@@ -1167,13 +1306,13 @@ impl LocalStore {
         segment: &Stamp,
         len: u64,
         parsed: bool,
-        lines: &[u8],
-        copy: (usize, u64),
-    ) -> Result<bool> {
-        let (copied, copied_hash) = copy;
+        old: (u64, u64),
+        new_lines: &[u8],
+    ) -> Result<Option<Check>> {
+        let (copied, copied_hash) = old;
         use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
         if segment.id.2 == 0 {
-            return Ok(true);
+            return Ok(None);
         }
         let _one = APPENDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let path = self.kind_index_path(id, index);
@@ -1185,25 +1324,24 @@ impl LocalStore {
         let mut file = options.open(&path)?;
         let mut head = vec![0u8; HEADER_WIDTH];
         if file.read_exact(&mut head).is_err() || head.last() != Some(&b'\n') {
-            return Ok(false);
+            return Ok(None);
         }
-        let Ok(old) = serde_json::from_slice::<Header>(&head) else { return Ok(false) };
-        let (old_lines, new_lines) = lines.split_at(copied.min(lines.len()));
+        let Ok(old) = serde_json::from_slice::<Header>(&head) else { return Ok(None) };
         if old.schema != SCHEMA
             || (old.dev, old.ino, old.born_ns) != segment.id
-            || old.lines_len != old_lines.len() as u64
+            || old.lines_len != copied
             || old.lines_hash != copied_hash
         {
-            return Ok(false);
+            return Ok(None);
         }
         let header = Header::new(
             segment.id,
             len,
             old.parsed && parsed,
-            lines.len() as u64,
+            copied.saturating_add(new_lines.len() as u64),
             fnv_on(old.lines_hash, new_lines),
         );
-        let Some(line) = header.line() else { return Ok(false) };
+        let Some(line) = header.line() else { return Ok(None) };
         let end = (HEADER_WIDTH as u64).saturating_add(old.lines_len);
         // A crash's addition past the header's lines goes first.
         file.set_len(end)?;
@@ -1211,7 +1349,14 @@ impl LocalStore {
         file.write_all(new_lines)?;
         file.seek(SeekFrom::Start(0))?;
         file.write_all(&line)?;
-        Ok(true)
+        let meta = file.metadata()?;
+        Ok(Some(Check {
+            file: file_id(&file, &meta),
+            len: meta.len(),
+            mtime: meta.modified().ok(),
+            lines_len: header.lines_len,
+            lines_hash: header.lines_hash,
+        }))
     }
 }
 

@@ -284,3 +284,73 @@ fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disa
     agent.session_id = "--last".into();
     assert!(classic_prefill(&agent, true).is_none());
 }
+
+#[test]
+fn classic_agy_uses_its_conversation_without_an_account_override() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "antigravity".into(),
+        session_id: "a12907f0-4506-48bd-abec-f72c05ac2b51".into(),
+        account_directory: None,
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = format!("agy --conversation {}", agent.session_id);
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    agent.auto_resume = false;
+    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(text));
+    agent.account_directory = Some("/ignored".into());
+    assert!(classic_prefill(&agent, true).is_none());
+}
+
+#[test]
+fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
+    for (kind, command) in [
+        ("claude", "claude --resume"),
+        ("codex", "codex resume"),
+        ("muse", "muse resume"),
+        ("antigravity", "agy --conversation"),
+        ("grok", "grok -r"),
+        ("pi", "pi --session"),
+        ("omp", "omp --session"),
+        ("campfire", "campfire --session"),
+        ("amp", "amp threads continue"),
+        ("cursor", "cursor-agent --resume"),
+        ("gemini", "gemini --resume"),
+        ("kiro", "kiro-cli chat --resume-id"),
+        ("opencode", "opencode --session"),
+        ("rovodev", "acli rovodev run --restore"),
+        ("hermes-agent", "hermes --resume"),
+        ("copilot", "copilot --resume"),
+        ("codebuddy", "codebuddy --resume"),
+        ("factory", "droid --resume"),
+        ("qoder", "qodercli --resume"),
+        ("kimi", "kimi --resume"),
+    ] {
+        let mut agent = cmux_classic_import::model::Agent {
+            harness: kind.into(),
+            session_id: "saved-123".into(),
+            account_directory: None,
+            working_directory: None,
+            auto_resume: true,
+        };
+        let running = classic_prefill(&agent, true).unwrap();
+        let text = format!("{command} saved-123");
+        assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+        assert!(!classic_prefill(&agent, false).unwrap().run);
+        agent.auto_resume = false;
+        let ended = classic_prefill(&agent, true).unwrap();
+        assert_eq!(ended.input(&mut screen(PROMPT), true), Some(text));
+        agent.auto_resume = true;
+        for invalid in ["--last", "..", "a;b", "a\nb", "/tmp/session", "$(id)"] {
+            agent.session_id = invalid.into();
+            assert!(classic_prefill(&agent, true).is_none(), "{kind}: {invalid}");
+        }
+        if kind == "gemini" {
+            for selector in ["latest", "1"] {
+                agent.session_id = selector.into();
+                assert!(classic_prefill(&agent, true).is_none());
+            }
+        }
+    }
+}

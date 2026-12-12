@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  actions: write  # a superseded build cancels its own run (exit 76 below)
 
 concurrency:
   group: ios-sim-linux-build-${{ inputs.ref || github.ref }}
@@ -102,6 +103,15 @@ jobs:
           # 47603074794, 47729239042) and the run went red with no answer, so it waits the SLO and runs the p90.
           "$client" ios-build --what sim-products --ref "$SHA" --out "$out" --timeout 3600 --queue-timeout 1800 ${class:+--priority "$class"} || status=$?
           if [[ "$status" == 1 ]]; then echo "::error title=iOS simulator build::the app or its UI tests did not build at $SHA"; exit 1; fi
+          # 76: the fleet replaced this build with a newer commit's (run 47937168347: a base build swept while it waited
+          # for a worker read as "no answer" and went red). Not this commit's failure and no answer either: the run
+          # ends cancelled, and the newer commit's build carries the verdict.
+          if [[ "$status" == 76 ]]; then
+            echo "::notice title=build fleet::superseded: a newer commit's build replaced this one; this run ends cancelled"
+            echo "### Superseded: a newer commit's build replaced the build of \`${SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+            gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" && sleep 300
+            exit 1
+          fi
           if [[ "$status" != 0 ]]; then echo "::error title=build fleet::no answer from the build fleet (exit $status); re-run the job"; exit 1; fi
           ls -la "$out"
           echo "OUT=$out" >> "$GITHUB_ENV"

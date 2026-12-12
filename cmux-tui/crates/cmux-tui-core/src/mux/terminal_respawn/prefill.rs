@@ -59,18 +59,29 @@ const QUIET: Duration = Duration::from_millis(400);
 /// Import uses the same empty-prompt and foreground checks as a daemon restart.
 /// A saved session supplies only data for a known CLI, never an executable or arguments.
 fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> Option<Prefill> {
-    let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
-    if agent.session_id.starts_with('-') {
+    use cmux_classic_import::model::{TerminalResume, terminal_resume};
+    let id = &agent.session_id;
+    // Gemini also accepts a history index or "latest", neither identifies a fixed session.
+    if !resumable_session_id(id)
+        || id.starts_with('-')
+        || matches!(id.as_str(), "." | "..")
+        || (agent.harness == "gemini"
+            && (id.eq_ignore_ascii_case("latest") || id.bytes().all(|b| b.is_ascii_digit())))
+    {
         return None;
     }
     let mut launch = AgentLaunch::default();
     if let Some(folder) = &agent.account_directory {
+        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
         if !folder.starts_with('/') || folder.len() > 4096 {
             return None;
         }
         launch.env.push((key.to_string(), folder.clone()));
     }
-    let text = resume_command(&agent.harness, &agent.session_id, Some(&launch))?;
+    let text = match terminal_resume(&agent.harness)? {
+        TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
+        TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
+    };
     Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
 }
 

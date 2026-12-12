@@ -29,11 +29,13 @@ import { defineExperiment } from "../../../experiments/experiment";
 export const turnFoldSteered = defineExperiment({
   id: "turn-fold-steered",
   title: "One fold for a steered turn",
-  description: "Where a steered turn's work folds: in order around the steer, inside one Worked for, or beside it.",
+  description:
+    "Where a steered turn's work folds: in order around the steer, inside one Worked for, or beside it.",
   arms: {
     "in-order": {
       label: "In order",
-      description: "A message that came in mid-turn ends the Worked for above it; the work after it folds below it.",
+      description:
+        "A message that came in mid-turn ends the Worked for above it; the work after it folds below it.",
     },
     umbrella: {
       label: "One umbrella",
@@ -42,7 +44,8 @@ export const turnFoldSteered = defineExperiment({
     },
     "nested-open": {
       label: "Nested, open",
-      description: "Opt-in comparison: every run line sits inside Worked for and is already open when it opens.",
+      description:
+        "Opt-in comparison: every run line sits inside Worked for and is already open when it opens.",
     },
     nested: {
       label: "Nested, closed",
@@ -54,15 +57,18 @@ export const turnFoldSteered = defineExperiment({
     },
     stacked: {
       label: "Steers stacked",
-      description: "The person's steers stack under the prompt, live and finished; one Worked for holds the rest.",
+      description:
+        "The person's steers stack under the prompt, live and finished; one Worked for holds the rest.",
     },
     inline: {
       label: "Steer inside the fold",
-      description: "One Worked for holds the whole turn; each steer sits inside it where it arrived.",
+      description:
+        "One Worked for holds the whole turn; each steer sits inside it where it arrived.",
     },
     split: {
       label: "Beside the fold",
-      description: "Before: the run lines around the steer's reply draw beside the closed Worked for.",
+      description:
+        "Before: the run lines around the steer's reply draw beside the closed Worked for.",
     },
   },
   defaultArm: "in-order",

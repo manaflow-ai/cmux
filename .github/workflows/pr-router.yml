@@ -639,13 +639,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
+      # github.token is tried last on both status posts and the advisory dispatch: its hour is every workflow's,
+      # NIGHTLY's attest included, and trying it first spent it (or took a 403 once it was dry) on every router
+      # run. The pool tokens and the cmux-bot App each hold their own hour (RFD 0006, RFD 0265). Leo: "we need to
+      # route our tokens better."
       - name: Post the iOS fast verdict status
         working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }} ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -661,7 +665,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }} ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -689,10 +693,10 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         env:
-          # Each its own API hour, tried in order: github.token, then the CI pool tokens (CI_POOL_TOKEN_1/2), as the
+          # Each its own API hour, tried in order: the CI pool tokens (CI_POOL_TOKEN_1/2), then github.token last, as the
           # status posts above; a missing one drops out. tests/test_ci_pr_dispatch_pool.py refuses a pull request's
           # dispatch on github.token alone: that hour is every workflow's, and a spent one dropped the report.
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ github.token }}
           # This step hands a spent identity to the next itself, one POST each. The gh shim's pace
           # (scripts/ci/api_call_log/gh) would first sleep up to 120 s on a spent github.token, past this 2-minute
           # step, so no pool token would ever be tried.
