@@ -59,6 +59,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_deadline  # noqa: E402
+from github_job_log import job_output  # noqa: E402
 
 MAX_ATTEMPTS = 3
 CONFLICT_TITLE = "immutable-r2-conflict"
@@ -142,8 +143,9 @@ def compile_error_failure(jobs: list[dict], log_of) -> bool:
         text = log_of(job)
         if text is None:
             continue
-        if (set(RUSTC_ERROR.findall(text)) - RUNNER_CODES and COULD_NOT_COMPILE.search(text)
-                and not RUNNER_FAULT.search(text)):
+        output = job_output(text)
+        if (set(RUSTC_ERROR.findall(output)) - RUNNER_CODES and COULD_NOT_COMPILE.search(output)
+                and not RUNNER_FAULT.search(output)):
             return True
     return False
 

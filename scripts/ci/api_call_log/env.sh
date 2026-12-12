@@ -16,7 +16,8 @@
 # docs/handbook/app-installation-spend-per-caller.md), the routing App installation 164690637, the repository's
 # GITHUB_TOKEN hour (about 8,000 calls an hour on 2026-11-21, ci-token-budget-sampler.yml).
 #
-# This file must never fail, never print, and never change what a step does. It does these things:
+# This file must never fail, never print, and never change what a step does (the gh shim may delay a call to keep
+# the GITHUB_TOKEN hour on pace; see the shim). It does these things:
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;
@@ -74,6 +75,28 @@ case $0 in
   "${RUNNER_TEMP:-/nonexistent}"/????????-????-????-????-????????????.sh) _api_call_log_step=1 ;;
   *) _api_call_log_step="" ;;
 esac
+# A runner step can export its wrappers when a child script inherits the environment. Remove those inherited
+# functions in non-step shells so `command -v python3/curl` still resolves to the executable on PATH.
+if [ -n "${API_CALL_LOG_STEP_ACTIVE:-}" ] && [ -z "$_api_call_log_step" ]; then
+  unset -f python3 python curl 2>/dev/null || true
+fi
+# BASH_ENV is sourced before bash assigns the runner script to $0. Defer the step-only wrappers until the first
+# command, when the runner script is visible, and mark this shell so a nested bash does not install them again.
+if [ -z "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_CALL_LOG_DIR/py/isolated.py" ] &&
+  [ -z "${API_CALL_LOG_STEP_ACTIVE:-}" ]; then
+  _api_call_log_debug_trap=$(trap -p DEBUG 2>/dev/null || true)
+  _api_call_log_defer_step_wrappers() {
+    trap - DEBUG
+    export API_CALL_LOG_STEP_ACTIVE=1
+    . "${BASH_ENV:-$API_CALL_LOG_DIR/env.sh}" >/dev/null 2>&1 || true
+    # The sourced copy cleans up its bootstrap locals. Set this after the
+    # re-source so the step shell still enters the wrapper block below.
+    _api_call_log_step=1
+    if [ -n "${_api_call_log_debug_trap:-}" ]; then eval "$_api_call_log_debug_trap"; fi
+    unset _api_call_log_debug_trap
+  }
+  trap '_api_call_log_defer_step_wrappers' DEBUG
+fi
 if [ -n "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_CALL_LOG_DIR/py/isolated.py" ]; then
   _api_call_log_write() {
     local sink=${API_CALL_LOG_SINK:-}
@@ -195,4 +218,4 @@ EOF_API_CALL_LOG
 fi
 unset -f _api_call_log_setup 2>/dev/null || true
 unset _api_call_log_fd2 _api_call_log_flush _api_call_log_step 2>/dev/null || true
-if [ -n "$_api_call_log_x" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi
+if [ -n "${_api_call_log_x:-}" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi

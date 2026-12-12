@@ -52,9 +52,13 @@ class HistoryAdmission(unittest.TestCase):
         # risk_tier.py reads: it skips the same way, under its own name and group.
         bot = ("(github.event.action == 'edited' && !github.event.changes.base && "
                "(github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))")
-        # Agent gate (Leo, 2026-11-29: "for everybody else, just keep shit normal"): a person's PR skips it, and
-        # the same-named person-pass job passes at once.
-        agent = ("(!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || "
+        # Agent gate (Leo, 2026-11-29: "for everybody else, just keep shit normal"): a person's PR skips it at once,
+        # with no runner to wait for.
+        # The agent test trusts a name only from a same-repository head: a fork picks its own branch name
+        # (tests/test_pr_target_trust_gate.py).
+        agent = ("(!startsWith(github.event_name, 'pull_request') || "
+                 "github.event.pull_request.head.repo.full_name == github.repository && "
+                 "(github.event.pull_request.user.type == 'Bot' || "
                  "endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == "
                  "'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/')))")
         self.assertEqual(self.job["if"], "${{ " + agent + " && (!(" + label + " || " + title + " || " + bot + ")) }}")

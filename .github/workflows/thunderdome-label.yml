@@ -40,7 +40,7 @@ jobs:
       github.event_name == 'pull_request_target' &&
       contains(github.event.pull_request.title, 'thunderdome') &&
       !contains(github.event.pull_request.labels.*.name, 'thunderdome')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 5
     permissions:
       contents: read
@@ -54,15 +54,17 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # The label exists; it is created only when adding it fails (a deleted label).
-          gh pr edit "$NUMBER" --repo "$REPO" --add-label thunderdome ||
+          # The label exists; it is created only when adding it fails (a deleted label). REST, not `gh pr edit`:
+          # the runners' gh reads Projects (classic) fields GitHub refuses, so the edit always failed.
+          add_label() { gh api -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=thunderdome" --silent; }
+          add_label "$NUMBER" ||
             { gh label create thunderdome --repo "$REPO" --color D93F0B \
                 --description "A thunderdome variant: Leo and the team review these once their pictures are in" 2>/dev/null || true
-              gh pr edit "$NUMBER" --repo "$REPO" --add-label thunderdome; }
+              add_label "$NUMBER"; }
 
   backfill:
     if: github.event_name == 'push'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 5
     permissions:
       contents: read
@@ -79,5 +81,5 @@ jobs:
               --search 'thunderdome in:title -label:thunderdome' --json number --jq '.[].number' |
             while read -r number; do
               echo "labeling #$number"
-              gh pr edit "$number" --repo "$REPO" --add-label thunderdome
+              gh api -X POST "repos/$REPO/issues/$number/labels" -f "labels[]=thunderdome" --silent
             done

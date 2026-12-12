@@ -346,12 +346,27 @@ def ocr_lines(ocr: str, repo: Path, commit: str, path: str) -> list[str]:
         return ocr_file(ocr, local)
 
 
+OCR_TRIES = 3
+OCR_RETRY_WAIT_S = (10, 30)  # after the 1st and 2nd failed read
+
+
 def ocr_file(ocr: str, local: Path) -> list[str]:
-    """The text Vision reads in one local image or video, frame markers dropped."""
-    done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
-    if done.returncode != 0:
-        raise RuntimeError(f"OCR exited {done.returncode}")
-    return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+    """The text Vision reads in one local image or video, frame markers dropped.
+
+    Vision's accurate model compiles for the Neural Engine on a Mac's first read, and the compile fails (nil error,
+    35-80 s in) while the machine is starved of CPU. The accurate read is never swapped for a weaker one: it is
+    retried after a wait, and when every try fails the file is held unreadable (fail closed) with a message that says
+    what to do."""
+    last = ""
+    for attempt in range(OCR_TRIES):
+        if attempt:
+            time.sleep(OCR_RETRY_WAIT_S[min(attempt, len(OCR_RETRY_WAIT_S)) - 1])
+        done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
+        if done.returncode == 0:
+            return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+        last = f"OCR exited {done.returncode}: {(done.stderr or '').strip()[-200:]}"
+    raise RuntimeError(f"{last}; Vision failed on all {OCR_TRIES} tries, so the file is held unreadable, not read less "
+                       "well. Retry when this Mac is less loaded, or run the check on another Mac.")
 
 
 def ocr_binary(env: Mapping[str, str] = os.environ, out: TextIO | None = None) -> str | None:
@@ -816,10 +831,12 @@ def main(argv: list[str] | None = None, lookup=github_authors) -> int:
     if args.report:
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     write_summary(report)
+    found, unread = len(report["files"]), len(report["unscanned"])
+    blocking = bool(unread or any(item["action"] != "removed" for item in report["files"]))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"marker={report['marker']}\n")
-    found, unread = len(report["files"]), len(report["unscanned"])
+            handle.write(f"blocking={'true' if blocking else 'false'}\n")
     print(f"pr-media privacy: {found} file(s) with private names, {unread} unreadable.", flush=True)
     # An unreadable file is not retried, so it fails the run like a hit.
     return 1 if found or unread else 0

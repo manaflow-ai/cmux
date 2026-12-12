@@ -22,12 +22,30 @@ def step(job: dict, step_id: str) -> dict:
     return next(s for s in job["steps"] if s.get("id") == step_id)
 
 
+def named_step(job: dict, name: str) -> dict:
+    return next(s for s in job["steps"] if s.get("name") == name)
+
+
 class DecideMain(unittest.TestCase):
-    def test_decide_main_runs_on_the_secret_jit_label(self) -> None:
-        # It holds the route App key, so no variable may move it off the one-job secret JIT VM; the only
-        # branch is the fork's (actionlint reads a bare custom label as unknown).
+    def test_fallback_checkout_starts_from_an_empty_workspace(self) -> None:
+        for job_name in ("decide-main", "decide"):
+            job = jobs()[job_name]
+            names = [s.get("name") for s in job["steps"]]
+            clean = named_step(job, "Clean the workspace before fallback checkout")
+            self.assertLess(names.index(clean["name"]), names.index("Checkout the GitHub API wait"))
+            self.assertIn('find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +',
+                          clean["run"])
+            condition = clean.get("if", "")
+            self.assertIn("steps.mirror.outputs.served != 'true'", condition)
+            if job_name == "decide":
+                self.assertTrue(condition.startswith("needs.decide-main.outputs.should_build == '' && "))
+
+    def test_decide_main_runs_on_the_nightly_jit_label(self) -> None:
+        # It holds the route App key, so no variable may move it off a one-job JIT VM; the only branch is the fork's
+        # (actionlint reads a bare custom label as unknown). The nightly's own label, ranked first by the scaler: on
+        # the secret JIT label it waited p50 45.9 min behind PR jobs (2026-12-06) and every tick was cancelled.
         self.assertEqual(jobs()["decide-main"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
 
     def test_decide_holds_no_secret(self) -> None:
         body = yaml.safe_dump(jobs()["decide"], width=100000)

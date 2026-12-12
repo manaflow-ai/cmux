@@ -62,9 +62,9 @@ jobs:
     # A scheduled run, the one that gates Nightly, runs every job on our fleet, never on Blacksmith (Leo,
     # 2026-10-31: "FOR OUR NIGHTLIES ARE THEY END TO END ON OUR FLEET? WE CAN'T BE RELYING ON BLACKSMITH THAT CUTS
     # OUT"): this job, which reads the feed, a cache and the release notes and needs no Mac, takes the one-job
-    # cmux-gcp-nightly-jit-x64 VM (re-runs included); only the canary job takes the nightly slot, a Mac. No secrets
-    # here. A dispatch takes the same VM on its first attempt; a pull request's run takes Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # owned Linux pool (cmux-linux, re-runs included); only the canary job takes the nightly slot, a Mac. No secrets
+    # here, so no one-job VM label: Leo 2026-12-05, "we have servers".
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -177,7 +177,8 @@ jobs:
     # CI_PR_POOL_OWNED=1; later attempts take it too while the switch is off (that bot escape aside), then
     # vars.MACOS_RUNNER_26, then Blacksmith macOS 26. Never a GitHub-hosted Mac
     # (tests/test_ci_no_github_hosted_macos.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    # No vars.CI_OVERFLOW_MAC: its Blacksmith macOS image is below scripts/ci/xcode-pins.txt (tests/test_ci_overflow_mac_xcode_pin.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'cmux-mac' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -260,7 +261,7 @@ jobs:
       - name: Download the feed's DMG
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/canary.dmg" "$DMG_URL"
+          curl -fsSL --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o "$RUNNER_TEMP/canary.dmg" "$DMG_URL"
           actual="$(stat -f %z "$RUNNER_TEMP/canary.dmg")"
           [ "$actual" = "$DMG_LENGTH" ] || { echo "downloaded $actual bytes, the feed says $DMG_LENGTH" >&2; exit 1; }
           shasum -a 256 "$RUNNER_TEMP/canary.dmg"
@@ -290,9 +291,20 @@ jobs:
           # Run what a person runs: the app copied out of the DMG. Launched from the read-only,
           # compressed mount, a cold start pages the bundle through hdiutil: the control socket
           # took over 45 s to appear on hosted runners, and every good build failed (#22648).
-          installed="$RUNNER_TEMP/canary-app/$(basename "$app")"
-          mkdir -p "$RUNNER_TEMP/canary-app"
-          ditto "$app" "$installed"
+          # A previous signed copy can leave protected resources on a reused
+          # runner. Each attempt owns a new directory; never overwrite that copy.
+          if ! install_root="$(mktemp -d "$RUNNER_TEMP/canary-app.XXXXXX")"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not allocate an isolated install directory"
+            exit 1
+          fi
+          echo "install_root=$install_root" >> "$GITHUB_OUTPUT"
+          installed="$install_root/$(basename "$app")"
+          if ! ditto "$app" "$installed"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not copy the verified DMG app on this runner; no artifact verdict"
+            exit 1
+          fi
           codesign --verify --deep --strict "$installed"
           spctl -a -vv --type execute "$installed"
           echo "app=$installed" >> "$GITHUB_OUTPUT"
@@ -364,7 +376,7 @@ jobs:
 
       - name: Record a broken DMG
         id: broken
-        if: failure() && steps.app.outcome == 'failure'
+        if: failure() && steps.app.outcome == 'failure' && steps.app.outputs.copy_failed != 'true'
         run: |
           echo "verdict=fail" >> "$GITHUB_OUTPUT"
           echo "::error title=nightly-next canary::the feed's DMG for build $BUILD failed its Gatekeeper, ticket or build-number check"
@@ -376,14 +388,23 @@ jobs:
       # The job takes back its own records, by path, nested apps included, before the copies go.
       - name: Detach the DMG and unregister the app copies
         if: always() && steps.app.outcome != 'skipped'
+        env:
+          INSTALL_ROOT: ${{ steps.app.outputs.install_root }}
         run: |
           lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-          for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do
+          # The only local copy we own is the directory created by this attempt.
+          case "$INSTALL_ROOT" in
+            "$RUNNER_TEMP"/canary-app.*) ;;
+            *) INSTALL_ROOT='' ;;
+          esac
+          for root in "$INSTALL_ROOT" "$RUNNER_TEMP/canary-mount"; do
             [ -d "$root" ] || continue
             find "$root" -type d -name '*.app' -print0 2>/dev/null \
               | while IFS= read -r -d '' bundle; do "$lsregister" -u "$bundle" >/dev/null 2>&1 || true; done
           done
-          rm -rf "$RUNNER_TEMP/canary-app"
+          if [ -n "$INSTALL_ROOT" ]; then
+            rm -rf "$INSTALL_ROOT"
+          fi
           if [ -d "$RUNNER_TEMP/canary-mount" ]; then
             hdiutil detach "$RUNNER_TEMP/canary-mount" -force >/dev/null 2>&1 || true
           fi
@@ -488,8 +509,8 @@ jobs:
     name: verdict ${{ needs.canary.outputs.verdict }} ${{ needs.pick.outputs.build }}
     needs: [pick, canary]
     if: always() && github.event_name == 'schedule' && needs.canary.outputs.verdict != ''
-    # A scheduled run's only: the pick's one-job VM (cmux-gcp-nightly-jit-x64).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A scheduled run's only: the pick's one-job VM (cmux-need-secret-nightly).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-need-secret-nightly' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
@@ -604,8 +625,8 @@ jobs:
   failed:
     needs: [pick, canary]
     if: always() && github.event_name != 'pull_request' && needs.canary.outputs.verdict == 'fail'
-    # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64); a dispatch's keeps Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    # A scheduled run's on the pick's one-job VM (cmux-need-secret-nightly); a dispatch's keeps Blacksmith.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 20
     permissions:
       contents: read # check out the GitHub API wait

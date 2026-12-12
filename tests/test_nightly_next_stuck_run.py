@@ -196,6 +196,8 @@ class StuckRun(unittest.TestCase):
             "a gate job waits": [job("decide"), job("sign", status="waiting")],
             "a job pending on a concurrency group": [job("decide"), job("publish", status="pending")],
             "an owned label": [job("build-nightly-app", label="glaeda-trusted-next-nightly")],
+            "a version-free owned label": [job("build-nightly-app", label="mac-trusted-std")],
+            "a queued version-free build beside it": [job("build-nightly-app", label="mac-nightly"), job("signer")],
             "taken by a runner": [job("decide", runner="bs-1")],
             "a queued owned build beside it": [job("build-nightly-app", label="glaeda-trusted-next-nightly"), job("signer")],
         }
@@ -386,6 +388,8 @@ class NeverCancelled(unittest.TestCase):
             "a job failed on a runner": dict(runs=[ended(7)], jobs={7: [real_failure, lost("signer")]}),
             "an owned label's job (the owned-pool rescue's)": dict(
                 runs=[ended(7)], jobs={7: [lost("build-nightly-app", label="glaeda-trusted-next-nightly")]}),
+            "a version-free owned label's job (the owned-pool rescue's)": dict(
+                runs=[ended(7)], jobs={7: [lost("build-nightly-app", label="mac-trusted-std")]}),
             "the run succeeded": dict(runs=[ended(7, "success")], jobs={7: [done("decide")]}),
             "the run ended cancelled (nightly_next_cancelled_tip.sh re-runs it)": dict(
                 runs=[ended(7, "cancelled")], jobs={7: [lost("signer", conclusion="cancelled")]}),
@@ -450,6 +454,24 @@ class TipRead(unittest.TestCase):
     def test_main_reads_with_ls_remote(self):
         self.assertIn("Api(argv[1], ls_remote=ls_remote_sha)", Path(stuck.__file__).read_text())
 
+
+class OwnedLabels(unittest.TestCase):
+    def test_glaeda_and_version_free_labels_are_owned_and_nothing_else(self):
+        for label in ("glaeda-trusted-next-nightly", "glaeda-std-xcode-26.6", "mac-std", "mac-light", "mac-gui",
+                      "mac-gateway", "mac-sim", "mac-trusted-std", "mac-nightly", "mac-nightly-xl", "mac-dev", "mac-fast"):
+            self.assertTrue(stuck.owned_label(label), label)
+        for label in ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-6vcpu-macos-26", "macos-26", "mac", "mac-xl",
+                      "mac-std-xcode-26.6", "mac-trusted", "ubuntu-latest"):
+            self.assertFalse(stuck.owned_label(label), label)
+
+    def test_the_shape_is_the_pickers(self):
+        source = (ROOT / "scripts/ci/pr_runner_pool.py").read_text(encoding="utf-8")
+        self.assertIn(f'r"{stuck.VERSION_FREE_LABEL.pattern}"', source)
+
+    def test_a_job_lost_on_a_version_free_label_is_left_to_owned_recovery(self):
+        self.assertTrue(stuck.lost_job(stuck.Job.parse(lost("signer"))))
+        for label in ("glaeda-trusted-next-nightly", "mac-trusted-std", "mac-nightly"):
+            self.assertFalse(stuck.lost_job(stuck.Job.parse(lost("build-nightly-app", label=label))), label)
 
 if __name__ == "__main__":
     unittest.main()

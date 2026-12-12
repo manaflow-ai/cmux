@@ -8,18 +8,22 @@ name: Cloud chat matrix (Claude, production, nightly)
 #
 # Leo, 2026-11-10: "how well does it work though? Does it work across every expected possible workspace?"
 #
+# No row calls a real model: every journey runs `--model stub` (tests/fixtures/model-stub on the machine), and the
+# stub's per-request credential SHA-256 proves each sign-in route's credential reached the agent. Leo, 2026-11-30:
+# "id rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of tools and
+# folders they expect at this point".
+#
 # Same trust rule as cloud-journey-prod.yml: the schedule registers from main, the scripts always come from
 # feat-cmux-next, never a pull request's head. Secrets: the production agent test account (cmux-next-cloud-journey
-# environment), CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN (else the
-# repository's shared CLAUDE_CODE_OAUTH_TOKEN) for the subscription row, and ANTHROPIC_API_KEY when set.
+# environment) only; no model secret.
 on:
   schedule:
     - cron: "23 9 * * *"
   workflow_dispatch:
     inputs:
       auth:
-        description: comma-separated rows (sr2,subscription,api-key,team-key)
-        default: sr2,subscription,api-key,team-key
+        description: comma-separated rows (subscription,api-key,team-key; the SR2 row is not run in CI)
+        default: subscription,api-key,team-key
       models:
         description: comma-separated models (opus,sonnet,haiku)
         default: opus,sonnet,haiku
@@ -39,7 +43,7 @@ jobs:
   matrix:
     if: github.repository_owner == 'manaflow-ai' && (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     # A job holding secrets runs where no variable can move it (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 75
     environment: cmux-next-cloud-journey
     steps:
@@ -52,6 +56,9 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.4.4"
       - name: Cloud chat matrix (Claude, production)
@@ -59,12 +66,7 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          # The subscription row's Claude Pro/Max login. CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN is a login of its own (a spare
-          # account from the sr2 onboarding pool), so this row stops spending the repository's shared login, which every
-          # probe spends and which was at its weekly limit until Dec 2 (run 46130401759). Falls back to the shared one.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          AUTH: ${{ inputs.auth || 'sr2,subscription,api-key,team-key' }}
+          AUTH: ${{ inputs.auth || 'subscription,api-key,team-key' }}
           MODELS: ${{ inputs.models || 'opus,sonnet,haiku' }}
         run: |
           set -uo pipefail

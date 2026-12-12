@@ -41,9 +41,8 @@ async function recordWaitlistSignup(
   platforms: WaitlistPlatform[],
   location: string,
 ): Promise<boolean> {
-  // The constants, not `posthog.config`: PostHog is not initialized for a
-  // visitor who has not accepted analytics, and this form submission is the
-  // visitor asking to be told, which works either way.
+  // The constants, not `posthog.config`: the form is the visitor asking to be
+  // told, so it works whether or not PostHog runs in this browser.
   const host = POSTHOG_API_HOST;
   const token = POSTHOG_PROJECT_KEY;
   const enrollment = Object.fromEntries(

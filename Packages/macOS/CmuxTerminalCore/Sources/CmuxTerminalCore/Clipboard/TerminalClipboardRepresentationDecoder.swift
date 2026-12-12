@@ -63,7 +63,7 @@ public struct TerminalClipboardRepresentationDecoder: Sendable {
     }
 }
 
-private func terminalClipboardMIMETypeIsPlain(_ mimeType: String?) -> Bool {
+func terminalClipboardMIMETypeIsPlain(_ mimeType: String?) -> Bool {
     guard let mimeType else { return true }
     let base = mimeType.split(separator: ";", maxSplits: 1).first
         ?? Substring(mimeType)

@@ -154,7 +154,9 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", line, line.strip())
         self.assertNotIn("CI_CONTROL_RUNNER", line, line.strip())
         self.assertNotIn("RUNNER_POOLS", line, line.strip())
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", line, line.strip())
+        # An empty admit output falls back to the owned fleet through the overflow switch (Blacksmith retired, Leo
+        # 2026-11-29).
+        self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", line, line.strip())
 
     def test_the_linux_pool_is_selected_from_the_live_pool_variable(self) -> None:
         line = checks_runs_on()
