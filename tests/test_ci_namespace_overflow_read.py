@@ -70,6 +70,7 @@ NS_GATE_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERF
                             r"&& 'cmux-need-gate' \|\| 'nscloud-ubuntu-24\.04-amd64-\d+x\d+'\s*}}\s*$")
 NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("resolve",),
+    "pr-router.yml": ("route",),
 }
 
 # Secret-holding gate and status jobs that cmux#79871 moved to owned runners only (tests/test_secret_jobs_owned_only_overflow.py):
@@ -77,7 +78,7 @@ NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
 OWNED_GATE_TAIL = re.compile(r"\|\|\s*(?:github\.run_attempt == 1 && 'cmux-need-gate' \|\|\s*)?'cmux-linux'\s*}}\s*$")
 OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("post",),
-    "pr-router.yml": ("route", "land-tier-status", "ios-fast-status", "ui-proof-status"),
+    "pr-router.yml": ("land-tier-status", "ios-fast-status", "ui-proof-status"),
 }
 
 
