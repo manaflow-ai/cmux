@@ -74,7 +74,8 @@ import Testing
             preload: { steps.log.append("preload") },
             usedRecently: { _ in steps.log.append("checkedUse"); return steps.usedRecently },
             libraryLoadEnded: {},
-            warmStart: { steps.log.append("warmStart:\($0)") })
+            warmStart: { steps.log.append("warmStart:\($0)") },
+            preparePageSpareWindow: { steps.log.append("preparePageSpareWindow"); return true })
         return ChromiumWarmup(engine: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
                               loading: loading, now: { clock.now }, isTrackingMenu: { false })
     }
