@@ -1277,7 +1277,7 @@ jobs:
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           echo CMUX_SRC_LOCAL=0 >>"$GITHUB_ENV"
           if [[ "${BUILD_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ && -f "$m/glaeda-verified" && ! -e "$m/glaeda-repair-pending" ]] &&
-             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-objects --git-dir="$m" cat-file -e "$BUILD_SOURCE_SHA^{commit}" 2>/dev/null; then
+             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' git --no-replace-objects --git-dir="$m" cat-file -e "$BUILD_SOURCE_SHA^{commit}" 2>/dev/null; then
             echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           fi
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
