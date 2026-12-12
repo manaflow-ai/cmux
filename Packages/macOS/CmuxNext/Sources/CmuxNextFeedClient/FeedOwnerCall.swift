@@ -54,9 +54,24 @@ package nonisolated struct FeedOwnerCall: Sendable {
     /// credential that cannot be read is ``FeedServiceError/signedOut``; a request that never got an answer
     /// throws its ``CloudAPIError``.
     package func send(_ route: Route, _ body: [String: Any]) async throws -> Reply {
-        try configuration.buildSpace.check()
         // The body goes as the JSON text the app serialized, so every number and flag reaches the Worker as written.
+        try await send(route, json: String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self))
+    }
+
+    /// ``send(_:_:)`` and ``read(_:)`` off the caller's actor: only the request's JSON text is made on it, and the
+    /// body comes back read. RFD 0226: the team publish (`CloudTeamPublisher.flush`) ran the daemon call and both
+    /// JSON passes on main, 10 of 303 main-thread samples in Leo's NIGHTLY 1e406d1.
+    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending [String: Any] {
         let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        return try await Self.read(route, json: text, on: self)
+    }
+
+    @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws -> sending [String: Any] {
+        try read(try await call.send(route, json: text))
+    }
+
+    @concurrent private func send(_ route: Route, json text: String) async throws -> Reply {
+        try configuration.buildSpace.check()
         var args: [String: any Sendable] = ["route": route.rawValue, "body_json": text]
         if let clientVersion, !clientVersion.isEmpty { args["client_version"] = clientVersion }
         let data: Data
