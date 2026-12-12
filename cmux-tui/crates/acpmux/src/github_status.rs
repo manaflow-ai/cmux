@@ -104,7 +104,7 @@ impl Sources {
 /// The daemon's cmux sign-in, as the artifact tools find it, without their on/off setting.
 fn platform_from_config() -> Option<Platform> {
     let text = std::fs::read_to_string(crate::config::Config::path()).ok()?;
-    let (config, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);
+    let (config, relay) = crate::config::artifacts_settings_from(&text);
     let relay = relay?;
     let signed_in = relay.credential.as_deref() != Some("join")
         && relay.token_command.first().is_some_and(|p| !p.trim().is_empty())

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 896,
+  "count": 897,
   "sections": [
     {
       "id": "general",
@@ -5903,7 +5903,7 @@
         {
           "key": "sidebar.profileMenu.style",
           "title": "Profile Menu",
-          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
           "kind": "choice",
           "default": "app",
           "group": "Sidebar",
@@ -8924,6 +8924,14 @@
           "group": "Developer Tools"
         },
         {
+          "key": "developerTools.pointAtElement",
+          "title": "Point at Element in Menus",
+          "help": "Adds Point at Element… to right-click menus.",
+          "kind": "toggle",
+          "default": false,
+          "group": "UI Inspection"
+        },
+        {
           "key": "experiments.agentBadges",
           "title": "Agent Badges",
           "help": "Agent tabs show a count of unread messages and approvals, and sidebar rows show a status pill: Running, Needs approval or Done.",
@@ -9363,7 +9371,7 @@
           "title": "Hosts Sidebar",
           "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "Labs"
         },
         {

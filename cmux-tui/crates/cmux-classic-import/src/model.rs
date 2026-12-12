@@ -166,12 +166,18 @@ impl Remote {
     }
 }
 
-/// A Claude Code or Codex session classic recorded on a terminal, to resume as a chat.
+/// A Claude Code or Codex session classic recorded on a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
-    /// The acpmux harness: `claude` or `codex`.
+    /// The terminal CLI: `claude` or `codex`.
     pub harness: String,
     pub session_id: String,
+    /// A running local agent may resume automatically. A past session waits for Return.
+    #[serde(default)]
+    pub auto_resume: bool,
+    /// Only the provider's account directory, never the launch command or other environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_directory: Option<String>,
     pub working_directory: Option<String>,
 }
 

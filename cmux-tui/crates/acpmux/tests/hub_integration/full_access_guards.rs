@@ -711,3 +711,21 @@ async fn an_antigravity_question_still_asks_in_the_standin() {
         c.send(method::SESSION_PROMPT, prompt(&id, "agy-question: which branch?", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
+
+/// Regression guard (Leo 2026-12-11: "The permission-mode regression is especially egregious because it
+/// overrides a user's deliberate choice. That behavior deserves a permanent regression test."): an
+/// Antigravity chat the person left in `auto` resumes in `auto` and still asks, at every start level,
+/// including full access. A restart never moves a chosen permission mode (cmux#72016, reverted by cmux#80666).
+#[tokio::test]
+async fn an_antigravity_chat_in_auto_stays_in_auto_across_restart_at_every_start_level() {
+    for level in ["fullAccess", "standard"] {
+        let (hub, mut c) = agy_hub(level).await;
+        let id = chat_in(&mut c, "auto").await;
+        let session = hub.resolve(&id).unwrap();
+        hub.detach_child(&session).await;
+        let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+        asks_the_person(&mut c, &hub, &id, rid).await;
+        let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+        assert_eq!(info["modes"]["currentModeId"], "auto", "{level}: {info}");
+    }
+}
