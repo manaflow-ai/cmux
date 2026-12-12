@@ -49,6 +49,7 @@ import {
 } from "./sessionAuth";
 import {
   signInName,
+  pickerAccountGroupKey,
   useChatAccounts,
   type ChatAccount,
   mergePickerAccounts,
@@ -1877,15 +1878,6 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
-  // One key per group, whichever member a pick uses, so the active row and the same row before the
-  // pick keep one place in the frozen order. Named by every member, never by the email alone: one
-  // email can be two accounts (a personal and a Team org), and two rows of one key drew the active
-  // row twice, so the other account had no row to pick (Austin, 2026-12-11).
-  const groupKey = (group: MergedPickerAccountGroup) =>
-    `account:${group.members
-      .map((member) => member.routeId ?? "login")
-      .sort()
-      .join(",")}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1898,7 +1890,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = groupKey(group);
+            const key = pickerAccountGroupKey(group);
             return {
               key,
               face: info.face,
