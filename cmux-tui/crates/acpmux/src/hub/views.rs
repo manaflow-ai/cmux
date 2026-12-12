@@ -499,8 +499,18 @@ impl Hub {
 
     /// `enforcement` with the daemon's default policy (unknown only while
     /// the configuration is being written).
-    pub(super) fn session_enforcement(&self, m: &SessionMeta) -> Value {
-        enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy))
+    pub(crate) fn session_enforcement(&self, m: &SessionMeta) -> Value {
+        let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
+        // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
+        // Older daemons do not speak these two synthetic permission modes.
+        if m.family.as_deref().unwrap_or(&m.harness) == "opencode"
+            && !m.remote_origin
+            && !m.restricted
+            && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))
+        {
+            report.set("openCodeAccess", Value::Bool(true));
+        }
+        report
     }
 
     /// The session whose agent started this one, as the chat lists fold it (`spawnedBy`): its
@@ -1201,7 +1211,9 @@ impl Hub {
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
-        v.set("configOptions", m.config_options.as_deref().cloned().unwrap_or(Value::Null));
+        let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
+        super::muse_effort::options(&m, &mut options);
+        v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));
         v.set("agentCapabilities", m.agent_capabilities.clone().unwrap_or(Value::Null));
