@@ -9321,137 +9321,6 @@
         }
       }
     },
-    "phone.setup.simulator": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulator"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "المحاكي"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulator"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulator"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulator"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulador"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulateur"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulatore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "シミュレータ"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កម្មវិធីក្លែងធ្វើ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "시뮬레이터"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulator"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Symulator"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulador"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Симулятор"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เครื่องจำลอง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simülatör"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Симулятор"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trình mô phỏng"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟器"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模擬器"
-          }
-        }
-      }
-    },
     "phone.setup.mirroring": {
       "extractionState": "manual",
       "localizations": {
@@ -9841,137 +9710,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "開發者"
-          }
-        }
-      }
-    },
-    "phone.setup.simulator.summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A virtual iPhone on this Mac. Nothing to set up; agents use the simulator tools. It doesn’t control a real iPhone."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "جهاز iPhone افتراضي على هذا الـ Mac. لا حاجة لأي إعداد؛ يستخدم الوكلاء أدوات المحاكي. لا يتحكم في iPhone حقيقي."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Virtuelni iPhone na ovom Macu. Ništa se ne postavlja; agenti koriste alate simulatora. Ne upravlja pravim iPhoneom."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En virtuel iPhone på denne Mac. Intet at indstille; agenter bruger simulatorværktøjerne. Den styrer ikke en rigtig iPhone."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ein virtuelles iPhone auf diesem Mac. Keine Einrichtung nötig; Agenten verwenden die Simulator-Werkzeuge. Ein echtes iPhone wird damit nicht gesteuert."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un iPhone virtual en este Mac. No hay nada que configurar; los agentes usan las herramientas del simulador. No controla un iPhone real."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un iPhone virtuel sur ce Mac. Rien à configurer ; les agents utilisent les outils du simulateur. Il ne contrôle pas un iPhone réel."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un iPhone virtuale su questo Mac. Nessuna configurazione; gli agenti usano gli strumenti del simulatore. Non controlla un iPhone reale."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMac上の仮想iPhone。設定は不要で、エージェントはシミュレータツールを使用します。実機のiPhoneは操作しません。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone និម្មិតនៅលើ Mac នេះ។ មិនចាំបាច់រៀបចំអ្វីទេ ភ្នាក់ងារប្រើឧបករណ៍ក្លែងធ្វើ។ វាមិនគ្រប់គ្រង iPhone ពិតទេ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 Mac의 가상 iPhone입니다. 설정할 필요가 없으며 에이전트는 시뮬레이터 도구를 사용합니다. 실제 iPhone은 제어하지 않습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En virtuell iPhone på denne Macen. Ingenting å konfigurere; agenter bruker simulatorverktøyene. Den styrer ikke en ekte iPhone."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wirtualny iPhone na tym Macu. Nie trzeba niczego konfigurować; agenci używają narzędzi symulatora. Nie steruje prawdziwym iPhone’em."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Um iPhone virtual neste Mac. Nada a configurar; os agentes usam as ferramentas do simulador. Ele não controla um iPhone real."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Виртуальный iPhone на этом Mac. Настраивать ничего не нужно; агенты используют инструменты симулятора. Реальным iPhone он не управляет."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone เสมือนบน Mac เครื่องนี้ ไม่ต้องตั้งค่าใดๆ เอเจนต์จะใช้เครื่องมือของเครื่องจำลอง โดยจะไม่ควบคุม iPhone จริง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu Mac’te sanal bir iPhone. Ayarlanacak bir şey yok; ajanlar simülatör araçlarını kullanır. Gerçek bir iPhone’u denetlemez."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Віртуальний iPhone на цьому Mac. Нічого не потрібно налаштовувати; агенти використовують інструменти симулятора. Він не керує справжнім iPhone."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Một iPhone ảo trên máy Mac này. Không cần thiết lập; các tác tử dùng công cụ trình mô phỏng. Nó không điều khiển iPhone thật."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 Mac 上的虚拟 iPhone。无需设置；代理使用模拟器工具。它不会控制真实的 iPhone。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這部 Mac 上的虛擬 iPhone。無需設定；代理程式會使用模擬器工具。它不會控制實體 iPhone。"
           }
         }
       }
@@ -14164,6 +13902,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "忽略"
+          }
+        }
+      }
+    },
+    "phone.setup.simulatorFootnote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To try with a simulator, ask an agent to use Computer Use."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "للتجربة على جهاز محاكاة، اطلب من وكيل استخدام Computer Use."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da probate sa simulatorom, zamolite agenta da koristi Computer Use."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du prøve med en simulator, så bed en agent om at bruge Computer Use."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Ausprobieren mit einem Simulator bitte einen Agenten, Computer Use zu verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para probar con un simulador, pide a un agente que use Computer Use."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour essayer avec un simulateur, demandez à un agent d’utiliser Computer Use."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per provare con un simulatore, chiedi a un agente di usare Computer Use."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "シミュレータで試すには、エージェントにComputer Useを使うよう依頼してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដើម្បីសាកល្បងជាមួយកម្មវិធីក្លែងធ្វើ សូមស្នើឱ្យភ្នាក់ងារប្រើ Computer Use។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시뮬레이터로 해 보려면 에이전트에게 Computer Use를 쓰도록 요청하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du prøve med en simulator, ber du en agent bruke Computer Use."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aby wypróbować na symulatorze, poproś agenta o użycie Computer Use."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para testar com um simulador, peça a um agente para usar o Computer Use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы попробовать на симуляторе, попросите агента использовать Computer Use."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หากต้องการลองกับเครื่องจำลอง ให้ขอให้เอเจนต์ใช้ Computer Use"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simülatörle denemek için bir ajandan Computer Use kullanmasını isteyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Щоб спробувати на симуляторі, попросіть агента скористатися Computer Use."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Để thử với trình mô phỏng, hãy nhờ một tác tử dùng Computer Use."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要用模拟器试用，请让智能体使用 Computer Use。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要用模擬器試用，請讓代理程式使用 Computer Use。"
           }
         }
       }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxNextPhone
 
-/// Set Up iPhone Use: the guide's four ways in order, each section's state and steps from the drivers' readiness,
+/// Set Up iPhone Use: the guide's three real-iPhone ways in order (no simulator section: Computer Use drives those), each section's state and steps from the drivers' readiness,
 /// the Mac-side step it offers, the driver in use, and when the phone tab offers it.
 @Suite struct IPhoneSetupGuideTests {
     static let phone = PhoneDevice(id: PhoneDeviceID(mode: .device, raw: "DEV-1"), name: "Aziz’s iPhone", model: "iPhone17,4",
@@ -21,13 +21,12 @@ import Testing
 
     @Test func theWaysGoLeastSetupFirst() {
         let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: Self.noneReady, setting: .auto)
-        #expect(guide.sections.map(\.way) == [.simulator, .mirroring, .bluetooth, .xctest])
+        #expect(guide.sections.map(\.way) == [.mirroring, .bluetooth, .xctest])
         #expect(guide.phoneName == "Aziz’s iPhone")
     }
 
     @Test func noneReadyShowsEachWaysCurrentStepWithTheStepsBeforeItDone() throws {
         let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: Self.noneReady, setting: .auto)
-        #expect(try section(guide, .simulator).state == .ready)
         let developer = try section(guide, .xctest)
         #expect(developer.state == .needsSetup)
         #expect(developer.steps.map(\.state) == [.done, .current, .todo, .todo, .todo, .todo])
@@ -103,8 +102,8 @@ import Testing
         for device in [nil, Self.simulator] as [PhoneDevice?] {
             let guide = IPhoneSetupGuide.make(phone: device, readiness: Self.noneReady, setting: .auto)
             #expect(guide.phoneName == nil)
-            #expect(guide.sections.dropFirst().allSatisfy { $0.state == .noPhone && $0.action == nil })
-            #expect(guide.sections.first?.state == .ready)
+            #expect(guide.sections.count == 3)
+            #expect(guide.sections.allSatisfy { $0.state == .noPhone && $0.action == nil })
         }
     }
 

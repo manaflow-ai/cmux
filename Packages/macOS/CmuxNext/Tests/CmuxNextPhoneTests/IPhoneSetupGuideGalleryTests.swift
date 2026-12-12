@@ -94,7 +94,7 @@ import Testing
         for variant in Self.variants {
             for (mode, dark) in [("light", false), ("dark", true)] {
                 let image = try Self.render(variant, dark: dark)
-                #expect(image.height > 200, Comment(rawValue: variant.name))
+                #expect(image.height > 160, Comment(rawValue: variant.name))
                 let url = out.appending(path: "\(variant.name)-\(mode).png")
                 let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
                 CGImageDestinationAddImage(dest, image, nil)

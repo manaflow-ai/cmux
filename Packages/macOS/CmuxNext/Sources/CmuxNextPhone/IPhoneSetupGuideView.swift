@@ -1,6 +1,6 @@
 public import AppKit
 
-/// Draws an ``IPhoneSetupGuide``: a title, then the four ways as alternatives ("or" between them), each with its
+/// Draws an ``IPhoneSetupGuide``: a title, then the three ways as alternatives ("or" between them), each with its
 /// state, what it is, the steps left (done, now, later), the Mac-side button and Use This; a footer with the
 /// driver setting, Check Again and Done. It holds no state of its own: ``show(_:)`` redraws from the model.
 @MainActor
@@ -59,6 +59,7 @@ public final class IPhoneSetupGuideView: NSView {
             add(card(section, guide: guide, width: inner), width: inner)
         }
         add(footer(guide, width: inner), width: inner)
+        add(label(IPhoneSetupStrings.simulatorFootnote, size: 11, color: .tertiaryLabelColor), width: inner)
     }
 
     private func add(_ view: NSView, width: CGFloat) {
@@ -112,12 +113,11 @@ public final class IPhoneSetupGuideView: NSView {
         if let step = section.action {
             buttons.append(button(IPhoneSetupStrings.button(step), primary: true, id: "step.\(step.rawValue)") { [weak self] in self?.onStep(step) })
         }
-        if let driver = section.way.driver {
-            let pick = button(section.chosen ? IPhoneSetupStrings.using : IPhoneSetupStrings.useThis, primary: false,
-                              id: "use.\(driver.rawValue)") { [weak self] in self?.onUse(IPhoneDriverSetting(driver)) }
-            (pick as? NSButton)?.isEnabled = !section.chosen
-            buttons.append(pick)
-        }
+        let driver = section.way.driver
+        let pick = button(section.chosen ? IPhoneSetupStrings.using : IPhoneSetupStrings.useThis, primary: false,
+                          id: "use.\(driver.rawValue)") { [weak self] in self?.onUse(IPhoneDriverSetting(driver)) }
+        (pick as? NSButton)?.isEnabled = !section.chosen
+        buttons.append(pick)
         if !buttons.isEmpty {
             let row = NSStackView(views: buttons)
             row.orientation = .horizontal
@@ -231,7 +231,6 @@ public final class IPhoneSetupGuideView: NSView {
 
     static func symbol(_ way: IPhoneSetupGuide.Way) -> String {
         switch way {
-        case .simulator: "macbook.and.iphone"
         case .mirroring: "rectangle.on.rectangle"
         case .bluetooth: "dot.radiowaves.left.and.right"
         case .xctest: "hammer"

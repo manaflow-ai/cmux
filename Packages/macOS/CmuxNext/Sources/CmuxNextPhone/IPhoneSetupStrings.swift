@@ -11,6 +11,9 @@ public struct IPhoneSetupStrings {
     public static var noPhone: String {
         t("phone.setup.noPhone", "Connect an iPhone with a cable to see what each way still needs.")
     }
+    public static var simulatorFootnote: String {
+        t("phone.setup.simulatorFootnote", "To try with a simulator, ask an agent to use Computer Use.")
+    }
     public static var or: String { t("phone.setup.or", "or") }
     public static var useThis: String { t("phone.setup.useThis", "Use This") }
     public static var using: String { t("phone.setup.using", "Chosen") }
@@ -27,7 +30,6 @@ public struct IPhoneSetupStrings {
     // Ways.
     public static func name(_ way: IPhoneSetupGuide.Way) -> String {
         switch way {
-        case .simulator: t("phone.setup.simulator", "Simulator")
         case .mirroring: t("phone.setup.mirroring", "iPhone Mirroring")
         case .bluetooth: t("phone.setup.bluetooth", "Bluetooth")
         case .xctest: t("phone.setup.developer", "Developer")
@@ -35,8 +37,6 @@ public struct IPhoneSetupStrings {
     }
     public static func summary(_ way: IPhoneSetupGuide.Way) -> String {
         switch way {
-        case .simulator:
-            t("phone.setup.simulator.summary", "A virtual iPhone on this Mac. Nothing to set up; agents use the simulator tools. It doesn’t control a real iPhone.")
         case .mirroring:
             t("phone.setup.mirroring.summary", "Apple’s iPhone Mirroring window. A one-time setup, one iPhone at a time.")
         case .bluetooth:

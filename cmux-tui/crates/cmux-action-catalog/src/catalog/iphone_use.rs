@@ -35,7 +35,7 @@ pub static ACTIONS: &[Action] = &[
         id: "phone.setupGuide",
         group: GROUP,
         title: t("PhoneActions", "action.phone.setupGuide", "Set Up iPhone Use…"),
-        description: Some("Open the iPhone Use setup guide: the ways cmux can drive a real iPhone (Simulator, iPhone Mirroring, Bluetooth, Developer), what each still needs on the phone shown (`device`, dev:<udid>), and which one to use. The steps on the phone are the person's."),
+        description: Some("Open the iPhone Use setup guide: the ways cmux can drive a real iPhone (iPhone Mirroring, Bluetooth, Developer), what each still needs on the phone shown (`device`, dev:<udid>), and which one to use. The steps on the phone are the person's."),
         keywords: &["iphone use", "setup", "set up", "driver", "developer mode", "bluetooth", "mirroring", "phone"],
         category: "agents",
         symbol: "iphone.gen3",

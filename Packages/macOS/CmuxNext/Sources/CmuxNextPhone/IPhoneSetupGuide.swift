@@ -1,21 +1,22 @@
 import Foundation
 
-/// The iPhone Use setup guide (Set Up iPhone Use, `phone.setupGuide`): the four ways cmux can drive an iPhone as
-/// alternatives, lowest setup first (Simulator, iPhone Mirroring, Bluetooth, Developer), each with its live
+/// The iPhone Use setup guide (Set Up iPhone Use, `phone.setupGuide`): the three ways cmux can drive a real iPhone
+/// as alternatives, lowest setup first (iPhone Mirroring, Bluetooth, Developer), each with its live
 /// readiness for the phone shown, the steps that remain, and the Mac-side step the guide can do itself. Built from
 /// the drivers' own readiness (``IPhoneDriverRegistry/refreshReadiness(_:)``): the step a driver reports is the
 /// current one, the steps before it are done. The view only draws this.
 public struct IPhoneSetupGuide: Sendable, Hashable {
-    /// One way to drive an iPhone, in the guide's order (least setup first).
+    /// One way to drive a real iPhone, in the guide's order (least setup first). Simulators are not iPhone Use's:
+    /// Computer Use drives them (the guide's footnote says so).
     public enum Way: String, Sendable, Hashable, CaseIterable {
-        case simulator, mirroring, bluetooth, xctest
+        case mirroring, bluetooth, xctest
 
-        /// The real-iPhone driver behind this way; nil for the simulator.
-        public var driver: IPhoneDriverKind? { IPhoneDriverKind(rawValue: rawValue) }
+        /// The real-iPhone driver behind this way.
+        public var driver: IPhoneDriverKind { IPhoneDriverKind(rawValue: rawValue)! }
     }
 
     public enum State: Sendable, Hashable {
-        /// Set up for this phone (the simulator always is).
+        /// Set up for this phone.
         case ready
         /// Set up, and the driver cmux uses for this phone now.
         case active
@@ -81,9 +82,7 @@ public struct IPhoneSetupGuide: Sendable, Hashable {
         let real = phone?.mode == .device ? phone : nil
         let active = real == nil ? nil : IPhoneDriverPlan.make(named: nil, setting: setting).active(readiness)
         let sections = Way.allCases.map { way -> Section in
-            guard let driver = way.driver else {
-                return Section(way: way, state: .ready, steps: [], note: nil, action: nil, chosen: false)
-            }
+            let driver = way.driver
             let chosen = setting.pinned == driver
             let list = steps(driver)
             guard real != nil else {
