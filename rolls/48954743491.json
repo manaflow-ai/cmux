@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48954743491",
+  "recorded_at": "2026-12-12T09:42:48Z",
+  "reason": "cmux-tui 01665e2f567f changes the image's cmux-tui (pinned 26e5c7d07050)",
+  "dry_run": false,
+  "cmux_tui": "01665e2f567fd9fefbedd11a72d85264b1978421",
+  "fixes": [
+    {
+      "sha": "01665e2f567fd9fefbedd11a72d85264b1978421",
+      "mergedAt": "2026-12-12T08:35:19Z",
+      "subject": "acpmux: concurrent reads of one session list reply share one build (#47347)"
+    },
+    {
+      "sha": "eada69f122f8142ce32f684c32fc9d0693924e28",
+      "mergedAt": "2026-12-12T08:15:35Z",
+      "subject": "fix(acpmux): preserve API errors from result lines (#81044)"
+    },
+    {
+      "sha": "ed5c8cfb0f1e80a9969bba6502c6ee3e4146f3bf",
+      "mergedAt": "2026-12-12T07:53:59Z",
+      "subject": "fix(acpmux): gate unix-only test helpers and align surge_triage test shards (#81218)"
+    },
+    {
+      "sha": "1673b6c832ccd35a7fd20767aed7884d95af14ca",
+      "mergedAt": "2026-12-12T07:51:50Z",
+      "subject": "Route terminal captures to the workspace they create (c-52fe74ee27) (#79673)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T09:42:48Z",
+    "snapshot_id": "sh-e63db032d2ea4396864ef42fb2bed86b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48954743491): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "13f94980e918ab884fa319cfb7df348e9c18aca2",
+    "image": "cloud-native-auto-01665e2f-48954743491-1",
+    "revision": "ci-48954743491-1",
+    "at": "2026-12-12T09:42:48Z"
+  },
+  "rolled_back": false
+}
