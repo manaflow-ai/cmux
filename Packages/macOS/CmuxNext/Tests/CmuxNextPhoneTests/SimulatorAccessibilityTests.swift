@@ -186,11 +186,14 @@ final class FakeSimulatorAccessibility: SimulatorAccessibilityReading {
         #expect(try await backend.accessibilityElement(at: PhonePoint(x: 20, y: 130), of: sim) == heading)
     }
 
-    @Test func realPhonesHaveNoSimulatorTree() async throws {
-        let backend = XcodePhoneBackend(runner: FakePhoneRunner(), accessibility: FakeSimulatorAccessibility(tree: try recordedKeyboard()))
-        await #expect(throws: PhoneError.unsupported(mode: .device, what: "the accessibility tree")) {
+    @Test func realPhonesNeverReadTheSimulatorTree() async throws {
+        let reader = FakeSimulatorAccessibility(tree: try recordedKeyboard())
+        let backend = XcodePhoneBackend(runner: FakePhoneRunner(), accessibility: reader)
+        // A real phone's tree comes from its driver; with none registered the call refuses and the bridge is never asked.
+        await #expect(throws: PhoneError.unsupported(mode: .device, what: "input")) {
             try await backend.accessibilityTree(PhoneDeviceID(mode: .device, raw: "D"))
         }
+        #expect(reader.calls.isEmpty)
     }
 
     /// The real bridge against a booted simulator, on a Mac that names one (`CMUX_PHONE_AX_SIMULATOR=<udid>`):
