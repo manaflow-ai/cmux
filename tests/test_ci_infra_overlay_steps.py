@@ -112,6 +112,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            if (step.get("env") or {}).get("CI_INFRA_LAY_FROM"):
+                # A staging fetch of ci-infra/stable (the tarball lay's run under another name) fetches it, reads none.
+                continue
             if cmux_tree(step):
                 tree, laid = True, False
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
