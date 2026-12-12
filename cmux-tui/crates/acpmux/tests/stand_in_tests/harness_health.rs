@@ -379,6 +379,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
@@ -765,6 +766,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: None,
         home: home.clone(),
@@ -898,6 +900,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: None,
         home: home.clone(),
@@ -1157,6 +1160,114 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     assert!(detail.contains("`sr` provider") && !detail.contains("sr-token"), "{reply}");
     assert_eq!(auth("codex-keyless").as_deref(), Some("unknown"), "{reply}");
     assert_eq!(auth("claude-gateway").as_deref(), Some("signedIn"), "{reply}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Official Codex standalone installs (`~/.codex/packages/standalone`, including through a
+/// `~/.codex -> .codex.noindex` symlink) resolve as `native`, check OpenAI's release channel
+/// (`channels/latest`), and run `codex update`; a wrapped standalone Codex (`codex-wrapper
+/// app-server`) still detects the upstream version mismatch while keeping `update = null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_and_wrapped_codex_detect_version_mismatches_from_codex_release_channel() {
+    let root = scratch("codex-native-and-wrapper");
+    let home = root.join("home");
+    let user = root.join("config").join("harnesses");
+
+    let codex_file = home
+        .join(".codex.noindex/packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin/codex");
+    let codex = home.join(".local/bin/codex");
+    let runs = root.join("codex-update-runs");
+    std::fs::create_dir_all(codex_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &codex_file,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = update ]; then echo run >> '{1}'; printf '#!/bin/sh\\necho \"codex-cli 0.177.3\"\\n' > '{0}.new' && chmod +x '{0}.new' && mv '{0}.new' '{0}'; echo updated; exit 0; fi\necho 'codex-cli 0.171.0'\n",
+            codex_file.display(),
+            runs.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex_file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(".codex.noindex", home.join(".codex")).unwrap();
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    symlink(&codex_file, &codex).unwrap();
+    profile(
+        &user,
+        "codex-native",
+        &format!(
+            "family = \"codex\"\ncommand = \"{}\"\nargs = [\"app-server\"]\n",
+            codex.display()
+        ),
+    );
+
+    let wrapper = home.join(".local/bin/codex-wrapper");
+    std::fs::write(&wrapper, format!("#!/bin/sh\nexec '{}' \"$@\"\n", codex.display())).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    profile(
+        &user,
+        "codex-wrapped",
+        &format!(
+            "family = \"codex\"\ncommand = \"{}\"\nargs = [\"app-server\"]\n",
+            wrapper.display()
+        ),
+    );
+
+    let (port, asked) =
+        latest_server(vec![("/codex/channels/latest", json!({"tag_name": "rust-v0.177.3"}))]);
+    let hub = hub_for(&root, &user, &home);
+    hub.health.attach(Settings {
+        sources: Some(Sources {
+            npm: format!("http://127.0.0.1:{port}/npm"),
+            brew: format!("http://127.0.0.1:{port}/brew"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
+        }),
+        cache: None,
+        home: home.clone(),
+        ..Settings::default()
+    });
+
+    let mut local = Client::open(&hub, Origin::Local);
+    let reply = local.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
+
+    let native = row(&reply, "codex-native");
+    assert_eq!(native["channel"], "native", "{native}");
+    assert_eq!(native["package"], "@openai/codex", "{native}");
+    assert_eq!(native["version"], "0.171.0", "{native}");
+    assert_eq!(native["latest"], "0.177.3", "{native}");
+    assert_eq!(native["outdated"], true, "{native}");
+    assert_eq!(native["update"]["argv"], json!([codex, "update"]), "{native}");
+    assert_eq!(native["update"]["elevated"], false, "{native}");
+
+    let wrapped = row(&reply, "codex-wrapped");
+    assert_eq!(wrapped["channel"], "standalone", "{wrapped}");
+    assert!(wrapped["package"].is_null(), "{wrapped}");
+    assert_eq!(wrapped["version"], "0.171.0", "{wrapped}");
+    assert_eq!(wrapped["latest"], "0.177.3", "{wrapped}");
+    assert_eq!(wrapped["outdated"], true, "{wrapped}");
+    assert!(wrapped["update"].is_null(), "wrappers never auto-update: {wrapped}");
+
+    assert!(
+        asked.lock().unwrap().iter().any(|p| p == "/codex/channels/latest"),
+        "expected Codex release channel query: {:?}",
+        asked.lock().unwrap()
+    );
+
+    // Updating the native install runs `codex update` and brings both rows to 0.177.3.
+    let updated = local
+        .call(method::MUX_HARNESS_UPDATE, json!({"ids": ["codex-native"]}))
+        .await
+        .expect("update");
+    assert_eq!(updated["results"][0]["ok"], true, "{updated}");
+    assert_eq!(updated["results"][0]["version"], "0.177.3", "{updated}");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+
+    let after = local.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health after");
+    assert_eq!(row(&after, "codex-native")["outdated"], false, "{after}");
+    assert_eq!(row(&after, "codex-wrapped")["version"], "0.177.3", "{after}");
+    assert_eq!(row(&after, "codex-wrapped")["outdated"], false, "{after}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

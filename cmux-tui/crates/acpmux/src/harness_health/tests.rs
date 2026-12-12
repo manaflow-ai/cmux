@@ -59,6 +59,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
     let subject =
         |id: &str, family: &str, env: &[(&str, &str)], login: Option<&str>| super::Subject {
             copilot_cli: false,
+            codex_cli: false,
             id: id.into(),
             program: format!("/nonexistent/{family}"),
             family: family.into(),
@@ -124,6 +125,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
     }]);
     let subject = Subject {
         copilot_cli: false,
+        codex_cli: false,
         id: "codex-sr".into(),
         program: "codex".into(),
         family: "codex".into(),
@@ -447,4 +449,116 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
     assert_eq!(route.as_deref(), Some(detail.as_str()));
 
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// Official Codex standalone installs (`~/.codex/packages/standalone/...`, including when
+/// `~/.codex` symlinks to `~/.codex.noindex`) are detected as `Channel::Native`, query
+/// OpenAI's release channel (`channels/latest`), and plan `codex update`.
+#[cfg(unix)]
+#[test]
+fn native_codex_standalone_detects_symlinked_home_and_parses_release_channel() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!(
+        "amx-codex-native-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let home = root.join("home");
+    let noindex =
+        home.join(".codex.noindex/packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    std::fs::create_dir_all(&noindex).unwrap();
+    let real = noindex.join("codex");
+    std::fs::write(&real, "#!/bin/sh\necho 'codex-cli 0.171.0'\n").unwrap();
+    symlink(".codex.noindex", home.join(".codex")).unwrap();
+    let link = home.join(".local/bin/codex");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    symlink(&real, &link).unwrap();
+
+    let canonical_real = std::fs::canonicalize(&link).unwrap();
+    let install = channel::detect(link.to_str().unwrap(), Some(&canonical_real), &home);
+    assert_eq!(install.channel, Channel::Native);
+    assert_eq!(install.package.as_deref(), Some(channel::CODEX_PACKAGE));
+
+    let plan = channel::update_plan(&install, Some(&link), Some(&canonical_real), &home)
+        .expect("native codex update plan");
+    assert_eq!(plan.argv, vec![link.display().to_string(), "update".into()]);
+    assert!(!plan.elevated);
+
+    let sources = latest::Sources::public();
+    let url = latest::url(&install, &sources).unwrap();
+    assert_eq!(url, format!("{}/channels/latest", sources.codex));
+    let body = json!({"tag_name": "rust-v0.177.3", "assets": []});
+    assert_eq!(latest::parse(Channel::Native, &body).as_deref(), Some("0.177.3"));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn subject_marks_direct_codex_cli_and_wrappers_but_not_acp_adapters() {
+    let mk = |id: &str, argv: &[&str]| {
+        let profile: crate::config::HarnessProfile =
+            serde_json::from_value(json!({"family": "codex", "argv": argv})).unwrap();
+        Subject::of(id, &profile, None).unwrap()
+    };
+    assert!(mk("codex", &["/Users/me/.local/bin/codex", "app-server"]).codex_cli);
+    assert!(mk("codex", &["/Users/me/.local/bin/codex-wrapper", "app-server"]).codex_cli);
+    assert!(mk("codex", &["codex"]).codex_cli);
+    assert!(!mk("codex-acp", &["codex-acp"]).codex_cli);
+    assert!(!mk("codex-launcher", &["/usr/bin/env", "codex", "app-server"]).codex_cli);
+}
+
+#[test]
+fn live_models_cache_version_and_version_change_detection() {
+    let dir = std::env::temp_dir().join(format!(
+        "amx-live-cache-ver-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = dir.join("codex-wrapper");
+    std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+    let key = crate::live_models::CacheKey::of(&bin).unwrap();
+    let cache = crate::live_models::Cache::new(dir.join("live-models"));
+    let model = crate::live_models::LiveModel {
+        id: "gpt-6.2-sol".into(),
+        name: "GPT-6.2-Sol".into(),
+        efforts: vec![],
+        default_effort: None,
+        fast: None,
+        service_tiers: vec![],
+        upgrade: None,
+        is_default: true,
+    };
+    cache.store_with_version("codex", &key, &[model], Some("0.171.0")).unwrap();
+    assert_eq!(cache.recorded_version("codex").as_deref(), Some("0.171.0"));
+    assert_eq!(cache.recorded_version("missing"), None);
+
+    let row = |id: &str, version: Option<&str>| HarnessHealth {
+        id: id.into(),
+        program: "codex".into(),
+        path: None,
+        channel: Channel::Standalone,
+        package: None,
+        version: version.map(str::to_owned),
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth: Auth::Unknown,
+        auth_detail: None,
+        login: None,
+        update: None,
+        problem: None,
+        checked_at: 1,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
+    };
+    let before = vec![row("codex", Some("0.171.0")), row("claude", Some("2.1.0"))];
+    let after = vec![row("codex", Some("0.177.3")), row("claude", Some("2.1.0"))];
+    let changed = super::version_changed_harnesses(&before, &after);
+    assert_eq!(changed.into_iter().collect::<Vec<_>>(), vec!["codex"]);
+
+    let _ = std::fs::remove_dir_all(dir);
 }

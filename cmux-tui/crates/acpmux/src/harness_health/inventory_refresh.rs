@@ -71,6 +71,8 @@ impl HealthService {
                 current.npm == sources.npm
                     && current.brew == sources.brew
                     && current.antigravity == sources.antigravity
+                    && current.claude == sources.claude
+                    && current.codex == sources.codex
             })
         {
             return Err(refused("harness_inventory.unavailable"));

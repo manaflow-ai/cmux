@@ -14,6 +14,7 @@ pub mod auto;
 pub mod channel;
 mod codex_provider;
 mod codex_releases;
+pub(crate) use codex_releases::version_changed_harnesses;
 pub(crate) mod inventory;
 pub(crate) mod inventory_feed;
 mod inventory_refresh;
@@ -99,6 +100,8 @@ pub struct Subject {
     pub family: String,
     /// A verified Copilot CLI launch, including the registry's npx wrapper.
     pub copilot_cli: bool,
+    /// Direct Codex CLI / app-server launch (not an ACP adapter or gateway launcher).
+    pub codex_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -124,11 +127,13 @@ impl Subject {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
         let copilot = crate::registry::copilot_login(id, &profile.argv);
+        let family = crate::config::derive_family(id, profile);
         Some(Self {
             copilot_cli: copilot.is_some(),
+            codex_cli: codex_releases::is_codex_cli(&profile.argv, &family),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
-            family: crate::config::derive_family(id, profile),
+            family,
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             login: auth.and_then(|a| a.login.clone()).or(copilot),
@@ -692,6 +697,8 @@ impl HealthService {
             return self.rows();
         }
         let previous = self.rows();
+        let codex_cli_ids: std::collections::HashSet<String> =
+            subjects.iter().filter(|s| s.codex_cli).map(|s| s.id.clone()).collect();
         // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
         // (`local_check_slots`), in the background through the daemon's background CLI slots,
         // and one `--version` per program however many profiles run it.
@@ -719,12 +726,8 @@ impl HealthService {
             let fresh = kept.filter(|p| {
                 p.latest_checked_at.is_some_and(|t| now.saturating_sub(t) < LATEST_TTL_MS)
             });
-            let install = channel::Install {
-                channel: row.channel,
-                package: row.package.clone(),
-                writes: None,
-            };
-            let url = settings.sources.as_ref().and_then(|s| latest::url(&install, s));
+            let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
+            let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
             match (fresh, url) {
                 (Some(p), _) if !check_latest => {
                     row.latest = p.latest.clone();
@@ -733,7 +736,7 @@ impl HealthService {
                 (_, Some(url)) => {
                     if !asked.contains_key(&url) {
                         let answer = match latest::fetch_json(&url).await {
-                            Ok(body) => latest::parse(row.channel, &body),
+                            Ok(body) => latest::parse(lookup.channel, &body),
                             Err(e) => {
                                 tracing::info!(harness = %row.id, error = %e, "newest version not read");
                                 None
@@ -756,8 +759,11 @@ impl HealthService {
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
-        if settings.sources.as_ref().is_some_and(|s| s.npm == latest::Sources::public().npm) {
-            codex_releases::fill(&mut rows, &previous).await;
+        if settings.sources.as_ref().is_some_and(|s| {
+            let public = latest::Sources::public();
+            s.npm == public.npm && s.codex == public.codex
+        }) {
+            codex_releases::fill(&mut rows, &previous, &codex_cli_ids).await;
         }
         self.mark_auto(&mut rows, &settings);
         if let Some(path) = settings.cache.as_deref() {

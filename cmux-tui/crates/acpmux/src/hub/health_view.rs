@@ -71,7 +71,9 @@ impl Hub {
             // and a sign-in the login shell exports is not seen: a check
             // waits for startup, as the daemon's own does (`run_health`).
             self.wait_startup().await;
+            let before = self.health.rows();
             rows = self.health.check(self.health_subjects().await, check_latest).await;
+            self.refresh_for_version_changes(&before, &rows).await;
         } else {
             // Even a persisted health snapshot needs the current profile's login command:
             // account-home changes are not reflected in the cached row.
@@ -271,9 +273,56 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            let before = self.health.rows();
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.refresh_for_version_changes(&before, &rows).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
+    }
+
+    /// An external CLI upgrade (for example `codex update` run in a terminal, or an upgrade
+    /// behind a wrapper script whose own file metadata stays unchanged)
+    /// shows up as a new `version` in a health check. Drain stale pooled sessions and re-probe
+    /// those harnesses' live model lists in the background so pickers pick up new models without
+    /// waiting for the age TTL or a daemon restart.
+    async fn refresh_for_version_changes(
+        self: &Arc<Self>,
+        before: &[crate::harness_health::HarnessHealth],
+        after: &[crate::harness_health::HarnessHealth],
+    ) {
+        let mut changed = crate::harness_health::version_changed_harnesses(before, after);
+        let live_candidates: Vec<(String, String)> = after
+            .iter()
+            .filter_map(|row| {
+                let version = row.version.as_ref()?;
+                (self.live_models_for(&row.id).is_some() && !changed.contains(&row.id))
+                    .then(|| (row.id.clone(), version.clone()))
+            })
+            .collect();
+        if !live_candidates.is_empty() {
+            let stale_cached = tokio::task::spawn_blocking(move || {
+                let cache =
+                    crate::live_models::Cache::new(crate::live_models::Cache::default_dir());
+                live_candidates
+                    .into_iter()
+                    .filter(|(id, current)| {
+                        cache.recorded_version(id).is_some_and(|recorded| recorded != *current)
+                    })
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            changed.extend(stale_cached);
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.move_to_installed(&changed);
+        let hub = self.clone();
+        tokio::spawn(async move {
+            hub.probe_live_models(false, Some(changed)).await;
+        });
     }
 }
