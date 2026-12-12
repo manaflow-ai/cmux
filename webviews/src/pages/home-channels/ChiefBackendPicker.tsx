@@ -57,7 +57,6 @@ export function ChiefBackendPicker({
   engine,
   disabled,
   check,
-  setupHarnesses,
   onConnectModels,
   onChange,
   onRecheck,
@@ -68,8 +67,6 @@ export function ChiefBackendPicker({
   engine: HomeChiefEngine;
   disabled: boolean;
   check: BackendCheck;
-  /** When non-empty, restricts Backend options to providers the user has set up (plus current). */
-  setupHarnesses?: ReadonlySet<string>;
   /** When provided (Settings > Chief), the trailing option opens Settings > Models to connect more. */
   onConnectModels?: () => void;
   onChange(engine: HomeChiefEngine, commit?: boolean): void;
@@ -103,11 +100,10 @@ export function ChiefBackendPicker({
   const list = backends ?? [];
   const activeId = engine.harness && engine.harness !== "default" ? engine.harness : "";
   const availableList = list.filter((backend) => !backend.unavailable || backend.id === activeId);
-  const filteredList =
-    setupHarnesses && setupHarnesses.size > 0
-      ? availableList.filter((backend) => setupHarnesses.has(backend.id) || backend.id === activeId)
-      : availableList;
-  const baseList = filteredList.length > 0 ? filteredList : availableList.length > 0 ? availableList : list;
+  // Every harness acpmux lists that the model picker would offer (`parseBackends`), as the model
+  // picker shows it: no filter by Settings > Models connections, which hid the person's own
+  // harnesses (claude-sr2, Muse, UniiChat; #79893).
+  const baseList = availableList.length > 0 ? availableList : list;
   const matchedActive = activeId ? baseList.find((backend) => backend.id === activeId) : undefined;
   // The record's harness stays a choice even if acpmux does not currently list it.
   const options: HomeChiefBackend[] =

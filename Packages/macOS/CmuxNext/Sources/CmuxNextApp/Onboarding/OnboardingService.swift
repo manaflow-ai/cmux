@@ -16,6 +16,7 @@ import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextImportCards
 import CmuxNextOnboarding
+import CmuxNextPages
 import CmuxNextSettings
 import os
 
@@ -63,11 +64,9 @@ final class OnboardingService {
     /// the daemon for that destination. Nil connects through `SSHService`
     /// (tests stand in a daemon).
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
-    /// What acpmux would do with a classic agent session (`_acpmux/chat_open`):
-    /// only `adopt` opens a chat. Nil asks this Mac's acpmux (tests answer).
-    var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
+    var classicSessionsDirectory: URL?  // Where a failed launch import looks for classic's saved session; nil: this build's.
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
     var classicMigrationAtLaunch: Bool?
     /// Answers the migration preview; nil presents the native cmux dialog.
@@ -179,9 +178,8 @@ final class OnboardingService {
 
     /// A Sign In's login in a local terminal tab (false: none opened), or its provider's page in the front window beside this tool window, which slides off the page's pane and back once the sign-in ends (``WindowPlacement/sideBySide(_:besidePane:)``). A top page covers either, so it shows once the page is left.
     private func openSignIn(_ line: String) async -> Bool { leaveTopPageForSignIn(); return await services.openLocalProviderLogin(line) }
-    private func openSignInPage(_ url: URL, _ hosts: [String]) -> @MainActor () -> Void {
-        leaveTopPageForSignIn(); var putBack: @MainActor () -> Void = {}
-        let back = services.linkOpener.openSignInPage(url, beside: nil, stillOn: hosts) { [weak self] pane in if let tool = self?.controller?.window { putBack = WindowPlacement.sideBySide(tool, besidePane: pane.view) } }; return { back(); putBack() }
+    private func openSignInPage(_ url: URL, _ hosts: [String]) -> (@MainActor () -> Void)? {
+        DefaultBrowserSignIn.open(url) { leaveTopPageForSignIn(); var putBack: @MainActor () -> Void = {}; let back = services.linkOpener.openSignInPage(url, beside: nil, stillOn: hosts) { [weak self] pane in if let tool = self?.controller?.window { putBack = WindowPlacement.sideBySide(tool, besidePane: pane.view) } }; return { back(); putBack() } }
     }
     private func leaveTopPageForSignIn() { if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page } }
 
@@ -239,11 +237,11 @@ final class OnboardingService {
         controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
-            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), cloud: flags.peekBool(.onboardingCloud) && flags.released(.cloudEnvironments), mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
+            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
             isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
-            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } else if s == .cloud { _ = self?.services.featureFlags.bool(.onboardingCloud) } },
+            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
             openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade(open: { NSWorkspace.shared.openInForeground($0) }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
             trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })

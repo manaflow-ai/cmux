@@ -42,7 +42,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage+Screenshot.sw
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+VMAgentKey.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/CrashStrings.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/EmptyWorkspaceStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefInspectorHandlers.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ExtensionStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/MiscHandlerStrings.swift	2
@@ -76,6 +75,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/Conversations/HomeModelStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/HomeCloudChiefs+Tab.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Members.swift	1
+Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/EmptyPageStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenCardView.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenSetupChecklist.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostStrings.swift	1
@@ -105,7 +105,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/RemoteBrowserPageEve
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestionViews.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestions.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefReplicaBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSettingsView.swift	5
@@ -127,12 +126,12 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAPI.swift	11
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift	5
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift	2
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	4
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/PhoneKeys.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacRemovalCopy.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/UserFacingError.swift	3
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift	2
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileNotifications/PushActions.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift	1
@@ -177,7 +176,6 @@ cmux-tui/crates/acpmux/src/computer_use/client.rs	2
 cmux-tui/crates/acpmux/src/github_app_token.rs	1
 cmux-tui/crates/acpmux/src/hub/adoption.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume/reset_hint.rs	1
-cmux-tui/crates/acpmux/src/hub/auto_resume/retry_turn.rs	2
 cmux-tui/crates/acpmux/src/hub/catalog_reload.rs	1
 cmux-tui/crates/acpmux/src/hub/cold_segments.rs	1
 cmux-tui/crates/acpmux/src/hub/forum_hosted.rs	2
@@ -252,7 +250,6 @@ ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInErrorPresentation.swift	8
 ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInView.swift	3
 ios/CmuxiOS/Sources/CmuxiOSPush/FeedApproveSheet.swift	1
 ios/CmuxiOS/Sources/CmuxiOSTextConfirm/TextConfirmSettingsModel.swift	1
-webviews/src/agent-session/acpmux/AddAccountDialog.tsx	1
 webviews/src/agent-session/acpmux/SavedEnvironmentPanel.tsx	1
 webviews/src/agent-session/acpmux/StartRecovery.galleryScene.tsx	3
 webviews/src/agent-session/acpmux/cloudErgonomics/states.tsx	1

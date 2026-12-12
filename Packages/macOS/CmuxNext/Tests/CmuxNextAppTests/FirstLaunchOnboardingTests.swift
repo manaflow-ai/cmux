@@ -259,7 +259,7 @@ struct FirstLaunchOnboardingTests {
             savedAt: 1,
             classicRunning: false
         )
-        let spec = preview.dialogSpec(atLaunch: true)
+        let spec = preview.dialogSpec()
         #expect(spec.usesNeutralSheetStyle)
         #expect(!spec.usesTransientMaterial)
         #expect(!spec.leadsWithIcon)
@@ -294,6 +294,137 @@ struct FirstLaunchOnboardingTests {
             #expect(result === recovered)
             #expect(adapter.ensureWindowCalls == 1)
         }
+    }
+
+    @Test func splashEnterIsBlockedUntilGetStartedButtonIsVisible() async throws {
+        try await withTempDefaults("splash-enter-gate") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
+            state.start(at: .splash, deferSplashPreview: true)
+            #expect(!state.isSplashGetStartedVisible)
+
+            // Pressing Enter before the Get Started button appears must not skip Splash.
+            state.advance(respectGate: true)
+            #expect(state.stage == .splash)
+            #expect(!state.isExpandingFromSplash)
+
+            // Once Get Started is visible on screen, Enter begins the tour expansion.
+            state.notifySplashGetStartedVisible()
+            #expect(state.isSplashGetStartedVisible)
+            state.advance(respectGate: true)
+            #expect(state.isExpandingFromSplash)
+            state.cancelInFlightWork()
+        }
+    }
+
+    @Test func newMessageSpotlightComputesWindowCircleAndHonorsBounds() {
+        let pane = NSRect(x: 240, y: 0, width: 520, height: 700)
+        let windowSize = CGSize(width: 1280, height: 760)
+        let circle = NewMessageSpotlightCircle.compute(
+            domRect: CGRect(x: 380, y: 28, width: 92, height: 18),
+            viewportSize: CGSize(width: 520, height: 700),
+            paneRectInWindow: pane,
+            windowSize: windowSize
+        )
+        #expect(circle != nil)
+        #expect(abs((circle?.center.x ?? 0) - 666) < 0.5)
+        #expect(abs((circle?.center.y ?? 0) - 663) < 0.5)
+        #expect(circle?.radius == 62)
+
+        // Narrow "New" badge clamps to comfortable minimum clear-core radius (48pt).
+        let narrow = NewMessageSpotlightCircle.compute(
+            domRect: CGRect(x: 160, y: 30, width: 26, height: 16),
+            viewportSize: CGSize(width: 240, height: 700),
+            paneRectInWindow: NSRect(x: 240, y: 0, width: 240, height: 700),
+            windowSize: windowSize
+        )
+        #expect(narrow?.radius == 48)
+
+        // Off-pane element (scrolled above viewport) is rejected cleanly.
+        let offscreen = NewMessageSpotlightCircle.compute(
+            domRect: CGRect(x: 380, y: -40, width: 92, height: 18),
+            viewportSize: CGSize(width: 520, height: 700),
+            paneRectInWindow: pane,
+            windowSize: windowSize
+        )
+        #expect(offscreen == nil)
+    }
+
+    @Test func newMessageSpotlightOverlayAnimatesInAndDismissesCleanly() {
+        let overlay = NewMessageSpotlightOverlay()
+        let bounds = CGRect(x: 0, y: 0, width: 1280, height: 760)
+        let circle = NewMessageSpotlightCircle(center: CGPoint(x: 660, y: 660), radius: 62)
+
+        #expect(!overlay.isActive)
+        #expect(overlay.rootLayer.isHidden)
+
+        overlay.present(circle: circle, in: bounds, reduceMotion: false, autoDismiss: false)
+        #expect(overlay.isActive)
+        #expect(!overlay.rootLayer.isHidden)
+        #expect(overlay.currentCircle == circle)
+
+        // Duplicate present while already active never jumps or overrides the locked center.
+        let shifted = NewMessageSpotlightCircle(center: CGPoint(x: 660, y: 632), radius: 62)
+        overlay.present(circle: shifted, in: bounds, reduceMotion: false, autoDismiss: false)
+        #expect(overlay.isActive)
+        #expect(overlay.currentCircle == circle)
+
+        // Interruptible dismiss transitions inactive cleanly.
+        overlay.dismiss(animated: false)
+        #expect(!overlay.isActive)
+        #expect(overlay.rootLayer.isHidden)
+        #expect(overlay.currentCircle == nil)
+
+        // Beat 4 Next stays gated after workspace reveal until spotlight finishes.
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        state.goTo(stage: .tour, beat: .jumpBack)
+        #expect(!state.isBeat4WorkspaceRevealed)
+        #expect(!state.tourBeatInteractiveComplete)
+        state.tourStatusHint = "Switched to checkout-api."
+        #expect(state.isBeat4WorkspaceRevealed)
+        #expect(state.isCurrentBeatGated)
+        state.completeJumpBackSpotlight()
+        #expect(state.tourBeatInteractiveComplete)
+        #expect(!state.isCurrentBeatGated)
+        state.cancelInFlightWork()
+    }
+
+    @Test func nativeClickCursorTargetsSidebarPlusAndInvokesMouseDown() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1280, height: 760)
+        let metrics = SplashSidebarMetrics(
+            dividerX: 222, sidebarWidth: 222, toggleCenterX: 98, toggleCenterY: 22, toggleSvgSize: 16,
+            backCenterX: 126, backCenterY: 22, forwardCenterX: 150, forwardCenterY: 22, arrowSvgSize: 14,
+            plusCenterX: 196, plusCenterY: 22, plusSvgSize: 14, searchCenterX: 196, searchCenterBottomY: 22,
+            searchSvgSize: 14, avatarCenterX: 28, avatarCenterBottomY: 22, avatarDiameter: 24, avatarInitial: "L",
+            chiefRowTopY: 48, chiefRowHeight: 30, homeIconCenterX: 28, homeIconCenterY: 63, homeIconSvgSize: 16,
+            chiefTextX: 46, webappRowTopY: 84, rowHeight: 30, rowGap: 4, rowFillLeftX: 8, rowFillWidth: 206,
+            rowCornerRadius: 8, workspaceTextX: 18, titleFontSize: 13, titleFontFamily: nil
+        )
+        let target = NativeClickCursorOverlay.targetPoint(from: metrics, in: bounds)
+        #expect(target == CGPoint(x: 196, y: 738))
+
+        let outOfBounds = SplashSidebarMetrics(
+            dividerX: 222, sidebarWidth: 222, toggleCenterX: 98, toggleCenterY: 22, toggleSvgSize: 16,
+            backCenterX: 126, backCenterY: 22, forwardCenterX: 150, forwardCenterY: 22, arrowSvgSize: 14,
+            plusCenterX: 2, plusCenterY: 22, plusSvgSize: 14, searchCenterX: 196, searchCenterBottomY: 22,
+            searchSvgSize: 14, avatarCenterX: 28, avatarCenterBottomY: 22, avatarDiameter: 24, avatarInitial: "L",
+            chiefRowTopY: 48, chiefRowHeight: 30, homeIconCenterX: 28, homeIconCenterY: 63, homeIconSvgSize: 16,
+            chiefTextX: 46, webappRowTopY: 84, rowHeight: 30, rowGap: 4, rowFillLeftX: 8, rowFillWidth: 206,
+            rowCornerRadius: 8, workspaceTextX: 18, titleFontSize: 13, titleFontFamily: nil
+        )
+        #expect(NativeClickCursorOverlay.targetPoint(from: outOfBounds, in: bounds) == nil)
+
+        let overlay = NativeClickCursorOverlay()
+        var clickCount = 0
+        await overlay.performClick(at: target!, in: bounds, backingScale: 2, reduceMotion: true) {
+            clickCount += 1
+        }
+        #expect(clickCount == 1)
+        overlay.dismiss(animated: false)
+        #expect(!overlay.isActive)
+        #expect(overlay.rootLayer.isHidden)
     }
 
     private func until(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async {

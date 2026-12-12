@@ -457,7 +457,9 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     assert len(checkouts) == 2
     sparse = next(step for step in checkouts if "sparse-checkout" in step["with"])
     full = next(step for step in checkouts if "sparse-checkout" not in step["with"])
-    assert sparse["if"] == "github.ref == 'refs/heads/nightly-next'"
+    assert sparse["if"] == (
+        "github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'"
+    )
     assert full["if"] == "github.ref != 'refs/heads/nightly-next'"
     assert sparse["with"]["sparse-checkout-cone-mode"] is False
     for checkout in checkouts:
@@ -477,18 +479,23 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     # The "Read the Node pins" step reads the Node pins (.node-version*) the build jobs install.
     assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
                      "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
+                     "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
                      "/scripts/ci/nightly-steps/net-retry.sh",
-                     "/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/git_fetch_retry.py",
+                     "/scripts/ci/nightly-steps/decide.cjs",
+                     "/scripts/ci/git_fetch_retry.py",
                      "/scripts/ci/nightly_version.py", "/scripts/cmux-next/safe_storage_keys.py",
                      "/scripts/ci/timeout.sh",
-                     "/.node-version", "/.node-version-22", "/.gitmodules"]
+                     "/.node-version", "/.node-version-22", "/.gitmodules", "/scripts/ci/"]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for path in paths:
             relative = path.lstrip("/")
+            source = ROOT / relative
+            if source.is_dir():
+                continue
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, target)
+            shutil.copyfile(source, target)
         marker = subprocess.run(
             [sys.executable, "scripts/ci/nightly-publication-marker.py"],
             cwd=root, input=f"<!-- cmux-published-sha: {HEAD_SHA} -->", text=True,
@@ -513,7 +520,8 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     job = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
     steps = job["steps"]
     guard = next(step for step in steps if step.get("id") == "saved-data")
-    assert steps.index(guard) == len(steps) - 1, "the saved-data check is decide's last step"
+    cleanup = next(step for step in steps if step.get("name") == "Drop the mirror-borrowing git store")
+    assert steps.index(guard) < steps.index(cleanup), "the mirror git store stays through the saved-data check"
     assert steps.index(guard) > next(i for i, step in enumerate(steps) if step.get("id") == "decide")
     assert guard["run"] == "python3 scripts/cmux-next/safe_storage_keys.py nightly"
     assert "|| true" not in guard["run"], "the check fails closed"
@@ -523,7 +531,8 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
     assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
     assert job["outputs"]["should_build"] == (
-        "${{ steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}")
+        "${{ steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' "
+        "&& steps.decide.outputs.should_build || 'false' }}")
 
 
 def test_a_failing_classifier_builds() -> None:
