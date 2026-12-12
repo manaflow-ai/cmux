@@ -9,7 +9,7 @@
 # must not call mapfile or readarray.
 #
 # --every (the bash 3.2 guard: signing-keychain-macos.yml's bash32-syntax job and the step table's bash32-scripts
-# step): every tracked *.sh file, whoever runs it and however (by path, through $SCRIPT_DIR, by `source`). Each must
+# step): every tracked *.sh file as staged in Git, before ci-stable or a setup step can replace it. Each must
 # parse, and must use nothing bash 3.2 lacks (the awk program below: mapfile, readarray, declare -A, ${x,,}, |&, &>>,
 # wait -n, ...): those parse under 3.2 and fail only when the line runs. A tracked script missing from disk (a sparse
 # checkout) fails the check, since passing without it says nothing. Not read: a script whose #! names zsh, ksh or
@@ -73,7 +73,7 @@ trap 'rm -rf "$work"' EXIT
 # Tracked files only when this is a checkout: a stale untracked file in a reused self-hosted workspace is not this
 # commit's script.
 in_git=0
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then in_git=1; fi
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then in_git=1; fi
 
 if [ "$every" = 0 ]; then
   {
@@ -92,9 +92,12 @@ if [ "$every" = 0 ]; then
     for file in "$@"; do grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$file" || true; done
   } | LC_ALL=C sort -u >"$work/scripts"
 else
-  # Every tracked shell script, symlinks aside (the file they point at is read in its own right).
-  if [ "$in_git" = 1 ]; then git ls-files -s -- '*.sh' | awk -F'\t' '$1 !~ /^120000 / { print $2 }'
-  else find . -name .git -prune -o -type f -name '*.sh' -print | sed 's|^\./||'; fi | LC_ALL=C sort -u >"$work/scripts"
+  if [ "$in_git" != 1 ]; then
+    echo "::error::--every requires a Git worktree to check tracked shell scripts under $ROOT_DIR" >&2
+    exit 1
+  fi
+  # Regular files only. A symlink's target is checked under its own name.
+  git -c core.quotePath=false ls-files -s -- '*.sh' | awk -F'\t' '$1 ~ /^100/ { print $2 }' | LC_ALL=C sort -u >"$work/scripts"
 fi
 
 # On disk (a workflow can name a script only another branch has, and a sparse checkout leaves some out; the step
@@ -105,6 +108,16 @@ while IFS= read -r script; do
   if [ -z "$script" ]; then continue; fi
   if [ -f "$script" ]; then printf '%s\n' "$script" >>"$work/present"; else printf '%s\n' "$script" >>"$work/missing"; fi
 done <"$work/scripts"
+
+# Keep the sparse-checkout check above against the real worktree. The ci-stable artifact can overwrite a tracked
+# script after checkout (cmux#80859), so read skip markers, syntax and bash 4 features from one private index copy.
+if [ "$every" = 1 ] && [ -s "$work/present" ]; then
+  work="$(cd "$work" && pwd)"
+  prefix="$(git rev-parse --show-prefix)"
+  git checkout-index --prefix="$work/index/" --stdin <"$work/present"
+  cd "$work/index/$prefix"
+fi
+
 : >"$work/skips"
 if [ -s "$work/present" ]; then
   tr '\n' '\0' <"$work/present" | xargs -0 grep -m1 -HE '^# bash32-parse: skip \(.+\)' -- >"$work/skips" || true
@@ -142,7 +155,7 @@ while IFS= read -r script; do
     case "$script" in
       *mac*|*Mac*)
         if grep -nE '^[[:space:]]*(mapfile|readarray)[[:space:]]' "$script" >&2; then
-          echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have" >&2
+          echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have ($script)" >&2
           failed=1
         fi
         ;;
@@ -321,7 +334,8 @@ AWK
     while IFS= read -r found; do
       file="${found%%:*}"
       rest="${found#*:}"
-      echo "::error file=$file,line=${rest%%:*}::${rest#*: }" >&2
+      # Actions strips annotation metadata from the text log.
+      echo "::error file=$file,line=${rest%%:*}::${rest#*: } ($file:${rest%%:*})" >&2
     done <"$work/bash4"
     echo "Each line above fails when a Mac job runs it: macOS /bin/bash is 3.2. Rewrite it for bash 3.2 (a while-read" >&2
     echo "loop for mapfile, tr for a case change, 2>&1 | for |&). A script no Mac runs: a line '# bash32-parse: skip" >&2

@@ -59,6 +59,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
+    "scripts/cmux-next/bench_memory.py": (
+        6, "safe: FsUsage only; every call is `sudo -n`, run only after `sudo -n -l /usr/bin/fs_usage` passes, else "
+        "the idle window records `traced: False` with its reason (one docstring names it)"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
     "scripts/ci/cmux_next_pair_e2e.py": (

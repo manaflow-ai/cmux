@@ -65,6 +65,53 @@ class Scanner(unittest.TestCase):
         self.assertTrue(body.endswith("esac"))
 
 
+class IndexedScripts(unittest.TestCase):
+    """cmux#80859: an artifact laid over scripts/ci replaced a tracked script before --every ran."""
+
+    path = "scripts/ci/run-checks-concurrently.sh"
+    bad = "#!/bin/bash\nwait -n 2>/dev/null || true\n"
+    good = "#!/bin/bash\necho ok\n"
+
+    def run_every(self, staged, overlay, *, parse=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            # cmux/ is also a subdirectory of the infra repository.
+            root = Path(tmp) / "cmux"
+            script = root / self.path
+            script.parent.mkdir(parents=True)
+            if staged is not None:
+                script.write_text(staged)
+                subprocess.run(["git", "init", "-q", tmp], check=True)
+                subprocess.run(["git", "-C", str(root), "add", self.path], check=True)
+            script.write_text(overlay)
+            (root / "untracked.sh").write_text(self.bad)
+            args = ["bash", str(ROOT / "scripts/ci/check-bash32-parse.sh"), "--every"]
+            if not parse:
+                args.append("--no-parse")
+            result = subprocess.run(args, env={**os.environ, "CMUX_PARSE_ROOT": str(root)},
+                                    capture_output=True, text=True, timeout=120)
+            self.assertEqual(script.read_text(), overlay)
+            return result
+
+    def test_overlay_cannot_break_a_good_script(self):
+        r = self.run_every(self.good, self.bad + "if then\n", parse=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Parsed 1 script", r.stdout)
+
+    def test_overlay_cannot_hide_a_bad_script_and_log_names_it(self):
+        r = self.run_every(self.bad, "# bash32-parse: skip (overlay)\n" + self.good)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        tag = f"::error file={self.path},line=2::"
+        self.assertIn(tag, r.stderr)
+        message = r.stderr.split(tag, 1)[1].splitlines()[0]
+        self.assertIn("wait -n", message)
+        self.assertIn(f"{self.path}:2", message)
+
+    def test_every_requires_git(self):
+        r = self.run_every(None, self.good)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Git worktree", r.stderr)
+
+
 @unittest.skipUnless(bash3(), "needs a bash 3 (macOS /bin/bash or CMUX_PARSE_BASH)")
 class UnderBash3(unittest.TestCase):
     def run_check(self, text: str) -> subprocess.CompletedProcess:
