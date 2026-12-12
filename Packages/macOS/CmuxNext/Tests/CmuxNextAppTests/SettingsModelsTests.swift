@@ -480,7 +480,7 @@ import Testing
         #expect(daemon.calls.withLock { $0 }.isEmpty)
     }
 
-    @Test(arguments: ["grok", "cursor", "antigravity"])
+    @Test(arguments: ["grok", "cursor", "antigravity", "gemini"])
     func nativeSubscriptionReflectsAnExistingLogin(provider: String) async throws {
         let daemon = Daemon()
         daemon.nativeProvider.withLock { $0 = provider }
