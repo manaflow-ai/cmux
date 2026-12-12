@@ -224,6 +224,12 @@ enum Request {
         recording: Option<PhoneDevice>,
         devices: Vec<PhoneDevice>,
     },
+    /// The phone a new simulator pane shows, besides the phones open tabs show.
+    PaneDevice {
+        devices: Vec<PhoneDevice>,
+        #[serde(default)]
+        shown: Vec<String>,
+    },
     /// A log command's argv as one shell line.
     ShellLine {
         argv: Vec<String>,
@@ -556,6 +562,10 @@ fn answer(request: Request) -> Value {
                 None => json!({ "error": "unknown_device", "id": "(none)" }),
             }
         }
+        Request::PaneDevice { devices, shown } => match service::pane_device(&devices, &shown) {
+            Some(device) => json!({ "device": device }),
+            None => json!({ "error": "unknown_device", "id": "(none)" }),
+        },
         Request::ShellLine { argv } => json!({ "line": service::shell_line(&argv) }),
         Request::FrameFile { id } => json!({ "file": service::frame_file(&id) }),
         Request::RecordingId { time, uuid } => {

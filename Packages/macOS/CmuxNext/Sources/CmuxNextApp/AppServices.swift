@@ -355,7 +355,7 @@ final class AppServices {
                             scratch: FileManager.default.temporaryDirectory.appending(path: "cmux-phone", directoryHint: .isDirectory),
                             live: simulatorKit, drivers: drivers)
     }()
-    private(set) lazy var phoneFeedback = PhoneChiefFeedback(home: home)
+    private(set) lazy var phoneFeedback = PhoneChiefFeedback(chief: home.chief)
     /// The Task Manager page and Kill Process (`TaskManagerPageService`).
     private(set) lazy var taskManager = TaskManagerPageService(services: self)
     /// The Todo page: a workspace's checklist (`workspace-checklist-v1`).
