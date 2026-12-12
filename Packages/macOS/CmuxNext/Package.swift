@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: ddd740a0994930a59e7e53d4e9a94402a03605c297b222d333903573d6da461e
+// app-ffi-pin-checksum: 557717fd301d6ed91ba2f8e30e2e6b0f42a7dbf37d77a9458f386890daffe0c7
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -1697,6 +1697,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextBrowserTabs",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
                 "CmuxNextBrowser",
                 "CmuxNextDaemon",
                 "CmuxNextSettings",

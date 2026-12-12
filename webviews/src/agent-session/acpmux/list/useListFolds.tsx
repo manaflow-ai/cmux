@@ -86,11 +86,11 @@ class FoldMotions {
 }
 
 /// What a turn's end is read from: one commit's rows.
-type TurnRows = { rows: readonly AcpmuxRow[]; sessionId: string | undefined; rowsAreCopy: boolean };
+export type TurnRows = { rows: readonly AcpmuxRow[]; sessionId: string | undefined; rowsAreCopy: boolean };
 
 /// Reads the page before a commit changes it: `read` runs after the render and before any DOM write,
 /// with the last commit's `view` and this one's. Draws nothing.
-class BeforeCommit<View> extends Component<{ view: View; read: (before: View, now: View) => void }> {
+export class BeforeCommit<View> extends Component<{ view: View; read: (before: View, now: View) => void }> {
   override getSnapshotBeforeUpdate(previous: { view: View }) {
     this.props.read(previous.view, this.props.view);
     return null;
