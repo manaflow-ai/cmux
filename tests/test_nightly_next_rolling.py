@@ -971,6 +971,19 @@ class SlotCapTests(unittest.TestCase):
                 go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
                 self.assertFalse(go, reason)
 
+    def test_a_run_that_built_nothing_is_no_split_jobs_run(self):
+        """Run 48981037488 (2026-12-12): nightly-next-build, nightly-next-one and build-nightly-app all skipped, its
+        App Store shelf still running. It builds nothing, so it must not hold the promotion as a split-jobs run."""
+        def skipped(name):
+            return {**job(name, "completed"), "conclusion": "skipped"}
+        jobs = [job("decide", "completed", 12, "r"), skipped("build-nightly-app"), skipped("nightly-next-build"),
+                skipped("nightly-next-one"), job("nightly App Store shelf", "in_progress", 10, "x")]
+        self.assertFalse(rolling.split_jobs(jobs))
+        self.assertTrue(rolling.split_jobs([*BUILDING, skipped("nightly-next-one")]))
+        go, reason = self.decide([(run(1, 20, head_sha="c" * 40), jobs)], 3)
+        self.assertNotIn("split jobs", reason)
+        self.assertTrue(go, reason)
+
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):
         jobs = [*BUILDING, {**job("nightly-next-one", "completed"), "conclusion": "skipped"}]
         go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs)], 2)
