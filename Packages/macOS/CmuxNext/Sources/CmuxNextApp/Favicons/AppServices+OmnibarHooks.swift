@@ -23,11 +23,16 @@ extension AppServices {
         display.manageSearchEngines = { [weak self] in
             try? self?.settingsWindow.show(section: .browser, setting: BrowserOmnibarSetting.searchEnginePath.joined(separator: "."))
         }
-        // A row's site icon: the one known for its site, else fetched as this tab fetches icons (`TabFaviconStore.rowIcon`).
+        // A row's site icon (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results"):
+        // the one known for its site (the favicon cache, the origin's kept icon), else, when `fetching`, the store's own
+        // fetch as this tab fetches icons (its failure memory included), awaited. Never fetched for the typed address.
         entry.state.rowFavicon = { [weak self, weak entry] url, fetching in
             guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
-            return await favicons.rowIcon(at: siteFaviconAddress(origin: origin), origin: origin, profile: browserProfiles.engineProfile(forTab: entry.key),
-                                          persist: !cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) { await entry.tab.fetchFavicon($0) }
+            let address = siteFaviconAddress(origin: origin), profile = browserProfiles.engineProfile(forTab: entry.key)
+            let face = { self.favicons.face(for: address, profile: profile, tab: entry.tab, origin: origin,
+                                            persist: !self.cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) }
+            if face() == nil { await favicons.fetched(address, profile: profile) }
+            return face().map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
     }
 }

@@ -150,6 +150,12 @@ public final class TabFaviconStore {
         URL(string: address).flatMap { images.peek(Key(profile: profile, url: $0)) }
     }
 
+    /// Returns once the fetch of the icon at `address` for `profile` that is out now ends (at once when none is).
+    public func fetched(_ address: String, profile: BrowserProfileID) async {
+        guard let url = URL(string: address) else { return }
+        await pending[Key(profile: profile, url: url)]?.value
+    }
+
     /// True while the icon at `address` for `profile` is being fetched.
     public func isFetching(_ address: String, profile: BrowserProfileID) -> Bool {
         guard let url = URL(string: address) else { return false }
