@@ -4061,7 +4061,6 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
             # The build fleet compiled the PR's head (app-compile-fleet), so no Mac Release compile is needed.
             "needs.app-compile-fleet.outputs.verdict": fleet,
             # The cheap gate (note-cheap-gate): Linux cargo is not red.
-            "needs.fast-tier-cargo.result": "success",
             # The shared web producer completed before the scheme consumer.
             "needs.web-bundles.result": "success",
             "needs.release-compile-fast.result": "skipped",
@@ -4220,7 +4219,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
             "needs.path_route.result": "success",
             # The PR's live labels as path_route hands them (note-97, #57329): none.
-            "needs.path_route.outputs.labels": ",,",
             # The cheap gate (note-cheap-gate, #58899): Linux cargo is not red.
             "needs.fast-tier-cargo.result": "success",
             "needs.path_route.outputs.native": "true", "needs.path_route.outputs.swift_canary": "true",
@@ -4312,7 +4310,6 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "vars.CI_COMPILE_CHECK_GATEWAY": gateway,
             "needs.path_route.outputs.native": native, "needs.push-head-preflight.outputs.current": "true",
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
-            "needs.path_route.result": "success",
             "needs.fast-tier-cargo.result": "success",
             # The router ran: the job checks its result (#56987).
             "needs.path_route.result": "success",
@@ -4837,8 +4834,11 @@ esac
                 script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
-                subprocess.run(["/bin/bash", "-eu", "-c", script], env=env, check=True,
-                               capture_output=True, text=True, timeout=10)
+                # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
+                shell = os.environ.get("CMUX_PARSE_BASH", "/bin/bash")
+                result = subprocess.run([shell, "-eu", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual("--only" in args, repin == "true")
                 if repin == "true":
