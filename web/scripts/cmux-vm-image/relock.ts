@@ -52,12 +52,19 @@ export function parseObservation(out: string): BaseObservation {
   return { kernelRelease, dpkgListSha256: dpkgListSha256!, dpkgPackageCount };
 }
 
-function parseRuntimes(out: string): Record<string, string> {
+function parseRuntimes(out: string, expected: readonly string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (const line of out.trim().split("\n")) {
     const separator = line.indexOf("=");
-    if (separator > 0) values[line.slice(0, separator)] = line.slice(separator + 1).trim();
+    if (separator > 0) {
+      const name = line.slice(0, separator);
+      const value = line.slice(separator + 1).trim();
+      if (!value) throw new Error(`base runtime probe returned an empty ${name} value`);
+      values[name] = value;
+    }
   }
+  const missing = expected.filter((name) => !(name in values));
+  if (missing.length > 0) throw new Error(`base runtime probe omitted ${missing.join(", ")}`);
   return values;
 }
 
@@ -86,12 +93,19 @@ export function baseObservationProblems(lock: InputsLock, observed: BaseObservat
   return problems;
 }
 
+function sameRecord(first: Readonly<Record<string, string>> | undefined, second: Readonly<Record<string, string>> | undefined): boolean {
+  const a = first ?? {};
+  const b = second ?? {};
+  const names = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+  return names.every((name) => a[name] === b[name]);
+}
+
 function sameObservation(first: BaseObservation, second: BaseObservation): boolean {
   return first.kernelRelease === second.kernelRelease &&
     first.dpkgListSha256 === second.dpkgListSha256 &&
     first.dpkgPackageCount === second.dpkgPackageCount &&
-    JSON.stringify(first.basePackages ?? {}) === JSON.stringify(second.basePackages ?? {}) &&
-    JSON.stringify(first.runtimes ?? {}) === JSON.stringify(second.runtimes ?? {});
+    sameRecord(first.basePackages, second.basePackages) &&
+    sameRecord(first.runtimes, second.runtimes);
 }
 
 export type RelockDecision =
@@ -141,7 +155,11 @@ async function measure(argv: string[]): Promise<number> {
       if (dpkg.code !== 0) throw new Error(`base package list read exited ${dpkg.code}: ${dpkg.stderr.slice(-300)}`);
       const runtimes = await run(b.vm, RUNTIME_COMMAND);
       if (runtimes.code !== 0) throw new Error(`base runtime probe exited ${runtimes.code}: ${runtimes.stderr.slice(-300)}`);
-      return { ...parseObservation(r.stdout), basePackages: basePackages(lock, dpkg.stdout), runtimes: parseRuntimes(runtimes.stdout) };
+      return {
+        ...parseObservation(r.stdout),
+        basePackages: basePackages(lock, dpkg.stdout),
+        runtimes: parseRuntimes(runtimes.stdout, Object.keys(lock.base.runtimes)),
+      };
     } finally {
       await deleteVm(b.vm, b.vmId, `relock-${suffix}`, ledger);
     }

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_LOCK_PATH, parseInputsLock, withFingerprint } from "../scripts/cmux-vm-image/lock";
+import { DEFAULT_LOCK_PATH, parseInputsLock, withBaseObservation, withFingerprint } from "../scripts/cmux-vm-image/lock";
 import { decideRelock, parseObservation } from "../scripts/cmux-vm-image/relock";
 import { runChild } from "./helpers/run-child";
 
@@ -11,11 +11,17 @@ import { runChild } from "./helpers/run-child";
 // (relock.ts, images/cmux-vm/relock-pr.sh), instead of a hand PR each time (cmux#77636).
 
 const lockText = readFileSync(DEFAULT_LOCK_PATH, "utf8");
-const fp = parseInputsLock(lockText).base.fingerprint;
+const lock = parseInputsLock(lockText).base;
+const fp = lock.fingerprint;
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 const same = { kernelRelease: fp.kernelRelease, dpkgListSha256: fp.dpkgListSha256, dpkgPackageCount: fp.dpkgPackageCount };
 const drifted = { kernelRelease: fp.kernelRelease, dpkgListSha256: SHA_A, dpkgPackageCount: fp.dpkgPackageCount + 1 };
+const closureDrifted = {
+  ...drifted,
+  basePackages: { ...lock.basePackages, tmux: "3.4-1ubuntu0.3" },
+  runtimes: { ...lock.runtimes, node: "v26.15.0" },
+};
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs: string[] = [];
@@ -50,6 +56,17 @@ describe("decideRelock", () => {
     expect((await decideRelock(lockText, kernel, async () => kernel)).action).toBe("relock");
   });
 
+  test("a stable package and runtime closure drift is recorded", async () => {
+    const decision = await decideRelock(lockText, closureDrifted, async () => ({ ...closureDrifted, runtimes: { ...lock.runtimes, node: "v26.15.0" } }));
+    expect(decision.action).toBe("relock");
+    if (decision.action === "relock") {
+      expect(decision.problems).toEqual(expect.arrayContaining([
+        "base package tmux: lock 3.4-1ubuntu0.2, base 3.4-1ubuntu0.3",
+        "base runtime node: lock v26.14.0, base v26.15.0",
+      ]));
+    }
+  });
+
   test("parseObservation reads the bake's fingerprint output and refuses anything else", () => {
     expect(parseObservation(`6.1.102\n${SHA_A}\n 419\n`)).toEqual({ kernelRelease: "6.1.102", dpkgListSha256: SHA_A, dpkgPackageCount: 419 });
     expect(() => parseObservation("garbage")).toThrow();
@@ -74,6 +91,28 @@ describe("relock.ts apply", () => {
     delete after.base.fingerprint;
     expect(after).toEqual(before);
   });
+
+  test("updates package and runtime closure fields when their fingerprint is unchanged", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "cmux-relock-closure-"));
+    dirs.push(dir);
+    const file = path.join(dir, "inputs.lock.json");
+    writeFileSync(file, lockText);
+    const r = await runChild("bun", [
+      path.join(REPO_ROOT, "web/scripts/cmux-vm-image/relock.ts"), "apply",
+      "--kernel", fp.kernelRelease, "--sha", fp.dpkgListSha256, "--count", String(fp.dpkgPackageCount),
+      "--base-packages-json", JSON.stringify(closureDrifted.basePackages),
+      "--runtimes-json", JSON.stringify(closureDrifted.runtimes), "--lock", file,
+    ], { cwd: dir });
+    expect(r.status).toBe(0);
+    const written = JSON.parse(readFileSync(file, "utf8"));
+    expect(written.base.basePackages.tmux).toBe("3.4-1ubuntu0.3");
+    expect(written.base.runtimes.node).toBe("v26.15.0");
+    expect(written.base.fingerprint).toMatchObject({
+      kernelRelease: fp.kernelRelease,
+      dpkgListSha256: fp.dpkgListSha256,
+      dpkgPackageCount: fp.dpkgPackageCount,
+    });
+  });
 });
 
 describe("withFingerprint keeps the lock's own formatting", () => {
@@ -84,6 +123,15 @@ describe("withFingerprint keeps the lock's own formatting", () => {
     expect(after.length).toBe(before.length);
     expect(after.filter((line, i) => line !== before[i]).length).toBeLessThanOrEqual(4);
     expect(JSON.parse(written).base.fingerprint).toEqual({ kernelRelease: "6.1.200", dpkgListSha256: SHA_A, dpkgPackageCount: 420, recordedAt: "2026-12-09T00:00:00Z" });
+  });
+
+  test("withBaseObservation changes only the measured closure blocks", () => {
+    const written = withBaseObservation(lockText, closureDrifted, "2026-12-09T00:00:00Z");
+    const parsed = JSON.parse(written);
+    expect(parsed.base.basePackages.tmux).toBe("3.4-1ubuntu0.3");
+    expect(parsed.base.runtimes.node).toBe("v26.15.0");
+    expect(parsed.base.npmGlobals).toEqual(lock.npmGlobals);
+    expect(written.split("\n").length).toBe(lockText.split("\n").length);
   });
 });
 
@@ -121,7 +169,7 @@ describe("images/cmux-vm/relock-pr.sh", () => {
   const run = (s: Awaited<ReturnType<typeof setup>>, sha = SHA_A) =>
     runChild("bash", [script], {
       cwd: s.co,
-      env: { HOME: s.dir, PATH: `${path.join(s.dir, "bin")}:${process.env.PATH}`, RELOCK_NO_AUTH: "1", RELOCK_TS: path.join(REPO_ROOT, "web/scripts/cmux-vm-image/relock.ts"), RELOCK_KERNEL: "6.1.102", RELOCK_SHA: sha, RELOCK_COUNT: "420", RELOCK_RUN_URL: "https://example.invalid/run/1", GITHUB_OUTPUT: path.join(s.dir, "out") },
+      env: { HOME: s.dir, PATH: `${path.join(s.dir, "bin")}:${process.env.PATH}`, RELOCK_NO_AUTH: "1", RELOCK_TS: path.join(REPO_ROOT, "web/scripts/cmux-vm-image/relock.ts"), RELOCK_KERNEL: "6.1.102", RELOCK_SHA: sha, RELOCK_COUNT: "420", RELOCK_BASE_PACKAGES: JSON.stringify(closureDrifted.basePackages), RELOCK_RUNTIMES: JSON.stringify(closureDrifted.runtimes), RELOCK_RUN_URL: "https://example.invalid/run/1", GITHUB_OUTPUT: path.join(s.dir, "out") },
     });
 
   test("drift: pushes one branch from the tip with only the lock changed, and opens one PR whose body is the lock diff", async () => {
@@ -171,7 +219,7 @@ describe("images/cmux-vm/relock-pr.sh", () => {
   });
 
   test("the tip already records the list: nothing opens, and a stale open PR is closed", async () => {
-    const s = await setup(withFingerprint(lockText, { kernelRelease: "6.1.102", dpkgListSha256: SHA_A, dpkgPackageCount: 420 }, "2026-12-08T00:00:00Z"));
+    const s = await setup(withBaseObservation(withFingerprint(lockText, { kernelRelease: "6.1.102", dpkgListSha256: SHA_A, dpkgPackageCount: 420 }, "2026-12-08T00:00:00Z"), closureDrifted, "2026-12-08T00:00:00Z"));
     writeFileSync(path.join(s.dir, "head_pr"), "https://github.com/manaflow-ai/cmux/pull/901\n");
     const r = await run(s);
     expect(r.status).toBe(0);
@@ -202,6 +250,10 @@ describe("bake workflow wiring", () => {
     expect(job).toContain("group: cloud-vm-image-relock-pr");
     expect(job).toContain("environment: cmux-vm-production");
     expect(job).toContain("bash images/cmux-vm/relock-pr.sh");
+    expect(wf).toContain("relock_base_packages: ${{ steps.relock.outputs.relock_base_packages }}");
+    expect(wf).toContain("relock_runtimes: ${{ steps.relock.outputs.relock_runtimes }}");
+    expect(job).toContain("RELOCK_BASE_PACKAGES: ${{ needs.bake.outputs.relock_base_packages }}");
+    expect(job).toContain("RELOCK_RUNTIMES: ${{ needs.bake.outputs.relock_runtimes }}");
   });
   test("the roll passes the App secrets the lock PR job reads", () => {
     expect(wf).toContain("CMUX_PR_AUTOFIX_APP_KEY: { required: false }");
