@@ -222,7 +222,8 @@ pub(crate) async fn connect_reach(reach: &Reach) -> Result<(Arc<Client>, Option<
             (Client::connect(&forward.local).await?, Some(forward))
         }
     };
-    let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}});
+    let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"},
+                       "_meta": crate::abi_hello::meta()});
     client.request(method::INITIALIZE, hello).await?;
     Ok((client, forward))
 }

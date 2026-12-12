@@ -89,10 +89,29 @@ async fn old_and_new_peers_initialize_and_status_counts_them() {
     );
 }
 
-/// The detector for the class: every hello this crate builds for itself (a `clientInfo` with this
-/// build's `crate::hub::VERSION`) carries the ABI hello, so no in-tree client reads `pre-hello` in
-/// `abi.peers` and none is left out of a compat downgrade. On a lane machine at beeabbc27 the mesh
-/// read, outbox, watchdog and `acpmux-ls-paged` clients were 3708 of 20k hellos, all `pre-hello`.
+/// An in-tree acpmux client's hello on this line: a `clientInfo` with this build's
+/// `crate::hub::VERSION`, or one named `acpmux-…` whatever its version. #67959 matched the first
+/// only, so the move, transfer and transfer-watch hellos (which send no version) stayed `pre-hello`.
+fn is_in_tree_hello(line: &str) -> bool {
+    line.contains("\"clientInfo\"")
+        && (line.contains("crate::hub::VERSION") || line.contains("{\"name\": \"acpmux-"))
+}
+
+#[test]
+fn the_detector_matches_versionless_acpmux_hellos() {
+    assert!(is_in_tree_hello(r#"json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}})"#));
+    assert!(is_in_tree_hello(
+        r#""clientInfo": {"name": "acpmux-watchdog", "version": crate::hub::VERSION},"#
+    ));
+    // An MCP or agent hello acpmux sends as a client of someone else's server is not its own.
+    assert!(!is_in_tree_hello(r#""clientInfo": {"name": "cmux", "version": env!("CARGO_PKG_VERSION")},"#));
+}
+
+/// The detector for the class: every hello this crate builds for an acpmux daemon carries the ABI
+/// hello, so no in-tree client reads `pre-hello` in `abi.peers` and none is left out of a compat
+/// downgrade. On a lane machine at beeabbc27 the mesh read, outbox, watchdog and `acpmux-ls-paged`
+/// clients were 3708 of 20k hellos, all `pre-hello`. The out-of-tree `acpmux-ls-paged`
+/// (leo-workspace `tools/acpmux_ls_paged.py`) is stamped and checked there.
 #[test]
 fn every_in_tree_hello_carries_the_abi() {
     let src = std::path::Path::new(crate::manifest_dir()).join("src");
@@ -112,7 +131,7 @@ fn every_in_tree_hello_carries_the_abi() {
             let text = std::fs::read_to_string(&path).unwrap();
             let lines: Vec<&str> = text.lines().collect();
             for (i, line) in lines.iter().enumerate() {
-                if !(line.contains("\"clientInfo\"") && line.contains("crate::hub::VERSION")) {
+                if !is_in_tree_hello(line) {
                     continue;
                 }
                 let window = &lines[i.saturating_sub(12)..(i + 30).min(lines.len())];
