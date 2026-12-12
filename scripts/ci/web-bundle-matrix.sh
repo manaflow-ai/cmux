@@ -14,7 +14,7 @@
 # say a bundle will not build or will not load:
 #   bundle:agent-pane, bundle:pages, bundle:agent-activity, bundle:webviews-app   the four esbuild/Vite builds,
 #                       react-compiler plugin (a compile error fails the build) and CSS/asset resolution included
-#   inspector           the committed Chief memory inspector page equals a fresh build
+#   inspector           the Chief memory inspector page (build output, RFD 0048) builds from its sources
 #   typecheck           the type errors that redeclare a name in shipped code (scripts/ci/web_bundle_typecheck.py, from `vp check`);
 #                       the rest stays `bun run typecheck`'s
 #   lint-redeclare      oxlint no-redeclare on src/ (webviews/scripts/lint/bundle-breakers.json)

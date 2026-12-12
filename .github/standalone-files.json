@@ -70,6 +70,7 @@
         "scripts/cmux-next/live_apply.py",
         "scripts/cmux-next/live-apply-rules.json",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
         "scripts/e2e/ocr.swift",
@@ -86,6 +87,7 @@
       "consumer": "cmuxterm-hq .github/workflows/next-dogfood.yml dogfood (sparse checkout)",
       "files": [
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/measure/nightly-fresh-launch.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",
@@ -99,6 +101,7 @@
       "files": [
         "scripts/ci/relaunch_restore_check.py",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/stable_next_ui_journey.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",
@@ -115,6 +118,7 @@
         "scripts/ci/launch_stages.py",
         "scripts/ci/relaunch_restore_check.py",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/stable_next_ui_journey.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",

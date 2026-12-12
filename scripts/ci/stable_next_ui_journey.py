@@ -274,7 +274,8 @@ class Journey:
         CLI asked the build's default socket, and on a host where another copy of the build ran there it answered
         "opened" for that copy while this app showed nothing (a fleet Mac, 2026-12-02)."""
         code, text = self.cmux("--app-socket", str(self.socket_path), "open", "--focus", "true", str(path))
-        tab = self.wait(lambda: next((t for t in self.selected_tabs() if str(t.get("title") or "") == path.name), None),
+        names = file_tab_titles(path)
+        tab = self.wait(lambda: next((t for t in self.selected_tabs() if str(t.get("title") or "") in names), None),
                         VIEWER_TIMEOUT) if code == 0 else None
         self.step("cli_open", bool(tab), {"status": code, "reply": text[-400:], "tab": tab,
                                           "selected": [{k: t.get(k) for k in ("id", "kind", "page", "title")} for t in self.selected_tabs()]})
@@ -481,6 +482,17 @@ class Journey:
         except subprocess.TimeoutExpired:
             status = None
         self.step("quit", status == 0, {"run": reply, "exit_status": status})
+
+
+def file_tab_titles(path: Path) -> set[str]:
+    """Titles a tab opened on path may show: its file name, or for Markdown its first `# ` heading."""
+    names = {path.name}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return names
+    heading = next((line[2:].strip() for line in lines if line.startswith("# ")), "")
+    return names | {heading} if heading else names
 
 
 def image_shown(document: dict) -> bool:

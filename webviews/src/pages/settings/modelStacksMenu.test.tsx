@@ -125,12 +125,12 @@ test("Antigravity native-login row renders its options menu without duplicate De
   expect(agyStack.querySelector('[data-connection="antigravity-login"] .models-connection-name')?.textContent).toBe(
     "Google Work",
   );
-  expect(agyStack.querySelector('[data-connection="antigravity-login"] .models-stack-role')?.textContent).toBe(
+  expect(agyStack.querySelector('[data-connection="antigravity-login"] .models-row-plan')?.textContent).toBe(
     "Google account",
   );
 });
 
-test("multi-account stack shows Default with dot separator, hides inline Make Default, and moves it into menu", async () => {
+test("account rows name no Default and offer no Make Default: new chats start on the last picked account", async () => {
   const models: ModelsState = structuredClone(mockModels.macLogins);
   page = await renderPage({
     path: "/settings/models",
@@ -139,15 +139,12 @@ test("multi-account stack shows Default with dot separator, hides inline Make De
     },
   });
   const claudeStack = stack(page, "claude");
-  expect(claudeStack.querySelector(".models-stack-default-btn")).toBeNull();
-  const defaultTagsExpanded = [...claudeStack.querySelectorAll(".models-stack-role")].filter(
-    (el) => el.textContent === "Default",
-  );
-  expect(defaultTagsExpanded).toHaveLength(1);
-  expect(claudeStack.querySelector('[data-connection="claude-login"] .models-title-line')?.textContent).toContain("·");
+  expect([...claudeStack.querySelectorAll(".models-row-plan")].map((el) => el.textContent)).not.toContain("Default");
+  await click(claudeStack.querySelector<HTMLButtonElement>('[data-menu="connection-claude-login"]')!);
+  expect(document.querySelector('[role="menuitem"][data-value="default"]')).toBeNull();
 });
 
-test("stack child rows show plan on title line instead of CLI login and keep subtitle email-only", async () => {
+test("stack child rows show the plan on its own line instead of CLI login and keep subtitle email-only", async () => {
   const models: ModelsState = structuredClone(mockModels.macOnly);
   const codexConn = models.personal.connections.find((c) => c.id === "codex-login")!;
   codexConn.label = "ChatGPT (Codex CLI login)";
@@ -184,15 +181,16 @@ test("stack child rows show plan on title line instead of CLI login and keep sub
   const codexStack = stack(page, "codex");
   const codexRow = codexStack.querySelector<HTMLElement>('[data-connection="codex-login"]')!;
   expect(codexRow.querySelector(".models-connection-name")?.textContent).toBe("lucas@manaflow.ai");
-  expect(codexRow.querySelector(".models-title-line")?.textContent).toContain("ChatGPT Plus");
-  expect(codexRow.querySelector(".models-title-line")?.textContent).not.toContain("CLI login");
+  // The plan on its own line under the name, never "CLI login".
+  expect(codexRow.querySelector(".models-row-plan")?.textContent).toBe("ChatGPT Plus");
+  expect(codexRow.textContent).not.toContain("CLI login");
   expect(codexRow.querySelector(".models-row-meta")).toBeNull();
 
   const claudeStack = stack(page, "claude");
   const claudeRow = claudeStack.querySelector<HTMLElement>('[data-connection="claude-login"]')!;
   expect(claudeRow.querySelector(".models-connection-name")?.textContent).toBe("lucas@anthropic.example");
-  expect(claudeRow.querySelector(".models-title-line")?.textContent).toContain("Claude Max");
-  expect(claudeRow.querySelector(".models-title-line")?.textContent).not.toContain("CLI login");
+  expect(claudeRow.querySelector(".models-row-plan")?.textContent).toBe("Claude Max");
+  expect(claudeRow.textContent).not.toContain("CLI login");
   expect(claudeRow.querySelector(".models-row-meta")).toBeNull();
 });
 
@@ -287,9 +285,9 @@ test("Claude Ultra (max_20x) and Max (max_5x) show distinct plan names and consi
   const addedRow = claudeStack.querySelector<HTMLElement>('[data-connection="claude-5"]')!;
   const harnessOnlyRow = claudeStack.querySelector<HTMLElement>('[data-account="claude-6"]')!;
 
-  expect(builtinRow.querySelector(".models-title-line")?.textContent).toContain("Claude Ultra");
-  expect(addedRow.querySelector(".models-title-line")?.textContent).toContain("Claude Max");
-  expect(harnessOnlyRow.querySelector(".models-title-line")?.textContent).toContain("Claude Ultra");
+  expect(builtinRow.querySelector(".models-row-plan")?.textContent).toBe("Claude Ultra");
+  expect(addedRow.querySelector(".models-row-plan")?.textContent).toBe("Claude Max");
+  expect(harnessOnlyRow.querySelector(".models-row-plan")?.textContent).toBe("Claude Ultra");
 
   // Built-in Claude row: single destructive Disconnect item.
   await click(builtinRow.querySelector<HTMLButtonElement>('[data-menu="connection-claude-login"]')!);
@@ -384,9 +382,7 @@ test("Connect providers label, hidden usage bars, and Remove on signed-out built
   const codexStack = stack(page, "codex");
   const signedOutRow = codexStack.querySelector<HTMLElement>('[data-connection="codex-login"]')!;
   const signedInRow = codexStack.querySelector<HTMLElement>('[data-connection="chatgpt"]')!;
-  // Signed-in account gets Default instead of the signed-out built-in row.
-  expect(signedOutRow.querySelector(".models-title-line")?.textContent).not.toContain("Default");
-  expect(signedInRow.querySelector(".models-title-line")?.textContent).toContain("Default");
+  expect(signedInRow.querySelector(".models-title-line")).not.toBeNull();
 
   // Signed-out built-in row offers destructive Remove and disappears once removed.
   await click(signedOutRow.querySelector<HTMLButtonElement>('[data-menu="connection-codex-login"]')!);
@@ -562,7 +558,7 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
   ).toEqual(["claude-token", "anthropic-key", "claude-4"]);
 });
 
-test("anti-hydra merged actions: Toggle, Rename, Make Default, and Disconnect act across all underlying members", async () => {
+test("anti-hydra merged actions: Rename and Disconnect act across all underlying members", async () => {
   const models: ModelsState = structuredClone(mockModels.empty);
   models.personal.connections.push(
     {
@@ -714,26 +710,15 @@ test("anti-hydra merged actions: Toggle, Rename, Make Default, and Disconnect ac
   const claudeStack = () => stack(page!, "claude");
   // 3 merged lucas@example.com accounts + 1 work@example.com account = 2 visible rows.
   expect(claudeStack().querySelectorAll(".models-stack-child")).toHaveLength(2);
-  expect(claudeStack().querySelector(".models-stack-count")?.textContent).toBe("2 accounts");
+  // No count beside the provider: the rows show how many there are.
+  expect(claudeStack().querySelector(".models-stack-count")).toBeNull();
   // Highest plan wins across merged members.
   expect(claudeStack().querySelector('[data-connection="claude-login"]')?.textContent).toContain("Claude Ultra");
 
-  // Toggle OFF disables every enabled member (connections AND harness-account).
-  const mergedSwitch = () =>
-    claudeStack().querySelector<HTMLElement>('[data-connection="claude-login"] [role="switch"]')!;
-  await click(mergedSwitch());
-  await settle();
-  expect(page.provider.modelRuns).toContainEqual({ action: "enable", id: "claude-login", on: false });
-  expect(page.provider.modelRuns).toContainEqual({ action: "enable", id: "claude-2", on: false });
-  expect(page.provider.harnessRuns).toContainEqual({ action: "accountEnable", account: "claude-3", on: false });
-  expect(mergedSwitch().getAttribute("aria-checked")).toBe("false");
-
-  // Toggle ON re-enables all signed-in members.
-  await click(mergedSwitch());
-  await settle();
-  expect(page.provider.modelRuns).toContainEqual({ action: "enable", id: "claude-login", on: true });
-  expect(page.provider.modelRuns).toContainEqual({ action: "enable", id: "claude-2", on: true });
-  expect(page.provider.harnessRuns).toContainEqual({ action: "accountEnable", account: "claude-3", on: true });
+  // No on/off switch: a merged row that is on offers none, and no Turn On either.
+  const mergedRow = () => claudeStack().querySelector<HTMLElement>('[data-connection="claude-login"]')!;
+  expect(mergedRow().querySelector('[role="switch"]')).toBeNull();
+  expect(mergedRow().querySelector("[data-turn-on]")).toBeNull();
 
   // Edit label on merged [claude-login, claude-2, claude-3] renames daemon-renamable members AND syncs accountLabels for all IDs.
   await click(claudeStack().querySelector<HTMLButtonElement>('[data-menu="connection-claude-login"]')!);
@@ -756,12 +741,6 @@ test("anti-hydra merged actions: Toggle, Rename, Make Default, and Disconnect ac
   expect(getAccountLabels()["claude-login"]).toBe("Personal Ultra");
   expect(getAccountLabels()["claude-2"]).toBe("Personal Ultra");
   expect(getAccountLabels()["claude-3"]).toBe("Personal Ultra");
-
-  // Make Default on the second Claude row dispatches accountDefault.
-  await click(claudeStack().querySelector<HTMLButtonElement>('[data-menu="account-claude-other"]')!);
-  await click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="default"]')!);
-  await settle();
-  expect(page.provider.harnessRuns).toContainEqual({ action: "accountDefault", account: "claude-other" });
 
   // Merged Disconnect on Codex [codex-login + chatgpt] confirms in a dialog, signs out + disables codex-login, removes chatgpt, clears labels & emails, and refreshes harnesses.
   setAccountLabel("codex-login", "Keep Me");
@@ -1123,23 +1102,4 @@ test("Kimi region selector, Google sign-in hidden label, Grok API-key-only, Copi
     openBrowser: true,
     region: "kimiChina",
   });
-});
-
-test("findDefaultItem excludes disabled accounts and never marks a disabled row Default", async () => {
-  const models: ModelsState = structuredClone(mockModels.chatgptForCloud);
-  for (const c of models.personal.connections) {
-    if (c.id === "codex-login" || c.id === "chatgpt") c.enabled = false;
-  }
-  page = await renderPage({
-    path: "/settings/models",
-    setup: (provider) => {
-      provider.models = models;
-    },
-  });
-  await settle();
-  const codexStack = stack(page, "codex");
-  const defaultTags = [...codexStack.querySelectorAll(".models-stack-role")].filter(
-    (el) => el.textContent === "Default",
-  );
-  expect(defaultTags).toHaveLength(0);
 });

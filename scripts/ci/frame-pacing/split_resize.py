@@ -78,7 +78,10 @@ import shlex
 import time
 from pathlib import Path
 
-import browser_resize
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+import browser_resize  # noqa: E402
 
 # The divider's drags (points), each from where the divider is then. 60, not 160: a split beside a docked chat leaves
 # the divider about 75 points each way before a pane's minimum width, and on 2026-11-19 a 160-point drag stopped at

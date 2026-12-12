@@ -95,6 +95,7 @@ keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran a
 from __future__ import annotations
 
 import ast
+import base64
 import argparse
 import concurrent.futures
 import contextlib
@@ -166,7 +167,12 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
 RULES_KEEP = 2
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/", "!/ghostty-next/"]
+# cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
+# cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
+# crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
+# protocol:codegen exited with code 1"). Cost: +236 MB on a 784 MB tree, 4.6 s build. That keeps the crate
+# bun install builds to wasm too (gen-github-refs-wasm.mjs; seed_github_refs_wasm, cmux#79858).
+WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -807,7 +813,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [],
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -864,6 +870,9 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     changed = changed_paths(repo, fork, head)
     # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
     out["changed"] = list(changed)
+    # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
+    # without --video before it queues one (video_refusal).
+    out["flow"] = planned_flow(changed)
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -1376,10 +1385,17 @@ def window_id(pid: int) -> int | None:
 
 class Shooter:
     """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    kit, else screencapture of the window by its id. Never the display.
+
+    A fleet Mac whose step user has no Screen Recording grant fails every `screencapture -l` ("could not create
+    image from window"): cmux#78469's look (2026-12-10) recorded its drag frames in-app but took no still, so its
+    proof had no after/light.png. A copy whose socket is known (`sockets`, filled by the look's copy_of) is then
+    asked for its own window image, `debug.window_snapshot`, which a bench or DEV build serves without the grant; a
+    release build has no such method and the shot fails with both reasons."""
 
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
+        self.sockets: dict[int, str] = {}
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1390,9 +1406,18 @@ class Shooter:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+            return "screencapture"
+        why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        sock = self.sockets.get(pid)
+        if sock:
+            # A stale file (the repaint watch's scratch shot) must never pass for this shot.
+            path.unlink(missing_ok=True)
+            answer = rpc(sock, "debug.window_snapshot", {"path": str(path)}, timeout=40)
+            if "error" not in answer and path.is_file() and path.stat().st_size > 0:
+                return "debug.window_snapshot"
+            why += f"; debug.window_snapshot: {str(answer.get('error') or 'wrote no file')[:200]}"
+        raise LookError(why)
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -1899,8 +1924,12 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
         env.pop(key, None)
+    # The steps file's "tunables" (Debug Settings values, nightly_steps.check_tunables): the kit writes them into the
+    # copy's own override file. Not passed, a look of a Debug Settings look shot the default: cmux#79251's
+    # {"sidebar.bottomControls": "accountRow"} look showed the standard corner (2026-12-12).
+    tunables = data.get("tunables") if isinstance(data, dict) and isinstance(data.get("tunables"), dict) else None
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
-                                engine=engine, fake_dir=files)
+                                engine=engine, fake_dir=files, tunables=tunables)
     try:
         if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
             raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
@@ -1927,8 +1956,11 @@ KIT_APP_ARGS = ("--skip-onboarding",)
 
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    keys = ["HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET",
+            "XDG_CONFIG_HOME"]
+    if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
+        keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+    return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -2072,6 +2104,94 @@ def inputs_script(tree: Path) -> Path:
     return mine if mine.is_file() else tree / "scripts/cmux-next/web-bundle-key.py"
 
 
+# What gen-github-refs-wasm.mjs hashes into its `source` key besides the files (its PROFILE, as JSON.stringify writes it).
+GITHUB_REFS_PROFILE = {"CARGO_PROFILE_RELEASE_STRIP": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3"}
+# A generator that builds through the cmux-tui workspace, which a look's sparse tree cannot load (cmux#79487 fixed it).
+WORKSPACE_BUILD = re.compile(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""")
+
+
+def github_refs_key(tui: Path) -> str:
+    """gen-github-refs-wasm.mjs's sources(): the key its postinstall compares with the file's `source` line."""
+    crate = tui / "crates/cmux-github-refs"
+    files = [crate / "Cargo.toml", tui / "rust-toolchain.toml"]
+
+    def walk(folder: Path) -> None:
+        for entry in sorted(folder.iterdir(), key=lambda e: (e.name.lower(), e.name)):
+            if entry.is_dir():
+                walk(entry)
+            elif entry.name.endswith(".rs"):
+                files.append(entry)
+
+    walk(crate / "src")
+    digest = hashlib.sha256(json.dumps(GITHUB_REFS_PROFILE, separators=(",", ":")).encode())
+    for path in files:
+        digest.update(("/" + path.relative_to(tui).as_posix()).encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
+    """githubRefs.wasm.ts (gitignored, generated) for a head whose generator builds through the cmux-tui workspace:
+    in a look's sparse tree cargo cannot load the ~240 member manifests, the --best-effort postinstall only warns, and
+    Vite fails on githubRefsStore.ts's import, so the look shot the launch screen (cmux#77990, 2026-12-10). The crate
+    has no dependencies: it builds alone from a standalone manifest, and the file gets the key the head's generator
+    checks, so its postinstall skips. Best effort: a failure logs and leaves the head's own generator to try."""
+    gen = tree / "webviews/scripts/gen-github-refs-wasm.mjs"
+    out = tree / "webviews/src/githubRefs.wasm.ts"
+    tui = tree / "cmux-tui"
+    crate = tui / "crates/cmux-github-refs"
+    scratch = None
+    try:
+        if not gen.is_file() or not WORKSPACE_BUILD.search(gen.read_text()):
+            return
+        if not (crate / "Cargo.toml").is_file() or not (crate / "src").is_dir():
+            return
+        key = github_refs_key(tui)
+        if out.is_file() and out.read_text().split("\n")[1:2] == [f"// source {key}"]:
+            return
+        # A regex, not tomllib: a fleet Mac's python3 may predate 3.11.
+        root = (tui / "Cargo.toml").read_text() if (tui / "Cargo.toml").is_file() else ""
+        edition = (re.search(r'(?m)^edition\s*=\s*"([^"]+)"', root) or [None, "2024"])[1]
+        rust = (re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', root) or [None, "1.91"])[1]
+        # Its own folder per look: two looks at once must not wipe or overwrite each other's.
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="github-refs-", dir=cache_dir()))
+        shutil.copytree(crate / "src", scratch / "src")
+        if (tui / "rust-toolchain.toml").is_file():
+            shutil.copy2(tui / "rust-toolchain.toml", scratch / "rust-toolchain.toml")
+        (scratch / "Cargo.toml").write_text(
+            f'[package]\nname = "cmux-github-refs"\nversion = "0.1.0"\nedition = "{edition}"\n'
+            f'rust-version = "{rust}"\npublish = false\n\n[lib]\ncrate-type = ["rlib", "cdylib"]\n\n[workspace]\n')
+        # Its own target as well: in a shared one, another look's build of another head could replace the wasm
+        # between this build and its read (a no-dependency crate: a fresh build takes seconds).
+        target = scratch / "target"
+        env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
+        triple = "wasm32-unknown-unknown"
+        if shutil.which("rustup"):
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
+        done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
+                   cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
+        if done.returncode != 0:
+            log(f"cmux-github-refs on its own: {why_exited(done)}; the head's generator tries its own build")
+            return
+        wasm = (target / triple / "release/cmux_github_refs.wasm").read_bytes()
+        text = ("// Generated by webviews/scripts/gen-github-refs-wasm.mjs from cmux-tui crate cmux-github-refs: "
+                "do not edit.\n" + f"// source {key}\n" +
+                f'export const GITHUB_REFS_WASM =\n  "{base64.b64encode(wasm).decode()}";\n')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        (out.parent / f"{out.name}.tmp").write_text(text)
+        (out.parent / f"{out.name}.tmp").replace(out)
+        log(f"built cmux-github-refs on its own for {out.relative_to(tree)}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        log(f"cmux-github-refs on its own: {error}; the head's generator tries its own build")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
 def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
     """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
     there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
@@ -2116,6 +2236,7 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     missing_inputs(tree, named)
+    seed_github_refs_wasm(tree)
     return tree
 
 
@@ -2925,6 +3046,26 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     return why
 
 
+def planned_flow(changed) -> str | None:
+    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk or a broken flow file
+    (choose_flow says that one in the receipt)."""
+    try:
+        flow, _ = look_flow.select(look_flow.load_flows(), list(changed or []))
+    except look_flow.FlowError:
+        return None
+    return flow["name"] if flow else None
+
+
+def video_refusal(flow: dict | None, no_video: bool) -> str | None:
+    """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
+    before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
+    no video and no GIF (--no-video)" at the end of a whole look)."""
+    if flow is None or not no_video:
+        return None
+    return (f"flow {flow['name']}: a flow's proof is its before and after video and GIF, and --no-video records "
+            "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
     {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
@@ -3097,6 +3238,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    refused = video_refusal(flow, getattr(args, "no_video", False))
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise Usage(refused)
     receipt["flow"] = flow_info
     route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)
@@ -3139,6 +3284,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
+        if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
+            shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
@@ -3692,6 +3839,19 @@ FLEET_APP_REASONS = {
     "Rust the app links (FFI), in the commits the app lacks",
     "Rust the app links (FFI): the app's release is not the change's",
 }
+# Committed files a generator writes whose bytes CI holds equal to a fresh run of it: the same list as cmux/ui-proof's
+# (scripts/ci/ui_proof_verdict.py CHECKED_OUTPUTS, from manaflow-ai/cmux-infra#3563; this engine can run as an export
+# of scripts/cmux-next without scripts/ci, so it keeps its own copy and scripts/cmux-next/tests/test_hot_verify.py
+# holds the two equal wherever both are read). The complete fleet app builds the head and bundles them (the inspector
+# page: build-web-bundles.sh, then optchat-chief's build.rs compiles it in), so a look can run. cmux#78596
+# (2026-12-09) regenerated the inspector page alone, planned `Swift, resources or manifests`, and --record refused.
+CHECKED_OUTPUTS = ("Native/OptChat/optchat-chief/inspector/index.html",)
+
+
+def checked_output(path: str) -> bool:
+    return path in CHECKED_OUTPUTS
+
+
 # A package manifest builds in the complete app like its sources.
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
@@ -3701,7 +3861,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3718,7 +3878,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
                              for path in paths)
                for reason, paths in build.items())
 

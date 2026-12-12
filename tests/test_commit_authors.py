@@ -51,12 +51,6 @@ class Api(unittest.TestCase):
         self.assertIn("bbbbbbbbbbbb", res.stdout)
         self.assertIn("2 commits, 1 refused", res.stdout)
 
-    def test_the_landers_base_merge_passes(self):
-        bot = "358218193+cmux-agents-lander[bot]@users.noreply.github.com"
-        res = self.run_api([api_commit("a" * 40, "cheerleaderleo@outlook.com"), api_commit("c" * 40, bot, parents=2)])
-        self.assertEqual(res.returncode, 0, res.stdout)
-
-
 class Git(unittest.TestCase):
     def test_range_reads_authors(self):
         with tempfile.TemporaryDirectory() as d:
@@ -75,38 +69,169 @@ class Git(unittest.TestCase):
             self.assertIn("1 commits, 1 refused", res.stdout)
 
 
-    def test_a_merge_at_the_shallow_boundary_still_passes(self):
+ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+           GIT_COMMITTER_NAME="c", GIT_COMMITTER_EMAIL="c@example.com")
+LEO = {"GIT_AUTHOR_NAME": "Leo Li", "GIT_AUTHOR_EMAIL": "cheerleaderleo@outlook.com"}
+LANDER = {"GIT_AUTHOR_NAME": "cmux-agents-lander[bot]",
+          "GIT_AUTHOR_EMAIL": "358218193+cmux-agents-lander[bot]@users.noreply.github.com"}
+
+
+def sh(cwd, *a, **kw):
+    return subprocess.run(["git", "-C", cwd, *a], check=True, capture_output=True, text=True,
+                          env={**ENV, **kw}).stdout.strip()
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+class Merges(unittest.TestCase):
+    """The lander's merge of the base (cmux#79806 at 831bf99) passes only when it adds nothing beyond its parents."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.src = os.path.join(self.d, "src")
+        os.makedirs(self.src)
+        sh(self.src, "init", "-q", "-b", "main")
+        sh(self.src, "config", "uploadpack.allowAnySHA1InWant", "true")
+        write(os.path.join(self.src, "f"), "a\nb\nc\nd\ne\n")
+        sh(self.src, "add", "f")
+        sh(self.src, "commit", "-q", "-m", "base", **LEO)
+        self.base = sh(self.src, "rev-parse", "HEAD")
+        sh(self.src, "checkout", "-q", "-b", "lane")
+        write(os.path.join(self.src, "f"), "A\nb\nc\nd\ne\n")
+        sh(self.src, "commit", "-q", "-am", "change", **LEO)
+        sh(self.src, "checkout", "-q", "main")
+        write(os.path.join(self.src, "f"), "a\nb\nc\nd\nE\n")  # same file, other line: a content merge
+        sh(self.src, "commit", "-q", "-am", "base moves", **LEO)
+        sh(self.src, "checkout", "-q", "lane")
+        sh(self.src, "merge", "-q", "--no-edit", "main", **LANDER)
+        self.bin = os.path.join(self.d, "bin")
+        os.makedirs(self.bin)
+        write(os.path.join(self.bin, "gh"), '#!/bin/sh\necho "$FAKE_MERGE_BASE"\n')
+        os.chmod(os.path.join(self.bin, "gh"), 0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def smuggle(self):
+        """Amend the lander's merge to carry a change neither parent has."""
+        write(os.path.join(self.src, "evil"), "code\n")
+        sh(self.src, "add", "evil")
+        sh(self.src, "commit", "-q", "--amend", "--no-edit", **LANDER)
+
+    def check(self, cwd, *args):
+        env = dict(ENV, PATH=self.bin + os.pathsep + ENV.get("PATH", ""), GITHUB_REPOSITORY="o/r",
+                   FAKE_MERGE_BASE=self.base)
+        return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/check-commit-authors.py"), *args],
+                              cwd=cwd, capture_output=True, text=True, env=env)
+
+    def test_a_clean_merge_passes_and_one_carrying_a_change_fails(self):
+        res = self.check(self.src, "--commits", "main..lane")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.smuggle()
+        res = self.check(self.src, "--commits", "main..lane")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("differs from the clean merge", res.stdout)
+
+    def test_a_conflict_resolution_by_the_lander_fails(self):
+        sh(self.src, "reset", "-q", "--hard", "HEAD^1")
+        write(os.path.join(self.src, "f"), "A\nb\nc\nd\nX\n")
+        sh(self.src, "commit", "-q", "-am", "conflicting change", **LEO)
+        subprocess.run(["git", "-C", self.src, "merge", "-q", "--no-edit", "main"], capture_output=True,
+                       env={**ENV, **LANDER})
+        write(os.path.join(self.src, "f"), "A\nb\nc\nd\nE\n")
+        sh(self.src, "commit", "-q", "-am", "merge", **LANDER)
+        res = self.check(self.src, "--commits", "main..lane")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("do not merge cleanly", res.stdout)
+
+    def test_a_person_may_resolve_a_merge(self):
+        self.smuggle()
+        sh(self.src, "commit", "-q", "--amend", "--no-edit", "--reset-author", **LEO)
+        res = self.check(self.src, "--commits", "main..lane")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_the_api_list_fetches_what_the_shallow_checkout_lacks(self):
+        head = sh(self.src, "rev-parse", "lane")
+        parents = sh(self.src, "log", "-1", "--format=%P", head).split()
+        page = [api_commit(sh(self.src, "rev-parse", "lane^1"), "cheerleaderleo@outlook.com"),
+                {"sha": head, "commit": {"author": {"name": "bot", "email": LANDER["GIT_AUTHOR_EMAIL"]}},
+                 "parents": [{"sha": p} for p in parents]}]
+        clone = os.path.join(self.d, "clone")
+        sh(self.src, "checkout", "-q", "main")
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-local", self.src, clone], check=True, env=ENV)
+        api = os.path.join(self.d, "commits.json")
+        write(api, json.dumps(page))
+        res = self.check(clone, "--api", api)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_a_clean_merge_alone_in_a_depth_1_clone_passes(self):
+        # The base's cmux#80011 case: the shallow graft hides the merge's parents, so they come from the commit
+        # object and are fetched; the lander's clean merge passes.
+        clone = os.path.join(self.d, "clone1")
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-local", "-b", "lane", self.src, clone],
+                       check=True, env=ENV)
+        res = self.check(clone, "--commits", "HEAD")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 commits, 0 refused", res.stdout)
+
+    def shallow_without_the_merge(self):
+        """A depth-1 clone of main and the lander's merge as the commits API lists it: its objects are not here."""
+        head = sh(self.src, "rev-parse", "lane")
+        page = [{"sha": head, "commit": {"author": {"name": "bot", "email": LANDER["GIT_AUTHOR_EMAIL"]}},
+                 "parents": [{"sha": p} for p in sh(self.src, "log", "-1", "--format=%P", head).split()]}]
+        sh(self.src, "checkout", "-q", "main")
+        clone = os.path.join(self.d, "clone-main")
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-local", self.src, clone], check=True, env=ENV)
+        api = os.path.join(self.d, "commits.json")
+        write(api, json.dumps(page))
+        return clone, api
+
+    def test_a_merge_whose_commits_cannot_be_fetched_is_not_called_a_conflict(self):
+        # PR #80974 and #80985 (2026-12-12, runs 48942259793 and 48946683285): four lander merges that touch no file
+        # both parents changed were refused as "its parents do not merge cleanly". merge-tree's exit 1 is a conflict;
+        # a failed fetch leaves objects missing, merge-tree then exits 128, and that read error was reported as a
+        # conflict. The merge is still refused (it is not shown clean), naming the fetch that failed.
+        clone, api = self.shallow_without_the_merge()
+        sh(clone, "remote", "set-url", "origin", os.path.join(self.d, "no-such-remote"))
+        res = self.check(clone, "--api", api)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertNotIn("do not merge cleanly", res.stdout)
+        self.assertIn("could not be fetched", res.stdout)
+        self.assertIn("no-such-remote", res.stdout, "the refusal names git's own error")
+
+    def test_a_fetch_that_fails_once_is_tried_again(self):
+        # The linux job runs steps side by side in one checkout: a fetch that finds another git's shallow.lock fails
+        # at once. The check fetches again before it gives up, so a clean merge still passes.
+        clone, api = self.shallow_without_the_merge()
+        lock = os.path.join(clone, ".git", "shallow.lock")
+        write(lock, "")
+        import threading
+        threading.Timer(1.0, os.remove, [lock]).start()
+        res = self.check(clone, "--api", api)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 commits, 0 refused", res.stdout)
+
+    def test_a_merge_at_the_shallow_boundary_is_checked(self):
         # The depth-2 checkout's HEAD^2 is the PR head; when it is the lander's merge of the base, its parents are
         # past the shallow boundary and %P reads none (cmux#79529, run 48643143791).
-        with tempfile.TemporaryDirectory() as d:
-            src, clone = os.path.join(d, "src"), os.path.join(d, "clone")
-            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
-                       GIT_COMMITTER_NAME="c", GIT_COMMITTER_EMAIL="c@example.com")
-            leo = {"GIT_AUTHOR_NAME": "Leo Li", "GIT_AUTHOR_EMAIL": "cheerleaderleo@outlook.com"}
-            bot = {"GIT_AUTHOR_NAME": "bot", "GIT_AUTHOR_EMAIL": "1+cmux-agents-lander[bot]@users.noreply.github.com"}
-
-            def git(cwd, *a, **kw):
-                return subprocess.run(["git", "-C", cwd, *a], check=True, capture_output=True, text=True,
-                                      env={**env, **kw}).stdout.strip()
-
-            os.makedirs(src)
-            git(src, "init", "-q", "-b", "main")
-            git(src, "commit", "-q", "--allow-empty", "-m", "base", **leo)
-            git(src, "checkout", "-q", "-b", "lane")
-            git(src, "commit", "-q", "--allow-empty", "-m", "change", **leo)
-            git(src, "checkout", "-q", "main")
-            git(src, "commit", "-q", "--allow-empty", "-m", "base moves", **leo)
-            git(src, "checkout", "-q", "lane")
-            git(src, "merge", "-q", "--no-edit", "main", **bot)
-            head = git(src, "rev-parse", "HEAD")
-            git(src, "checkout", "-q", "main")
-            git(src, "commit", "-q", "--allow-empty", "-m", "base moves again", **leo)
-            git(src, "merge", "-q", "--no-ff", "--no-edit", head, **leo)
-            subprocess.run(["git", "clone", "-q", "--depth=2", "--no-local", src, clone], check=True, env=env)
-            self.assertEqual(git(clone, "log", "-1", "--format=%P", "HEAD^2"), "", "HEAD^2 sits at the boundary")
-            res = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/check-commit-authors.py"), "--commits",
-                                  "HEAD^1..HEAD^2"], cwd=clone, capture_output=True, text=True, env=env)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        for smuggled in (False, True):
+            with self.subTest(smuggled=smuggled):
+                if smuggled:
+                    self.smuggle()
+                sh(self.src, "checkout", "-q", "-B", "pr", "main")
+                sh(self.src, "commit", "-q", "--allow-empty", "-m", "base moves again", **LEO)
+                sh(self.src, "merge", "-q", "--no-ff", "--no-edit", "lane", **LEO)
+                clone = os.path.join(self.d, f"clone-{smuggled}")
+                subprocess.run(["git", "clone", "-q", "--depth=2", "--no-local", "-b", "pr", self.src, clone],
+                               check=True, env=ENV)
+                self.assertEqual(sh(clone, "log", "-1", "--format=%P", "HEAD^2"), "", "HEAD^2 sits at the boundary")
+                res = self.check(clone, "--commits", "HEAD^1..HEAD^2")
+                self.assertEqual(res.returncode, 1 if smuggled else 0, res.stdout + res.stderr)
+                sh(self.src, "checkout", "-q", "lane")
 
 
 if __name__ == "__main__":

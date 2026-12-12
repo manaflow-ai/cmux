@@ -15,7 +15,7 @@ if [ -z "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ "${CMUX_FINAL_DMG_KEEP_MOUNT:-}" = 1 
   while IFS= read -r line; do
     export "${line?}"
     printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
-  done <<< "$lines"
+  done < <(printf '%s\n' "$lines")
 fi
 # The shared mount is read by the workflow commit's verify-dmg-artifact.sh (a build checked out at an older commit
 # has one that attaches the DMG again); the metadata and license checks stay the build's own.

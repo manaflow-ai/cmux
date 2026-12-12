@@ -364,6 +364,15 @@ pub enum SignalingError {
 /// whole timeout.
 pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const KEEPALIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
+/// How long a keepalive ping may go unanswered (no frame at all after it, its pong included)
+/// before the socket counts as dead. [`KEEPALIVE_TIMEOUT`] alone finds a socket that died right
+/// after a pong only at the third tick after it, 40 to 45 s later, and for all of that time the
+/// device is online to the service and deaf to every offer sent to it (2026-12-10: the service
+/// stopped answering three Macs' sockets within 35 s of each other; each stayed deaf for its
+/// 40 s, and a phone's redial reached its Mac 160 ms after the Mac's new socket came up). TCP
+/// repeats what a slow network loses, so a pong 10 s late means the path is gone, not slow. A dead
+/// socket is found at most one keepalive interval plus this after its last frame.
+pub const PONG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// A socket that heard nothing for this long missed the pong to its last keepalive: one
 /// [`KEEPALIVE_INTERVAL`] plus room for a slow network's round trip. A live socket always hears
 /// within it; one that did not was half open through a suspension or a sleep, or its path died.
@@ -396,6 +405,17 @@ pub(crate) fn next_keepalive(now: tokio::time::Instant) -> tokio::time::Instant 
         crate::keepalive::next_beat(now, crate::keepalive::BEAT)
     } else {
         now + KEEPALIVE_INTERVAL
+    }
+}
+
+/// How long an overdue pong's socket gets to hand over a frame it already holds.
+const PONG_LATE_READ: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Resolves when a keepalive ping has gone unanswered until `due`; never while none is out.
+async fn pong_overdue(due: Option<tokio::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -664,15 +684,32 @@ impl SignalingClient {
             let shared = reader_shared;
             let mut keepalive = next_keepalive(tokio::time::Instant::now());
             let mut last_inbound = tokio::time::Instant::now();
+            // When the oldest keepalive ping still unanswered counts the socket dead
+            // ([`PONG_WAIT`]); any frame from the service clears it.
+            let mut pong_due: Option<tokio::time::Instant> = None;
             let reason = loop {
                 let next = tokio::select! {
                     next = source.next() => next,
+                    () = pong_overdue(pong_due) => {
+                        // A timer that fires late (the process was suspended with the pong
+                        // already in the socket's buffer) must not close a live socket: a
+                        // frame that is there to read is read first.
+                        match tokio::time::timeout(PONG_LATE_READ, source.next()).await {
+                            Ok(next) => next,
+                            Err(_) => {
+                                pinger.close();
+                                break "signaling keepalive timed out (a ping went unanswered)".to_owned();
+                            }
+                        }
+                    }
                     () = tokio::time::sleep_until(keepalive) => {
-                        keepalive = next_keepalive(tokio::time::Instant::now());
+                        let now = tokio::time::Instant::now();
+                        keepalive = next_keepalive(now);
                         if last_inbound.elapsed() >= KEEPALIVE_TIMEOUT {
                             pinger.close();
                             break "signaling keepalive timed out".to_owned();
                         }
+                        pong_due.get_or_insert(now + PONG_WAIT);
                         let quiet = shared.quiet.load(std::sync::atomic::Ordering::Relaxed);
                         for signal in keepalive_signals(quiet) {
                             let is_app_ping = matches!(&signal, Signal::Text(text) if text == APP_PING);
@@ -694,6 +731,7 @@ impl SignalingClient {
                     None => break "signaling socket closed".to_owned(),
                 };
                 last_inbound = tokio::time::Instant::now();
+                pong_due = None;
                 *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner) =
                     (std::time::Instant::now(), std::time::SystemTime::now());
                 shared.inbound.send_modify(|count| *count += 1);
@@ -716,14 +754,13 @@ impl SignalingClient {
             // The writer waits on the queue, not on the socket: stop it, so
             // it releases the socket's write half.
             pinger.close();
-            *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-            let sessions: Vec<_> = shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain()
-                .map(|(_, tx)| tx)
-                .collect();
+            // Hold `sessions` while marking the socket closed so a concurrent
+            // `subscribe()` cannot check an open socket and insert afterward.
+            let sessions: Vec<_> = {
+                let mut sessions = shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+                sessions.drain().map(|(_, tx)| tx).collect()
+            };
             for tx in sessions {
                 let _ = tx.send(SessionEvent::Disconnected);
             }
@@ -821,10 +858,12 @@ impl SignalingClient {
     /// returned receiver.
     pub fn subscribe(&self, session_id: &str) -> mpsc::UnboundedReceiver<SessionEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        if self.closed_reason().is_some() {
+        let mut sessions = self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shared.closed.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             let _ = tx.send(SessionEvent::Disconnected);
+        } else {
+            sessions.insert(session_id.to_owned(), tx);
         }
-        self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.to_owned(), tx);
         rx
     }
 
@@ -1125,6 +1164,21 @@ mod tests {
         shared.dispatch_text("pong", &incoming);
         assert_eq!(shared.pings_unanswered.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn subscribing_after_close_does_not_retain_a_dead_session() {
+        let (shared, _events) = shared_for_test();
+        *shared.closed.lock().unwrap() = Some("signaling socket closed".to_owned());
+        let client = super::SignalingClient {
+            shared: Arc::new(shared),
+            incoming: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+            mailbox: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+        };
+
+        let mut events = client.subscribe("closed-session");
+        assert!(matches!(events.try_recv(), Ok(SessionEvent::Disconnected)));
+        assert!(client.shared.sessions.lock().unwrap().is_empty());
     }
 
     use super::*;

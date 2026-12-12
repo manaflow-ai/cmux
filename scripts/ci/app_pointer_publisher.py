@@ -43,6 +43,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -52,6 +53,8 @@ import deadline_http  # noqa: E402
 
 UPLOADER = HERE / "upload-r2-object.py"
 TIMEOUT = 20
+FETCH_TRIES = 3  # a public 404 sometimes takes 14 s or more; one slow read must not drop the whole row
+FETCH_WORKERS = 16  # a 200-commit walk is about 600 reads; serial they took 150 s
 BUCKET = "cmux-binaries"
 PREFIX = "cmux-next-pointer-shadow/"
 PUBLIC = "https://files.cmux.com/"
@@ -67,6 +70,9 @@ ITEM_VERSION = re.compile(rb"<sparkle:version>\s*(\d+)\s*</sparkle:version>")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CAS_TRIES = 6
+# The manifest fetches are waits and fan out. 2026-12-10 measured one serial run at 213 s: 84 s of digests and 492
+# fetches one after another for the rest; the step had needed 9-14 minutes on a loaded runner.
+WORKERS = 6
 
 Fetch = Callable[[str], Optional[bytes]]
 
@@ -114,18 +120,19 @@ def pick(commits: list[str], digest_of: Callable[[str], Optional[str]], fetch: F
 
     A digest's build is its manifest in a digest store, else a per-commit build of any walked commit with that digest
     (a landing that changed no app input reuses its parent's build)."""
-    digests = {commit: digest_of(commit) for commit in commits}
-    builds: dict[str, tuple[str, dict] | None] = {}
-    for commit in reversed(commits):  # oldest first: the first build of a digest is the one kept
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        digests = {commit: digest_of(commit) for commit in commits}  # CPU in Python: threads would only queue
+        # Phase 1: each distinct digest's manifest in the digest stores, all at once.
+        distinct = list(dict.fromkeys(d for d in digests.values() if d is not None))
+        builds: dict[str, tuple[str, dict] | None] = dict(zip(distinct, pool.map(lambda d: read_manifest(fetch, d), distinct)))
+        # Phase 2: a per-commit build for each commit whose digest has none (oldest first, as before: the first
+        # build of a digest is the one kept).
+        want = [c for c in reversed(commits) if digests[c] is not None and builds[digests[c]] is None]
+        built_by = dict(zip(want, pool.map(lambda c: read_commit_manifest(fetch, c), want)))
+    for commit in want:
         digest = digests[commit]
-        if digest is None:
-            continue
-        if digest not in builds:
-            builds[digest] = read_manifest(fetch, digest)
-        if builds[digest] is None:
-            built = read_commit_manifest(fetch, commit)
-            if built is not None:
-                builds[digest] = ("commit", {**built, "app_input_digest": digest})
+        if builds[digest] is None and built_by[commit] is not None:
+            builds[digest] = ("commit", {**built_by[commit], "app_input_digest": digest})
     passed = []
     for behind, commit in enumerate(commits):
         digest = digests[commit]
@@ -218,14 +225,36 @@ def digest_or_none(commit: str) -> str | None:
         return None
 
 
-def http_get(url: str) -> bytes | None:
-    request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "cmux-app-pointer"})
-    try:
-        return deadline_http.request(request, TIMEOUT, raise_errors=True)[1]
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise
+def http_get(url: str, tries: int = FETCH_TRIES) -> bytes | None:
+    """The body, None on a 404. A timeout or a connection error is tried again, up to tries in all."""
+    for attempt in range(1, tries + 1):
+        request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "cmux-app-pointer"})
+        try:
+            return deadline_http.request(request, TIMEOUT, raise_errors=True)[1]
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            # The edge answered 409 to a few of 492 fetches (2026-12-10); a 429 is as transient as a 5xx.
+            if (error.code < 500 and error.code not in (409, 429)) or attempt == tries:
+                raise
+        except (TimeoutError, urllib.error.URLError, ConnectionError):
+            if attempt == tries:
+                raise
+    raise AssertionError("unreachable")
+
+
+def prefetch(urls: list[str], fetch: Fetch = http_get, workers: int = FETCH_WORKERS) -> Fetch:
+    """Every url read once, in parallel; the returned fetch answers from those reads, else reads the url."""
+    unique = list(dict.fromkeys(urls))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        got = dict(zip(unique, pool.map(fetch, unique)))
+    return lambda url: got[url] if url in got else fetch(url)
+
+
+def store_urls(commits: list[str], digests: dict) -> list[str]:
+    """The manifest reads pick() can make for these commits: each digest's stores and each commit's record."""
+    urls = [url.format(digest=d) for d in dict.fromkeys(d for d in digests.values() if d) for url in STORES.values()]
+    return urls + [COMMIT_STORE.format(commit=c) for c in commits if digests.get(c)]
 
 
 def _r2():
@@ -287,7 +316,8 @@ def record_day(store: Store, row: dict) -> None:
 def run(environ, dry_run: bool) -> dict:
     head = git("rev-parse", environ.get("POINTER_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("POINTER_DEPTH", "60")))
-    chosen, passed = pick(commits, digest_or_none, http_get)
+    digests = {commit: digest_or_none(commit) for commit in commits}
+    chosen, passed = pick(commits, digests.get, prefetch(store_urls(commits, digests)))
     real_feed = http_get(REAL_FEED)
     previous = None
     latest = http_get(PUBLIC + PREFIX + "latest.json")

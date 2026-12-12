@@ -37,7 +37,8 @@ class OverlayTokenSource(unittest.TestCase):
     def test_overlay_network_calls_send_no_header(self) -> None:
         step = overlay_step()
         calls = [l for l in step.splitlines()
-                 if not l.lstrip().startswith("#") and (" fetch " in l or "g() {" in l)]
+                 if not l.lstrip().startswith("#")
+                 and ("g() {" in l or re.search(r"\bgit\s+-C\b.*\bfetch\b", l))]
         self.assertGreaterEqual(len(calls), 2)
         for line in calls:
             self.assertIn("-c http.extraheader= ", line)

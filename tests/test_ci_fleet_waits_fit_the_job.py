@@ -110,6 +110,10 @@ class FleetWaitsFitTheJob(unittest.TestCase):
             self.assertIn("JOB_STARTED_AT=$(date +%s)", steps[clock]["run"])
             # The wait is bounded, TERM first: GNU timeout on Linux, scripts/ci/timeout.sh where runs-on can be a Mac (#68328).
             self.assertRegex(steps[fleet]["run"], r"timeout -s TERM|scripts/ci/timeout\.sh --kill-after=", job)
+        fallback_run = next(s["run"] for s in wf["jobs"][fallback]["steps"] if CALL.search(s.get("run") or ""))
+        # Recovery rows must outrank ordinary agent work, with the row's budget as the controller deadline.
+        self.assertIn("--priority pr", fallback_run)
+        self.assertIn('--deadline "${budget}s"', fallback_run)
 
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):

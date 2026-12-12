@@ -219,7 +219,7 @@ async fn repo_sync_head_lets_a_hook_gated_codex_through_and_holds_one_without() 
 async fn repo_sync_head_holds_a_running_agent_that_does_not_gate_its_tools() {
     let (_dir, hub, session) = fixture();
     let cwd = session.meta().cwd;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: crate::config::HarnessProfile =
         serde_json::from_value(json!({"argv": ["/usr/bin/env", "python3", fake]})).unwrap();
     let (inbound, _rx) = tokio::sync::mpsc::channel(16);

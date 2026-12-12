@@ -246,6 +246,24 @@ pub(super) async fn ask_holder(
     result.unwrap_or_else(|e| Row::failed(session, to, e))
 }
 
+/// A plain folder moves as the path the chat named under the home folder, not its canonical path.
+/// When `~/Projects/x` is a symlink into a versioned folder, the canonical path would put the
+/// chat in a folder only this machine has; the path it was named with exists on the target too.
+/// `canon` (already under `home`) is kept when the named path is not under the home or is gone.
+pub(crate) fn keep_named_folder(
+    named: &Path,
+    raw_home: &Path,
+    home: &Path,
+    canon: String,
+) -> String {
+    match named.strip_prefix(raw_home) {
+        Ok(rel) if named.exists() && !rel.as_os_str().is_empty() => {
+            home.join(rel).to_string_lossy().into_owned()
+        }
+        _ => canon,
+    }
+}
+
 /// The folder op `move` names: `{cwd}` for `--cwd`, `{home}` for a plain folder under the home
 /// folder, `{repo, url, branch, subdir}` for a checkout.
 fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
@@ -304,6 +322,8 @@ async fn steps(
         bail!("{why}");
     }
     let cwd = PathBuf::from(info.get("cwd").and_then(Value::as_str).unwrap_or_default());
+    let named_cwd = cwd.clone();
+    let raw_home = home.to_path_buf();
     let cwd = if args.cwd.is_some() {
         cwd
     } else {
@@ -338,6 +358,12 @@ async fn steps(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
+    let planned = match planned {
+        Folder::Plain { cwd: canon } if args.cwd.is_none() => {
+            Folder::Plain { cwd: keep_named_folder(&named_cwd, &raw_home, &home, canon) }
+        }
+        other => other,
+    };
     // Refused before anything is frozen, and in a dry run too.
     if let Folder::Bundle { top, .. } = &planned {
         bail!("{}", no_origin_over_the_hub(top));
@@ -768,3 +794,22 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_hub_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
+mod keep_named_tests {
+    use super::*;
+
+    #[test]
+    fn a_symlinked_folder_moves_by_the_path_it_was_named_with() {
+        let base = tempfile::tempdir().unwrap();
+        let rel = base.path().join("versions/abc");
+        std::fs::create_dir_all(&rel).unwrap();
+        let named = base.path().join("Projects/ws");
+        std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&rel, &named).unwrap();
+        let home = base.path().to_path_buf();
+        let canon = rel.canonicalize().unwrap().to_string_lossy().into_owned();
+        let got = keep_named_folder(&named, &home, &home, canon);
+        assert!(got.ends_with("/Projects/ws"), "{got}");
+    }
+}

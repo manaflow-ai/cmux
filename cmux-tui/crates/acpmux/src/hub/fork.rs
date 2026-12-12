@@ -1522,6 +1522,12 @@ impl Hub {
         if super::fork_cancel::cancelled() {
             return Err(super::fork_cancel::cancelled_refusal());
         }
+        let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
+        if target.as_ref().is_none_or(|target| target.family == parent_family) {
+            let (_, home) = crate::routes::places(&*self.config.read().await);
+            crate::routes::copy_chat_binding(&home, &session.id, &new.id)
+                .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
+        }
         new.fork_made();
         self.save_meta(&new);
         creation_guard.disarm();

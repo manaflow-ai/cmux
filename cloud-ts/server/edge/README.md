@@ -63,8 +63,8 @@ bunx wrangler secret put CLOUD_TS_DRIVER_TOKEN   # when CLOUD_TS_DRIVER_URL is s
 bun run deploy:staging                   # same code as Worker "cloud-ts-control-staging"
 ```
 
-Vars (`wrangler.jsonc` or `--var`): `CLOUD_TS_TEAM`, `CLOUD_TS_POOL` (empty by default: a pool is per team here,
-so it costs one set of machines per team), `CLOUD_TS_WARM`, `CLOUD_TS_IDLE_PAUSE_MS`, `CLOUD_TS_DRIVER_URL`,
+Vars (`wrangler.jsonc` or `--var`): `CLOUD_TS_TEAM`, `CLOUD_TS_POOL` (`sm:1` by default: a pool is per team here,
+so it keeps one small machine ready per team), `CLOUD_TS_WARM`, `CLOUD_TS_IDLE_PAUSE_MS`, `CLOUD_TS_DRIVER_URL`,
 `CLOUD_TS_PUBLIC_WS` (base of the machine URL when it differs from the request's origin). Never set
 `CLOUD_TS_DEV_TEAMS` on a deployed Worker. A custom domain goes on with `--route` or a private overlay config.
 Adding a Durable Object class later needs a new entry in `migrations`.

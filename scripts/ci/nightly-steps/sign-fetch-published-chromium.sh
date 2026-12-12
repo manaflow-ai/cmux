@@ -104,8 +104,8 @@ if [[ -f "$prior_pin" && ! -L "$prior_pin" && -n "${CHANNEL_BUNDLE_ID:-}" ]] &&
     -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "7WLXT3NR37"' \
     "$app" >/dev/null 2>&1; then
   signature="$(/usr/bin/codesign -dv --verbose=2 "$app" 2>&1 || true)"
-  if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" <<< "$signature" &&
-    grep -Fxq 'TeamIdentifier=7WLXT3NR37' <<< "$signature"; then
+  if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" < <(printf '%s\n' "$signature") &&
+    grep -Fxq 'TeamIdentifier=7WLXT3NR37' < <(printf '%s\n' "$signature"); then
     cp "$prior_pin" "$work/copy/cef-runtime.json"
   else
     echo "no trusted Chromium runtime pin: published app has another identity" >&2

@@ -1,7 +1,7 @@
 """nightly.yml with its moved step scripts put back inline, for workflow tests.
 
 To stay under GitHub's workflow file size limit, some nightly.yml steps run
-`bash scripts/ci/nightly-steps/<step>.sh` (`bash -e` for a block that ran under GitHub's
+`bash scripts/ci/nightly-steps/<step>.sh` (cmux-owned ones: `bash .github/scripts/nightly/<step>.sh`; `bash -e` for a block that ran under GitHub's
 default `bash -e {0}` without its own `set -e`; or the same path under
 .publish-tooling/, or build-sign-notarize-nightly's
 `s=<path>; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"` for an
@@ -15,7 +15,7 @@ A github-script step can move the same way: its `script:` becomes
 holds the inline script verbatim inside `module.exports = async ({...}) => {` ... `};`.
 """
 from __future__ import annotations
-# guard-inputs: scripts/ci/nightly-steps/ .github/workflows/nightly.yml
+# guard-inputs: scripts/ci/nightly-steps/ scripts/nightly/ .github/scripts/nightly/ .github/workflows/nightly.yml
 
 from pathlib import Path
 import re
@@ -23,7 +23,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 STEP_CALL = re.compile(
-    r"^(?P<indent> *)run: (?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh)"
+    r"^(?P<indent> *)run: (?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
     r"|s=(?P<signing_path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh); "
     r'\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; '
     r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
@@ -32,7 +32,7 @@ STEP_CALL = re.compile(
 
 
 SCRIPT_CALL = re.compile(
-    r"^(?P<indent> *)script: return await require\('\./(?P<path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
+    r"^(?P<indent> *)script: return await require\('\./(?P<path>(?:scripts/ci/nightly-steps|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
     re.MULTILINE,
 )
 

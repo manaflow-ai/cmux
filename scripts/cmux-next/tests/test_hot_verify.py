@@ -745,6 +745,33 @@ class PlanTest(unittest.TestCase):
             "needs_build": True, "build": {"Swift, resources or manifests": ["App.swift"]},
         }))
 
+    def test_a_fleet_app_carries_a_checked_generator_output(self):
+        # cmux#78596 (2026-12-09): the regenerated inspector page alone planned this reason and --record refused.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page]}}))
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page, "App.swift"]}}))
+        # Only a listed output: an unrelated file stays a build.
+        self.assertFalse(hv.can_build_swift_app({"needs_build": True, "build": {
+            "Swift, resources or manifests": ["docs/other.html"]}}))
+
+    def test_checked_outputs_match_the_ui_proof_gate(self):
+        gate = HERE.parents[2] / "scripts" / "ci" / "ui_proof_verdict.py"
+        spec = importlib.util.spec_from_file_location("ui_proof_verdict_for_hv", gate)
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(gate.parent))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path.remove(str(gate.parent))
+        if not hasattr(mod, "CHECKED_OUTPUTS") or not mod.CHECKED_OUTPUTS:
+            self.skipTest("this base gate carries no checked-output entries")
+        listed = tuple(out for entry in mod.CHECKED_OUTPUTS for out in entry["outputs"])
+        self.assertEqual(listed, hv.CHECKED_OUTPUTS)
+        for path in hv.CHECKED_OUTPUTS:
+            self.assertTrue((HERE.parents[2] / path).is_file(), path)
+
     def test_a_fleet_app_covers_manifests_and_an_ffi_the_nightly_cannot_take(self):
         def fleet(build):
             return hv.can_build_swift_app({"needs_build": True, "build": build})
@@ -1593,6 +1620,59 @@ class ZigProvisionTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 101, "", self.UNMET)
         with self.assertRaisesRegex(hv.LookError, "ran past"):
             hv.cargo_build_daemon(self.tree(), run=slow)
+
+
+class WebTreeCratesTest(unittest.TestCase):
+    """A look's web tree carries every cmux-tui crate a webviews generator builds. bun install runs
+    gen-github-refs-wasm.mjs, which reads cmux-tui/crates/cmux-github-refs; WEB_SPARSE left out all of
+    cmux-tui/crates/, so the look of cmux#78138 died at `ENOENT: scandir .../cmux-github-refs/src` (2026-12-10)
+    and its githubRefs.wasm.ts (gitignored, generated) could never exist in a look's tree."""
+
+    def generator_crates(self) -> list[str]:
+        crates = set()
+        for script in sorted((HERE.parents[2] / "webviews" / "scripts").rglob("*.mjs")):
+            crates.update(re.findall(r"""join\(\s*tui\s*,\s*["']crates["']\s*,\s*["']([^"']+)["']""", script.read_text()))
+        return sorted(crates)
+
+    def test_every_crate_a_webviews_generator_builds_is_in_the_look_tree(self):
+        crates = self.generator_crates()
+        self.assertIn("cmux-github-refs", crates)  # the detector still finds the generator's crate
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = tmp / "repo"
+            files = {"webviews/package.json": "{}", "cmux-tui/rust-toolchain.toml": "[toolchain]\n"}
+            files.update({f"cmux-tui/crates/{c}/src/lib.rs": "\n" for c in crates})
+            files.update({f"cmux-tui/crates/{c}/Cargo.toml": "[package]\n" for c in crates})
+            for rel, text in files.items():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text(text)
+            git_fixture_env.init_repo(repo, "-q")
+            env = git_fixture_env.fixture_env({**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                                               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+            for argv in (["add", "-A"], ["commit", "-qm", "head"]):
+                subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, env=env)
+            head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            real = subprocess.run
+
+            def run(argv, *a, **k):  # web-bundle-key.py (absent here) names no extra input
+                if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return real(argv, *a, **k)
+            self.addCleanup(hv.HELD.close)  # before the call: a raise must not leave its locks held
+            with unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+                tree = hv.web_checkout(repo, head, tmp / "scratch")
+            for c in crates:
+                self.assertTrue((tree / f"cmux-tui/crates/{c}/src/lib.rs").exists(), f"{c} is not in the look's tree")
+            self.assertTrue((tree / "cmux-tui/rust-toolchain.toml").exists())
+
+
+    def test_the_generator_builds_the_crate_from_the_look_trees_files(self):
+        # The crate alone is not enough when the generator builds through the cmux-tui workspace: cargo loads every
+        # member manifest (~240 crates the look's tree leaves out) and the wasm is never written (cmux#79800 review).
+        gen = (HERE.parents[2] / "webviews" / "scripts" / "gen-github-refs-wasm.mjs").read_text()
+        workspace = re.search(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""", gen)
+        self.assertIsNone(workspace, "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
 
 
 class RecycledCheckoutTest(unittest.TestCase):
@@ -2942,6 +3022,56 @@ class SetThemeTest(unittest.TestCase):
                 hv.set_theme("/tmp/s.sock", "dark")
 
 
+class ShooterFallbackTest(unittest.TestCase):
+    """cmux#78469's look (2026-12-10): `screencapture -l` failed on a Mac without the Screen Recording grant, so the
+    look took no still; a bench copy's own `debug.window_snapshot` takes it instead."""
+
+    def failing_screencapture(self, *args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 1, "", "could not create image from window")
+
+    def test_a_failed_screencapture_takes_the_copys_own_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "after/light.png"
+            path.parent.mkdir()
+            path.write_bytes(b"stale")  # a scratch shot left from before must not pass for this one
+            calls = []
+
+            def rpc(sock, method, params=None, timeout=0):
+                calls.append((sock, method, params))
+                self.assertFalse(path.exists())
+                Path(params["path"]).write_bytes(b"\x89PNG fresh")
+                return {"path": params["path"]}
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", side_effect=rpc):
+                self.assertEqual(shoot(42, path), "debug.window_snapshot")
+            self.assertEqual(path.read_bytes(), b"\x89PNG fresh")
+            self.assertEqual(calls, [("/tmp/copy.sock", "debug.window_snapshot", {"path": str(path)})])
+
+    def test_a_release_copy_fails_with_both_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", return_value={"error": {"code": "method_not_found"}}):
+                with self.assertRaises(hv.LookError) as raised:
+                    shoot(42, Path(tmp) / "light.png")
+            self.assertIn("could not create image from window", str(raised.exception))
+            self.assertIn("debug.window_snapshot", str(raised.exception))
+
+    def test_without_a_known_socket_the_screencapture_error_stands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc") as rpc:
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, Path(tmp) / "light.png")
+            rpc.assert_not_called()
+
+
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
         from types import SimpleNamespace
@@ -3042,7 +3172,8 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "steps.json"
-            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": []}))
+            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": [],
+                                         "tunables": {"sidebar.bottomControls": "accountRow"}}))
             side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
                                    env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
             spec = {"id": "claude"}
@@ -3055,6 +3186,9 @@ class IsolatedHarnessTest(unittest.TestCase):
                 self.assertNotIn("ACPMUX_SOCKET", env)
                 self.assertNotIn("XDG_CONFIG_HOME", env)
                 self.assertTrue(Path(env["HOME"]).is_relative_to(capture))
+                # The steps file's tunables reach the kit (cmux#79251's accountRow look shot the default without).
+                self.assertEqual(kw["tunables"], {"sidebar.bottomControls": "accountRow"})
+                env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = str(capture / "debug-tunables.json")
                 files = kw["fake_dir"]
                 self.assertEqual((files / "fake_agent.py").read_text(), "agent at head\n")
                 self.assertEqual((files / "data.json").read_text(), "data at head\n")
@@ -3079,6 +3213,9 @@ class IsolatedHarnessTest(unittest.TestCase):
             self.assertIn("HOME=" + env["HOME"], args)
             self.assertIn("CFFIXED_USER_HOME=" + env["HOME"], args)
             self.assertIn("ACPMUX_SOCKET=" + env["ACPMUX_SOCKET"], args)
+            self.assertIn("CMUX_NEXT_DEBUG_TUNABLES_FILE=" + env["CMUX_NEXT_DEBUG_TUNABLES_FILE"], args)
+            self.assertNotIn("CMUX_NEXT_DEBUG_TUNABLES_FILE", " ".join(hv.kit_launch_args(
+                {k: v for k, v in env.items() if k != "CMUX_NEXT_DEBUG_TUNABLES_FILE"})))
             prepared.finish.assert_not_called()
             with unittest.mock.patch.object(hv, "git", side_effect=git), \
                     unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
@@ -3251,6 +3388,111 @@ class HotApplyWhyTest(unittest.TestCase):
     def test_no_receipt_falls_back_to_the_output(self):
         self.assertIn("fatal: bad object", hv.hot_apply_why(self.done("", "fatal: bad object deadbeef\n")))
         self.assertEqual(hv.hot_apply_why(self.done("", "")), "exited 1 and printed nothing")
+
+
+class GithubRefsSeedTest(unittest.TestCase):
+    """A head whose gen-github-refs-wasm.mjs builds through the cmux-tui workspace manifest (cmux#77990, branched
+    before cmux#79487) cannot write githubRefs.wasm.ts in a look's sparse tree: cargo loads every member manifest the
+    tree leaves out, the --best-effort postinstall warns, and Vite fails on githubRefsStore.ts's import, so the fleet
+    look shot the launch screen (2026-12-10). The look builds the crate on its own and writes the file with the source
+    key the head's generator checks, so its postinstall skips."""
+
+    WORKSPACE_GEN = ('const PROFILE = { CARGO_PROFILE_RELEASE_STRIP: "true", CARGO_PROFILE_RELEASE_OPT_LEVEL: "3" };\n'
+                     'run("cargo", ["build", "--manifest-path", join(tui, "Cargo.toml"), "--release"]);\n')
+
+    def tree(self, root: Path, gen: str) -> Path:
+        tree = root / "tree"
+        (tree / "webviews/scripts").mkdir(parents=True)
+        (tree / "webviews/src").mkdir(parents=True)
+        (tree / "webviews/scripts/gen-github-refs-wasm.mjs").write_text(gen)
+        crate = tree / "cmux-tui/crates/cmux-github-refs"
+        (crate / "src").mkdir(parents=True)
+        (crate / "Cargo.toml").write_text('[package]\nname = "cmux-github-refs"\nversion = "0.1.0"\n'
+                                          'edition.workspace = true\nrust-version.workspace = true\n'
+                                          'license.workspace = true\npublish.workspace = true\n\n'
+                                          '[lib]\ncrate-type = ["rlib", "cdylib"]\n\n[lints]\nworkspace = true\n')
+        (crate / "src/lib.rs").write_text("pub mod ffi;\n")
+        (crate / "src/ffi.rs").write_text("\n")
+        (tree / "cmux-tui/Cargo.toml").write_text('[workspace.package]\nedition = "2024"\nrust-version = "1.91"\n')
+        (tree / "cmux-tui/rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')
+        return tree
+
+    def seed(self, tree: Path, root: Path, fail: bool = False) -> list:
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw))
+            if cmd[0] == "cargo":
+                manifest = Path(cmd[cmd.index("--manifest-path") + 1])
+                calls.append(("manifest", manifest, manifest.read_text()))
+                if fail:
+                    return subprocess.CompletedProcess(cmd, 101, "", "error: could not compile")
+                calls.append(("target", Path(kw["env"]["CARGO_TARGET_DIR"]), manifest.parent))
+                wasm = Path(kw["env"]["CARGO_TARGET_DIR"]) / "wasm32-unknown-unknown/release/cmux_github_refs.wasm"
+                wasm.parent.mkdir(parents=True, exist_ok=True)
+                wasm.write_bytes(b"\0asm")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+            hv.seed_github_refs_wasm(tree, run=run)
+        return calls
+
+    def key(self, tree: Path) -> str:
+        import hashlib
+        tui = tree / "cmux-tui"
+        digest = hashlib.sha256(b'{"CARGO_PROFILE_RELEASE_STRIP":"true","CARGO_PROFILE_RELEASE_OPT_LEVEL":"3"}')
+        for rel in ["/crates/cmux-github-refs/Cargo.toml", "/rust-toolchain.toml",
+                    "/crates/cmux-github-refs/src/ffi.rs", "/crates/cmux-github-refs/src/lib.rs"]:
+            digest.update(rel.encode() + b"\0")
+            digest.update((tui / rel.lstrip("/")).read_bytes() + b"\0")
+        return digest.hexdigest()[:16]
+
+    def test_a_workspace_generator_head_gets_the_wasm_built_outside_the_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree = self.tree(root, self.WORKSPACE_GEN)
+            calls = self.seed(tree, root)
+            out = (tree / "webviews/src/githubRefs.wasm.ts").read_text().split("\n")
+            self.assertEqual(out[1], f"// source {self.key(tree)}", "the head's generator must see its own key and skip")
+            self.assertIn('"AGFzbQ=="', out[3])
+            _, manifest, text = next(call for call in calls if call[0] == "manifest")
+            self.assertNotEqual(manifest, tree / "cmux-tui/Cargo.toml")
+            self.assertNotIn("workspace = true", text)
+            self.assertNotIn(".workspace", text)
+            self.assertFalse(manifest.parent.exists(), "the look's own scratch folder is removed")
+            _, target, scratch = next(call for call in calls if call[0] == "target")
+            self.assertTrue(target.is_relative_to(scratch), "a shared target lets another look's build swap the wasm")
+
+    def test_a_standalone_generator_head_builds_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree = self.tree(root, 'run("cargo", ["build", "--manifest-path", manifest, "--release"]);\n')
+            self.assertEqual(self.seed(tree, root), [])
+            self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
+
+    def test_a_current_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree = self.tree(root, self.WORKSPACE_GEN)
+            out = tree / "webviews/src/githubRefs.wasm.ts"
+            out.write_text(f"// x\n// source {self.key(tree)}\nexport const GITHUB_REFS_WASM =\n  \"kept\";\n")
+            self.assertEqual(self.seed(tree, root), [])
+            self.assertIn('"kept"', out.read_text())
+
+    def test_a_failed_build_writes_nothing_and_the_look_goes_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree = self.tree(root, self.WORKSPACE_GEN)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.seed(tree, root, fail=True)
+            self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
+
+    def test_the_look_tree_carries_the_crate(self):
+        # Every path under /* is kept unless a later pattern drops it: nothing may drop the crate (cmux#79868 keeps
+        # all of cmux-tui/crates/; test_web_sparse_cargo_paths.py checks every cargo path).
+        self.assertIn("/*", hv.WEB_SPARSE)
+        dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
+        self.assertEqual(dropping, [])
 
 
 if __name__ == "__main__":

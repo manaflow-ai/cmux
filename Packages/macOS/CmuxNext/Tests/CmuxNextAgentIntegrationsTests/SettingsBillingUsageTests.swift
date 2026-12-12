@@ -67,6 +67,6 @@ import Testing
         } catch let error as PageError {
             #expect(error.code == "cloud.signed_out")
         }
-        #expect(Thread.isMainThread)
+        #expect(pthread_main_np() != 0) // Thread.isMainThread is unavailable from async contexts
     }
 }

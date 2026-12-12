@@ -49,6 +49,21 @@ enum ToastTopEdge {
         }
         return inset(top: probe.convert(CGPoint.zero, to: window).y, bars: bars, banners: banners)
     }
+
+    /// The navigation transition under way in `window`, when a stack on screen is pushing or popping.
+    @MainActor
+    static func transition(in window: UIWindow?) -> (any UIViewControllerTransitionCoordinator)? {
+        guard let window else { return nil }
+        var stack: [UIView] = [window]
+        while let view = stack.popLast() {
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            if let bar = view as? UINavigationBar, let coordinator = (bar.delegate as? UINavigationController)?.transitionCoordinator {
+                return coordinator
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
 }
 
 /// Marks a page's top banner for ``ToastTopEdge``: a plain view behind it that draws and takes nothing.
@@ -63,12 +78,27 @@ struct TopBannerMark: UIViewRepresentable {
     func updateUIView(_ uiView: TopBannerMarkView, context: Context) {}
 }
 
-final class TopBannerMarkView: UIView {}
+/// The mark itself. A UIKit screen whose own header hangs below its navigation bar (the Chief
+/// conversation's name under the avatar) puts one behind that header, so the top toast starts
+/// under the header instead of over it. It draws nothing and takes no touches.
+public final class TopBannerMarkView: UIView {
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
 
 /// Measures ``ToastTopEdge`` for each new toast (`toastID`), once it is laid out, and hands the
-/// inset back with the toast's id; the toast shows only once its own inset is in.
+/// inset back with the toast's id; the toast shows only once its own inset is in. A toast that stays
+/// up is measured again when the screen under it changes (`screen`: a tab switch, a push or a pop),
+/// once the navigation transition that change starts has finished, so it moves to the new bar.
 struct ToastTopProbe: UIViewRepresentable {
     let toastID: UUID?
+    let screen: AnyHashable?
     let onMeasure: (UUID, CGFloat) -> Void
 
     func makeUIView(context: Context) -> ToastTopProbeView {
@@ -80,17 +110,21 @@ struct ToastTopProbe: UIViewRepresentable {
 
     func updateUIView(_ uiView: ToastTopProbeView, context: Context) {
         uiView.onMeasure = onMeasure
-        uiView.request(toastID)
+        uiView.request(toastID, screen: screen)
     }
 }
 
 final class ToastTopProbeView: UIView {
     var onMeasure: ((UUID, CGFloat) -> Void)?
     private var requested: UUID?
+    private var screen: AnyHashable?
+    /// A report waits for a navigation transition's end (one hook at a time).
+    private var awaitingTransition = false
 
-    func request(_ id: UUID?) {
-        guard id != requested else { return }
+    func request(_ id: UUID?, screen: AnyHashable?) {
+        guard id != requested || screen != self.screen else { return }
         requested = id
+        self.screen = screen
         guard id != nil else { return }
         // After this update's layout: the bar and banners are where the person sees them.
         Task { @MainActor [weak self] in self?.report() }
@@ -101,9 +135,24 @@ final class ToastTopProbeView: UIView {
         if window != nil { report() }
     }
 
-    private func report() {
+    private func measure() {
         guard let id = requested else { return }
         onMeasure?(id, ToastTopEdge.inset(below: self))
+    }
+
+    /// Measures now and, when a push or pop is under way, once more when it ends: its bar settles
+    /// then (a taller or shorter bar, or none). The end only measures; it never hooks again.
+    private func report() {
+        measure()
+        guard !awaitingTransition, let coordinator = ToastTopEdge.transition(in: window) else { return }
+        awaitingTransition = true
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.awaitingTransition = false
+                self?.measure()
+            }
+        }
+        if !queued { awaitingTransition = false }
     }
 }
 #endif

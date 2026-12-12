@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 OPEN = ("queued", "pending", "waiting", "requested", "in_progress")
 # Jobs that hold no signer and no build tree. A started job outside this list keeps the run.
@@ -38,12 +39,35 @@ PRE = (
 RETRY_TITLE = re.compile(r"^Retry nightly-next \(\d of \d\)$")
 
 
-def gh(args, *, run=subprocess.run):
-    result = run(
-        ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30,
-        env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
-    )
-    return json.loads(result.stdout) if result.stdout.strip() else None
+# The read that failed on 2026-12-10 (run 48481536684, "cannot read this run (CalledProcessError)") threw away gh's
+# stderr, so the warning never said whether it was the API budget (GH_BUDGET_WAIT_MAX_SECONDS=0 refuses at once when the
+# runner's token budget is spent), a 5xx or auth. A failed call now keeps gh's own words in the error and is tried
+# again after a short bounded wait: a budget or 5xx blip must not leave 20+ queued nightly-next runs uncancelled.
+# Detector: test_nightly_next_supersede_queued.GhRetry.
+TRIES = 3
+BACKOFF_S = (3, 10)
+
+
+class GhError(RuntimeError):
+    pass
+
+
+def gh(args, *, run=subprocess.run, sleep=time.sleep):
+    for attempt in range(TRIES):
+        try:
+            result = run(
+                ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30,
+                env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
+            )
+            return json.loads(result.stdout) if result.stdout.strip() else None
+        except subprocess.CalledProcessError as error:
+            said = " ".join(str(error.stderr or error.stdout or "").split())[:200]
+            failure = GhError(f"gh api exited {error.returncode}: {said}")
+        except subprocess.TimeoutExpired:
+            failure = GhError("gh api timed out after 30 s")
+        if attempt + 1 < TRIES:
+            sleep(BACKOFF_S[min(attempt, len(BACKOFF_S) - 1)])
+    raise failure
 
 
 class Api:
@@ -169,7 +193,7 @@ def main() -> int:
     try:
         me = api.run(int(run_id))
     except Exception as error:  # noqa: BLE001
-        print(f"::warning::supersede: cannot read this run ({type(error).__name__}); nothing cancelled")
+        print(f"::warning::supersede: cannot read this run ({type(error).__name__}: {error}); nothing cancelled")
         return 0
     if not re.fullmatch(r"[0-9a-f]{40}", (me or {}).get("head_sha") or ""):
         print("::warning::supersede: this run has no head commit; nothing cancelled")
