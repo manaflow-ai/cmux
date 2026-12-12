@@ -75,6 +75,33 @@ PY
   done
   exit 0
 fi
+if [[ "$name" == probe:* ]]; then
+  python3 - "${name#probe:}" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for t in sys.argv[1].split(","):
+    print("TEST", t, "guard_only", d.is_guard_only_test(t, refs), "unrouted", d.is_unrouted_test(t, refs),
+          "inert", d._registry_lane_is_inert(root, t), "nothing_imports", d._nothing_imports_test(root, t))
+    for stem in (t, Path(t).stem):
+        for n in d._files_naming(root, stem) or []:
+            info = {"role": d.referrer_role(n)}
+            if n.endswith(".py"):
+                info["py_runner"] = d._python_runner_names(root, n, t)
+                txt = (root / n).read_text(errors="replace")
+                info["py_imports"] = d._python_names(txt, Path(t).stem, imports_only=True)
+                if n.startswith("tests/"):
+                    info["n_guard_only"] = d.is_guard_only_test(n, refs)
+                    info["n_unrouted"] = d.is_unrouted_test(n, refs)
+            if n.endswith(".sh"):
+                info["sh_runner"] = d._shell_runner_names(root, n, t)
+            print("  NAMER", stem, n, info)
+PY
+  exit 0
+fi
 if [[ "$name" == cls:* ]]; then
   python3 - "${name#cls:}" <<'PY'
 import sys
