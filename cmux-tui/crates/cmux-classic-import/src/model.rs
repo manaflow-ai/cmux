@@ -169,7 +169,7 @@ impl Remote {
 /// A Claude Code or Codex session classic recorded on a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
-    /// The terminal CLI: `claude` or `codex`.
+    /// The terminal CLI: `claude`, `codex`, or `antigravity` (agy).
     pub harness: String,
     pub session_id: String,
     /// A running local agent may resume automatically. A past session waits for Return.

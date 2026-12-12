@@ -284,3 +284,21 @@ fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disa
     agent.session_id = "--last".into();
     assert!(classic_prefill(&agent, true).is_none());
 }
+
+#[test]
+fn classic_agy_uses_its_conversation_without_an_account_override() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "antigravity".into(),
+        session_id: "a12907f0-4506-48bd-abec-f72c05ac2b51".into(),
+        account_directory: None,
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = format!("agy --conversation {}", agent.session_id);
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    agent.auto_resume = false;
+    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(text));
+    agent.account_directory = Some("/ignored".into());
+    assert!(classic_prefill(&agent, true).is_none());
+}
