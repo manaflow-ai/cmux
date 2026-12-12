@@ -675,7 +675,8 @@ class ChiefBenchCase: XCTestCase {
     // MARK: The channel to the app's runner
 
     @MainActor
-    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0) throws {
+    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
+                environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
@@ -689,7 +690,12 @@ class ChiefBenchCase: XCTestCase {
                                 // Chief's conversation is the Chief tab's root: the app starts on
                                 // Workspaces, so the screen is first built when the runner opens it.
                                 "-cmux-mobile-tab", "workspaces",
-                                "-cmux-mobile-demo", "chief-bench"]
+                                "-cmux-mobile-demo", "chief-bench"] + arguments
+        // The app keeps a developer switch a launch named (`DevSwitches.prepareAtLaunch`), so a
+        // launch that names none runs with whatever an earlier test left: the bench names the
+        // conversation's scroll indicator every time, the shipped one unless a test asks.
+        if !arguments.contains("-devswitch.conversation.knob") { app.launchArguments += ["-devswitch.conversation.knob", "app"] }
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)
         let deadline = Date().addingTimeInterval(120)

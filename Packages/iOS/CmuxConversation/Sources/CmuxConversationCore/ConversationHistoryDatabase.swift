@@ -16,6 +16,34 @@ public struct ConversationHistoryRange: Equatable, Sendable {
     }
 }
 
+/// What a transcript measured for its scroll indicator, kept beside the conversation's history:
+/// a height for each message number from `base` on (NaN: never measured), the mean used for
+/// the ones never measured, and the layout they were measured in (the transcript's width and
+/// text size, as it names them: another layout's heights are not used).
+public struct ConversationStoredScrollKnob: Equatable, Sendable {
+    public var layout: String
+    public var base: Int
+    public var estimate: Double
+    public var heights: [Float]
+    /// How far back the phone's history goes without a gap (read with the rest, never stored
+    /// here).
+    public var range: ConversationHistoryRange?
+
+    public init(layout: String, base: Int, estimate: Double, heights: [Float], range: ConversationHistoryRange? = nil) {
+        self.layout = layout
+        self.base = base
+        self.estimate = estimate
+        self.heights = heights
+        self.range = range
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layout == rhs.layout && lhs.base == rhs.base && lhs.estimate == rhs.estimate && lhs.range == rhs.range
+            && lhs.heights.count == rhs.heights.count
+            && zip(lhs.heights, rhs.heights).allSatisfy { $0 == $1 || ($0.isNaN && $1.isNaN) }
+    }
+}
+
 /// One account's conversation history on this device, in SQLite: every message the phone has
 /// read for each conversation (by key, `mac:<id>` or `cloud:<conversation>`), its title and
 /// participants, and how far back the history is synced. A message is stored once per
@@ -33,10 +61,13 @@ final class ConversationHistoryDatabase {
     }
 
     /// The schema this build writes (`PRAGMA user_version`).
-    static let schemaVersion: Int32 = 1
+    static let schemaVersion: Int32 = 2
 
     let url: URL
     private var handle: OpaquePointer?
+    /// Whether the file has the scroll indicator's table. A file a newer build wrote keeps that
+    /// build's tables, and this one is a cache: without it nothing is read, kept or deleted.
+    private var hasScrollKnob = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -62,6 +93,7 @@ final class ConversationHistoryDatabase {
         try exec("PRAGMA journal_mode=WAL")
         try exec("PRAGMA synchronous=NORMAL")
         let version = try queryInt("PRAGMA user_version") ?? 0
+        defer { hasScrollKnob = (try? queryInt("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scroll_knob'")) != nil }
         guard version < Self.schemaVersion else { return }
         try transaction {
             try exec("""
@@ -91,6 +123,17 @@ final class ConversationHistoryDatabase {
                 conversation TEXT NOT NULL,
                 id TEXT NOT NULL,
                 PRIMARY KEY (conversation, id)
+            )
+            """)
+            // What the transcript measured for its scroll indicator (version 2): one row a
+            // conversation, 4 bytes a message.
+            try exec("""
+            CREATE TABLE IF NOT EXISTS scroll_knob (
+                conversation TEXT PRIMARY KEY,
+                layout TEXT NOT NULL,
+                base INTEGER NOT NULL,
+                estimate REAL NOT NULL,
+                heights BLOB NOT NULL
             )
             """)
             try exec("PRAGMA user_version = \(Self.schemaVersion)")
@@ -195,11 +238,32 @@ final class ConversationHistoryDatabase {
         }
     }
 
+    /// What the transcript measured of `conversation` for its scroll indicator, as last stored.
+    func scrollKnob(_ conversation: String) throws -> ConversationStoredScrollKnob? {
+        guard hasScrollKnob else { return nil }
+        let statement = try prepare("SELECT layout, base, estimate, heights FROM scroll_knob WHERE conversation = ?", [.text(conversation)])
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW, let layout = sqlite3_column_text(statement, 0), let data = blob(statement, 3) else { return nil }
+        var heights = [Float](repeating: .nan, count: data.count / MemoryLayout<Float>.size)
+        _ = heights.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        return ConversationStoredScrollKnob(layout: String(cString: layout), base: Int(sqlite3_column_int64(statement, 1)),
+                                            estimate: sqlite3_column_double(statement, 2), heights: heights)
+    }
+
+    func writeScrollKnob(_ conversation: String, _ knob: ConversationStoredScrollKnob) throws {
+        guard hasScrollKnob else { return }
+        let data = knob.heights.withUnsafeBytes { Data($0) }
+        try exec("INSERT OR REPLACE INTO scroll_knob (conversation, layout, base, estimate, heights) VALUES (?, ?, ?, ?, ?)",
+                 [.text(conversation), .text(knob.layout), .integer(Int64(knob.base)), .real(knob.estimate), .blob(data)])
+    }
+
     /// The server's history no longer holds what is stored (a reset backend): this
     /// conversation's rows and range go; its deleted-for-me marks stay.
     func forget(_ conversation: String) throws {
         try transaction {
             try exec("DELETE FROM messages WHERE conversation = ?", [.text(conversation)])
+            // Measured for messages that are gone.
+            if hasScrollKnob { try exec("DELETE FROM scroll_knob WHERE conversation = ?", [.text(conversation)]) }
             // The title and participants stay: they still name the conversation.
             try exec("UPDATE conversations SET oldest_seq = NULL, newest_seq = NULL, complete = 0 WHERE conversation = ?",
                      [.text(conversation)])

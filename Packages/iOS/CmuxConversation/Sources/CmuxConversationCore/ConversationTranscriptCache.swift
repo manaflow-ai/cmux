@@ -216,6 +216,26 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         try? await run(scope) { try $0.syncedRange(key) }
     }
 
+    /// What a transcript measured of `key` for its scroll indicator, with how far back the
+    /// phone's history of it goes. Nil when neither is stored, after an account switch or a
+    /// failed read.
+    public func scrollKnob(_ key: String) async -> ConversationStoredScrollKnob? {
+        try? await run(scope) { db -> ConversationStoredScrollKnob? in
+            let range = try db.syncedRange(key)
+            guard var knob = try db.scrollKnob(key) else {
+                return range.map { ConversationStoredScrollKnob(layout: "", base: 0, estimate: 0, heights: [], range: $0) }
+            }
+            knob.range = range
+            return knob
+        }
+    }
+
+    /// Stores what a transcript measured of `key` (the last write wins).
+    public func saveScrollKnob(_ key: String, _ knob: ConversationStoredScrollKnob) {
+        let scope = scope
+        Task { try? await run(scope) { try $0.writeScrollKnob(key, knob) } }
+    }
+
     /// How many messages of `key` are stored (tests, diagnostics).
     public func storedCount(_ key: String) async -> Int {
         (try? await run(scope) { try $0.count(key) }) ?? 0

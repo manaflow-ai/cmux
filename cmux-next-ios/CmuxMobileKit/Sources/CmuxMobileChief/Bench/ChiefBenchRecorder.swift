@@ -171,6 +171,45 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// its rebuild, build, diff, apply and batch).
     public var sectionsMs: [String: Double] = [:]
     public var sectionCalls: [String: Int] = [:]
+    /// The scroll indicator, by the way of placing it (`anchored` is the one shipped, `held` the
+    /// system's; the others only with `CMUX_CONVERSATION_KNOB_PROBE=1`).
+    public var knob: [String: ChiefBenchKnob] = [:]
+}
+
+/// How one way of placing the transcript's scroll indicator behaved in a phase
+/// (`ConversationScrollKnobModel`), in points of the bar's travel.
+public struct ChiefBenchKnob: Codable, Sendable {
+    public struct Event: Codable, Sendable {
+        public var count = 0
+        /// The most the bar's top moved, and the most its length changed, across one such change.
+        public var topMax = 0.0
+        public var lengthMax = 0.0
+    }
+
+    /// Frames read.
+    public var frames = 0
+    /// Frames in which the rows on screen did not move and nothing changed the conversation:
+    /// the most the bar's top and its length changed from one to the next.
+    public var stillFrames = 0
+    public var stillTopMax = 0.0
+    public var stillLengthMax = 0.0
+    /// Frames in which the rows moved (a scroll) and nothing else changed.
+    public var scrollFrames = 0
+    /// Of those, the ones in which the bar moved against the scroll.
+    public var backward = 0
+    public var backwardMax = 0.0
+    /// The most a frame's bar step differed from the step in proportion to the scroll.
+    public var stepErrorMax = 0.0
+    /// Frames in which the rows moved farther than any finger or coast takes them (the bench's
+    /// own scroll to an edge of the rows held), counted apart: the same difference over them.
+    public var leapFrames = 0
+    public var leapErrorMax = 0.0
+    /// The lowest and highest the bar's top went.
+    public var topLow = 0.0
+    public var topHigh = 0.0
+    /// Each change of the window or of the conversation, by name
+    /// (`ConversationScrollKnobModel.change`).
+    public var events: [String: Event] = [:]
 }
 
 /// Records phases for ``ChiefBenchRunner``: one display-link listener while a phase is open.
@@ -245,6 +284,10 @@ final class ChiefBenchRecorder {
         var loadingSince: CFTimeInterval?
         var frameIndex = 0
         var openSeen = false
+        /// The bar by kind in the last frame: its top and its length.
+        var knob: [String: (top: CGFloat, length: CGFloat)] = [:]
+        /// Nothing but a scroll changed the indicator in the frame being judged.
+        var knobQuiet = false
         /// The rows a scroll to the top of what is loaded left on screen (`ChiefBenchTopRest`).
         var topRest = ChiefBenchTopRest()
     }
@@ -362,6 +405,62 @@ final class ChiefBenchRecorder {
         phase.rowsMax = max(phase.rowsMax, frame.rowCount)
         phase.layoutsMax = max(phase.layoutsMax, controller.benchLayoutCount)
         phase.keptMax = max(phase.keptMax, kept())
+    }
+
+    /// The farthest a finger or a coast moves the rows in one frame, with room: 60,000 pt a
+    /// second at 60 Hz. Past it the bench itself set the offset.
+    static let leap: CGFloat = 1000
+
+    /// The scroll indicator in this frame against the last: still when the rows are, with the
+    /// scroll when they move, and by how much each change of the window moved it.
+    private func judgeKnob(_ controller: ConversationViewController, frame: ConversationBenchFrame, common: CGFloat?, into open: inout Open) {
+        let taken = controller.benchKnobTakeEvents()
+        for event in taken.events {
+            for (kind, moved) in event.moved {
+                var entry = open.phase.knob[kind, default: ChiefBenchKnob()].events[event.name, default: ChiefBenchKnob.Event()]
+                entry.count += 1
+                entry.topMax = max(entry.topMax, Double(moved))
+                entry.lengthMax = max(entry.lengthMax, Double(event.grew[kind] ?? 0))
+                open.phase.knob[kind, default: ChiefBenchKnob()].events[event.name] = entry
+            }
+        }
+        let readings = controller.benchKnobReadings()
+        // A frame in which anything changed the rows or the conversation is judged by its
+        // events alone.
+        let quiet = taken.events.isEmpty && taken.changes.isEmpty && !open.updatedThisFrame
+        open.knobQuiet = quiet
+        var now: [String: (top: CGFloat, length: CGFloat)] = [:]
+        for reading in readings {
+            now[reading.kind] = (reading.top, reading.length)
+            var knob = open.phase.knob[reading.kind, default: ChiefBenchKnob()]
+            knob.frames += 1
+            knob.topLow = knob.frames == 1 ? Double(reading.top) : min(knob.topLow, Double(reading.top))
+            knob.topHigh = knob.frames == 1 ? Double(reading.top) : max(knob.topHigh, Double(reading.top))
+            if quiet, !reading.over, let last = open.knob[reading.kind], let common, frame.visibleFraction > 0.95 {
+                let step = reading.top - last.top
+                if abs(common) <= 0.05, abs(frame.offsetY - open.previousOffset) <= 0.05 {
+                    knob.stillFrames += 1
+                    knob.stillTopMax = max(knob.stillTopMax, Double(abs(step)))
+                    knob.stillLengthMax = max(knob.stillLengthMax, Double(abs(reading.length - last.length)))
+                } else if abs(common) > 0.05 {
+                    // Rows moved down by `common`: the reader went that far toward older messages.
+                    let expected = -common * reading.perPoint
+                    if abs(common) > Self.leap {
+                        knob.leapFrames += 1
+                        knob.leapErrorMax = max(knob.leapErrorMax, Double(abs(step - expected)))
+                    } else {
+                        knob.scrollFrames += 1
+                        knob.stepErrorMax = max(knob.stepErrorMax, Double(abs(step - expected)))
+                    }
+                    if step * expected < 0, abs(step) > 0.02 {
+                        knob.backward += 1
+                        knob.backwardMax = max(knob.backwardMax, Double(abs(step)))
+                    }
+                }
+            }
+            open.phase.knob[reading.kind] = knob
+        }
+        open.knob = now
     }
 
     private func observe(_ controller: ConversationViewController) {
@@ -550,6 +649,7 @@ final class ChiefBenchRecorder {
             if jump > 0.5 { open.phase.flightJumpFrames += 1 }
         }
         open.coast = [open.coast[1], step]
+        judgeKnob(controller, frame: frame, common: common, into: &open)
         let away = !frame.isPinnedToBottom && frame.hasPositioned && frame.gapToBottom > 4
         if case let .held(furthest) = open.topRest.frame(tops: tops, topGap: frame.topGap, away: away, steady: !touched && !scripted) {
             open.phase.topRestFrames += 1
@@ -586,7 +686,8 @@ final class ChiefBenchRecorder {
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
                 + "\"vis\":\(f(frame.visibleFraction)),"
-                + "\"common\":\(common.map { f($0) } ?? "null"),\(Self.traceHost(open.frameHost)),\"sec\":\(Self.traceSections(frameSections))}")
+                + "\"common\":\(common.map { f($0) } ?? "null"),\"quiet\":\(open.knobQuiet),\"knob\":\(controller.benchKnobTrace()),"
+                + "\(Self.traceHost(open.frameHost)),\"sec\":\(Self.traceSections(frameSections))}")
             frameSections.removeAll(keepingCapacity: true)
         }
         open.updatedThisFrame = false
