@@ -768,6 +768,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         copy.frame = CGRect(x: width - 8 - 38, y: -2, width: 44, height: 44)
         copyGlyph.frame = copy.bounds
         scroll.frame = CGRect(x: 0, y: 40, width: width, height: bounds.height - 40)
+        // Sideways only: a capped card's code is taller than its window, and a vertical drag on it
+        // moves the transcript, not the code.
+        scroll.contentSize.height = scroll.bounds.height
         if !capped, scroll.contentSize.width <= width { scroll.contentSize.width = width }
         capView.frame = CGRect(x: 0, y: bounds.height - 88, width: width, height: 88)
         capFade.frame = CGRect(x: 0, y: 0, width: width, height: 48)

@@ -1,0 +1,18 @@
+{
+  "id": "chat-code-card-fling",
+  "title": "A vertical fling that starts on a capped code card (Show all N lines) moves the transcript, not the code: the card scrolls sideways only",
+  "source": [
+    "pr:74607"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/CodeCardScrollsSidewaysTests"
+  ],
+  "ui": [
+    "ChatCodeCardFlingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
+    "cmux-next-ios/UITests/ChatCodeCardFlingUITests.swift"
+  ]
+}
