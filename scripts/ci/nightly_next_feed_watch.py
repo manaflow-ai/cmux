@@ -674,6 +674,56 @@ def started(gh: "GitHub", run: dict, now: dt.datetime, errors: list[Exception] |
         return True
 
 
+# A promotion on main (nightly.yml, run-name "Promote nightly-next to ...") moves nightly-next in about 20 s and its
+# push run appears within about 20 s more. One created this recently counts as a start whatever its status reads; one
+# still running counts until PROMOTION_MINUTES, past which it is stuck, not about to start a build. The rolling rule
+# (nightly_next_rolling.py) and this watch's starvation dispatch both read it here (promotion_may_start).
+PROMOTION_TITLE = "Promote nightly-next to"
+PROMOTION_MINUTES = 15.0
+PROMOTION_RACE_MINUTES = 2.0
+
+
+def promotion_may_start(run: dict, now: dt.datetime, promotion_minutes: float = PROMOTION_MINUTES) -> float | None:
+    """The age in minutes of a promotion run on main that may still start a nightly-next build (its push run may not
+    be listed yet), None when it is no promotion, or it cannot start one any more."""
+    if not str(run.get("display_title") or "").startswith(PROMOTION_TITLE):
+        return None
+    try:
+        age = (now - parse_time(run["created_at"])).total_seconds() / 60
+    except (KeyError, TypeError, ValueError):
+        return None
+    if age < 0:
+        return None
+    if age < PROMOTION_RACE_MINUTES or (run.get("status") != "completed" and age < promotion_minutes):
+        return age
+    return None
+
+
+def next_promotion_in_flight(gh: "GitHub", now: dt.datetime, errors: list[Exception] | None = None) -> str:
+    """Why cmux NEXT's starvation dispatch waits for a promotion on main, "" when none may still start a build.
+
+    2026-11-29: tick 46249552481 promoted 98fdc253 at 09:53Z; this watch dispatched the tick at 09:54:11, 32 s before
+    that promotion's push run (46249701256) existed, so nothing held it. The dispatched tick promoted 6e5f123e at
+    10:02, 98fdc253's run left its slot unbuilt, and 6e5f123e's run failed: nothing published 09:33Z to 11:00Z.
+    A failed read holds nothing (with a warning): the tick applies the rolling rule to a dispatch too."""
+    try:
+        runs = gh.runs_page("nightly.yml", "main", per_page=10, event="workflow_dispatch")["workflow_runs"]
+    except TRANSPORT as error:
+        if errors is not None:
+            errors.append(error)
+        print(f"::warning::could not read main's promotions ({error!r}); the tick's rolling rule holds a dispatch")
+        return ""
+    except Exception as error:  # noqa: BLE001 - a malformed listing holds nothing; the tick still holds
+        print(f"::warning::could not read main's promotions ({error!r}); the tick's rolling rule holds a dispatch")
+        return ""
+    for run in runs:
+        age = promotion_may_start(run, now)
+        if age is not None:
+            return (f"promotion {run.get('html_url', run.get('id', '?'))} ({age * 60:.0f} s old, "
+                    f"{run.get('status')}) may still start a nightly-next build")
+    return ""
+
+
 def next_delivery_workflows(train: str) -> list[tuple[str, str]]:
     """The (workflow, branch) runs that may hold cmux NEXT's starvation dispatch back: nightly-next's
     own builds, and the train when it is on (repository variable NIGHTLY_NEXT_TRAIN; a dry run
@@ -681,8 +731,9 @@ def next_delivery_workflows(train: str) -> list[tuple[str, str]]:
     (`next_carries_tip`). Main's runs are not here: classic NIGHTLY is unsupported (Leo,
     2026-10-27), and a classic build or an unsigned resume on main carries no feat-cmux-next tip,
     yet a main run created after the tip landed held the NEXT dispatch back (review of 47a10b07).
-    A promotion or tick in flight is not counted either: the dispatch this allows asks the tick,
-    and the promotion ignores a request that does not move nightly-next forward.
+    A promotion in flight is not a run here: `next_promotion_in_flight` holds the dispatch for it
+    (2026-11-29, 98fdc253's push run was not listed yet). A tick in flight is not counted: the
+    dispatch this allows asks the tick, whose rolling rule holds it while a build runs.
     """
     flows = [("nightly.yml", "nightly-next")]
     # GitHub compares strings case-insensitively; so does this.
@@ -777,7 +828,7 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
                         minutes: float = 25.0, tip_input: str | None = None,
                         feed_unknown: bool = False, by_tip_age: bool = False,
                         carries=None, api_errors: list[Exception] | None = None,
-                        started_check=None) -> str:
+                        started_check=None, holding=None) -> str:
     """Start one build of the branch tip after `minutes` without a publication.
 
     Nothing is ever cancelled: a newer tip builds alongside a running build,
@@ -821,6 +872,9 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
     `by_tip_age` (cmux NEXT) is the rolling rule: past `minutes` since the
     feed's newest item OR since the tip landed, the tip is dispatched unless a
     started build carries it. It costs the tip read on every pass, two calls.
+
+    `holding()` (cmux NEXT: `next_promotion_in_flight`) returns why a build that
+    is starting but not yet listed holds the dispatch, "" when nothing does.
     """
     if feed_unknown:
         # A feed path we could not read is not evidence of freshness. Usually
@@ -861,6 +915,9 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
               and (started_check or started)(gh, run, now, api_errors)]
     if active:
         return f"running {active[0].get('html_url', active[0].get('id', '?'))}"
+    held = holding() if holding else ""
+    if held:
+        return f"held: {held}"
     gh.dispatch(workflow, ref, {**(inputs or {}), tip_input: tip} if tip_input else inputs)
     return f"dispatched {workflow} for {tip}"
 
@@ -1142,6 +1199,7 @@ def main(argv: list[str]) -> int:
         active_workflows=next_delivery_workflows(args.train),
         carries=lambda run, tip, landed: next_holds_dispatch(gh, run, tip, landed, api_errors),
         started_check=next_started,
+        holding=lambda: next_promotion_in_flight(gh, now, api_errors),
         api_errors=api_errors), api_errors)
     # cmux NIGHTLY's feed on its own: its staleness comes from the two feeds, so neither a failed
     # re-run nor an API error elsewhere can turn a stale feed green.

@@ -40,7 +40,8 @@ env:
 
 # One push at a time per branch; a running push is never cut short (a newer repair run queues behind it and
 # finds the head moved). That group sits on the push job only. The probe has its own group per branch with
-# cancel-in-progress: it is read-only, so a newer repair run's probe replaces an older one still queued.
+# cancel-in-progress false: a newer repair run's probe still replaces an older one still queued (one pending run
+# per group), and a running probe is never cut short (tests/test_ci_cron_concurrency.py).
 # With the group on the whole workflow, every repair run of a branch waited behind the older ones'
 # probes: on 2026-12-11, 83 runs were open at once and 55 probes sat queued on the shared Linux label.
 
@@ -53,11 +54,15 @@ jobs:
   # ci-failure-attribution.yml's gate job uses) and
   # `push` takes the credentialed runner only when there is a patch to push
   # (tests/test_ci_need_secret_noop_gate.py).
+  # Only a re-run of a repair can have a patch: on pull_request, cmux-next-pr-autofix.yml's `repair` job (the one
+  # job that uploads pr-autofix-patch) runs when github.run_attempt > 1. Every first attempt woke this probe for
+  # one artifacts GET on the job token that every workflow shares, NIGHTLY's attest included, and found nothing.
+  # Leo: "we need to route our tokens better." (RFD 0006, RFD 0265: no read that cannot find anything.)
   probe:
     name: anything to push
     concurrency:
       group: cmux-next-pr-autofix-probe-${{ github.event.workflow_run.head_branch }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     if: >-
       github.repository == 'manaflow-ai/cmux'
       && (vars.CMUX_PR_AUTOFIX_PUSH || '1') != '0'
@@ -67,6 +72,7 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_branch != 'main'
       && github.event.workflow_run.head_branch != 'feat-cmux-next'
+      && github.event.workflow_run.run_attempt > 1
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:

@@ -134,6 +134,8 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CREATE_DMG_VERSION: 8.0.0
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+  # NIGHTLY spends the job-token reserve: the gh shim (scripts/ci/api_call_log/gh) holds a token's last API_CALL_LOG_RESERVE_FLOOR calls back from every other workflow so attest and publish never wait for the reset.
+  API_CALL_LOG_RESERVE: "on"
 
 jobs:
   # Main's first-attempt decide, on its own read budget. GITHUB_TOKEN draws on the repository's
@@ -765,6 +767,56 @@ jobs:
             }
             if (unchangedBuildInputs) shouldBuild = false;
 
+            // An rc/** push publishes the macOS RC, so it builds only when the push can change the
+            // macOS app. rc/cnx-ios-builder took every push into this build: 0 successes in 15 runs,
+            // each stuck on the nightly slot (run 48910819128), for a branch whose pushes are iOS
+            // builder changes. The same classifier as main's tick (nightly_build_inputs.py) reads
+            // the paths this push changed: since the push's `before`, or for a new branch since its
+            // merge base with main. Only a complete comparison that touches no app input skips;
+            // a partial comparison, an unknown path or an API failure builds, and force or a manual
+            // dispatch always builds.
+            let rcNoAppChange = false;
+            let rcInputReason = null;
+            const pushBefore = String(context.payload?.before || '');
+            if (
+              shouldBuild &&
+              isRcRef &&
+              context.eventName === 'push' &&
+              !forceBuild &&
+              !buildOnly
+            ) {
+              const rcBase = /^[0-9a-f]{40}$/.test(pushBefore) && !/^0+$/.test(pushBefore) ? pushBefore : 'main';
+              try {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${rcBase}...${headSha}`,
+                });
+                const files = data.files;
+                if (
+                  ['ahead', 'diverged'].includes(data.status) &&
+                  data.total_commits === data.commits?.length &&
+                  Array.isArray(files) &&
+                  files.length > 0 &&
+                  files.length < 300
+                ) {
+                  const paths = files.flatMap((file) =>
+                    [file.filename, file.previous_filename].filter(Boolean));
+                  const classified = await exec.getExecOutput(
+                    'python3',
+                    ['scripts/ci/nightly_build_inputs.py', '--files-from', '-'],
+                    { input: Buffer.from(`${paths.join('\n')}\n`) },
+                  );
+                  const decision = JSON.parse(classified.stdout.trim());
+                  rcNoAppChange = decision.build_inputs_changed === false;
+                  rcInputReason = `${rcBase === 'main' ? 'since its merge base with main' : `since ${rcBase.slice(0, 7)}`}: ${decision.reason}`;
+                }
+              } catch (error) {
+                core.warning(`Could not prove this RC push leaves the macOS app unchanged; building: ${error.message}`);
+              }
+            }
+            if (rcNoAppChange) shouldBuild = false;
+
             // Push throttle. Main merges arrive faster than one nightly takes
             // to build, sign, and publish (about 45 minutes), so publishing
             // every push keeps the macOS pipeline busy around the clock and
@@ -815,6 +867,10 @@ jobs:
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
             } else if (inFlightGateSkipped) {
               decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
+            } else if (rcNoAppChange) {
+              decisionReason =
+                `Skipping this RC build: the push to ${requestedRef} changes nothing that reaches the macOS app ` +
+                `(${rcInputReason}). Use force=true in Run workflow to build it anyway.`;
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
@@ -3196,16 +3252,40 @@ jobs:
       # "npm: command not found" and turned nightly red. setup-node makes the job
       # self-sufficient on any runner instead of assuming a preinstalled npm.
       - name: Set up Node
+        # Why: setup-node fails when the GitHub manifest is rate limited and the nodejs.org
+        # fallback drops (nightly run 48681600703); the next step installs node then.
+        continue-on-error: true
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20"
+          node-version: "20.20.2"
+
+      - name: Check node is on PATH
+        timeout-minutes: 12
+        run: bash scripts/ci/ensure-setup-node.sh 20.20.2
 
       - name: Install build deps
         run: |
           CMUX_NODE_BIN="$(command -v node)"
+          # Native create-dmg dependencies use node-gyp. Reuse setup-node's
+          # headers so a transient nodejs.org outage cannot strand signing.
+          CMUX_NODE_DIR="$(cd "$(dirname "$CMUX_NODE_BIN")/.." && pwd)"
+          if [ -f "$CMUX_NODE_DIR/include/node/node.h" ]; then
+            export npm_config_nodedir="$CMUX_NODE_DIR"
+          fi
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+          # Why: node-gyp compiles create-dmg's fs-xattr and, without nodedir, downloads node's
+          # headers from nodejs.org; that fetch failing turned nightly run 48704193059 red. The
+          # node install already ships include/node, so point node-gyp at it, and retry npm.
+          npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          export npm_config_nodedir
+          for attempt in 1 2 3; do
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
           cat > "$wrapper_dir/create-dmg" <<EOF

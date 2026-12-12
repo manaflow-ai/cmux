@@ -482,6 +482,18 @@ class FastGate(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(reds, [])
 
+    def test_a_busy_gh_quota_slot_read_is_retried_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s: a wait, not a missing
+        # pull request (gh-merge-green on cmux#79487 refused "cannot read" on it, 2026-12-10).
+        calls = self.gh_reads((1, "", "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, "
+                                      "machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds"),
+                              self.GREEN_PR)
+        clock = Clock()
+        _, _, reds = gate.run("manaflow-ai/cmux", "42", HEAD, 600, 30, True, clock=clock, sleep=clock.sleep,
+                              base="feat-cmux-next")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(reds, [])
+
     def test_reads_that_time_out_until_the_budget_ends_raise_the_budget_error_with_backoff(self):
         calls = self.gh_reads(self.SLOW)
         clock = Clock()

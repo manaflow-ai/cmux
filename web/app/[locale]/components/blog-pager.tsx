@@ -6,11 +6,12 @@ import { blogPostsForLocale } from "./blog-posts";
 
 export function BlogPager() {
   const pathname = usePathname();
+  const blogPath = pathname.replace(/^\/next(?=\/|$)/u, "");
   const locale = useLocale();
   const t = useTranslations("blog.posts");
   const blogPosts = blogPostsForLocale(locale);
   const index = blogPosts.findIndex(
-    (post) => `/blog/${post.slug}` === pathname
+    (post) => `/blog/${post.slug}` === blogPath
   );
   const prev = index > 0 ? blogPosts[index - 1] : null;
   const next = index < blogPosts.length - 1 ? blogPosts[index + 1] : null;

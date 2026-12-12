@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -243,18 +244,63 @@ class Unread(RuntimeError):
 _CACHE: dict[str, object] = {}
 
 
+# A directory the workflow keeps between passes (actions/cache): each GET's last ETag and body. A later pass asks
+# with If-None-Match, and GitHub answers an unchanged resource 304 Not Modified, which its primary rate limit does
+# not count. Each pass judged about 50 pull requests from scratch on the shared GITHUB_TOKEN hour, about 150 reads
+# (run 48867937634: 88 check-run pages, 52 file lists, 50 pull requests), most of them unchanged since 15 min before.
+ETAG_DIR_ENV = "QUALIFIER_ETAG_DIR"
+
+
 def gh_api(path: str, pace: float) -> object:
     """One GET, read once per process: a pass judging several pull requests reads each base workflow's runs once."""
     if path in _CACHE:
         return _CACHE[path]
-    try:
-        out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, timeout=60).stdout
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        raise Unread(f"gh api {path}: {getattr(e, 'stderr', '') or e}") from e
+    store = os.environ.get(ETAG_DIR_ENV, "")
+    if store:
+        _CACHE[path] = conditional_get(path, Path(store))
+    else:
+        try:
+            out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, timeout=60).stdout
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            raise Unread(f"gh api {path}: {getattr(e, 'stderr', '') or e}") from e
+        _CACHE[path] = json.loads(out)
     if pace:
         time.sleep(pace)
-    _CACHE[path] = json.loads(out)
     return _CACHE[path]
+
+
+def conditional_get(path: str, store: Path) -> object:
+    """GET `path`, sending the ETag a past pass kept in `store`; a 304 returns that pass's body."""
+    key = hashlib.sha256(path.encode("utf-8")).hexdigest()
+    tag_file, body_file = store / f"{key}.etag", store / f"{key}.json"
+    tag = tag_file.read_text(encoding="utf-8").strip() if tag_file.is_file() and body_file.is_file() else ""
+    argv = ["gh", "api", "-i", *(["-H", f"If-None-Match: {tag}"] if tag else []), path]
+    try:  # gh exits 1 on a 304, so the status line decides
+        done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as e:
+        raise Unread(f"gh api {path}: {e}") from e
+    head, _, body = done.stdout.replace("\r\n", "\n").partition("\n\n")
+    lines = head.split("\n")
+    status = lines[0].split(" ")[1] if lines[0].startswith("HTTP/") and " " in lines[0] else ""
+    if status == "304" and tag:
+        try:
+            value = json.loads(body_file.read_text(encoding="utf-8"))
+            os.utime(body_file)  # still in use: the workflow's age prune keeps it
+            return value
+        except (OSError, ValueError) as e:
+            raise Unread(f"gh api {path}: 304 with an unreadable kept body: {e}") from e
+    if done.returncode != 0 or status != "200":
+        raise Unread(f"gh api {path}: {status or 'no status'} {(done.stderr or '').strip()[:200]}")
+    value = json.loads(body)
+    etag = next((line.split(":", 1)[1].strip() for line in lines[1:] if line.lower().startswith("etag:")), "")
+    if etag:
+        try:
+            store.mkdir(parents=True, exist_ok=True)
+            body_file.write_text(body, encoding="utf-8")
+            tag_file.write_text(etag, encoding="utf-8")
+        except OSError:
+            pass  # an unkept ETag costs one full read next pass, nothing else
+    return value
 
 
 def head_check_runs(api: Callable[[str], object], repo: str, sha: str) -> list[dict]:

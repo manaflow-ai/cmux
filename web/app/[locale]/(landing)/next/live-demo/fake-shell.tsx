@@ -9,8 +9,7 @@ type Entry = { command: string; output: Line[] };
 
 const PROMPT = "dev@MacBook cmux % ";
 
-// `cmux welcome` (CLI/cmux.swift printWelcome): the gradient logo, then
-// shortcuts and links, in the dark-mode palette.
+// The website demo's shorter `cmux welcome`: the gradient logo and links.
 const C = [
   "#00d4ff",
   "#18b5fa",
@@ -20,22 +19,12 @@ const C = [
   "#6e49ee",
   "#7c3aed",
 ];
-const TAGLINE = "#82828c";
+const TAGLINE = "#b2bac8";
 const plain = (text: string): Line => [{ text }];
-const shortcut = (keys: string, label: string): Line => [
-  { text: "  " },
-  { text: keys, bold: true },
-  { text: `${" ".repeat(Math.max(1, 20 - keys.length))}${label}`, dim: true },
-];
 const link = (label: string, value: string): Line => [
   { text: "  " },
   { text: label, bold: true },
-  { text: `${" ".repeat(Math.max(1, 20 - label.length))}${value}`, dim: true },
-];
-const run = (command: string, after: string): Line => [
-  { text: "  Run ", dim: true },
-  { text: command, bold: true },
-  { text: ` ${after}`, dim: true },
+  { text: `${" ".repeat(Math.max(1, 12 - label.length))}${value}`, dim: true },
 ];
 
 const WELCOME: Line[] = [
@@ -63,22 +52,9 @@ const WELCOME: Line[] = [
   [{ text: "    ::::", color: C[5] }],
   [{ text: "  ::", color: C[6] }],
   plain(""),
-  [{ text: "  " }, { text: "Shortcuts", bold: true }],
-  shortcut("⌘N", "New workspace"),
-  shortcut("⌘T", "New tab"),
-  shortcut("⌘P", "Go to Workspace…"),
-  shortcut("⌘D", "Split Right"),
-  shortcut("⌘⇧D", "Split Down"),
-  shortcut("⌘⇧P", "Command Palette…"),
-  shortcut("⌘⇧L", "New browser"),
-  plain(""),
-  link("Docs", "https://cmux.com/docs"),
-  link(
-    "GitHub",
-    "https://github.com/manaflow-ai/cmux (please leave a star ⭐)",
-  ),
-  plain(""),
-  run("cmux --help", "for all commands."),
+  link("Docs", "https://cmux.com/next/docs"),
+  link("GitHub", "https://github.com/manaflow-ai/cmux"),
+  [{ text: "              (please leave a star ⭐)", dim: true }],
   plain(""),
 ];
 
@@ -173,7 +149,7 @@ function renderLine(line: Line, key: number) {
               style={{
                 color: span.color,
                 fontWeight: span.bold ? 700 : undefined,
-                opacity: span.dim ? 0.62 : undefined,
+                opacity: span.dim ? 0.82 : undefined,
               }}
             >
               {span.text}

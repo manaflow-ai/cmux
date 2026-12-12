@@ -285,6 +285,14 @@ class Markers:
         if not all(isinstance(prefix, str) for prefix in prefixes):
             raise ValueError(f"{tree}: {POOL_SCRIPT} no longer defines {', '.join(LABEL_PREFIX_NAMES)}")
         self.literal = common_prefix(prefixes)
+        # RFD 0185's version-free labels (mac-gui, mac-std, ...) name the same owned runners as the glaeda-* ones;
+        # #81072 put the frame pacing bench on 'mac-gui', which the glaeda- prefix alone did not see.
+        # A tree whose pool module predates the table (feat-cmux-next) takes this checkout's.
+        version_free = constants.get("VERSION_FREE_CLASS")
+        if not isinstance(version_free, tuple):
+            here = Tree(ROOT).read(POOL_SCRIPT)
+            version_free = _constants(here).get("VERSION_FREE_CLASS") if here else None
+        self.version_free = tuple(version_free) if isinstance(version_free, tuple) else ()
         if not self.literal.endswith("-"):
             raise ValueError(f"{tree}: the owned label prefixes share no family prefix ({self.literal!r})")
         switch = constants.get("OWNED_VARIABLE")
@@ -307,6 +315,9 @@ class Markers:
         """Why a runs-on can take an owned pool, or ""."""
         if self.literal in runs_on:
             return f"names a {self.literal}* label"
+        for label in self.version_free:
+            if f"'{label}'" in runs_on:
+                return f"names the version-free owned label {label}"
         match = self.variable.search(runs_on)
         if match:
             return f"reads vars.{match.group(1)}"

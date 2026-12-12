@@ -4,7 +4,9 @@ import { resolveAgentPageVariant } from "@/app/lib/agent-page-paths";
 
 const BASE = "https://cmux.com";
 const DEFAULT_OG_IMAGE_PATH = "/opengraph-image";
+const NEXT_OG_IMAGE_PATH = "/next/og.png";
 const BROWSER_OG_IMAGE_PATH = "/browser-opengraph-image";
+const NEXT_OG_IMAGE_ALT = "cmux - The open-source multiplexer for agentic work";
 
 const shortDescriptionSuffixes: Record<string, string> = {
   en: "Built for AI coding agents and multitasking on macOS.",
@@ -147,6 +149,16 @@ export function browserOpenGraphImage(alt: string) {
     url: `${BASE}${BROWSER_OG_IMAGE_PATH}`,
     width: OPEN_GRAPH_IMAGE_WIDTH,
     height: OPEN_GRAPH_IMAGE_HEIGHT,
+    alt,
+  };
+}
+
+export function nextOpenGraphImage(alt = NEXT_OG_IMAGE_ALT) {
+  return {
+    url: `${BASE}${NEXT_OG_IMAGE_PATH}`,
+    width: OPEN_GRAPH_IMAGE_WIDTH,
+    height: OPEN_GRAPH_IMAGE_HEIGHT,
+    type: "image/png" as const,
     alt,
   };
 }
@@ -379,6 +391,17 @@ export function browserOpenGraphDefaults(
   };
 }
 
+export function nextOpenGraphDefaults(
+  alt = NEXT_OG_IMAGE_ALT,
+  type: "website" | "article" = "website",
+) {
+  return {
+    siteName: "cmux",
+    type,
+    images: [nextOpenGraphImage(alt)],
+  };
+}
+
 export function twitterSummary(
   locale: string,
   title: string,
@@ -389,6 +412,21 @@ export function twitterSummary(
     title,
     description,
     images: [canonicalUrl(locale, DEFAULT_OG_IMAGE_PATH)],
+  };
+}
+
+export function nextTwitterSummary(
+  title: string,
+  description: string,
+  alt = NEXT_OG_IMAGE_ALT,
+) {
+  return {
+    card: "summary_large_image" as const,
+    site: "@cmux",
+    creator: "@cmux",
+    title,
+    description,
+    images: [{ url: `${BASE}${NEXT_OG_IMAGE_PATH}`, alt }],
   };
 }
 

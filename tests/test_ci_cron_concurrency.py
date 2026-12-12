@@ -82,8 +82,10 @@ class RepositoryTests(unittest.TestCase):
     def test_the_janitor_collapses_only_interchangeable_runs(self):
         self.assertTrue(cc.collapsible_run(".github/workflows/ci-queue-janitor.yml", "workflow_run"))
         self.assertTrue(cc.collapsible_run(".github/workflows/ci-owned-pool-rescue.yml", "schedule"))
+        self.assertTrue(cc.collapsible_run("rc-intel-dry-run.yml", "schedule"))
         for path, event in (("ci-owned-pool-rescue.yml", "workflow_run"), ("ci-guard-attribution.yml", "workflow_run"),
                             ("nightly.yml", "schedule"), ("ios-testflight.yml", "schedule"),
+                            ("rc-intel-dry-run.yml", "workflow_run"),
                             ("ci-queue-janitor.yml", "workflow_dispatch"), ("ci.yml", "pull_request")):
             self.assertFalse(cc.collapsible_run(path, event), (path, event))
 

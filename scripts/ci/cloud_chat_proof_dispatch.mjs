@@ -13,6 +13,11 @@ export const WAIT_MINUTES = PROOF_WORST_CASE_MINUTES + 20;
 export const FIND_TRIES = 60;
 export const FIND_INTERVAL_MS = 10_000;
 export const POLL_INTERVAL_MS = 60_000;
+// A cancelled run is not a verdict yet: owned_pool_rescue.py (and the queue janitor) cancel a run whose
+// job sat queued on a busy pool and re-run it as attempt 2 a few seconds later. Run 48863134479 took
+// attempt 1's `cancelled` (19:58:51Z) as the claude verdict while cmux-bot re-ran it at 19:59:02Z.
+// The wait follows the run this long after a cancel before it calls the cancel final.
+export const RERUN_GRACE_MINUTES = 5;
 // Waits between tries of one API call; a call still failing after the last is the verdict.
 export const RETRY_DELAYS_MS = [15_000, 60_000, 180_000];
 
@@ -91,7 +96,16 @@ export async function prove({ github, fallback, owner, repo, agent, requestId, s
       run = await findRun({ api, owner, repo, requestId, since, sleep, log });
     }
     const deadline = now() + WAIT_MINUTES * 60_000;
-    while (run && run.status !== 'completed' && now() < deadline) {
+    let cancelSeenAt = null;
+    while (run && now() < deadline) {
+      if (run.status === 'completed') {
+        if (run.conclusion !== 'cancelled') break;
+        cancelSeenAt ??= now();
+        if (now() - cancelSeenAt >= RERUN_GRACE_MINUTES * 60_000) break;
+        log(`run ${run.id} attempt ${run.run_attempt ?? 1} was cancelled; waiting for a re-run before calling it`);
+      } else {
+        cancelSeenAt = null;
+      }
       await sleep(POLL_INTERVAL_MS);
       const id = run.id;
       run = (await retried(

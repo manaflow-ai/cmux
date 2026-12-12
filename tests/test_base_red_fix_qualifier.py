@@ -138,5 +138,43 @@ class Refusals(unittest.TestCase):
         self.assertFalse(v.qualifies)
 
 
+class ConditionalReads(unittest.TestCase):
+    """A pass every 15 minutes re-read about 150 unchanged resources on the shared GITHUB_TOKEN hour (run
+    48867937634: 88 check-run pages, 52 file lists, 50 pull requests). With QUALIFIER_ETAG_DIR a later pass asks
+    with the last ETag, and GitHub answers an unchanged resource 304, which its rate limit does not count."""
+
+    def test_a_later_pass_sends_the_etag_and_reuses_the_body_on_304(self):
+        import os
+        import subprocess
+        import tempfile
+        calls: list[list[str]] = []
+
+        def fake(argv, **_):
+            calls.append(list(argv))
+            if any(a.startswith("If-None-Match:") for a in argv):
+                return subprocess.CompletedProcess(argv, 1, 'HTTP/2.0 304 Not Modified\r\nEtag: W/"e1"\r\n\r\n', "")
+            if "-i" in argv:
+                return subprocess.CompletedProcess(argv, 0, 'HTTP/2.0 200 OK\r\nEtag: W/"e1"\r\n\r\n{"n": 7}', "")
+            return subprocess.CompletedProcess(argv, 0, '{"n": 7}', "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for _ in range(2):  # two passes: each process starts with an empty in-memory cache
+                    q._CACHE.clear()
+                    self.assertEqual(q.gh_api("repos/o/r/pulls/1", 0), {"n": 7})
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(any(a.startswith("If-None-Match:") for a in calls[0]))
+        self.assertIn('If-None-Match: W/"e1"', calls[1])
+
 if __name__ == "__main__":
     unittest.main()

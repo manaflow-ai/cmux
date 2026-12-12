@@ -1004,7 +1004,7 @@
 
 .cmux-demo .cm-chat-pill {
   height: 48px;
-  border-radius: 16px;
+  border-radius: 13px;
   padding: 0 8px;
   display: flex;
   align-items: center;
@@ -1014,8 +1014,38 @@
 }
 
 .cmux-demo .cm-window.is-monet .cm-chat-pill {
-  background: rgba(14, 16, 20, 0.56);
-  backdrop-filter: blur(8px);
+  background: rgba(24, 26, 29, 0.9);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow:
+    inset 0 0.5px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.045),
+    0 2px 8px rgba(0, 0, 0, 0.26);
+  transition: background-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.cmux-demo .cm-window.is-monet .cm-chat-pill:focus-within {
+  background: rgba(26, 28, 32, 0.92);
+  box-shadow:
+    inset 0 0.5px 0 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.085),
+    0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+.cmux-demo .cm-window.is-monet .cm-chat-pill .cm-pill-ic-btn {
+  color: rgba(232, 235, 240, 0.78);
+}
+
+.cmux-demo .cm-window.is-monet .cm-chat-pill .cm-pill-ic-btn:hover {
+  color: #f0f2f7;
+}
+
+.cmux-demo .cm-window.is-monet .cm-chat-input {
+  color: #e2e5ec;
+}
+
+.cmux-demo .cm-window.is-monet .cm-chat-input::placeholder {
+  color: rgba(222, 226, 234, 0.56);
 }
 
 .cmux-demo .cm-pill-ic-btn {
@@ -1211,6 +1241,8 @@
 
 /* At rest a tonal step over the toolbar: the capture's bar is the chrome +9 in each channel. */
 .cmux-demo .cm-omnibar {
+  padding-inline: 4px 2px;
+  gap: 3px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.037);
   transition: background-color 110ms ease-out;
@@ -1223,35 +1255,31 @@
 /* Page-info chip: a 24 px plate whose 16.5 px glyph sits on a tab icon's column, 0.75 px under the
    bar's center line (chipCenterShift). */
 .cmux-demo .cm-bar-btn.cm-omni-chip {
-  position: absolute;
-  left: 4px;
-  top: 3.75px;
   width: 24px;
   height: 24px;
   border-radius: 6px;
+  transform: translateY(0.75px);
 }
 
 /* The URL starts on the tab title's column, 31 px into the bar, in the tab title's 14 px. */
 .cmux-demo .cm-omni-url {
   flex: 1;
   min-width: 0;
-  padding: 0 60px 0 31px;
+  padding: 0;
   font-size: 14px;
   line-height: 30px;
   color: #f5f8fe;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
-  mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
 }
 
 /* Annotate and the star: 26 px plates (starPlateSize, the bar less 2 px each side) at the bar's end. */
 .cmux-demo .cm-omni-right {
-  position: absolute;
-  right: 2px;
-  top: 2px;
   display: flex;
+  flex: none;
   gap: 0.5px;
 }
 
@@ -1899,13 +1927,13 @@
 
 .cmux-demo .cm-term-body {
   /* Ghostty in cmux NEXT (hero-dark.png): JetBrains Mono on an 8 x 17 pt cell grid (Term Mono
-     bakes the 17 pt row and a whole-pixel baseline in at 13.33 px), 3 pt padding. */
-  --term-fg: #e8ecf1;
-  --term-cursor: #5e7eaa;
+     bakes the 17 pt row and a whole-pixel baseline in at 13.33 px). */
+  --term-fg: #eef2f7;
+  --term-cursor: #b8c4d6;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 3px;
+  padding: 4px 6px;
   display: flex;
   flex-direction: column;
   font-family: var(--mono);
@@ -2063,8 +2091,22 @@
 }
 
 .cmux-demo .cm-window.is-monet .cm-nt-card {
-  background: rgba(20, 21, 25, 0.84);
-  backdrop-filter: blur(22px);
+  background: rgba(24, 26, 29, 0.9);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow:
+    inset 0 0.5px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.045),
+    0 8px 24px -6px rgba(0, 0, 0, 0.34);
+  transition: background-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.cmux-demo .cm-window.is-monet .cm-nt-card:focus-within {
+  background: rgba(26, 28, 32, 0.92);
+  box-shadow:
+    inset 0 0.5px 0 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.085),
+    0 10px 28px -6px rgba(0, 0, 0, 0.38);
 }
 
 .cmux-demo .cm-nt-input-row {
@@ -2908,8 +2950,8 @@
   padding: 11px 15px;
   border-radius: 18px;
   background: rgba(14, 16, 20, 0.9);
-  backdrop-filter: blur(16px) saturate(1.4);
   -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     inset 0 0 0 1px rgba(255, 255, 255, 0.14),
@@ -3282,8 +3324,8 @@
   border-radius: 15px;
   overflow: hidden;
   background: rgba(32, 35, 41, 0.72);
-  backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
     0 12px 32px rgba(0, 0, 0, 0.42),
@@ -3314,6 +3356,8 @@
 }
 
 .cmux-demo .cm-drag-ghost-title {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
@@ -3324,7 +3368,7 @@
 .cmux-demo .cm-drag-ghost-body {
   flex: 1;
   min-height: 0;
-  padding: 9px;
+  padding: 7px 8px;
   border-radius: 9px;
   overflow: hidden;
   display: flex;
@@ -3332,138 +3376,494 @@
   background: var(--cm-pane);
 }
 
-.cmux-demo .cm-ghost-mini-gh,
-.cmux-demo .cm-ghost-mini-chat {
+.cmux-demo .cm-ghost-browser-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   flex: 1;
+  min-height: 0;
+}
+
+.cmux-demo .cm-ghost-omni {
+  flex: none;
+  padding: 2.5px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 7px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-ghost-url-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  padding: 8px;
+}
+
+.cmux-demo .cm-ghost-url-card b {
+  font-size: 8.5px;
+  font-weight: 600;
+  color: #e6edf3;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmux-demo .cm-ghost-url-card span {
+  font-size: 7px;
+  color: #8b949e;
+}
+
+.cmux-demo .cm-ghost-mini-gh {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: #0d1117;
+  border: 0.5px solid #262c36;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-gh-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 7px;
+  color: #8b949e;
+  padding-bottom: 3px;
+  border-bottom: 0.5px solid #21262d;
+}
+
+.cmux-demo .cm-ghost-gh-top b {
+  color: #e6edf3;
+  font-weight: 600;
+}
+
+.cmux-demo .cm-ghost-gh-count {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 6.5px;
+  color: #7d8590;
+}
+
+.cmux-demo .cm-ghost-gh-title {
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #e6edf3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-ghost-gh-title i {
+  font-style: normal;
+  font-weight: 400;
+  color: #7d8590;
 }
 
 .cmux-demo .cm-ghost-gh-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cmux-demo .cm-ghost-gh-meta {
+  font-size: 6.5px;
+  color: #8b949e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cmux-demo .cm-ghost-open {
-  padding: 1px 6px;
+  flex: none;
+  padding: 1px 5px;
   border-radius: 999px;
   background: #238636;
   color: #fff;
-  font-size: 8.5px;
+  font-size: 6.5px;
   font-weight: 600;
+  line-height: 1.25;
 }
 
 .cmux-demo .cm-ghost-card {
   flex: 1;
-  padding: 7px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  min-height: 0;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 0.5px solid #30363d;
+  background: #0d1117;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-card-head {
+  font-size: 6.5px;
+  color: #8b949e;
+  padding-bottom: 2px;
+  border-bottom: 0.5px solid #21262d;
+}
+
+.cmux-demo .cm-ghost-card-head b {
+  color: #e6edf3;
+  font-weight: 600;
+}
+
+.cmux-demo .cm-ghost-card-body {
+  font-size: 6.5px;
+  line-height: 1.35;
+  color: #c9d1d9;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-pulls-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 0.5px solid #262c36;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-pulls-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-bottom: 0.5px solid #21262d;
+  min-width: 0;
+}
+
+.cmux-demo .cm-ghost-pulls-row:last-child {
+  border-bottom: none;
+}
+
+.cmux-demo .cm-ghost-pr-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cmux-demo .cm-ghost-pr-dot.open { background: #3fb950; }
+.cmux-demo .cm-ghost-pr-dot.merged { background: #a371f7; }
+
+.cmux-demo .cm-ghost-pulls-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 7px;
+  font-weight: 500;
+  color: #e6edf3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-ghost-pulls-num {
+  flex: none;
+  font-size: 6.5px;
+  color: #7d8590;
+}
+
+.cmux-demo .cm-ghost-mini-chat {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  flex: 1;
+  min-height: 0;
+  padding: 2px;
 }
-
-.cmux-demo .cm-ghost-bar {
-  height: 5px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.14);
-}
-.cmux-demo .cm-ghost-bar.bright {
-  background: rgba(255, 255, 255, 0.34);
-}
-.cmux-demo .cm-ghost-bar.w-45 { width: 45%; }
-.cmux-demo .cm-ghost-bar.w-60 { width: 60%; }
-.cmux-demo .cm-ghost-bar.w-65 { width: 65%; }
-.cmux-demo .cm-ghost-bar.w-78 { width: 78%; }
-.cmux-demo .cm-ghost-bar.w-85 { width: 85%; }
-.cmux-demo .cm-ghost-bar.w-90 { width: 90%; }
 
 .cmux-demo .cm-ghost-bubble-user {
   align-self: flex-end;
-  width: 44%;
-  height: 16px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.13);
+  max-width: 82%;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.11);
+  color: #ebedf2;
+  font-size: 7.2px;
+  line-height: 1.32;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-worked {
+  font-size: 6.8px;
+  color: rgba(255, 255, 255, 0.45);
+  line-height: 1.2;
+}
+
+.cmux-demo .cm-ghost-reply {
+  font-size: 7.2px;
+  line-height: 1.35;
+  color: rgba(235, 238, 245, 0.88);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .cmux-demo .cm-ghost-pill {
   margin-top: auto;
-  height: 18px;
+  padding: 4px 7px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 7px;
+  line-height: 1.2;
 }
 
 .cmux-demo .cm-ghost-mini-x {
   display: flex;
   flex: 1;
+  min-height: 0;
   background: #000;
   border-radius: 5px;
   overflow: hidden;
-  border: 1px solid #26292c;
+  border: 0.5px solid #26292c;
 }
 
 .cmux-demo .cm-ghost-x-rail {
-  width: 24px;
-  border-right: 1px solid #26292c;
+  width: 22px;
+  border-right: 0.5px solid #26292c;
   display: flex;
-  justify-content: center;
-  padding-top: 8px;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding-top: 7px;
   color: #e7e9ea;
+}
+
+.cmux-demo .cm-ghost-x-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3d4146;
+}
+
+.cmux-demo .cm-ghost-x-dot.on {
+  background: #e7e9ea;
 }
 
 .cmux-demo .cm-ghost-x-feed {
   flex: 1;
-  padding: 6px 8px;
+  min-width: 0;
+  padding: 4px 7px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+  overflow: hidden;
 }
 
 .cmux-demo .cm-ghost-x-tabs {
   display: flex;
-  gap: 8px;
-  font-size: 8px;
+  gap: 10px;
+  font-size: 7px;
   color: #71767b;
-  padding-bottom: 4px;
-  border-bottom: 1px solid #26292c;
+  padding-bottom: 3px;
+  border-bottom: 0.5px solid #26292c;
 }
 
 .cmux-demo .cm-ghost-x-tabs .on {
   color: #e7e9ea;
   font-weight: 600;
+  box-shadow: 0 3px 0 -1px #1d9bf0;
+}
+
+.cmux-demo .cm-ghost-x-post {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  padding-bottom: 4px;
+  border-bottom: 0.5px solid #1f2225;
+}
+
+.cmux-demo .cm-ghost-x-post:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.cmux-demo .cm-ghost-x-author {
+  font-size: 6.5px;
+  color: #71767b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-ghost-x-author b {
+  color: #e7e9ea;
+  font-weight: 600;
+}
+
+.cmux-demo .cm-ghost-x-text {
+  font-size: 6.5px;
+  line-height: 1.3;
+  color: #d9dde0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .cmux-demo .cm-ghost-mini-term {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 7px;
   line-height: 1.3;
+  color: #e8ecf1;
+  padding: 1px 2px;
 }
 
-.cmux-demo .cm-ghost-tline.meta { color: #e2e5ec; }
-.cmux-demo .cm-ghost-tline.hunk { color: #6bc5d2; }
-.cmux-demo .cm-ghost-tline.del { color: #c75c5c; }
-.cmux-demo .cm-ghost-tline.add { color: #67b875; }
+.cmux-demo .cm-ghost-mini-term.is-welcome {
+  gap: 5px;
+}
+
+.cmux-demo .cm-ghost-tline {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-ghost-tline.dim {
+  color: #82828c;
+}
+
+.cmux-demo .cm-ghost-tprompt {
+  color: #e8ecf1;
+}
+
+.cmux-demo .cm-ghost-tcursor {
+  display: inline-block;
+  width: 4px;
+  height: 8px;
+  background: #e8ecf1;
+  vertical-align: -1px;
+  margin-left: 1px;
+}
+
+.cmux-demo .cm-ghost-welcome-grid {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 1px 0;
+}
+
+.cmux-demo .cm-ghost-welcome-art {
+  display: flex;
+  flex-direction: column;
+  font-size: 6px;
+  line-height: 1.12;
+  white-space: pre;
+}
+
+.cmux-demo .cm-ghost-welcome-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmux-demo .cm-ghost-welcome-brand {
+  font-size: 7.5px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.cmux-demo .cm-ghost-welcome-brand i {
+  font-style: normal;
+}
+
+.cmux-demo .cm-ghost-welcome-sub {
+  font-size: 6.4px;
+  color: #82828c;
+  line-height: 1.25;
+}
+
+.cmux-demo .cm-ghost-welcome-links {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  font-size: 6.2px;
+}
+
+.cmux-demo .cm-ghost-welcome-links span {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-ghost-welcome-links b {
+  width: 28px;
+  flex: none;
+  color: #e8ecf1;
+  font-weight: 700;
+}
+
+.cmux-demo .cm-ghost-welcome-links i {
+  font-style: normal;
+  color: rgba(232, 236, 241, 0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .cmux-demo .cm-ghost-mini-nt {
   flex: 1;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cmux-demo .cm-ghost-nt-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+}
+
+.cmux-demo .cm-ghost-nt-meta {
+  font-size: 6.8px;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .cmux-demo .cm-ghost-nt-box {
   width: 88%;
-  padding: 8px 9px;
+  padding: 7px 9px;
   border-radius: 7px;
   background: #17171b;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
   color: #888c94;
-  font-size: 8.5px;
+  font-size: 7.5px;
 }
 
 /* ---------- Compact New Tab inside split panes ---------- */
@@ -3514,17 +3914,27 @@
   position: relative;
   background: #0d0d0f;
   container-type: inline-size;
-  /* Home's palette from the theme (HomePalette.themed: page mixed toward the text colour). */
-  --chief-incoming: #242426;
-  --chief-incoming-text: #c7c8cd;
-  --chief-secondary: #828387;
+  /* HomePalette.iMessageStyled: exact solid #3b3b3d incoming bubbles, #e1e1e1 text, #9a9a9a secondary. */
+  --chief-incoming: #3b3b3d;
+  --chief-incoming-text: #e1e1e1;
+  --chief-secondary: #9a9a9a;
   --chief-outgoing: color(display-p3 0.294 0.582 0.969);
-  --chief-field: #292a2c;
-  --chief-placeholder: #919295;
+  --chief-field: rgba(34, 35, 38, 0.86);
+  --chief-placeholder: rgba(230, 233, 239, 0.8);
+  --chief-glass-rim:
+    inset 0.5px 0.75px 0 0 rgba(255, 255, 255, 0.13),
+    inset -0.5px -0.5px 0 0 rgba(255, 255, 255, 0.075),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.065),
+    0 1px 4px rgba(0, 0, 0, 0.22);
 }
 
 .cmux-demo .cm-window.is-monet .cm-chief-pane {
-  background: rgba(10, 12, 16, 0.28);
+  background: rgba(11, 13, 17, 0.52);
+  --chief-incoming: #3b3b3d;
+  --chief-incoming-text: #e1e1e1;
+  --chief-secondary: #9a9a9a;
+  --chief-field: rgba(22, 24, 27, 0.8);
+  --chief-placeholder: rgba(230, 233, 239, 0.8);
 }
 
 .cmux-demo .cm-chief-head {
@@ -3533,25 +3943,22 @@
   left: 0;
   right: 0;
   z-index: 6;
-  height: 80px;
+  height: 86px;
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    rgba(13, 13, 15, 0.98) 0%,
-    rgba(13, 13, 15, 0.9) 70%,
+    rgba(13, 13, 15, 0.94) 0%,
+    rgba(13, 13, 15, 0.84) 48%,
+    rgba(13, 13, 15, 0.44) 76%,
     rgba(13, 13, 15, 0) 100%
   );
 }
 
-/* On a painted background the header only tints and blurs what scrolls under
-   it, instead of a near-black band that fades into the painting. */
+/* On a painted background keep the painting completely crisp to the top edge (no dark band or
+   full-width blur over the artwork; rows fade via softMask on .cm-chief-scroll, matching
+   HostView+TopFade.swift and 6.07.43 PM). */
 .cmux-demo .cm-window.is-monet .cm-chief-head {
-  background: linear-gradient(
-    to bottom,
-    rgba(10, 12, 16, 0.42) 0%,
-    rgba(10, 12, 16, 0.24) 65%,
-    rgba(10, 12, 16, 0) 100%
-  );
+  background: transparent;
 }
 
 .cmux-demo .cm-chief-head::before {
@@ -3559,14 +3966,32 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 50%,
+    rgba(0, 0, 0, 0.55) 72%,
+    rgba(0, 0, 0, 0.14) 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 50%,
+    rgba(0, 0, 0, 0.55) 72%,
+    rgba(0, 0, 0, 0.14) 88%,
+    transparent 100%
+  );
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-head::before {
+  display: none;
 }
 
 .cmux-demo .cm-chief-head-av {
-  /* PaneHeaderView: a 36 pt avatar 4 pt from the top; Messages' grey monogram disc. */
+  /* PaneHeaderView.swift + MonogramAvatar.swift: 36 pt disc, 4 pt from top, sRGB (0.553..0.608) -> (0.408..0.459). */
   position: absolute;
   top: 4px;
   left: 50%;
@@ -3574,48 +3999,90 @@
   height: 36px;
   margin-left: -18px;
   border-radius: 50%;
-  background: linear-gradient(180deg, #a6aab4 0%, #868a94 100%);
+  background: linear-gradient(180deg, #8d909b 0%, #686b75 100%);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.23);
   color: #ffffff;
-  font-size: 14.4px;
-  font-weight: 600;
+  font-size: 14.2px;
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
   display: grid;
   place-items: center;
 }
 
 .cmux-demo .cm-chief-head-pill {
-  /* The name pill: 28 pt glass capsule centred 58 pt from the top, 13 pt bold, an 8 pt chevron. */
+  /* PaneHeaderView.swift + HeaderBar.swift: 28 pt macOS 26 .glass capsule centered at y=58 (top=44, 4 pt under avatar). */
   position: absolute;
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
   height: 28px;
-  padding: 0 11px 0 12px;
+  padding: 0 12px 0 15px;
   border-radius: 999px;
-  background: rgba(40, 41, 44, 0.82);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: linear-gradient(180deg, rgba(34, 37, 43, 0.62) 0%, rgba(22, 25, 31, 0.54) 100%);
+  -webkit-backdrop-filter: blur(16px) saturate(1.45) brightness(1.08);
+  backdrop-filter: blur(16px) saturate(1.45) brightness(1.08);
   box-shadow:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
-    0 2px 8px rgba(0, 0, 0, 0.3);
-  color: #f2f3f5;
+    inset 0 0.75px 0 0 rgba(215, 228, 248, 0.22),
+    inset 0 -0.5px 0 0 rgba(196, 212, 236, 0.16),
+    inset 0 0 0 0.65px rgba(182, 198, 222, 0.14),
+    0 2px 10px rgba(0, 0, 0, 0.24);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 700;
+  letter-spacing: -0.012em;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5.5px;
+}
+
+.cmux-demo .cm-chief-head-chev {
+  transform: translateY(0.25px);
+  flex: none;
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-head-pill {
+  background: linear-gradient(180deg, rgba(32, 35, 42, 0.5) 0%, rgba(20, 23, 29, 0.44) 100%);
 }
 
 .cmux-demo .cm-chief-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  /* Rows: the avatar column at 12 pt, incoming bubbles at 48 pt, outgoing ones 20 pt from the right. */
-  padding: 80px 20px 12px 12px;
+  /* Rows: avatar column at 12 pt, incoming bubbles at 48 pt, outgoing 20 pt from right; bottom clearance for floating Liquid Glass compose bar. */
+  padding: 84px 20px 60px 12px;
   display: flex;
   flex-direction: column;
   scrollbar-width: none;
   user-select: text;
+}
+
+/* HostView+TopFade.swift eased softMask ramp: fades rows cleanly under CH and Chief > while
+   leaving the Starry Night / Rockies artwork crisp behind the header (6.07.43 PM). */
+.cmux-demo .cm-window.is-monet .cm-chief-scroll {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 8px,
+    rgba(0, 0, 0, 0.08) 24px,
+    rgba(0, 0, 0, 0.34) 44px,
+    rgba(0, 0, 0, 0.62) 60px,
+    rgba(0, 0, 0, 0.88) 78px,
+    #000 96px
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 8px,
+    rgba(0, 0, 0, 0.08) 24px,
+    rgba(0, 0, 0, 0.34) 44px,
+    rgba(0, 0, 0, 0.62) 60px,
+    rgba(0, 0, 0, 0.88) 78px,
+    #000 96px
+  );
 }
 
 .cmux-demo .cm-chief-scroll::-webkit-scrollbar {
@@ -3662,8 +4129,7 @@
 }
 
 .cmux-demo .cm-chief-bubble-in {
-  /* Fixture: 13 pt body on 16 pt lines, 12 x 7 pt padding, 15 pt radius; the text column is
-     358.4 pt at a 628 pt pane plus 0.654 pt per point of width (Metrics.maxTextWidth). */
+  /* Fixture: 13 pt body on 16 pt lines, 12 x 7 pt padding, 15 pt radius; solid #3b3b3d with no glass. */
   position: relative;
   max-width: calc(65.4cqw - 28.3px);
   padding: 7px 12px;
@@ -3800,14 +4266,61 @@
   font-weight: 600;
 }
 
-/* Exact macOS Messages bottom bar */
+/* Exact macOS Messages floating bottom bar matching Chief compose screenshot (5.55.13 PM) */
 .cmux-demo .cm-chief-composer {
-  /* ComposeChromeLayout: 10.5 pt margins, 31 pt buttons 9.5 pt from the 31 pt field, 10.75 pt above the bottom. */
-  flex: none;
-  padding: 6px 10.5px 10.75px;
+  /* ComposeChromeLayout: 10.5 pt margins, 31 pt glass buttons 9.5 pt from the 31 pt field, 10.75 pt above the bottom. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: 12px 10.5px 10.75px;
   display: flex;
   align-items: center;
   gap: 9.5px;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(13, 13, 15, 0.86) 0%,
+    rgba(13, 13, 15, 0.42) 56%,
+    rgba(13, 13, 15, 0) 100%
+  );
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-composer {
+  background: linear-gradient(
+    to top,
+    rgba(11, 13, 17, 0.34) 0%,
+    rgba(11, 13, 17, 0.14) 56%,
+    rgba(11, 13, 17, 0) 100%
+  );
+}
+
+.cmux-demo .cm-chief-composer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.65) 50%,
+    rgba(0, 0, 0, 0.16) 82%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.65) 50%,
+    rgba(0, 0, 0, 0.16) 82%,
+    transparent 100%
+  );
+}
+
+.cmux-demo .cm-chief-composer > * {
+  pointer-events: auto;
 }
 
 .cmux-demo .cm-chief-plus {
@@ -3817,28 +4330,38 @@
   border: 0;
   border-radius: 50%;
   background: var(--chief-field);
-  color: #d6d9e0;
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  box-shadow: var(--chief-glass-rim);
+  color: rgba(238, 240, 244, 0.92);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background-color 120ms ease-out;
+  transition: background-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
 .cmux-demo .cm-chief-plus:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(46, 48, 54, 0.88);
+  color: #ffffff;
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-plus:hover {
+  background: rgba(36, 39, 45, 0.86);
 }
 
 .cmux-demo .cm-chief-pill {
   flex: 1;
   min-width: 0;
   height: 31px;
-  padding: 0 12px;
+  padding: 0 10px 0 12px;
   border-radius: 999px;
   background: var(--chief-field);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  box-shadow: var(--chief-glass-rim);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .cmux-demo .cm-chief-caret {
@@ -3855,7 +4378,7 @@
   min-width: 0;
   border: 0;
   background: transparent;
-  color: var(--chief-incoming-text);
+  color: #e6e8ed;
   font: inherit;
   font-size: 13px;
   outline: none;
@@ -3866,7 +4389,7 @@
 }
 
 .cmux-demo .cm-chief-mic {
-  color: #888c94;
+  color: rgba(212, 214, 218, 0.56);
   display: grid;
   place-items: center;
   flex: none;
@@ -3886,10 +4409,17 @@
 }
 
 .cmux-demo .cm-chief-emoji {
-  color: #888c94;
+  width: 31px;
+  height: 31px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--chief-field);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  box-shadow: var(--chief-glass-rim);
+  color: rgba(238, 240, 244, 0.92);
   display: grid;
   place-items: center;
-  flex: none;
 }
 
 
@@ -3906,6 +4436,14 @@
     0 24px 68px -14px rgba(0, 0, 0, 0.45),
     0 6px 20px -4px rgba(0, 0, 0, 0.25);
   isolation: isolate;
+}
+
+:root:not(.dark) .cmux-demo .cm-camera-viewport {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.2),
+    0 12px 32px -12px rgba(0, 0, 0, 0.18),
+    0 3px 8px -3px rgba(0, 0, 0, 0.12);
 }
 
 .cmux-demo .cm-camera-viewport > .cm-camera-rig > .cm-window {
@@ -4005,7 +4543,7 @@
   height: 27px;
   padding: 0;
   border-radius: 13.5px;
-  background: #232325;
+  background: var(--chief-incoming);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4020,7 +4558,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #232325;
+  background: var(--chief-incoming);
 }
 
 .cmux-demo .cm-chief-typing-bubble::after {
@@ -4031,7 +4569,7 @@
   width: 4.5px;
   height: 4.5px;
   border-radius: 50%;
-  background: #232325;
+  background: var(--chief-incoming);
 }
 
 .cmux-demo .cm-chief-typing-bubble span {
@@ -4070,6 +4608,9 @@
   border: 0;
   border-radius: 50%;
   background: var(--chief-field);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  box-shadow: var(--chief-glass-rim);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -4077,7 +4618,11 @@
 }
 
 .cmux-demo .cm-chief-stop:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(46, 48, 54, 0.88);
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-stop:hover {
+  background: rgba(36, 39, 45, 0.86);
 }
 
 .cmux-demo .cm-chief-stop-sq {
@@ -4103,8 +4648,8 @@
   padding: 0 12px 0 6px;
   border: 0;
   border-radius: 999px;
-  background: rgba(20, 22, 26, 0.42);
-  color: rgba(255, 255, 255, 0.92);
+  background: rgba(235, 233, 229, 0.42);
+  color: rgba(0, 0, 0, 0.92);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -4113,19 +4658,20 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.22);
   transition: background-color 150ms ease-out, transform 120ms ease-out;
 }
 
 .dark .cm-tour-play-cta {
   background: rgba(20, 22, 26, 0.42);
   color: rgba(255, 255, 255, 0.92);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
 }
 
 .cm-tour-play-cta:hover {
-  background: rgba(20, 22, 26, 0.6);
+  background: rgba(235, 233, 229, 0.6);
 }
 
 .dark .cm-tour-play-cta:hover {
@@ -4140,7 +4686,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.18);
   display: grid;
   place-items: center;
   padding-left: 1px;
@@ -4162,8 +4708,8 @@
   padding: 10px 14px;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.08),
     0 10px 30px -10px rgba(0, 0, 0, 0.18);
@@ -4350,8 +4896,14 @@
 }
 
 .cmux-demo .cm-chief-pill:focus-within {
-  background: rgba(255, 255, 255, 0.055);
-  box-shadow: inset 0 0 0 1px rgba(59, 158, 255, 0.58);
+  background: rgba(38, 40, 44, 0.9);
+  box-shadow:
+    inset 0 0 0 1px rgba(72, 162, 255, 0.48),
+    0 1px 5px rgba(0, 0, 0, 0.24);
+}
+
+.cmux-demo .cm-window.is-monet .cm-chief-pill:focus-within {
+  background: rgba(28, 30, 34, 0.88);
 }
 
 .cmux-demo .cm-chief-pill:focus-within .cm-chief-caret {
@@ -4422,14 +4974,14 @@
 }
 
 .cmux-demo .gh-pulls-bar {
-  height: 34px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 11px;
   background: #161b22;
   border-bottom: 1px solid #30363d;
   display: flex;
   align-items: center;
-  gap: 14px;
-  font-size: 11px;
+  gap: 12px;
+  font-size: 10px;
   color: #8b949e;
 }
 
@@ -4450,11 +5002,11 @@
 }
 
 .cmux-demo .gh-pulls-row {
-  padding: 9px 12px;
+  padding: 7.5px 11px;
   border-bottom: 1px solid #21262d;
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  gap: 8px;
 }
 
 .cmux-demo .gh-pulls-row:last-child {
@@ -4498,20 +5050,22 @@
 }
 
 .cmux-demo .gh-pulls-title {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: -0.005em;
   color: #e6edf3;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .cmux-demo .gh-pulls-sub {
-  margin-top: 2px;
-  font-size: 10.5px;
+  margin-top: 1.5px;
+  font-size: 9.8px;
+  letter-spacing: -0.003em;
   color: #7d8590;
 }
 
 .cmux-demo .gh-pulls-chk {
-  font-size: 10.5px;
+  font-size: 9.8px;
   color: #3fb950;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -4528,8 +5082,8 @@
   max-width: 100%;
   border-radius: 13px;
   overflow: hidden;
-  background: #242529;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--chief-incoming);
+  border: 0;
   font-size: 11px;
 }
 
@@ -4570,7 +5124,7 @@
 }
 
 .cmux-demo .cm-chief-pill {
-  padding: 0 8px 0 12px;
+  padding: 0 10px 0 12px;
   gap: 6px;
 }
 
@@ -6384,7 +6938,11 @@
 }
 
 .cmux-demo .cm-window.is-monet .cm-term-pane {
-  background: rgba(9, 11, 15, 0.28);
+  background: rgba(9, 11, 15, 0.34);
+}
+
+.cmux-demo .cm-window.is-monet .cm-term-body {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.58);
 }
 
 .cmux-demo .cm-window.is-monet .cm-tab {
@@ -6402,12 +6960,38 @@
   color: #f4f6fa;
 }
 
-.cmux-demo .cm-window.is-monet .cm-msg-body {
-  color: #f0f2f7;
+.cmux-demo .cm-window.is-monet .cm-msg-text {
+  color: #e6e9ef;
+}
+
+.cmux-demo .cm-window.is-monet .cm-inline-code {
+  background: rgba(32, 34, 38, 0.84);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  color: #e6e9ef;
+}
+
+.cmux-demo .cm-window.is-monet .cm-inline-code:hover {
+  background: rgba(40, 42, 47, 0.9);
+}
+
+.cmux-demo .cm-window.is-monet .cm-perm-card {
+  background: rgba(28, 26, 22, 0.88);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.2);
+  border-color: rgba(232, 186, 78, 0.34);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.34);
+}
+
+.cmux-demo .cm-window.is-monet .cm-msg-peer-chip {
+  background: rgba(36, 38, 42, 0.86);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
 
 .cmux-demo .cm-window.is-monet .cm-worked-btn {
-  color: #adb2bd;
+  color: rgba(226, 230, 238, 0.68);
 }
 
 .cmux-demo .cm-window.is-monet .cm-worked-rule {
@@ -6416,32 +7000,73 @@
 
 .cmux-demo .cm-window.is-monet .cm-worked-step,
 .cmux-demo .cm-window.is-monet .cm-step-ic {
-  color: #b0b5c0;
+  color: rgba(226, 230, 238, 0.68);
 }
 
 .cmux-demo .cm-window.is-monet .cm-worked-btn:hover {
-  color: #eef0f6;
+  color: #f0f2f7;
 }
 
 .cmux-demo .cm-window.is-monet .cm-msg-actions,
 .cmux-demo .cm-window.is-monet .cm-act-ic {
-  color: #9da2ae;
+  color: rgba(218, 222, 232, 0.66);
 }
 
 .cmux-demo .cm-window.is-monet .cm-foot-perm,
-.cmux-demo .cm-window.is-monet .cm-foot-model span,
+.cmux-demo .cm-window.is-monet .cm-foot-model,
+.cmux-demo .cm-window.is-monet .cm-foot-model-name,
 .cmux-demo .cm-window.is-monet .cm-subbar-btn {
-  color: #b4b9c4;
+  color: rgba(232, 235, 242, 0.84);
+}
+
+.cmux-demo .cm-window.is-monet .cm-foot-model-detail {
+  color: rgba(228, 231, 238, 0.62);
 }
 
 .cmux-demo .cm-window.is-monet .cm-sb-row {
-  color: #dfe2e9;
+  color: #e4e7ee;
 }
 
 .cmux-demo .cm-window.is-monet .cm-vdivider,
 .cmux-demo .cm-window.is-monet .cm-hdivider,
 .cmux-demo .cm-window.is-monet .cm-divider-handle {
-  background: rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cmux-demo .cm-chief-head::before,
+  .cmux-demo .cm-chief-head-pill,
+  .cmux-demo .cm-chief-composer::before,
+  .cmux-demo .cm-chief-plus,
+  .cmux-demo .cm-chief-pill,
+  .cmux-demo .cm-chief-emoji,
+  .cmux-demo .cm-chief-stop,
+  .cmux-demo .cm-window.is-monet .cm-chat-pill,
+  .cmux-demo .cm-window.is-monet .cm-nt-card,
+  .cmux-demo .cm-window.is-monet .cm-msg-user-bubble,
+  .cmux-demo .cm-window.is-monet .cm-inline-code,
+  .cmux-demo .cm-window.is-monet .cm-perm-card,
+  .cmux-demo .cm-window.is-monet .cm-msg-peer-chip {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .cmux-demo .cm-chief-head-pill,
+  .cmux-demo .cm-chief-plus,
+  .cmux-demo .cm-chief-pill,
+  .cmux-demo .cm-chief-emoji,
+  .cmux-demo .cm-chief-stop {
+    background: #242528;
+  }
+
+  .cmux-demo .cm-window.is-monet .cm-chat-pill,
+  .cmux-demo .cm-window.is-monet .cm-nt-card {
+    background: #1b1d20;
+  }
+
+  .cmux-demo .cm-window.is-monet .cm-msg-user-bubble {
+    background: #24262a;
+  }
 }
 
 /* ---------- Tour Click-Shield Lock While Playing ---------- */
@@ -7852,8 +8477,8 @@
   padding: 4px;
   border-radius: 999px;
   background: rgba(20, 22, 26, 0.42);
-  backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
   gap: 4px;
 }
@@ -8073,8 +8698,8 @@
 
 :root:not(.dark) .cm-tour-deck {
   background: #ffffff;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow:
     inset 0 0 0 1px rgba(0, 0, 0, 0.08),
     0 1px 2px rgba(0, 0, 0, 0.05);

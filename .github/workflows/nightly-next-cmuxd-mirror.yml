@@ -47,11 +47,14 @@ jobs:
           # The feed host keeps a build's set under cmuxd-remote/BUILD/ (or, from older publishers, at the top).
           SRC="$BASE/cmuxd-remote/$b"; [ "$(code "$SRC/${names[0]}")" = 200 ] || SRC="$BASE"
           [ "$(code "$SRC/${names[0]}")" = 200 ] || { echo "$b: the feed host has no cmuxd-remote set yet"; exit 0; }
-          have=$(timeout 60 gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name') || exit 1
+          # Which names the release already has, from its public download URLs, not the API: the repository's
+          # GITHUB_TOKEN hour is spent within minutes of each reset, and `gh release view` then answered
+          # "release not found" for a release that was there (runs 48851828131, 48853142196, 48859057645).
+          # Only an upload spends the token, once per build.
           tmp=$(mktemp -d); up=()
           for n in "${names[@]}"; do
             curl -fsS --max-time 300 -o "$tmp/$n" "$SRC/$n" || { echo "::error::fetch $SRC/$n failed"; exit 1; }
-            printf '%s\n' "$have" | grep -qxF "$n" || up+=("$tmp/$n")
+            [ "$(code "$GH/$n")" = 200 ] || up+=("$tmp/$n")
           done
           (cd "$tmp" && for n in "${names[@]:1:4}"; do
              grep -q "^$(sha256sum "$n" | cut -d' ' -f1) " "${names[0]}" || { echo "::error::$n does not match ${names[0]}"; exit 1; }

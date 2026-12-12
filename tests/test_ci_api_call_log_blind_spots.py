@@ -155,6 +155,15 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def test_gh_api_include_names_its_path(self) -> None:
+        # `gh api -i` is --include, a flag with no value: the path after it (or after -H's value) is the endpoint.
+        done = self.step("gh api -i -H 'If-None-Match: \"abc\"' repos/o/r/pulls/7/files >/dev/null; "
+                         "gh api -i repos/o/r/pulls/7 >/dev/null; gh run watch -i 5 9 >/dev/null")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        named = [c[-1].split(" [", 1)[0] for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(named[:2], ["GET /repos/o/r/pulls/{n}/files", "GET /repos/o/r/pulls/{n}"], named)
+        self.assertTrue(named[2].startswith("GH run watch"), named)
+
     def spill_gh(self) -> None:
         """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
         12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""
@@ -334,7 +343,9 @@ class ShimPace(unittest.TestCase):
         reset = int(time.time()) - opened_ago + 3600
         # PACE_FROM=0: these tests are about the pace itself, from the job's first call.
         return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep"),
-                "API_CALL_LOG_PACE_FROM": "0"}
+                "API_CALL_LOG_PACE_FROM": "0",
+                # The attest reserve (ShimReserve) has its own tests; here the pace alone reads the hour.
+                "API_CALL_LOG_RESERVE": "on"}
 
     def sleeps(self) -> list[int]:
         return [int(x) for x in self.slept.read_text().split()] if self.slept.exists() else []
@@ -500,6 +511,75 @@ class ReadSpillWiring(unittest.TestCase):
 
         self.assertEqual(leaked, [], "read pool references belong only in eligible job env blocks")
         self.assertEqual(missing, [], "add the read pool env to the existing secret jobs listed")
+
+
+class ShimReserve(unittest.TestCase):
+    """The attest reserve: NIGHTLY's attest can spend only the job token, so routine gh calls stop at the hour's last
+    API_CALL_LOG_RESERVE_FLOOR (200) calls and NIGHTLY (API_CALL_LOG_RESERVE=on) spends them ("we need to route our
+    tokens better")."""
+
+    setUp = ShimPace.setUp
+    write_exe = BlindSpots.write_exe
+    step = BlindSpots.step
+
+    def hour(self, remaining: int, **extra: str) -> dict[str, str]:
+        import time
+        reset = int(time.time()) + 1800
+        env = {"FAKE_POOL": f"{5000 - remaining} {remaining} {reset}", "API_CALL_LOG_PACE": "off"}
+        env.update(extra)
+        return env
+
+    def held(self, done: subprocess.CompletedProcess) -> list[str]:
+        pending = self.temp / "api-call-log" / "pending.log"
+        text = done.stderr + (pending.read_text() if pending.exists() else "")
+        return [line for line in text.splitlines() if line.startswith("job-token-reserve:")]
+
+    def test_a_routine_call_under_the_floor_fails_as_rate_limited_and_says_so(self) -> None:
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.hour(150))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertNotIn("ok", done.stdout)
+        self.assertIn("API rate limit exceeded", done.stderr)
+        self.assertEqual(len(self.held(done)), 1, done.stderr)
+        self.assertIn("left=150 floor=200", self.held(done)[0])
+
+    def test_nightly_spends_the_reserve(self) -> None:
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.hour(150, API_CALL_LOG_RESERVE="on"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.held(done), [])
+
+    def test_over_the_floor_runs_and_reads_the_hour_once_per_15_s(self) -> None:
+        done = self.step("for i in 1 2 3 4 5; do gh api repos/o/r/pulls/$i; done", extra_env=self.hour(201))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.split(), ["ok"] * 5)
+        # One read seeds the job (the bucket line) and the reserve reuses it inside 15 s.
+        self.assertEqual(len(self.probes.read_text().split()), 1)
+
+    def test_the_floor_is_tunable_and_zero_turns_it_off(self) -> None:
+        for floor, code in (("100", 0), ("0", 0), ("500", 1)):
+            with self.subTest(floor=floor):
+                shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
+                done = self.step("gh api repos/o/r/pulls/1",
+                                 extra_env=self.hour(150, API_CALL_LOG_RESERVE_FLOOR=floor))
+                self.assertEqual(done.returncode, code, done.stderr)
+
+    def test_graphql_rate_limit_and_local_commands_are_never_held(self) -> None:
+        for script in ("gh api graphql -f query=x", "gh api rate_limit", "gh auth status", "gh --version"):
+            with self.subTest(script=script):
+                done = self.step(script, extra_env=self.hour(10))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.held(done), [])
+
+    def test_a_failed_read_holds_nothing(self) -> None:
+        env = self.hour(10)
+        env["FAKE_POOL"] = "garbage"
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_nightly_marks_itself_and_no_other_workflow_does(self) -> None:
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        marked = sorted(p.name for p in workflows.glob("*.y*ml") if "API_CALL_LOG_RESERVE: \"on\"" in p.read_text())
+        self.assertEqual(marked, ["nightly.yml"])
 
 
 if __name__ == "__main__":

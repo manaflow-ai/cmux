@@ -291,6 +291,10 @@ jobs:
         id: build-cmux-tui
         if: env.SELECTED == 'true'
         continue-on-error: true
+        # A cold build past this takes the published build below instead of the job's 75 minutes: on 2026-12-09 the
+        # build ran 34 min (job 148060660015, -j9), 58 min until the job timed out with no journey (job 148047372514),
+        # and 47+ min in jobs 148071376903 and 148073672022, so the hourly Claude probe read nothing.
+        timeout-minutes: 20
         working-directory: cmux-tui
         env:
           # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
@@ -551,7 +555,7 @@ jobs:
               url="$(sed -n 's/.*](\(https:[^)]*\)).*/\1/p' <<< "$line")"
               [ -n "$url" ] && ! grep -qF "$url" <<< "$seen" && fresh+="$line"$'\n'
             done <<< "$rollouts"
-            gh issue edit "$open" --body "$body"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$open" -f body="$body" --silent  # REST: gh issue edit fails on Projects (classic)
             if [ -n "$fresh" ]; then
               gh issue comment "$open" --body "$(printf '**Warning:** still red ([run](%s)) after a new production rollout:\n\n%s' "$RUN_URL" "$fresh")"
             fi

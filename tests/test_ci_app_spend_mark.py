@@ -262,6 +262,11 @@ class Workflows(unittest.TestCase):
                         self.assertTrue(gated in str(value) or gated in str(step.get("if")),
                                         f"{step.get('name')}: {name}={value}")
 
+    def test_failure_attribution_is_skipped_below_the_app_budget_floor(self) -> None:
+        attribute = named(steps("ci-failure-attribution.yml", "attribute"),
+                          "Attribute failures and re-run machine failures")
+        self.assertEqual(attribute.get("if"), "steps.app-spend.outputs.low != 'true'")
+
     def test_the_overflow_pool_pass_keeps_the_last_pools_below_the_floor(self) -> None:
         # The step that marked every large Linux pool dead on 2026-11-18 is skipped, RUNNER_POOLS left as it is.
         all_steps = steps("ci-cloud-overflow-probe.yml", "watch")

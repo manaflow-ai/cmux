@@ -2446,6 +2446,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             "if [ \"$1 $2 $3\" = 'x vp check' ] && [ -f vite.config.ts ] && [ ! -f ../config/vite-plus/check.ts ]; then\n"
             "  echo \"[UNRESOLVED_IMPORT] Could not resolve '../config/vite-plus/check' in $PWD/vite.config.ts\"; exit 1\n"
             "fi\n"
+            "if [ \"$1\" = install ] && [ -f INSTALL_NOTE ]; then echo \"Resolved, downloaded and extracted [2] from $PWD/package.json\"; fi\n"
             "if [ \"$1 $2 $3\" = 'x vp check' ] && ls BAD*.tsx >/dev/null 2>&1; then echo 'error: Formatting issues found'; for f in BAD*.tsx; do echo \"$PWD/$f\"; done; exit 1; fi\n"
         )
         bun.chmod(0o755)
@@ -2730,6 +2731,17 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("base", result.stderr)
 
+    def test_bun_install_output_is_not_blamed_on_the_pr_on_a_red_base(self):
+        # cmux#79487 (2026-12-10): the merged tree's output held bun install's lines as well as vp check's, the
+        # base's held only vp check's, so a "package.json" bun install printed counted as a new vp red.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(
+                directory, {"webviews/Good.tsx": "x\n"},
+                base_files={"webviews/BAD.tsx": "x\n", "webviews/INSTALL_NOTE": "x\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertNotIn("not on the base", result.stderr)
+
     def test_a_new_vp_check_failure_on_a_red_base_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
             result, marker, log = self.run_merge(
@@ -3008,6 +3020,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         fork=False,
         rest_merge_error=False,
         rest_quota=False,
+        busy_once=False,
+        statuses_rest_error=False,
+        hub_slow_merge_once=False,
+        merge_refusal="",
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3021,6 +3037,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     #!/bin/sh
                     set -eu
                     printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
+                    if [ "{int(busy_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.busy" ]; then
+                      : > "$GH_FAKE_LOG.busy"
+                      echo "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds" >&2
+                      exit 1
+                    fi
                     if [ "$1" = pr ] && [ "$2" = view ]; then
                       if [ "{int(metadata_quota)}" = 1 ]; then
                         echo "GraphQL: {metadata_error}" >&2
@@ -3030,6 +3051,18 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = pr ] && [ "$2" = merge ]; then
+                      if [ "{int(hub_slow_merge_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.hub" ]; then
+                        : > "$GH_FAKE_LOG.hub"
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "gh-quota: still waiting on the gh hub (pid 1) after 30s of 80s" >&2
+                        echo "gh-quota: the gh hub (pid 1) is still running this call after 90s; not judged again here (a second judgment doubles the wait). Its fork finishes on its own and records its answer: run the call again, or follow it with: ps -p 1" >&2
+                        exit 75
+                      fi
+                      if [ -n "{merge_refusal}" ]; then
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "{merge_refusal}" >&2
+                        exit 1
+                      fi
                       if [ "{int(merge_quota)}" = 1 ]; then
                         echo "GraphQL: {merge_error}" >&2
                         exit 1
@@ -3038,6 +3071,17 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = pr ] && [ "$2" = comment ]; then
+                      exit 0
+                    fi
+                    if [ "$1" = api ] && [ "$2" = graphql ]; then
+                      # A commit with no legacy status contexts: GitHub answers status: null.
+                      jqexpr=""
+                      prev=""
+                      for arg in "$@"; do
+                        [ "$prev" = --jq ] && jqexpr="$arg"
+                        prev="$arg"
+                      done
+                      printf '%s' '{{"data":{{"repository":{{"object":{{"status":null}}}}}}}}' | jq -c "$jqexpr"
                       exit 0
                     fi
                     if [ "$1" = api ]; then
@@ -3065,6 +3109,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                           printf '[{{"check_runs":[{{"id":1,"name":"ci-status","status":"completed","conclusion":"success","app":{{"slug":"github-actions"}}}}]}}]\\n'
                           ;;
                         repos/example/repo/commits/*/statuses*)
+                          if [ "{int(statuses_rest_error)}" = 1 ]; then
+                            echo 'gh: HTTP 502' >&2
+                            exit 1
+                          fi
                           printf '[]\\n'
                           ;;
                         repos/example/repo/pulls/123/files*)
@@ -3097,6 +3145,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                 "GH_FAKE_LOG": str(log),
                 "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                 "GH_MERGE_GREEN_TEST": "1",
+                "GH_MERGE_GREEN_BUSY_PAUSE": "0",
             })
             result = subprocess.run(
                 [str(helper), "example/repo#123", *merge_args],
@@ -3115,6 +3164,42 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(any("repos/example/repo/pulls/123/merge" in call for call in calls))
         self.assertTrue(any("sha=" + HEAD in call for call in calls))
         self.assertTrue(any("merge_method=squash" in call for call in calls))
+
+    def test_a_busy_gh_quota_slot_is_waited_out_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s. That is a wait, not an
+        # unreadable pull request: cmux#79487's merge refused "not green: cannot read" on it (2026-12-10).
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              busy_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read", result.stderr)
+        self.assertTrue(calls[0].startswith("pr view"))
+        self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
+        self.assertTrue(any(call.startswith("pr merge") for call in calls))
+
+    def test_a_merge_the_gh_hub_never_judged_in_time_is_asked_again(self):
+        # cmux#81680 (2026-12-12 ~20:46Z): the shim's hub wait expired on the final gh pr merge (exit 75: gh never
+        # ran), and gh-merge-green refused the merge. The merge is pinned to the head, so asking again is safe.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              hub_slow_merge_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum(call.startswith("pr merge") for call in calls), 2, calls)
+
+    def test_a_refused_merge_names_ghs_reason_not_the_shims_wait_note(self):
+        # cmux#81680: the only reason shown was "gh-quota: waiting up to 80s for the gh hub ...", the shim's note.
+        result, _calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                               merge_refusal="Pull request is not mergeable: base branch policy")
+        self.assertNotEqual(result.returncode, 0)
+        refusal = next(line for line in result.stderr.splitlines() if line.startswith("not merged:"))
+        self.assertIn("Pull request is not mergeable", refusal)
+        self.assertNotIn("gh-quota:", refusal)
+
+    def test_a_commit_with_no_status_contexts_reads_as_zero_through_the_graphql_fallback(self):
+        # GitHub answers status: null for a commit that has check runs but no
+        # legacy status contexts. That is zero contexts, not an unreadable head.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), statuses_rest_error=True)
+        self.assertNotIn("cannot read status contexts", result.stderr)
+        self.assertTrue(any(call.startswith("api graphql") for call in calls))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))

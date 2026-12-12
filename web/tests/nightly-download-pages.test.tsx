@@ -55,12 +55,14 @@ function render(page: () => React.ReactElement, locale: Locale): string {
   return renderToStaticMarkup(page());
 }
 
-describe("nightly download pages", () => {
-  test("/next downloads the update feed's newest cmux NEXT NIGHTLY build", () => {
+describe("nightly and NEXT landing pages", () => {
+  test("the NEXT homepage links Download to the latest GitHub release", () => {
     const html = render(NextNightlyPage, "en");
-    // The route resolves the live feed's newest DMG, so a fresh download is
-    // never the build before the one the app offers as an update.
-    expect(html).toContain('href="/api/download/next"');
+    const downloads = [...html.matchAll(/<a href="([^"]+)"[^>]* aria-label="Download for Mac"/g)];
+    expect(downloads.map((match) => match[1])).toEqual([
+      "https://github.com/manaflow-ai/cmux/releases/latest",
+      "https://github.com/manaflow-ai/cmux/releases/latest",
+    ]);
     expect(html).not.toContain("releases/download/nightly-next/");
     // The page never shows the NIGHTLY icon.
     expect(html).not.toContain('src="/next/icon-96.webp"');
@@ -97,7 +99,7 @@ describe("nightly download pages", () => {
       const page = messagesByLocale[locale].next;
       expect(page).toBeDefined();
       const html = render(NextNightlyPage, locale);
-      expect(html).toContain('href="/api/download/next"');
+      expect(html).toContain('href="https://github.com/manaflow-ai/cmux/releases/latest"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
         expect(html).toContain(`>${page.landing.faqTitle}<`);
@@ -126,6 +128,7 @@ describe("nightly download pages", () => {
       expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
     }
     // The FAQ and docs links stay in the cmux NEXT copy of the site.
+    // /docs stays classic cmux's after launch, so cmux NEXT's docs keep /next/docs.
     expect(html).toContain('href="/next/docs"');
     expect(html).toContain('href="/next/docs/layout"');
     expect(html).toContain('"@type":"FAQPage"');
@@ -162,13 +165,28 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next titles itself with its own copy and stays out of search", async () => {
+  test("the NEXT home titles itself with its own copy and is the root page", async () => {
     const meta = await nextMetadata({ params: Promise.resolve({ locale: "ja" }) });
     expect(meta.title).toBe(messagesByLocale.ja.next.metaTitle);
     expect(meta.description).toBe(messagesByLocale.ja.next.metaDescription);
     expect(meta.openGraph.title).toBe(messagesByLocale.ja.next.metaTitle);
-    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/next");
-    expect(meta.robots).toEqual({ index: false, follow: true });
+    expect(meta.openGraph.images).toEqual([
+      {
+        url: "https://cmux.com/next/og.png",
+        width: 2400,
+        height: 1260,
+        type: "image/png",
+        alt: messagesByLocale.ja.next.metaTitle,
+      },
+    ]);
+    expect(meta.twitter.images).toEqual([
+      {
+        url: "https://cmux.com/next/og.png",
+        alt: messagesByLocale.ja.next.metaTitle,
+      },
+    ]);
+    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/");
+    expect(meta.robots).toBeUndefined();
   });
 
   test("/next is kept out of the sitemap until cmux NEXT ships", () => {

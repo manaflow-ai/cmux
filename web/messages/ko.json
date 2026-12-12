@@ -239,7 +239,8 @@
     "community": "커뮤니티",
     "jobs": "채용",
     "github": "GitHub",
-    "classicDocs": "클래식 문서"
+    "classicDocs": "클래식 문서",
+    "tryV2": "cmux NEXT 사용해 보기<description>, 차세대 cmux</description>"
   },
   "footer": {
     "product": "제품",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "코딩 에이전트",
     "typingMultitasking": "멀티태스킹",
     "subtitle": "Ghostty 기반 무료 오픈 소스 네이티브 macOS 터미널. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 <cliLink>CLI</cliLink>를 제공합니다.",
-    "nextCallout": "새 소식: 다음 cmux의 미리보기 버전인 <link>cmux NEXT</link>를 사용해 보세요.",
+    "nextCallout": "새 소식: 차세대 cmux인 <link>cmux NEXT</link>를 사용해 보세요.",
+    "tryV2Callout": "<link>cmux v2</link> 사용해 보기",
     "features": "기능",
     "faq": "FAQ",
     "communitySection": "커뮤니티",
@@ -3557,7 +3559,7 @@
     "download": "Mac용 NEXT NIGHTLY 다운로드",
     "warning": "NEXT NIGHTLY 빌드에는 버그나 미완성 기능이 포함될 수 있습니다. 문제가 발생하면 <githubLink>GitHub</githubLink> 또는 <discordLink>Discord의 #nightly-bugs</discordLink>에 보고하고 안정 버전으로 전환하세요.",
     "landing": {
-      "classicCallout": "<link>cmux classic</link> 사용해 보기",
+      "classicCallout": "이전 버전: <link>cmux classic</link>",
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
       "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
       "requirements": "Apple silicon · macOS 14 이상",

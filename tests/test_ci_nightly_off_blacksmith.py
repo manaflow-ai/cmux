@@ -152,6 +152,22 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         for required in ("nightly.yml", "auto-resume-nightly-notarization.yml"):
             self.assertIn(required, names)
 
+    def test_continuation_publish_uses_reserved_nightly_pool(self) -> None:
+        jobs = yaml.safe_load(
+            (WORKFLOWS / "auto-resume-nightly-notarization.yml").read_text(encoding="utf-8")
+        )["jobs"]
+        # Release publication needs an ephemeral, credentialed runner, but should
+        # not queue behind the general credentialed PR workload.
+        self.assertEqual(
+            jobs["publish"]["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "'cmux-need-secret-nightly' }}",
+        )
+        # Long Apple polls stay off the publication lane.
+        for name in ("poll", "poll-outer", "poll-stapled"):
+            with self.subTest(job=name):
+                self.assertIn("'cmux-need-secret'", jobs[name]["runs-on"])
+
     def test_nightly_jobs_use_pools_not_single_hosts(self) -> None:
         failures = [
             f"{path.name}:{number}: {line.strip()}"

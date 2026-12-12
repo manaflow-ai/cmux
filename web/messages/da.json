@@ -239,7 +239,8 @@
     "community": "Fællesskab",
     "jobs": "Ledige stillinger",
     "github": "GitHub",
-    "classicDocs": "klassisk dokumentation"
+    "classicDocs": "klassisk dokumentation",
+    "tryV2": "Prøv cmux NEXT<description>, næste generation af cmux</description>"
   },
   "footer": {
     "product": "Produkt",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "kodningsagenter",
     "typingMultitasking": "multitasking",
     "subtitle": "Gratis og open source nativ macOS-terminal bygget på Ghostty. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en <cliLink>CLI</cliLink> til programmerbarhed.",
-    "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, en forhåndsvisning af den næste cmux.",
+    "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, næste generation af cmux.",
+    "tryV2Callout": "Prøv <link>cmux v2</link>",
     "features": "Funktioner",
     "faq": "FAQ",
     "communitySection": "Fællesskab",
@@ -3557,7 +3559,7 @@
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
     "landing": {
-      "classicCallout": "Prøv <link>cmux classic</link>",
+      "classicCallout": "Gammelt: <link>cmux classic</link>",
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
       "requirements": "Apple silicon · macOS 14 eller nyere",

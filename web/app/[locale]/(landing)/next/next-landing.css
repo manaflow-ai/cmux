@@ -4,10 +4,6 @@
   --next-wall-pos: center 54%;
 }
 
-:root.dark {
-  --next-wall: url("/next/live/dahl-cloud-study.avif");
-}
-
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
@@ -309,6 +305,7 @@
 }
 
 .next-chip-ghostty {
+  margin-inline: -1px;
   background: transparent;
   box-shadow: none;
   overflow: visible;
@@ -319,8 +316,8 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   max-width: none;
   object-fit: contain;
   display: block;
@@ -332,7 +329,9 @@
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
-  margin: -4px 3px;
+  margin: -4px 1px;
+  /* The comma after the stack has no word space. Match the standalone chips' gap. */
+  margin-inline-end: calc(1px + 0.25em);
 }
 
 .next-chip-stack .next-chip {

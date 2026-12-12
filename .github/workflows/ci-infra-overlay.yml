@@ -40,7 +40,7 @@ jobs:
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     if: ${{ inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy; off cmux-lane-host-linux as feat-cmux-next's (#81200)
     timeout-minutes: 6
     permissions: {}
     steps:

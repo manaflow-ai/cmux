@@ -239,7 +239,8 @@
     "community": "Community",
     "jobs": "Jobs",
     "github": "GitHub",
-    "classicDocs": "klassische Doku"
+    "classicDocs": "klassische Doku",
+    "tryV2": "cmux NEXT ausprobieren<description>, die nächste Generation von cmux</description>"
   },
   "footer": {
     "product": "Produkt",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "Coding-Agenten",
     "typingMultitasking": "Multitasking",
     "subtitle": "Kostenloser, quelloffener nativer macOS-Terminal auf Basis von Ghostty. Vertikale Tabs, Benachrichtigungsringe wenn Agenten Aufmerksamkeit benötigen, geteilte Bereiche und eine <cliLink>CLI</cliLink> für Programmierbarkeit.",
-    "nextCallout": "Neu: Probieren Sie <link>cmux NEXT</link> aus, eine Vorschau auf das nächste cmux.",
+    "nextCallout": "Neu: Probieren Sie <link>cmux NEXT</link> aus, die nächste Generation von cmux.",
+    "tryV2Callout": "<link>cmux v2</link> ausprobieren",
     "features": "Funktionen",
     "faq": "FAQ",
     "communitySection": "Community",
@@ -3560,7 +3562,7 @@
     "download": "NEXT NIGHTLY für Mac herunterladen",
     "warning": "NEXT NIGHTLY Builds können Fehler oder unfertige Funktionen enthalten. Falls Probleme auftreten, melden Sie diese auf <githubLink>GitHub</githubLink> oder in <discordLink>#nightly-bugs auf Discord</discordLink> und wechseln Sie zur stabilen Version.",
     "landing": {
-      "classicCallout": "<link>cmux classic</link> ausprobieren",
+      "classicCallout": "Alt: <link>cmux classic</link>",
       "tagline": "Der Open-Source-Multiplexer für agentisches Arbeiten.",
       "subtitle": "Ghostty-Terminals, Agent-Chats und Chromium-Browser in einer App, und Chief koordiniert alles. Vertikale Tabs, Benachrichtigungsringe wenn Agenten Aufmerksamkeit benötigen, geteilte Bereiche und eine CLI für Programmierbarkeit.",
       "requirements": "Apple silicon · macOS 14 oder neuer",
